@@ -134,10 +134,10 @@ func TestStopCancelsAgainstLocalServer(t *testing.T) {
 		t.Fatal("request did not arrive")
 	}
 	f.pump()
-	if !state.IsSending || !f.tester.HasText(locales.WorkspaceHttpRequestStop()) {
+	if !state.IsSending || !f.tester.HasText(locales.CommonStop()) {
 		t.Fatalf("%v %v", state.IsSending, f.tester.Texts())
 	}
-	if err := f.tester.Click(locales.WorkspaceHttpRequestStop()); err != nil {
+	if err := f.tester.Click(locales.CommonStop()); err != nil {
 		t.Fatal(err)
 	}
 	f.waitFor("cancel", func() bool { return !state.IsSending })
@@ -188,7 +188,7 @@ func TestStreamingAgainstLocalServer(t *testing.T) {
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	f.waitFor("second stream", func() bool { return stopped.IsStreaming && strings.Contains(stopped.Response.Body, "one") })
-	if err := f.tester.Click(locales.WorkspaceHttpRequestStop()); err != nil {
+	if err := f.tester.Click(locales.CommonStop()); err != nil {
 		t.Fatal(err)
 	}
 	f.waitFor("stopped", func() bool { return !stopped.IsStreaming })

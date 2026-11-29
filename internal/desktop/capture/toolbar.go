@@ -287,7 +287,7 @@ func (w *Workspace) statusText(c *ui.Context, theme nui.Theme, config *settingse
 		if proxy.Status.Running && address != "" {
 			nui.Button(c.Key("copy-address"), theme, "", nui.ButtonOptions{
 				Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Square: true,
-				Leading: lucide.Copy(), AccessibleLabel: locales.ToolbarCopied(),
+				Leading: lucide.Copy(), AccessibleLabel: locales.ToolbarCopyAddress(),
 			}).OnClick(func() {
 				w.Table.clipboard = &address
 				w.Notifier.Success(locales.ToolbarCopied())
@@ -522,11 +522,11 @@ func (w *Workspace) portPopover(c *ui.Context, theme nui.Theme, config *settings
 			}).DimDisabled(false)
 		}).DimDisabled(false)
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			cancel := nui.Button(c.Key("port-cancel"), palette, locales.ToolbarCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: saving}).DimDisabled(false)
+			cancel := nui.Button(c.Key("port-cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: saving}).DimDisabled(false)
 			if !saving {
 				cancel.OnClick(func() { state.portOpen = false })
 			}
-			save := nui.Button(c.Key("port-save"), palette, locales.ToolbarSave(), nui.ButtonOptions{Disabled: saving || !valid})
+			save := nui.Button(c.Key("port-save"), palette, locales.CommonSave(), nui.ButtonOptions{Disabled: saving || !valid})
 			if !saving && valid {
 				save.OnClick(func() { w.savePort(config, int(state.portValue.Value)) })
 			}
@@ -618,7 +618,7 @@ func (w *Workspace) applyDNS() {
 		state.dnsApplying = false
 		if err != nil {
 			// The draft stays for another try; the icon shows the backend's state.
-			state.dnsError = locales.ToolbarDnsCacheFailed(err.Error())
+			state.dnsError = locales.ToolbarOperationFailed(err.Error())
 			w.Data.Proxy.RefreshDNSCache(nil)
 			return
 		}

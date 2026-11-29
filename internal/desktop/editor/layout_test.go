@@ -105,8 +105,8 @@ func TestCustomProxySettingsPlacement(t *testing.T) {
 			if f.tester.HasText(label) {
 				t.Fatal("custom proxy field is visible with no proxy selected")
 			}
-			f.click(locales.WorkspaceHttpRequestProxyModeNone())
-			f.click(locales.WorkspaceHttpRequestProxyModeCustom())
+			f.click(locales.SettingsUpstreamProxyModeNone())
+			f.click(locales.SettingsUpstreamProxyModeCustom())
 			field, ok := f.tester.AccessByRole(ui.RoleTextField, label)
 			if !ok {
 				t.Fatal("custom proxy field is missing")
@@ -118,8 +118,8 @@ func TestCustomProxySettingsPlacement(t *testing.T) {
 			}
 			rendertest.ShootThemes(t, f.tester, editor+"-proxy-settings", f.setDark)
 
-			f.click(locales.WorkspaceHttpRequestProxyModeCustom())
-			f.click(locales.WorkspaceHttpRequestProxyModeNone())
+			f.click(locales.SettingsUpstreamProxyModeCustom())
+			f.click(locales.SettingsUpstreamProxyModeNone())
 			if f.tester.HasText(label) {
 				t.Fatal("custom proxy field remained visible after switching away")
 			}

@@ -21,17 +21,17 @@ func settingsContent(c *ui.Context, theme nui.Theme, title string, controls func
 func proxySettings(c *ui.Context, theme nui.Theme, mode, customProxy *string, state *widgets.SelectState[string]) {
 	options := func() []nui.Option[string] {
 		return []nui.Option[string]{
-			{Value: logic.ProxyModeNone, Label: locales.WorkspaceHttpRequestProxyModeNone()},
-			{Value: logic.ProxyModeSystem, Label: locales.WorkspaceHttpRequestProxyModeSystem()},
+			{Value: logic.ProxyModeNone, Label: locales.SettingsUpstreamProxyModeNone()},
+			{Value: logic.ProxyModeSystem, Label: locales.SettingsUpstreamProxyModeSystem()},
 			{Value: logic.ProxyModeMITM, Label: locales.WorkspaceHttpRequestProxyModeMitm()},
-			{Value: logic.ProxyModeCustom, Label: locales.WorkspaceHttpRequestProxyModeCustom()},
+			{Value: logic.ProxyModeCustom, Label: locales.SettingsUpstreamProxyModeCustom()},
 		}
 	}
 	selectRow(c, theme, "proxy", locales.WorkspaceHttpRequestProxyMode(), mode, state, options, nil)
 	if *mode == logic.ProxyModeCustom {
 		label := locales.WorkspaceHttpRequestCustomProxy()
 		settingRow(c, theme, "custom", label, func() {
-			nui.Input(c.Key("input"), theme, customProxy, nui.InputOptions{Label: label, Placeholder: locales.WorkspaceHttpRequestCustomProxyPlaceholder(), Size: nui.SM}).FillWidth()
+			nui.Input(c.Key("input"), theme, customProxy, nui.InputOptions{Label: label, Placeholder: locales.CommonProxyUrlPlaceholder(), Size: nui.SM}).FillWidth()
 		})
 	}
 }

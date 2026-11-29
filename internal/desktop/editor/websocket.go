@@ -120,7 +120,7 @@ func (p *socketPane) send() {
 	}
 	if !p.canSend() {
 		if state.DraftType == draftTypeBinaryFile && state.DraftFile == nil {
-			p.editor.Notifier.Error(locales.WorkspaceWebsocketClientFileRequired())
+			p.editor.Notifier.Error(locales.WorkspaceHttpRequestFileRequired())
 			return
 		}
 		p.editor.Notifier.Error(locales.WorkspaceWebsocketClientNotConnected())
@@ -198,7 +198,7 @@ func (p *socketPane) connectionLine(c *ui.Context, theme nui.Theme) {
 		label, tooltip, icon, color := locales.WorkspaceWebsocketClientConnect(), locales.WorkspaceWebsocketClientConnect(), lucide.Link(), nui.Primary
 		switch state.ConnectionStatus {
 		case socketStatusConnecting:
-			label, tooltip, icon, color = locales.WorkspaceWebsocketClientStop(), locales.WorkspaceWebsocketClientStopConnecting(), lucide.Square(), nui.Error
+			label, tooltip, icon, color = locales.CommonStop(), locales.WorkspaceWebsocketClientStopConnecting(), lucide.Square(), nui.Error
 		case socketStatusConnected:
 			label, tooltip, icon, color = locales.WorkspaceWebsocketClientDisconnect(), locales.WorkspaceWebsocketClientDisconnect(), lucide.CircleStop(), nui.Error
 		}
@@ -210,9 +210,9 @@ func (p *socketPane) leftPanel(c *ui.Context, theme nui.Theme) {
 	state := p.state
 	items := []nui.TabItem{
 		{ID: socketTabMessage, Label: locales.WorkspaceWebsocketClientMessage()},
-		{ID: socketTabHeaders, Label: locales.WorkspaceWebsocketClientRequestHeaders() + "(" + strconv.Itoa(enabledRowCount(state.Headers)) + ")"},
-		{ID: socketTabQuery, Label: locales.WorkspaceHttpRequestQuery() + "(" + strconv.Itoa(logic.CountRequestQueryRows(state.Params)) + ")"},
-		{ID: socketTabCookies, Label: locales.WorkspaceHttpRequestCookies() + "(" + strconv.Itoa(logic.CountRequestCookieRows(state.Headers)) + ")"},
+		{ID: socketTabHeaders, Label: locales.DetailRequestHeaders() + "(" + strconv.Itoa(enabledRowCount(state.Headers)) + ")"},
+		{ID: socketTabQuery, Label: locales.DetailQuery() + "(" + strconv.Itoa(logic.CountRequestQueryRows(state.Params)) + ")"},
+		{ID: socketTabCookies, Label: locales.DetailCookies() + "(" + strconv.Itoa(logic.CountRequestCookieRows(state.Headers)) + ")"},
 		{ID: socketTabSettings, Label: locales.WorkspaceWebsocketClientSettings()},
 	}
 	ui.Column(c.Key("left-panel")).Fill().MinHeight(0).Children(func() {
@@ -354,7 +354,7 @@ func (p *socketPane) rightPanel(c *ui.Context, theme nui.Theme) {
 			case socketTabResponse:
 				p.stream.Build(c, theme, false)
 			default:
-				fieldsPane(c, theme, p.editor, locales.WorkspaceHttpRequestResponseHeaderList(), fields, "", locales.WorkspaceHttpRequestCopyResponseHeadersJson(), locales.WorkspaceHttpRequestCopyResponseHeadersText(), locales.WorkspaceHttpRequestResponseHeadersCopiedJson(), locales.WorkspaceHttpRequestResponseHeadersCopiedText())
+				fieldsPane(c, theme, p.editor, locales.WorkspaceHttpRequestResponseHeaderList(), fields, "", locales.DetailCopyResponseHeadersJson(), locales.DetailCopyResponseHeadersText(), locales.DetailResponseHeadersCopiedJson(), locales.DetailResponseHeadersCopiedText())
 			}
 		})
 	})
@@ -364,11 +364,11 @@ func (p *socketPane) rightTabs(c *ui.Context, theme nui.Theme, visible string, f
 	state := p.state
 	var items []nui.TabItem
 	if failed {
-		items = []nui.TabItem{{ID: socketTabResponseError, Label: locales.WorkspaceWebsocketClientResponseError()}}
+		items = []nui.TabItem{{ID: socketTabResponseError, Label: locales.CommonError()}}
 	} else {
-		items = []nui.TabItem{{ID: socketTabResponseHeaders, Label: locales.WorkspaceHttpRequestResponseHeaders() + "(" + strconv.Itoa(len(state.ResponseHeaders)) + ")"}}
+		items = []nui.TabItem{{ID: socketTabResponseHeaders, Label: locales.DetailResponseHeaders() + "(" + strconv.Itoa(len(state.ResponseHeaders)) + ")"}}
 		if hasCookies {
-			items = append(items, nui.TabItem{ID: socketTabResponseCookies, Label: locales.WorkspaceHttpRequestCookies() + "(" + strconv.Itoa(len(logic.ParseResponseCookies(fields))) + ")"})
+			items = append(items, nui.TabItem{ID: socketTabResponseCookies, Label: locales.DetailCookies() + "(" + strconv.Itoa(len(logic.ParseResponseCookies(fields))) + ")"})
 		}
 		items = append(items, nui.TabItem{ID: socketTabResponse, Label: locales.WorkspaceWebsocketClientResponse()})
 	}

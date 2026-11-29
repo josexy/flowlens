@@ -326,7 +326,7 @@ func (p *Panel) requestPane(c *ui.Context, theme nui.Theme, entry *logic.Traffic
 
 func (p *Panel) responseItems(entry *logic.TrafficEntry) []nui.TabItem {
 	if entry.Error != nil {
-		return []nui.TabItem{{ID: tabResponseError, Label: locales.DetailError()}}
+		return []nui.TabItem{{ID: tabResponseError, Label: locales.CommonError()}}
 	}
 	var items []nui.TabItem
 	if logic.IsWebSocket(entry) {

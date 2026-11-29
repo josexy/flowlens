@@ -244,7 +244,7 @@ func (v *View) footer(c *ui.Context, theme nui.Theme) {
 			ui.Text(c, message).FillWidth().FontSize(apptheme.TextSize(c, 12)).LineHeight(1.4).TextColor(theme.Muted)
 		}
 		ui.Row(c.Key("actions")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			label := locales.UpdaterActionClose()
+			label := locales.CommonClose()
 			if u.Busy() {
 				label = locales.UpdaterActionBackground()
 			} else if u.Phase() == appservice.UpdatePhaseReady {
@@ -260,7 +260,7 @@ func (v *View) footer(c *ui.Context, theme nui.Theme) {
 func (v *View) footerActions(c *ui.Context, theme nui.Theme) {
 	u := v.Data.Updater
 	if u.Snapshot.CanCancel {
-		nui.Button(c.Key("cancel"), theme, locales.UpdaterActionCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Loading: u.ActionPending}).OnClick(func() { u.Cancel(v.report) })
+		nui.Button(c.Key("cancel"), theme, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Loading: u.ActionPending}).OnClick(func() { u.Cancel(v.report) })
 		return
 	}
 	var label string

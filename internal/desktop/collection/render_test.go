@@ -95,7 +95,7 @@ func TestCollectionDialogsKeepFieldsAndCancelStable(t *testing.T) {
 			if !ok {
 				t.Fatal("missing dialog input", input)
 			}
-			cancel, ok := f.tester.AccessByRole(ui.RoleButton, locales.ApiCollectionCancel())
+			cancel, ok := f.tester.AccessByRole(ui.RoleButton, locales.CommonCancel())
 			if !ok {
 				t.Fatal("missing cancel button")
 			}
@@ -120,7 +120,7 @@ func TestToolbarActionsShowTooltips(t *testing.T) {
 	folder := f.folder("", "Folder")
 	f.request(folder, "Req", "http://example.com/")
 	f.reload()
-	for _, label := range []string{locales.ApiCollectionRefresh(), locales.ApiCollectionNewFolder(), locales.ApiCollectionExpandAll(), locales.ApiCollectionMultiSelect()} {
+	for _, label := range []string{locales.CommonRefresh(), locales.ApiCollectionNewFolder(), locales.ApiCollectionExpandAll(), locales.ApiCollectionMultiSelect()} {
 		rendertest.RequireTooltip(t, f.tester, label, label)
 	}
 }

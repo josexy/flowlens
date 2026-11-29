@@ -101,7 +101,7 @@ func (v *View) Sidebar(c *ui.Context, theme nui.Theme) {
 	ui.Column(c.Key("rewrite-sidebar")).Fill().MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().Shrink(0).Gap(6).Padding(8).BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Text(c, locales.RewriteRulesTitle()).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Highlighted)
+				ui.Text(c, locales.MenuRewriteRules()).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Highlighted)
 				ui.Row(c).Gap(2).Children(func() {
 					refresh := nui.Button(c.Key("refresh"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Square: true, Leading: lucide.RefreshCw(), AccessibleLabel: locales.RewriteRulesRefresh(), Loading: rewrite.Loading, Disabled: rewrite.Busy()}).DimDisabled(false)
 					if !rewrite.Busy() {
@@ -383,7 +383,7 @@ func (v *View) emptyPage(c *ui.Context, theme nui.Theme) {
 
 func (v *View) header(c *ui.Context, theme nui.Theme, draft *store.RuleDraft) {
 	rewrite := v.Data.Rewrite
-	title := locales.RewriteRulesTitle()
+	title := locales.MenuRewriteRules()
 	if draft != nil && draft.Rule.Name != "" {
 		title = draft.Rule.Name
 	}
@@ -400,7 +400,7 @@ func (v *View) header(c *ui.Context, theme nui.Theme, draft *store.RuleDraft) {
 		}
 		saving := rewrite.Pending != nil && rewrite.Pending.Kind == store.RewriteMutationSave && rewrite.Pending.ID == rewrite.SelectedID
 		canSave := v.canSave()
-		save := nui.Button(c.Key("save"), theme, locales.RewriteRulesSave(), nui.ButtonOptions{Leading: lucide.Save(), Loading: saving, Disabled: rewrite.Busy() || !canSave}).DimDisabled(!canSave)
+		save := nui.Button(c.Key("save"), theme, locales.CommonSave(), nui.ButtonOptions{Leading: lucide.Save(), Loading: saving, Disabled: rewrite.Busy() || !canSave}).DimDisabled(!canSave)
 		if !rewrite.Busy() && canSave {
 			save.OnClick(v.save)
 		}
@@ -408,7 +408,7 @@ func (v *View) header(c *ui.Context, theme nui.Theme, draft *store.RuleDraft) {
 		if v.Host.Kbds != nil {
 			kbds = v.Host.Kbds(shortcuts.AppSave)
 		}
-		nui.Tooltip(c, theme, save, locales.RewriteRulesSave(), nui.TooltipOptions{Kbds: kbds})
+		nui.Tooltip(c, theme, save, locales.CommonSave(), nui.TooltipOptions{Kbds: kbds})
 		disabled := rewrite.Busy() || draft == nil
 		trash := nui.Button(c.Key("delete"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Error, Square: true, Leading: lucide.Trash(), AccessibleLabel: locales.RewriteRulesDelete(), Disabled: disabled}).DimDisabled(draft == nil)
 		if !disabled {
@@ -480,8 +480,8 @@ func (d *deleteDialog) build(c *ui.Context, theme nui.Theme, v *View) {
 	v.Dispatcher.NoteModal()
 	nui.ModalWithOptions(c.Key("delete-rule"), theme, &d.open, nui.ModalOptions{Title: locales.RewriteRulesDelete(), Width: nui.Set[float32](460), Dismissible: nui.Set(!busy), Footer: func(c *ui.Context, palette nui.Theme) {
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.RewriteRulesCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).OnClick(func() { d.open = false })
-			nui.Button(c.Key("confirm"), palette, locales.RewriteRulesDeleteAction(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Error, Disabled: busy}).OnClick(func() { d.run(v) })
+			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).OnClick(func() { d.open = false })
+			nui.Button(c.Key("confirm"), palette, locales.CommonDelete(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Error, Disabled: busy}).OnClick(func() { d.run(v) })
 		})
 	}}, func(palette nui.Theme) {
 		ui.Column(c).FillWidth().Gap(10).Children(func() {
@@ -580,7 +580,7 @@ func (v *View) Overlay(c *ui.Context, theme nui.Theme) {
 	v.Dispatcher.NoteModal()
 	nui.ModalWithOptions(c.Key("rewrite-quit"), theme, &open, nui.ModalOptions{Title: locales.RewriteRulesQuitTitle(), Width: nui.Set[float32](480), Dismissible: nui.Set(false), CloseButton: nui.Set(false), Footer: func(c *ui.Context, palette nui.Theme) {
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.RewriteRulesCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).DimDisabled(false).OnClick(func() { v.reply(DecisionCancel) })
+			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).DimDisabled(false).OnClick(func() { v.reply(DecisionCancel) })
 			nui.Button(c.Key("discard"), palette, locales.RewriteRulesDiscardContinue(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Error, Disabled: busy}).DimDisabled(false).OnClick(func() { v.reply(DecisionDiscard) })
 			nui.Button(c.Key("save"), palette, locales.RewriteRulesSaveContinue(), nui.ButtonOptions{Leading: lucide.Save(), Loading: busy}).DimDisabled(false).OnClick(func() { v.reply(DecisionSave) })
 		})

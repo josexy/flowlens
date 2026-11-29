@@ -60,7 +60,7 @@ func TestPluginSwitchKeepsRequestedValueUntilSaveCompletes(t *testing.T) {
 			}
 			return f.backend.PythonPluginService.SetPluginEnabled(id, enabled)
 		}
-		label := locales.PythonPluginsEnabled() + " Toggle"
+		label := locales.CommonEnabled() + " Toggle"
 		if err := f.tester.Click(label); err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +96,7 @@ func TestFileDialogKeepsFieldsAndCancelStable(t *testing.T) {
 	if !ok {
 		t.Fatal("missing file path input")
 	}
-	cancel, ok := f.tester.AccessByRole(ui.RoleButton, locales.PythonPluginsCancel())
+	cancel, ok := f.tester.AccessByRole(ui.RoleButton, locales.CommonCancel())
 	if !ok {
 		t.Fatal("missing cancel button")
 	}
@@ -138,7 +138,7 @@ func TestRuleToggleKeepsEditorFieldsStable(t *testing.T) {
 			<-release
 			return f.backend.PythonPluginService.UpdateRule(id, ruleID, input)
 		}
-		if err := f.tester.Click(locales.PythonPluginsEnabled() + " rule 1"); err != nil {
+		if err := f.tester.Click(locales.CommonEnabled() + " rule 1"); err != nil {
 			t.Fatal(err)
 		}
 		for range 3 {

@@ -134,7 +134,7 @@ func (r *rulesPane) row(c *ui.Context, theme nui.Theme, v *View, plugin *store.P
 		}
 		draft.focused = focused
 		enabled := draft.enabled
-		nui.Switch(c.Key("enabled"), theme, &enabled, nui.SwitchOptions{Size: nui.SM, Disabled: busy, Loading: busy}).DimDisabled(false).Label(locales.PythonPluginsEnabled() + " rule " + number)
+		nui.Switch(c.Key("enabled"), theme, &enabled, nui.SwitchOptions{Size: nui.SM, Disabled: busy, Loading: busy}).DimDisabled(false).Label(locales.CommonEnabled() + " rule " + number)
 		if enabled != draft.enabled {
 			draft.enabled = enabled
 			r.save(v, plugin, draft)

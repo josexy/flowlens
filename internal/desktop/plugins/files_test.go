@@ -15,8 +15,10 @@ import (
 func TestFileActionsProtectRequiredFilesAndKeepRootDirectoryAction(t *testing.T) {
 	f := newFixture(t)
 	f.create("Files", "")
-	if _, ok := f.tester.AccessByRole(ui.RoleButton, locales.PythonPluginsOpenDirectory()); ok {
-		t.Fatal("redundant plugin directory action remains")
+	for _, label := range []string{"Open plugin directory", "打开插件目录"} {
+		if _, ok := f.tester.AccessByRole(ui.RoleButton, label); ok {
+			t.Fatal("redundant plugin directory action remains")
+		}
 	}
 	f.click(locales.PythonPluginsOpenRootDirectory())
 	if !slices.Equal(f.backend.opened, []string{"root"}) {
@@ -73,16 +75,16 @@ func TestFileDialogFailuresRetryAndPreserveDrafts(t *testing.T) {
 	if !f.view.fileModal.open || f.view.fileModal.err == "" || plugins.EditorContent != "unsaved helper" {
 		t.Fatalf("rename collision: %+v", f.view.fileModal)
 	}
-	f.click(locales.PythonPluginsCancel())
+	f.click(locales.CommonCancel())
 	f.click("lib/extra.py")
 	f.backend.deleteFile = func(string, string) (*store.Plugin, error) { return nil, errors.New("file locked") }
 	f.click(locales.PythonPluginsDeleteFile())
-	f.click(locales.PythonPluginsDelete())
+	f.click(locales.CommonDelete())
 	if !f.view.deleting.file || f.view.deleting.fileBusy || !slices.Contains(plugins.Files, "lib/extra.py") || !f.has(locales.PythonPluginsDeleteFileFailed("file locked")) {
 		t.Fatal("failed deletion did not keep a retryable dialog and file")
 	}
 	f.backend.deleteFile = nil
-	f.click(locales.PythonPluginsDelete())
+	f.click(locales.CommonDelete())
 	if f.view.deleting.file || slices.Contains(plugins.Files, "lib/extra.py") {
 		t.Fatal("successful deletion did not close and refresh")
 	}
@@ -115,13 +117,13 @@ func TestFileDialogsStayBusyUntilCompletion(t *testing.T) {
 				}
 				f.click("helpers.py")
 				f.click(locales.PythonPluginsDeleteFile())
-				confirm = locales.PythonPluginsDelete()
+				confirm = locales.CommonDelete()
 			}
 			if err := f.tester.Click(confirm); err != nil {
 				t.Fatal(err)
 			}
 			f.tester.Frame()
-			for _, label := range []string{confirm, locales.PythonPluginsCancel()} {
+			for _, label := range []string{confirm, locales.CommonCancel()} {
 				button, ok := f.tester.AccessByRole(ui.RoleButton, label)
 				if !ok || !button.Disabled {
 					t.Fatalf("busy button %q: %+v", label, button)

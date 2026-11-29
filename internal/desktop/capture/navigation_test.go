@@ -83,7 +83,7 @@ func TestWorkspaceTabsPreserveSidebarNavigation(t *testing.T) {
 						check(logic.HistoryTabKey, historyItemPrefix+"k1", visible)
 					}
 
-					f.click(locales.WorkspaceTabContextCloseCurrent() + " session one")
+					f.click(locales.CommonClose() + " session one")
 					check(logic.CaptureTabKey, store.CaptureItemLive, false)
 					if f.data.History.Traffic.Key != "" {
 						t.Fatal("closing the active history kept its data")

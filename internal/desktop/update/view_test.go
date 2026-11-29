@@ -152,8 +152,8 @@ func TestIdleChecks(t *testing.T) {
 func TestCheckingCanBeCanceled(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseChecking, self)
 	f.want(locales.UpdaterCheckingTitle())
-	f.refuse(locales.UpdaterActionCheck(), locales.UpdaterActionClose())
-	f.click(locales.UpdaterActionCancel())
+	f.refuse(locales.UpdaterActionCheck(), locales.CommonClose())
+	f.click(locales.CommonCancel())
 	if f.backend.cancels != 1 {
 		t.Fatal(f.backend.cancels)
 	}
@@ -162,7 +162,7 @@ func TestCheckingCanBeCanceled(t *testing.T) {
 func TestUpToDate(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseUpToDate, self)
 	f.want(locales.UpdaterUpToDateTitle(), locales.UpdaterUpToDateDescription(), locales.UpdaterActionCheck())
-	f.click(locales.UpdaterActionClose())
+	f.click(locales.CommonClose())
 	if f.closed != 1 {
 		t.Fatal(f.closed)
 	}
@@ -223,7 +223,7 @@ func TestDownloadProgress(t *testing.T) {
 	f.settle()
 	f.want("512 B / " + locales.UpdaterUnknownSize())
 	f.refuse("50%")
-	f.click(locales.UpdaterActionCancel())
+	f.click(locales.CommonCancel())
 	if f.backend.cancels != 1 {
 		t.Fatal(f.backend.cancels)
 	}
@@ -242,7 +242,7 @@ func TestHidingDoesNotCancelTheOperation(t *testing.T) {
 func TestFailedCancelKeepsTheWindow(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseInstalling, self)
 	f.backend.fail = errors.New("stuck")
-	f.click(locales.UpdaterActionCancel())
+	f.click(locales.CommonCancel())
 	if f.closed != 0 {
 		t.Fatal(f.closed)
 	}
@@ -256,7 +256,7 @@ func TestFinishingCanHideButCannotCancel(t *testing.T) {
 	f.data.Updater.Snapshot.RestartAfterInstall = true
 	f.settle()
 	f.want(locales.UpdaterFinishingDescription(), locales.UpdaterAutoRestartDescription())
-	f.refuse(locales.UpdaterActionCancel(), "100%", locales.UpdaterRestartAfterInstall())
+	f.refuse(locales.CommonCancel(), "100%", locales.UpdaterRestartAfterInstall())
 	f.click(locales.UpdaterActionBackground())
 	if f.closed != 1 || f.backend.cancels != 0 || f.backend.restarts != 0 {
 		t.Fatal("hiding or rebuilding must not cancel or restart", f.backend)
@@ -269,7 +269,7 @@ func TestRestartChoiceSurvivesWindowRecreation(t *testing.T) {
 	if f.data.Updater.RestartAfterInstall {
 		t.Fatal("checkbox must change persistent shared state")
 	}
-	f.click(locales.UpdaterActionClose())
+	f.click(locales.CommonClose())
 	f.view = New(f.data, f.view.Host, &widgets.Notifier{})
 	f.tester = ui.NewTester(f.view.Build, 520, 520)
 	f.settle()

@@ -192,9 +192,9 @@ func (p *Panel) basicRows(c *ui.Context, theme nui.Theme, entry *logic.TrafficEn
 func processStatusMessage(process *proxyservice.ProcessInfo) string {
 	reasons := map[string]func() string{
 		"remote_client": locales.DetailProcessReasonRemoteClient, "queue_full": locales.DetailProcessReasonQueueFull,
-		"lookup_timeout": locales.DetailProcessReasonLookupTimeout, "socket_owner_not_found": locales.DetailProcessReasonSocketOwnerNotFound,
-		"socket_scan_restricted": locales.DetailProcessReasonPermissionDenied, "process_scan_restricted": locales.DetailProcessReasonPermissionDenied,
-		"multiple_socket_owners": locales.DetailProcessReasonMultipleSocketOwners, "metadata_denied": locales.DetailProcessReasonMetadataDenied,
+		"lookup_timeout": locales.DetailProcessReasonLookupTimeout, "socket_owner_not_found": locales.DetailProcessStatusNotFound,
+		"socket_scan_restricted": locales.DetailProcessStatusPermissionDenied, "process_scan_restricted": locales.DetailProcessStatusPermissionDenied,
+		"multiple_socket_owners": locales.DetailProcessStatusAmbiguous, "metadata_denied": locales.DetailProcessReasonMetadataDenied,
 	}
 	if reason, ok := reasons[process.UnavailableReason]; ok {
 		return reason()
@@ -204,7 +204,7 @@ func processStatusMessage(process *proxyservice.ProcessInfo) string {
 		return locales.DetailProcessStatusPending()
 	case proxyservice.ProcessStatusResolved:
 		if process.UnavailableReason != "" {
-			return locales.DetailProcessReasonUnavailable()
+			return locales.DetailProcessStatusUnavailable()
 		}
 		return ""
 	case proxyservice.ProcessStatusRemote:

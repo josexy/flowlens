@@ -113,7 +113,7 @@ func TestCategoryLeafMenusUseCurrentSource(t *testing.T) {
 			if err := menutest.Open(f.tester, f.settle, "item"); err != nil {
 				t.Fatal(err)
 			}
-			f.choose(locales.ContextMenuTrafficTableCopy(), locales.ContextMenuTrafficTableCopyUrl())
+			f.choose(locales.CommonCopy(), locales.ContextMenuTrafficTableCopyUrl())
 			if got := f.tester.Clipboard(); got != want {
 				t.Fatalf("menu copied %q, want %q", got, want)
 			}

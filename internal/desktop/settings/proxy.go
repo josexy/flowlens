@@ -312,7 +312,7 @@ func (v *View) upstream(c *ui.Context, palette nui.Theme, proxy *settingservice.
 			}
 		}
 		if proxy.UpstreamMode == settingservice.UpstreamProxyModeCustom {
-			nui.Input(c.Key("url"), palette, &proxy.UpstreamProxy, nui.InputOptions{Label: locales.SettingsUpstreamProxyModeCustom(), Placeholder: locales.SettingsUpstreamProxyCustomPlaceholder(), Invalid: !validUpstream(proxy.UpstreamProxy)}).FillWidth()
+			nui.Input(c.Key("url"), palette, &proxy.UpstreamProxy, nui.InputOptions{Label: locales.SettingsUpstreamProxyModeCustom(), Placeholder: locales.CommonProxyUrlPlaceholder(), Invalid: !validUpstream(proxy.UpstreamProxy)}).FillWidth()
 		}
 	})
 }
@@ -484,7 +484,7 @@ func (v *View) rootCAs(c *ui.Context, palette nui.Theme, proxy *settingservice.P
 		summary = locales.SettingsRootCasCount(strconv.Itoa(count))
 	}
 	collapsibleHead(c, palette, "roots-head", locales.SettingsSectionRootCas(), summary, palette.Muted, &state.rootsOpen, func() {
-		anchor := nui.Button(c.Key("add"), palette, locales.SettingsAddRootCa(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Leading: lucide.Plus(), Trailing: lucide.ChevronDown(), AccessibleLabel: locales.SettingsAddRootCaAction()})
+		anchor := nui.Button(c.Key("add"), palette, locales.CommonAdd(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Leading: lucide.Plus(), Trailing: lucide.ChevronDown(), AccessibleLabel: locales.SettingsAddRootCaAction()})
 		widgets.DropdownMenu(c.Key("add-menu"), palette, anchor, &state.rootMenu, func() []nui.MenuItem {
 			return []nui.MenuItem{
 				{ID: "files", Label: locales.SettingsSelectFiles(), Icon: lucide.FolderOpen(), OnSelect: func() { v.pickRoots(proxy) }},
@@ -605,9 +605,9 @@ func (v *View) clientCerts(c *ui.Context, palette nui.Theme, proxy *settingservi
 				nui.Switch(c.Key("switch"), palette, &cert.Enabled, nui.SwitchOptions{}).Label(title)
 				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, title).SingleLine().FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Text)
-					state := locales.SettingsClientCertDisabled()
+					state := locales.CommonDisabled()
 					if cert.Enabled {
-						state = locales.SettingsClientCertEnabled()
+						state = locales.CommonEnabled()
 					}
 					ui.Text(c, state).FontSize(apptheme.TextSize(c, 12)).TextColor(palette.Muted)
 				})

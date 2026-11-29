@@ -119,7 +119,7 @@ func pendingTabLabel(id string) string {
 	case tabResponseTrailer:
 		return locales.DetailResponseTrailers()
 	case tabResponseError:
-		return locales.DetailError()
+		return locales.CommonError()
 	default:
 		return ""
 	}

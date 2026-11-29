@@ -160,7 +160,7 @@ func (t *Table) entryMenuItems(entries []*logic.TrafficEntry) []nui.MenuItem {
 	return append(items,
 		widgets.MenuSeparator("d4"), t.highlightMenuItem(entries),
 		widgets.MenuSeparator("d5"),
-		nui.MenuItem{ID: "delete", Label: locales.ContextMenuTrafficTableDelete(), Color: nui.Error, OnSelect: func() { t.requestDelete(entries) }},
+		nui.MenuItem{ID: "delete", Label: locales.CommonDelete(), Color: nui.Error, OnSelect: func() { t.requestDelete(entries) }},
 	)
 }
 
@@ -246,7 +246,7 @@ func (t *Table) copyMenuItem(entries []*logic.TrafficEntry) nui.MenuItem {
 			copyValues(values)
 		}},
 	)
-	return nui.MenuItem{ID: "copy", Label: locales.ContextMenuTrafficTableCopy(), Children: children}
+	return nui.MenuItem{ID: "copy", Label: locales.CommonCopy(), Children: children}
 }
 
 // rowText returns the visible columns of a row, separated by tabs.
@@ -406,7 +406,7 @@ func (t *Table) resendMenuItem(entry *logic.TrafficEntry) nui.MenuItem {
 		})
 	}
 	children = append(children, widgets.MenuSeparator("resend-separator"),
-		nui.MenuItem{ID: "resend-times", Label: locales.ContextMenuTrafficTableResendTimes(), OnSelect: func() { t.resend.show(entry.ID) }})
+		nui.MenuItem{ID: "resend-times", Label: locales.ResendModalTitle(), OnSelect: func() { t.resend.show(entry.ID) }})
 	return nui.MenuItem{ID: "resend", Label: locales.ContextMenuTrafficTableResend(), Children: children}
 }
 
@@ -434,7 +434,7 @@ func (t *Table) highlightMenuItem(entries []*logic.TrafficEntry) nui.MenuItem {
 		children = append(children, widgets.SwatchMenuItem("highlight-"+option.name, option.label(), option.color, func() { apply(option.color) }))
 	}
 	children = append(children, widgets.MenuSeparator("highlight-separator"),
-		nui.MenuItem{ID: "highlight-clear", Label: locales.ContextMenuTrafficTableHighlightClear(), OnSelect: func() { apply("") }})
+		nui.MenuItem{ID: "highlight-clear", Label: locales.CommonClear(), OnSelect: func() { apply("") }})
 	return nui.MenuItem{ID: "highlight", Label: locales.ContextMenuTrafficTableHighlight(), Children: children}
 }
 
@@ -448,10 +448,10 @@ func (t *Table) requestDelete(entries []*logic.TrafficEntry) {
 		return
 	}
 	t.deps.Confirm.Ask(widgets.ConfirmRequest{
-		Title:       locales.ContextMenuTrafficTableDelete(),
+		Title:       locales.CommonDelete(),
 		Message:     locales.ContextMenuTrafficTableDeleteMultiConfirm(strconv.Itoa(len(ids))),
-		Confirm:     widgets.ConfirmAction{Label: locales.ContextMenuTrafficTableConfirm(), Color: nui.Error, Run: func() { t.deleteConfirmed(ids) }},
-		CancelLabel: locales.ContextMenuTrafficTableCancel(),
+		Confirm:     widgets.ConfirmAction{Label: locales.CommonDelete(), Color: nui.Error, Run: func() { t.deleteConfirmed(ids) }},
+		CancelLabel: locales.CommonCancel(),
 	})
 }
 

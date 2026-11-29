@@ -176,9 +176,9 @@ func (p *httpPane) primaryButton(c *ui.Context, theme nui.Theme) {
 	var kbds []string
 	switch {
 	case p.state.IsStreaming:
-		label, tooltip, icon, color, run = locales.WorkspaceHttpRequestStop(), locales.WorkspaceHttpRequestStopStream(), lucide.Square(), nui.Error, p.stop
+		label, tooltip, icon, color, run = locales.CommonStop(), locales.WorkspaceHttpRequestStopStream(), lucide.Square(), nui.Error, p.stop
 	case p.state.IsSending:
-		label, tooltip, icon, color, run = locales.WorkspaceHttpRequestStop(), locales.WorkspaceHttpRequestStopRequest(), lucide.Square(), nui.Error, p.stop
+		label, tooltip, icon, color, run = locales.CommonStop(), locales.WorkspaceHttpRequestStopRequest(), lucide.Square(), nui.Error, p.stop
 	default:
 		kbds = p.editor.kbds(shortcuts.RequestEditorSend)
 	}
@@ -199,14 +199,14 @@ func (p *httpPane) requestPanel(c *ui.Context, theme nui.Theme) {
 			script.Icon = lucide.CircleCheck()
 		}
 		items := []nui.TabItem{
-			{ID: logic.RequestTabHeaders, Label: locales.WorkspaceHttpRequestRequestHeaders() + "(" + strconv.Itoa(enabledRowCount(state.Headers)) + ")"},
-			{ID: logic.RequestTabQuery, Label: locales.WorkspaceHttpRequestQuery() + "(" + strconv.Itoa(queryCount) + ")"},
-			{ID: logic.RequestTabCookies, Label: locales.WorkspaceHttpRequestCookies() + "(" + strconv.Itoa(cookieCount) + ")"},
-			{ID: logic.RequestTabBody, Label: locales.WorkspaceHttpRequestRequestBody()},
+			{ID: logic.RequestTabHeaders, Label: locales.DetailRequestHeaders() + "(" + strconv.Itoa(enabledRowCount(state.Headers)) + ")"},
+			{ID: logic.RequestTabQuery, Label: locales.DetailQuery() + "(" + strconv.Itoa(queryCount) + ")"},
+			{ID: logic.RequestTabCookies, Label: locales.DetailCookies() + "(" + strconv.Itoa(cookieCount) + ")"},
+			{ID: logic.RequestTabBody, Label: locales.DetailRequestBody()},
 			script,
 			{ID: logic.RequestTabSettings, Label: locales.WorkspaceHttpRequestSettings()},
 		}
-		widgets.TabStrip(c.Key("request-tabs"), theme, &state.ActiveRequestTab, items, widgets.TabStripOptions{Label: locales.WorkspaceHttpRequestRequestHeaders(), PaddingX: 10})
+		widgets.TabStrip(c.Key("request-tabs"), theme, &state.ActiveRequestTab, items, widgets.TabStripOptions{Label: locales.DetailRequestHeaders(), PaddingX: 10})
 		ui.Column(c.Key(state.ActiveRequestTab)).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
 			switch state.ActiveRequestTab {
 			case logic.RequestTabQuery:
@@ -231,9 +231,9 @@ func wordWrapButton(c *ui.Context, theme nui.Theme, view *widgets.CodeView) {
 	if view.WordWrap() {
 		color = nui.Primary
 	}
-	button := nui.Button(c.Key("wrap"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: color, Size: nui.SM, Square: true, Leading: lucide.TextWrap(), AccessibleLabel: locales.WorkspaceWordWrap()})
+	button := nui.Button(c.Key("wrap"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: color, Size: nui.SM, Square: true, Leading: lucide.TextWrap(), AccessibleLabel: locales.CommonWordWrap()})
 	button.OnClick(func() { view.SetWordWrap(!view.WordWrap()) })
-	nui.Tooltip(c, theme, button, locales.WorkspaceWordWrap(), nui.TooltipOptions{})
+	nui.Tooltip(c, theme, button, locales.CommonWordWrap(), nui.TooltipOptions{})
 }
 
 func (p *httpPane) bodyPane(c *ui.Context, theme nui.Theme) {
@@ -265,10 +265,10 @@ func (p *httpPane) bodyPane(c *ui.Context, theme nui.Theme) {
 				state.RequestBodyFormData = append(state.RequestBodyFormData, logic.NewFormDataRow())
 			})
 		case state.RequestBodyType == logic.BodyTypeURLEncoded:
-			iconAction(c, theme, "clear", lucide.Trash(), locales.WorkspaceHttpRequestUrlencodedClearAll(), false, func() {
+			iconAction(c, theme, "clear", lucide.Trash(), locales.WorkspaceHttpRequestFormDataClearAll(), false, func() {
 				state.RequestBodyURLEncoded = []logic.EditableRow{{Enabled: true}}
 			})
-			iconAction(c, theme, "add", lucide.Plus(), locales.WorkspaceHttpRequestUrlencodedAddRow(), false, func() {
+			iconAction(c, theme, "add", lucide.Plus(), locales.WorkspaceHttpRequestFormDataAddRow(), false, func() {
 				state.RequestBodyURLEncoded = append(state.RequestBodyURLEncoded, logic.EditableRow{Enabled: true})
 			})
 		}
@@ -286,7 +286,7 @@ func (p *httpPane) bodyPane(c *ui.Context, theme nui.Theme) {
 		case state.RequestBodyType == logic.BodyTypeFormData:
 			p.formData.build(c, theme, p.editor, p.key, &state.RequestBodyFormData)
 		case state.RequestBodyType == logic.BodyTypeURLEncoded:
-			editableRows(c, theme, &state.RequestBodyURLEncoded, rowsOptions{KeyPlaceholder: locales.WorkspaceHttpRequestUrlencodedNamePlaceholder(), ValuePlaceholder: locales.WorkspaceHttpRequestUrlencodedValuePlaceholder()})
+			editableRows(c, theme, &state.RequestBodyURLEncoded, rowsOptions{KeyPlaceholder: locales.WorkspaceHttpRequestFormDataNamePlaceholder(), ValuePlaceholder: locales.WorkspaceHttpRequestFormDataValuePlaceholder()})
 		}
 	})
 }

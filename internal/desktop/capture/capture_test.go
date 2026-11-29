@@ -1144,14 +1144,14 @@ func TestRowMenuShowDetails(t *testing.T) {
 	f.clickRow(0, "a.test")
 	f.requireSelection([]uint64{1}, 1, false)
 	openRowMenu(t, f, "a.test")
-	f.choose("Show")
+	f.choose(locales.ContextMenuTrafficTableShowDetails())
 	f.requireSelection([]uint64{1}, 1, true)
 
-	// Show is unavailable while several rows are selected.
+	// View Details is unavailable while several rows are selected.
 	f.clickRow(ui.Cmd, "b.test")
 	openRowMenu(t, f, "b.test")
-	if err := menutest.Choose(f.tester, f.settle, "Show"); err == nil || !strings.Contains(err.Error(), "disabled") {
-		t.Fatalf("Show with two rows selected: %v", err)
+	if err := menutest.Choose(f.tester, f.settle, locales.ContextMenuTrafficTableShowDetails()); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("View Details with two rows selected: %v", err)
 	}
 }
 
@@ -1323,7 +1323,7 @@ func TestResendStopKeepsDialog(t *testing.T) {
 	if !dialog.sending {
 		t.Fatal("should be sending")
 	}
-	if err := f.tester.Click(locales.ResendModalStop()); err != nil {
+	if err := f.tester.Click(locales.CommonStop()); err != nil {
 		t.Fatal(err)
 	}
 	f.settle()

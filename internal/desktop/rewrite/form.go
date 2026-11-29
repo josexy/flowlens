@@ -94,8 +94,8 @@ func (f *ruleForm) build(c *ui.Context, theme nui.Theme, draft *store.RuleDraft)
 	disabled := rule.UnavailableReason != ""
 	errors := rewrite.FieldErrors(rewrite.SelectedID)
 	ui.Column(c.Key("rule-form")).FillWidth().MaxWidth(896).Gap(12).Padding(12).AlignSelf(ui.Center).Children(func() {
-		nui.FormField(c.Key("name"), theme, nui.FormFieldOptions{Label: locales.RewriteRulesName(), Required: true, Error: fieldErrorMessage(errors.Name), Disabled: disabled}, func(field nui.Theme) {
-			nui.Input(c.Key("input"), field, &rule.Name, nui.InputOptions{Label: locales.RewriteRulesName(), Disabled: disabled, Invalid: errors.Name != ""}).FillWidth()
+		nui.FormField(c.Key("name"), theme, nui.FormFieldOptions{Label: locales.CommonName(), Required: true, Error: fieldErrorMessage(errors.Name), Disabled: disabled}, func(field nui.Theme) {
+			nui.Input(c.Key("input"), field, &rule.Name, nui.InputOptions{Label: locales.CommonName(), Disabled: disabled, Invalid: errors.Name != ""}).FillWidth()
 		})
 		ui.Row(c.Key("match-fields")).FillWidth().AlignItems(ui.Start).Gap(12).Children(func() {
 			nui.FormField(c.Key("method"), theme, nui.FormFieldOptions{Label: locales.RewriteRulesMethod(), Disabled: disabled}, func(field nui.Theme) {
@@ -160,9 +160,9 @@ func (f *ruleForm) redirect(c *ui.Context, theme nui.Theme, rule *store.RewriteR
 func operationLabel(value string) string {
 	switch value {
 	case "add":
-		return locales.RewriteRulesOperationAdd()
+		return locales.CommonAdd()
 	case "delete":
-		return locales.RewriteRulesOperationDelete()
+		return locales.CommonDelete()
 	default:
 		return locales.RewriteRulesOperationSet()
 	}
@@ -176,7 +176,7 @@ func operationList(c *ui.Context, theme nui.Theme, title string, operations *[]r
 				help := nui.Button(c.Key("help"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Square: true, Leading: lucide.CircleQuestionMark(), AccessibleLabel: locales.RewriteRulesOperationsHelp()})
 				nui.Tooltip(c, theme, help, locales.RewriteRulesOperationsHint(), nui.TooltipOptions{})
 			})
-			add := nui.Button(c.Key("add"), theme, locales.RewriteRulesAddOperation(), nui.ButtonOptions{Variant: nui.Ghost, Size: nui.XS, Leading: lucide.Plus(), Disabled: disabled, AccessibleLabel: locales.RewriteRulesAddOperation() + " " + title})
+			add := nui.Button(c.Key("add"), theme, locales.CommonAdd(), nui.ButtonOptions{Variant: nui.Ghost, Size: nui.XS, Leading: lucide.Plus(), Disabled: disabled, AccessibleLabel: locales.CommonAdd() + " " + title})
 			if !disabled {
 				add.OnClick(func() { *operations = append(*operations, rewriteservice.FieldOperation{Operation: "set"}) })
 			}
@@ -565,7 +565,7 @@ func (p *bodyPreview) toolbar(c *ui.Context, theme nui.Theme, body *rewriteservi
 			if p.effectiveWrap() {
 				color = nui.Primary
 			}
-			iconButton(c, theme, "wrap", lucide.TextWrap(), locales.RewriteRulesRegexTestWrap(), color, p.largeSample() || p.largeResult(), func() { p.wrap = !p.wrap })
+			iconButton(c, theme, "wrap", lucide.TextWrap(), locales.CommonWordWrap(), color, p.largeSample() || p.largeResult(), func() { p.wrap = !p.wrap })
 			if p.previewing {
 				iconButton(c, theme, "edit", lucide.Pencil(), locales.RewriteRulesRegexTestEdit(), nui.Neutral, false, p.editSample)
 			} else {

@@ -105,7 +105,7 @@ func TestTreeRefreshClosesRemovedRowMenu(t *testing.T) {
 func (f *fixture) tabToTree() {
 	f.t.Helper()
 	for range 20 {
-		if f.tester.Focused(locales.ApiCollectionTitle()) {
+		if f.tester.Focused(locales.MenuApiCollection()) {
 			return
 		}
 		f.tester.Key(0, ui.KeyTab)
@@ -171,7 +171,7 @@ func TestCollectionTreeKeyboardMenuRestoresFocus(t *testing.T) {
 		t.Fatal("keyboard menu did not select its node")
 	}
 	menutest.Close(f.tester, f.settle)
-	if !f.tester.Focused(locales.ApiCollectionTitle()) {
+	if !f.tester.Focused(locales.MenuApiCollection()) {
 		t.Fatal("closing the menu did not return focus to the tree")
 	}
 }
@@ -190,7 +190,7 @@ func TestCollectionTreeMultiSelectionRangeAndMenu(t *testing.T) {
 	x, y := f.center(locales.ApiCollectionSelectItem("First"))
 	f.tester.ClickAt(x, y)
 	f.settle()
-	if !f.view.checked[first] || !f.tester.Focused(locales.ApiCollectionTitle()) {
+	if !f.view.checked[first] || !f.tester.Focused(locales.MenuApiCollection()) {
 		t.Fatal("checkbox click did not select and focus the tree")
 	}
 	x, y = f.center(locales.ApiCollectionSelectItem("Third"))

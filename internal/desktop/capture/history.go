@@ -145,7 +145,7 @@ func (w *Workspace) historySidebar(c *ui.Context, theme nui.Theme) {
 		})
 		ui.Row(c).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
 			toolbarButton(c, theme, toolButton{key: "import", icon: lucide.FileInput(), tooltip: w.importLabel(), disabled: history.Importing || w.clearingHistory, run: func() { w.ImportHAR(nil) }})
-			toolbarButton(c, theme, toolButton{key: "refresh", icon: lucide.RefreshCw(), tooltip: locales.HistoryRefresh(), disabled: history.Loading, run: history.LoadList})
+			toolbarButton(c, theme, toolButton{key: "refresh", icon: lucide.RefreshCw(), tooltip: locales.CommonRefresh(), disabled: history.Loading, run: history.LoadList})
 			toolbarButton(c, theme, toolButton{key: "clear-all", icon: lucide.Trash(), tooltip: locales.HistoryClearAll(), disabled: len(history.Metadata) == 0 || w.clearingHistory || history.Importing, run: w.askClearHistories})
 		})
 	})
@@ -291,7 +291,7 @@ func (w *Workspace) historyMenuItems(metadata *proxyservice.HistoryMetadata) []n
 			}
 			w.exporter.Export(format, ExportOptions{HistoryKey: metadata.Key, FilenameHint: hint})
 		}),
-		{ID: "delete", Label: locales.HistoryDelete(), Icon: lucide.Trash(), Color: nui.Error, OnSelect: func() { w.askDeleteHistory(metadata) }},
+		{ID: "delete", Label: locales.CommonDelete(), Icon: lucide.Trash(), Color: nui.Error, OnSelect: func() { w.askDeleteHistory(metadata) }},
 	}
 }
 
@@ -309,8 +309,8 @@ func sessionExportItem(disabled bool, export func(logic.TrafficExportFormat)) nu
 func (w *Workspace) askDeleteHistory(metadata *proxyservice.HistoryMetadata) {
 	key := metadata.Key
 	w.Confirm.Ask(widgets.ConfirmRequest{
-		Title: locales.HistoryDelete(), Message: locales.HistoryDeleteConfirm(), CancelLabel: locales.HistoryCancel(),
-		Confirm: widgets.ConfirmAction{Label: locales.HistoryDelete(), Color: nui.Error, Run: func() {
+		Title: locales.CommonDelete(), Message: locales.HistoryDeleteConfirm(), CancelLabel: locales.CommonCancel(),
+		Confirm: widgets.ConfirmAction{Label: locales.CommonDelete(), Color: nui.Error, Run: func() {
 			w.Data.History.Delete(key, func(err error) {
 				if err != nil {
 					w.Notifier.Error(err.Error())
@@ -319,7 +319,7 @@ func (w *Workspace) askDeleteHistory(metadata *proxyservice.HistoryMetadata) {
 				if w.Data.Workbench.CaptureSelection == historyItemPrefix+key {
 					w.Data.Workbench.SelectCaptureItem(store.CaptureItemLive)
 				}
-				w.Notifier.Success(locales.HistoryDeleted())
+				w.Notifier.Success(locales.CommonDeleted())
 			})
 		}},
 	})
@@ -327,7 +327,7 @@ func (w *Workspace) askDeleteHistory(metadata *proxyservice.HistoryMetadata) {
 
 func (w *Workspace) askClearHistories() {
 	w.Confirm.Ask(widgets.ConfirmRequest{
-		Title: locales.HistoryClearAll(), Message: locales.HistoryClearAllConfirm(), CancelLabel: locales.HistoryCancel(),
+		Title: locales.HistoryClearAll(), Message: locales.HistoryClearAllConfirm(), CancelLabel: locales.CommonCancel(),
 		Confirm: widgets.ConfirmAction{Label: locales.HistoryClearAll(), Color: nui.Error, Run: func() {
 			w.clearingHistory = true
 			w.Data.History.ClearAll(func(err error) {

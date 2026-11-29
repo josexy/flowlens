@@ -112,8 +112,8 @@ func (v *View) toolbar(c *ui.Context, theme nui.Theme) {
 				nui.Select(c.Key("select"), theme, &v.interval, v.intervalChoice.Prepare("", func() []nui.Option[int64] { return intervals }), nui.SelectOptions{Label: locales.MemstatsInterval(), Size: nui.MD})
 			})
 			data.SetInterval(v.interval)
-			nui.Button(c.Key("refresh"), theme, locales.MemstatsRefresh(), nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.MD, Leading: lucide.RefreshCw()}).OnClick(data.FetchOnce)
-			nui.Button(c.Key("clear"), theme, locales.MemstatsClear(), nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.MD, Leading: lucide.Trash()}).OnClick(data.Clear)
+			nui.Button(c.Key("refresh"), theme, locales.CommonRefresh(), nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.MD, Leading: lucide.RefreshCw()}).OnClick(data.FetchOnce)
+			nui.Button(c.Key("clear"), theme, locales.CommonClear(), nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.MD, Leading: lucide.Trash()}).OnClick(data.Clear)
 		})
 	})
 }

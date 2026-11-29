@@ -83,7 +83,7 @@ func checkControls(t *testing.T, tester *ui.Tester, width int, running bool) {
 		start = locales.MemstatsStop()
 	}
 	var boxes []ui.Rect
-	for _, label := range []string{start, locales.MemstatsInterval(), locales.MemstatsRefresh(), locales.MemstatsClear()} {
+	for _, label := range []string{start, locales.MemstatsInterval(), locales.CommonRefresh(), locales.CommonClear()} {
 		a, ok := tester.Access(label)
 		if !ok || a.Bounds.W <= 0 || a.Bounds.H <= 0 || a.Bounds.X < 0 || a.Bounds.X+a.Bounds.W > float32(width)+1 || a.Bounds.Y+a.Bounds.H > 200 {
 			t.Fatalf("%q outside content width %d: %+v", label, width, a)

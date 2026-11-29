@@ -203,7 +203,7 @@ func TestFirstViewDuringMonitoringTakesNoExtraSample(t *testing.T) {
 
 func TestNoDataAfterClearUntilRefreshOrStart(t *testing.T) {
 	f := openFixture(t, memstatsservice.MonitoringStatus{}, sample(1000))
-	f.click(locales.MemstatsClear())
+	f.click(locales.CommonClear())
 	f.want(locales.MemstatsNoData(), locales.MemstatsStart(), locales.MemstatsTitle())
 	if got := f.summaryTexts(); !slices.Equal(got, []string{locales.MemstatsMemory(), unknown, locales.MemstatsHeapInuse(), unknown}) {
 		t.Fatalf("summary without samples = %q", got)
@@ -213,11 +213,11 @@ func TestNoDataAfterClearUntilRefreshOrStart(t *testing.T) {
 	if got := f.service.fetches.Load(); got != 1 || len(f.data.Samples) != 0 || !f.has(locales.MemstatsNoData()) {
 		t.Fatalf("cleared section sampled on its own: fetches %d, samples %d", got, len(f.data.Samples))
 	}
-	f.click(locales.MemstatsRefresh())
+	f.click(locales.CommonRefresh())
 	if got := f.service.fetches.Load(); got != 2 || len(f.data.Samples) != 1 || f.has(locales.MemstatsNoData()) {
 		t.Fatalf("refresh: fetches %d, samples %d", got, len(f.data.Samples))
 	}
-	f.click(locales.MemstatsClear())
+	f.click(locales.CommonClear())
 	f.click(locales.MemstatsStart())
 	if len(f.service.starts) != 1 || f.service.fetches.Load() != 2 {
 		t.Fatalf("start: starts %v, fetches %d", f.service.starts, f.service.fetches.Load())
@@ -433,7 +433,7 @@ func TestNoGarbageCollectionYet(t *testing.T) {
 func TestRefreshTakesOneSample(t *testing.T) {
 	f := newFixture(t, memstatsservice.MonitoringStatus{})
 	f.service.sample = sample(5000)
-	f.click(locales.MemstatsRefresh())
+	f.click(locales.CommonRefresh())
 	if len(f.data.Samples) != 1 || f.data.Latest.Timestamp != 5000 {
 		t.Fatalf("%+v", f.data.Samples)
 	}
@@ -444,7 +444,7 @@ func TestClearEmptiesTheChart(t *testing.T) {
 	f.emit(1000)
 	f.emit(2000)
 	f.expand()
-	f.click(locales.MemstatsClear())
+	f.click(locales.CommonClear())
 	if len(f.data.Samples) != 0 || f.data.Latest != nil {
 		t.Fatal(f.data.Samples)
 	}

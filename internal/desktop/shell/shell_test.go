@@ -228,12 +228,12 @@ func TestStatusBarFollowsUpdateState(t *testing.T) {
 	t.Cleanup(rt.Close)
 	f.data.Updater = store.NewUpdaterStore(rt, nil)
 	cases := map[appservice.UpdatePhase]string{
-		appservice.UpdatePhaseIdle:       locales.StatusActionUpdate(),
-		appservice.UpdatePhaseUpToDate:   locales.StatusActionUpdate(),
-		appservice.UpdatePhaseChecking:   locales.StatusUpdateChecking(),
+		appservice.UpdatePhaseIdle:       locales.UpdaterActionCheck(),
+		appservice.UpdatePhaseUpToDate:   locales.UpdaterActionCheck(),
+		appservice.UpdatePhaseChecking:   locales.UpdaterCheckingTitle(),
 		appservice.UpdatePhaseAvailable:  locales.StatusUpdateAvailable(),
 		appservice.UpdatePhaseInstalling: locales.UpdaterInstallingTitle(),
-		appservice.UpdatePhaseReady:      locales.StatusUpdateReady(),
+		appservice.UpdatePhaseReady:      locales.UpdaterActionRestart(),
 		appservice.UpdatePhaseError:      locales.StatusUpdateError(),
 	}
 	for phase, label := range cases {

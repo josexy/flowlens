@@ -223,7 +223,7 @@ func (i *imagePreview) menuItems(b *BodyViewer) []nui.MenuItem {
 		{ID: "zoom-out", Label: locales.DetailImageZoomOut(), Disabled: i.scale <= logic.ImageScaleMin, OnSelect: func() { i.zoom(-logic.ImageScaleStep) }},
 		{ID: "reset", Label: locales.DetailImageReset(), Disabled: !i.canReset(), OnSelect: i.resetView},
 		widgets.MenuSeparator("save-separator"),
-		{ID: "save", Label: locales.DetailImageSave(), OnSelect: b.saveCurrent},
+		{ID: "save", Label: locales.CommonSave(), OnSelect: b.saveCurrent},
 	}
 }
 

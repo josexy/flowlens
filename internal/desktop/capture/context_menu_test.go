@@ -47,7 +47,7 @@ func (f *fixture) requireMenu(items []nui.MenuItem, want ...string) {
 func TestMenusAreDrawnInTheWindowWith105Items(t *testing.T) {
 	f := newHistoryFixture(t, entry(1, "a.test"))
 	openRowMenu(t, f.fixture, "a.test")
-	f.requireMenu(f.workspace.Table.menuItems(), "Show", "Export", "-", "Copy as cURL", "-", "Copy", "-", "Edit", "Resend", "-", "Highlight", "-", "Delete")
+	f.requireMenu(f.workspace.Table.menuItems(), locales.ContextMenuTrafficTableShowDetails(), "Export", "-", "Copy as cURL", "-", "Copy", "-", "Edit", "Resend", "-", "Highlight", "-", "Delete")
 
 	if err := menutest.Open(f.tester, f.settle, "Capture"); err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestMenusAreDrawnInTheWindowWith105Items(t *testing.T) {
 	if err := menutest.Open(f.tester, f.settle, "session one"); err != nil {
 		t.Fatal(err)
 	}
-	f.requireMenu(f.workspace.historyMenuItems(f.history.list[0]), locales.TrafficExportTitle(), locales.HistoryDelete())
+	f.requireMenu(f.workspace.historyMenuItems(f.history.list[0]), locales.TrafficExportTitle(), locales.CommonDelete())
 
 	if err := menutest.Open(f.tester, f.settle, locales.TrafficMethod()); err != nil {
 		t.Fatal(err)
@@ -78,11 +78,11 @@ func TestTrafficMenuLastItemIsFullyVisibleWithoutScrolling(t *testing.T) {
 	if !ok {
 		t.Fatal("no menu")
 	}
-	last, ok := menutest.Item(f.tester, locales.ContextMenuTrafficTableDelete())
+	last, ok := menutest.Item(f.tester, locales.CommonDelete())
 	if !ok || last.Bounds.H == 0 || last.Bounds.Y+last.Bounds.H > menu.Bounds.Y+menu.Bounds.H {
 		t.Fatalf("last item %+v is clipped by menu %+v", last.Bounds, menu.Bounds)
 	}
-	if err := f.tester.Click(locales.ContextMenuTrafficTableDelete()); err != nil {
+	if err := f.tester.Click(locales.CommonDelete()); err != nil {
 		t.Fatalf("last item cannot be clicked without scrolling: %v", err)
 	}
 }
@@ -129,7 +129,7 @@ func TestHighlightSwatchesUse105Colors(t *testing.T) {
 			t.Fatalf("the swatch of %s is %v", option.color, center)
 		}
 	}
-	if _, ok := menutest.Item(f.tester, locales.ContextMenuTrafficTableHighlightClear()); !ok {
+	if _, ok := menutest.Item(f.tester, locales.CommonClear()); !ok {
 		t.Fatal("no Clear")
 	}
 }

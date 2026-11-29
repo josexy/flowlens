@@ -192,8 +192,8 @@ func (v *View) askDelete(ids []string, multi bool) {
 		}
 	}
 	v.Confirm.Ask(widgets.ConfirmRequest{
-		Title: locales.ApiCollectionDeleteTitle(), Message: message, CancelLabel: locales.ApiCollectionCancel(),
-		Confirm: widgets.ConfirmAction{Label: locales.ApiCollectionDelete(), Color: nui.Error, Run: func() {
+		Title: locales.CommonDelete(), Message: message, CancelLabel: locales.CommonCancel(),
+		Confirm: widgets.ConfirmAction{Label: locales.CommonDelete(), Color: nui.Error, Run: func() {
 			collection.DeleteNodes(ids, func(err error) {
 				if err != nil {
 					v.Notifier.Error(err.Error())
@@ -202,7 +202,7 @@ func (v *View) askDelete(ids []string, multi bool) {
 				if multi {
 					v.checked = map[string]bool{}
 				}
-				v.Notifier.Success(locales.ApiCollectionDeleted())
+				v.Notifier.Success(locales.CommonDeleted())
 			})
 		}},
 	})
@@ -287,9 +287,9 @@ func (v *View) toolbar(c *ui.Context, theme nui.Theme, rows []store.CollectionRo
 	}
 	header := ui.Row(c.Key("toolbar")).FillWidth().Shrink(0).MinHeight(40).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Padding(0, 10, 0, 12).Background(theme.Elevated)
 	header.BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
-		ui.Text(c, locales.ApiCollectionTitle()).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Muted).SingleLine().Shrink(1)
+		ui.Text(c, locales.MenuApiCollection()).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Muted).SingleLine().Shrink(1)
 		ui.Row(c).Gap(6).Shrink(0).Children(func() {
-			action("refresh", lucide.RefreshCw(), locales.ApiCollectionRefresh(), false, collection.Loading, false, v.refresh)
+			action("refresh", lucide.RefreshCw(), locales.CommonRefresh(), false, collection.Loading, false, v.refresh)
 			action("new-folder", lucide.Plus(), locales.ApiCollectionNewFolder(), false, collection.Mutating, false, func() { v.beginCreate("") })
 			label, icon := locales.ApiCollectionExpandAll(), lucide.ListChevronsUpDown()
 			if collection.AllExpanded() {
@@ -303,7 +303,7 @@ func (v *View) toolbar(c *ui.Context, theme nui.Theme, rows []store.CollectionRo
 			action("multi", lucide.ListChecks(), multi, !v.multi && collection.Empty(), false, v.multi, v.toggleMulti)
 			roots := v.deleteRoots(rows)
 			unavailable := (v.multi && len(roots) == 0) || (!v.multi && collection.SelectedNodeID == "")
-			action("delete", lucide.Trash(), locales.ApiCollectionDelete(), unavailable, collection.Mutating, false, func() {
+			action("delete", lucide.Trash(), locales.CommonDelete(), unavailable, collection.Mutating, false, func() {
 				if v.multi {
 					v.askDelete(roots, true)
 				} else {
@@ -401,13 +401,13 @@ func (v *View) menuItems(row store.CollectionRow) []nui.MenuItem {
 	}
 	items = append(items, nui.MenuItem{ID: "rename", Label: locales.ApiCollectionRename(), OnSelect: func() { v.renaming.show(row.ID, row.Name) }})
 	if !row.Folder {
-		items = append(items, nui.MenuItem{ID: "copy", Label: locales.ApiCollectionCopy(), Disabled: v.copying, OnSelect: func() { v.duplicate(row.ID) }})
+		items = append(items, nui.MenuItem{ID: "copy", Label: locales.CommonCopy(), Disabled: v.copying, OnSelect: func() { v.duplicate(row.ID) }})
 	}
 	if row.Folder && v.Data.Collection.CanMoveToRoot(row.ID) {
 		items = append(items, nui.MenuItem{ID: "move-to-root", Label: locales.ApiCollectionMoveToRoot(), OnSelect: func() { v.move(row.ID, "") }})
 	}
 	return append(items, widgets.MenuSeparator("delete-separator"),
-		nui.MenuItem{ID: "delete", Label: locales.ApiCollectionDelete(), Color: nui.Error, OnSelect: func() { v.askDelete([]string{row.ID}, false) }})
+		nui.MenuItem{ID: "delete", Label: locales.CommonDelete(), Color: nui.Error, OnSelect: func() { v.askDelete([]string{row.ID}, false) }})
 }
 
 func (v *View) move(id, parent string) {
@@ -496,9 +496,9 @@ func (d *renameDialog) build(c *ui.Context, theme nui.Theme, v *View) {
 	if !d.open {
 		return
 	}
-	nui.ModalWithOptions(c.Key("rename"), theme, &d.open, nui.ModalOptions{Title: locales.ApiCollectionRenameTitle(), Width: nui.Set[float32](420), Dismissible: nui.Set(!d.busy), Footer: func(c *ui.Context, palette nui.Theme) {
+	nui.ModalWithOptions(c.Key("rename"), theme, &d.open, nui.ModalOptions{Title: locales.ApiCollectionRename(), Width: nui.Set[float32](420), Dismissible: nui.Set(!d.busy), Footer: func(c *ui.Context, palette nui.Theme) {
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.ApiCollectionCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: d.busy}).DimDisabled(false).OnClick(func() { d.open = false })
+			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: d.busy}).DimDisabled(false).OnClick(func() { d.open = false })
 			nui.Button(c.Key("rename"), palette, locales.ApiCollectionRename(), nui.ButtonOptions{Color: nui.Primary, Leading: lucide.Pencil(), Disabled: strings.TrimSpace(d.name) == "" || d.busy, Loading: d.busy}).DimDisabled(strings.TrimSpace(d.name) == "").OnClick(func() { d.submit(v) })
 		})
 	}}, func(palette nui.Theme) {

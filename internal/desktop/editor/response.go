@@ -99,7 +99,7 @@ func emptyPane(c *ui.Context, theme nui.Theme, icon *ui.SVG, title, description 
 func (r *responseView) tabItems(hasCookies bool) []nui.TabItem {
 	state := r.state
 	consoleItem := nui.TabItem{ID: logic.ResponseTabConsole, Label: locales.WorkspaceHttpRequestConsole()}
-	errorItem := nui.TabItem{ID: logic.ResponseTabError, Label: locales.WorkspaceHttpRequestResponseError()}
+	errorItem := nui.TabItem{ID: logic.ResponseTabError, Label: locales.CommonError()}
 	if logic.HasErrorResponse(state) {
 		return []nui.TabItem{errorItem, consoleItem}
 	}
@@ -110,14 +110,14 @@ func (r *responseView) tabItems(hasCookies bool) []nui.TabItem {
 	if logic.HasResponseErrorDetails(state) {
 		items = append(items, errorItem)
 	}
-	items = append(items, nui.TabItem{ID: logic.ResponseTabHeaders, Label: locales.WorkspaceHttpRequestResponseHeaders() + "(" + strconv.Itoa(len(state.Response.Headers)) + ")"})
+	items = append(items, nui.TabItem{ID: logic.ResponseTabHeaders, Label: locales.DetailResponseHeaders() + "(" + strconv.Itoa(len(state.Response.Headers)) + ")"})
 	if hasCookies {
-		items = append(items, nui.TabItem{ID: logic.ResponseTabCookies, Label: locales.WorkspaceHttpRequestCookies() + "(" + strconv.Itoa(len(logic.ParseResponseCookies(logic.ResponseSetCookieFields(r.state.Response)))) + ")"})
+		items = append(items, nui.TabItem{ID: logic.ResponseTabCookies, Label: locales.DetailCookies() + "(" + strconv.Itoa(len(logic.ParseResponseCookies(logic.ResponseSetCookieFields(r.state.Response)))) + ")"})
 	}
 	if count := logic.ResponseTrailerCount(state.Response); count > 0 {
-		items = append(items, nui.TabItem{ID: logic.ResponseTabTrailers, Label: locales.WorkspaceHttpRequestResponseTrailers() + "(" + strconv.Itoa(len(state.Response.Trailers)) + ")"})
+		items = append(items, nui.TabItem{ID: logic.ResponseTabTrailers, Label: locales.DetailResponseTrailers() + "(" + strconv.Itoa(len(state.Response.Trailers)) + ")"})
 	}
-	return append(items, nui.TabItem{ID: logic.ResponseTabBody, Label: locales.WorkspaceHttpRequestResponseBody()}, consoleItem)
+	return append(items, nui.TabItem{ID: logic.ResponseTabBody, Label: locales.DetailResponseBody()}, consoleItem)
 }
 
 func (r *responseView) tabs(c *ui.Context, theme nui.Theme, visible string, hasCookies bool) {
@@ -125,7 +125,7 @@ func (r *responseView) tabs(c *ui.Context, theme nui.Theme, visible string, hasC
 	// lands after the build, is recorded in the state by OnChange.
 	r.tab = visible
 	widgets.TabStrip(c.Key("response-head"), theme, &r.tab, r.tabItems(hasCookies), widgets.TabStripOptions{
-		Label: locales.WorkspaceHttpRequestResponseBody(), PaddingX: 10, Trailing: func() { r.chips(c, theme) },
+		Label: locales.DetailResponseBody(), PaddingX: 10, Trailing: func() { r.chips(c, theme) },
 		OnChange: func(id string) { r.state.ActiveResponseTab = id },
 	})
 	// Tabs falls back to the first tab while building when visible is not
@@ -181,16 +181,16 @@ func (r *responseView) content(c *ui.Context, theme nui.Theme, visible string, f
 	case logic.ResponseTabCookies:
 		warning := ""
 		if state.Response != nil && state.Response.HeadersTruncated {
-			warning = locales.WorkspaceHttpRequestHeaderFieldsTruncated()
+			warning = locales.DetailHeaderFieldsTruncated()
 		}
 		r.cookies.Build(c, theme, fields, warning)
 	case logic.ResponseTabTrailers:
 		trailers := logic.EditableRowsToHeaderFields(state.Response.Trailers)
 		warning := ""
 		if state.Response.TrailersTruncated {
-			warning = locales.WorkspaceHttpRequestTrailerFieldsTruncated()
+			warning = locales.DetailTrailerFieldsTruncated()
 		}
-		r.fieldsPane(c, theme, locales.WorkspaceHttpRequestResponseTrailerList(), trailers, warning, locales.WorkspaceHttpRequestCopyResponseTrailersJson(), locales.WorkspaceHttpRequestCopyResponseTrailersText(), locales.WorkspaceHttpRequestResponseTrailersCopiedJson(), locales.WorkspaceHttpRequestResponseTrailersCopiedText())
+		r.fieldsPane(c, theme, locales.DetailResponseTrailerList(), trailers, warning, locales.DetailCopyResponseTrailersJson(), locales.DetailCopyResponseTrailersText(), locales.DetailResponseTrailersCopiedJson(), locales.DetailResponseTrailersCopiedText())
 	case logic.ResponseTabBody:
 		content := inspect.BodyContent{Identity: r.identity, Body: state.Response.Body, Binary: state.Response.BodyBinary, SourcePath: state.URL}
 		content.ContentType, _ = logic.FirstHeaderValue(fields, "content-type")
@@ -198,9 +198,9 @@ func (r *responseView) content(c *ui.Context, theme nui.Theme, visible string, f
 	default:
 		warning := ""
 		if state.Response != nil && state.Response.HeadersTruncated {
-			warning = locales.WorkspaceHttpRequestHeaderFieldsTruncated()
+			warning = locales.DetailHeaderFieldsTruncated()
 		}
-		r.fieldsPane(c, theme, locales.WorkspaceHttpRequestResponseHeaderList(), fields, warning, locales.WorkspaceHttpRequestCopyResponseHeadersJson(), locales.WorkspaceHttpRequestCopyResponseHeadersText(), locales.WorkspaceHttpRequestResponseHeadersCopiedJson(), locales.WorkspaceHttpRequestResponseHeadersCopiedText())
+		r.fieldsPane(c, theme, locales.WorkspaceHttpRequestResponseHeaderList(), fields, warning, locales.DetailCopyResponseHeadersJson(), locales.DetailCopyResponseHeadersText(), locales.DetailResponseHeadersCopiedJson(), locales.DetailResponseHeadersCopiedText())
 	}
 }
 

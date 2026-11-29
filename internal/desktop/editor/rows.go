@@ -175,11 +175,11 @@ func (r *requestRows) syncCookies(headers *[]logic.EditableRow) {
 func (e *Editor) headersPane(c *ui.Context, theme nui.Theme, headers *[]logic.EditableRow, protocol logic.RequestProtocol) {
 	ui.Column(c).Fill().MinHeight(0).Children(func() {
 		widgets.PaneTitle(c, theme, locales.WorkspaceHttpRequestRequestHeaderList(), func() {
-			iconAction(c, theme, "copy-json", lucide.Code(), locales.WorkspaceHttpRequestCopyRequestHeadersJson(), false, func() {
-				e.copy(logic.FormatHeaderFieldsAsJSON(logic.EditableRowsToHeaderFields(*headers)), locales.WorkspaceHttpRequestRequestHeadersCopiedJson())
+			iconAction(c, theme, "copy-json", lucide.Code(), locales.DetailCopyRequestHeadersJson(), false, func() {
+				e.copy(logic.FormatHeaderFieldsAsJSON(logic.EditableRowsToHeaderFields(*headers)), locales.DetailRequestHeadersCopiedJson())
 			})
-			iconAction(c, theme, "copy-text", lucide.Copy(), locales.WorkspaceHttpRequestCopyRequestHeadersText(), false, func() {
-				e.copy(logic.FormatHeaderFieldsAsText(logic.EditableRowsToHeaderFields(*headers)), locales.WorkspaceHttpRequestRequestHeadersCopiedText())
+			iconAction(c, theme, "copy-text", lucide.Copy(), locales.DetailCopyRequestHeadersText(), false, func() {
+				e.copy(logic.FormatHeaderFieldsAsText(logic.EditableRowsToHeaderFields(*headers)), locales.DetailRequestHeadersCopiedText())
 			})
 			iconAction(c, theme, "clear", lucide.Trash(), locales.WorkspaceHttpRequestClearRequestHeaders(), false, func() {
 				*headers = []logic.EditableRow{{Enabled: true}}
@@ -213,7 +213,7 @@ func (e *Editor) queryPane(c *ui.Context, theme nui.Theme, params *[]logic.Edita
 
 func (e *Editor) cookiesPane(c *ui.Context, theme nui.Theme, shared *requestRows, headers *[]logic.EditableRow) {
 	ui.Column(c).Fill().MinHeight(0).Children(func() {
-		widgets.PaneTitle(c, theme, locales.WorkspaceHttpRequestCookieList(), func() {
+		widgets.PaneTitle(c, theme, locales.DetailCookieList(), func() {
 			iconAction(c, theme, "copy", lucide.Copy(), locales.DetailCopyCookieHeader(), false, func() {
 				e.copy(logic.FormatHeaderFieldsAsText(logic.HeadersRecordToFields(logic.RequestCookieHeadersRecord(*headers))), locales.DetailCookieHeaderCopied())
 			})

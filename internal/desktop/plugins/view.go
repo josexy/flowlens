@@ -94,15 +94,15 @@ func (v *View) runtimeBadge() (string, nui.Color) {
 	status := v.Data.Plugins.Runtime
 	switch {
 	case status == nil:
-		return locales.PythonPluginsRuntimeUnknown(), nui.Neutral
+		return locales.PythonRuntimeUnknown(), nui.Neutral
 	case !status.Enabled:
-		return locales.PythonPluginsRuntimeDisabled(), nui.Neutral
+		return locales.PythonRuntimeDisabled(), nui.Neutral
 	case status.Error != "":
-		return locales.PythonPluginsRuntimeError(), nui.Error
+		return locales.PythonRuntimeError(), nui.Error
 	case status.Ready:
-		return locales.PythonPluginsRuntimeReady(), nui.Success
+		return locales.PythonRuntimeReady(), nui.Success
 	default:
-		return locales.PythonPluginsRuntimeIdle(), nui.Warning
+		return locales.PythonRuntimeIdle(), nui.Warning
 	}
 }
 
@@ -150,7 +150,7 @@ func (v *View) Sidebar(c *ui.Context, theme nui.Theme) {
 		ui.Column(c).FillWidth().Shrink(0).Gap(6).Padding(8).BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(6).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).MinWidth(0).Children(func() {
-					ui.Text(c, locales.PythonPluginsTitle()).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Highlighted)
+					ui.Text(c, locales.MenuPythonPlugins()).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Highlighted)
 					label, color := v.runtimeBadge()
 					nui.Badge(c.Key("runtime"), theme, label, nui.BadgeOptions{Color: color, Variant: nui.Subtle, Size: nui.SM})
 				})
@@ -255,7 +255,7 @@ func (v *View) pluginRow(c *ui.Context, theme nui.Theme, plugin *store.Plugin, r
 		before := enabled
 		key := "plugin:enabled:" + plugin.ID
 		busy := plugins.IsMutating(key)
-		nui.Switch(c.Key("enabled"), theme, &enabled, nui.SwitchOptions{Size: nui.SM, Disabled: busy, Loading: busy}).DimDisabled(false).Label(locales.PythonPluginsEnabled() + " " + plugin.Name)
+		nui.Switch(c.Key("enabled"), theme, &enabled, nui.SwitchOptions{Size: nui.SM, Disabled: busy, Loading: busy}).DimDisabled(false).Label(locales.CommonEnabled() + " " + plugin.Name)
 		if enabled != before {
 			plugins.SetPluginEnabled(plugin.ID, enabled, func(_ *store.Plugin, err error) {
 				if err != nil {
@@ -419,7 +419,7 @@ func (v *View) header(c *ui.Context, theme nui.Theme, plugin *store.Plugin) {
 			}
 		})
 		saving := plugins.IsMutating("file:save:" + plugins.SelectedPluginID + ":" + plugins.SelectedFilePath)
-		save := nui.Button(c.Key("save"), theme, locales.PythonPluginsSave(), nui.ButtonOptions{Size: nui.SM, Leading: lucide.Save(), Disabled: !plugins.EditorDirty(), Loading: saving}).DimDisabled(!plugins.EditorDirty())
+		save := nui.Button(c.Key("save"), theme, locales.CommonSave(), nui.ButtonOptions{Size: nui.SM, Leading: lucide.Save(), Disabled: !plugins.EditorDirty(), Loading: saving}).DimDisabled(!plugins.EditorDirty())
 		if plugins.EditorDirty() {
 			save.OnClick(func() { v.saveFile(true, nil) })
 		}
@@ -661,9 +661,9 @@ func (v *View) statusBar(c *ui.Context, theme nui.Theme, plugin *store.Plugin) {
 			nui.Tooltip(c, theme, label, plugin.ActiveRevision, nui.TooltipOptions{})
 		}
 		ui.Text(c.Key("validation-error"), plugin.ValidationError).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Error)
-		state := locales.PythonPluginsDisabled()
+		state := locales.CommonDisabled()
 		if plugin.Enabled {
-			state = locales.PythonPluginsEnabled()
+			state = locales.CommonEnabled()
 		}
 		ui.Text(c.Key("state"), state).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
 	})
@@ -689,13 +689,13 @@ func (d *pluginDialog) build(c *ui.Context, theme nui.Theme, v *View, title, con
 	busy := v.Data.Plugins.IsMutating(key)
 	nui.ModalWithOptions(c.Key(title), theme, &d.open, nui.ModalOptions{Title: title, Dismissible: nui.Set(!busy), Footer: func(c *ui.Context, palette nui.Theme) {
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.PythonPluginsCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).DimDisabled(false).OnClick(func() { d.open = false })
+			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).DimDisabled(false).OnClick(func() { d.open = false })
 			nui.Button(c.Key("submit"), palette, confirm, nui.ButtonOptions{Leading: lucide.Check(), Loading: busy, AccessibleLabel: confirm + " " + title}).DimDisabled(false).OnClick(func() { submit(d) })
 		})
 	}}, func(palette nui.Theme) {
 		ui.Column(c).FillWidth().Gap(16).Children(func() {
-			nui.FormField(c.Key("name"), palette, nui.FormFieldOptions{Label: locales.PythonPluginsName(), Required: true}, func(field nui.Theme) {
-				nui.Input(c, field, &d.name, nui.InputOptions{Label: locales.PythonPluginsName(), Disabled: busy, OnSubmit: func(string) { submit(d) }, Style: widgets.AutoFocus()}).DimDisabled(false).FillWidth()
+			nui.FormField(c.Key("name"), palette, nui.FormFieldOptions{Label: locales.CommonName(), Required: true}, func(field nui.Theme) {
+				nui.Input(c, field, &d.name, nui.InputOptions{Label: locales.CommonName(), Disabled: busy, OnSubmit: func(string) { submit(d) }, Style: widgets.AutoFocus()}).DimDisabled(false).FillWidth()
 			})
 			nui.FormField(c.Key("description"), palette, nui.FormFieldOptions{Label: locales.PythonPluginsDescription()}, func(field nui.Theme) {
 				nui.Textarea(c, field, &d.description, nui.TextareaOptions{Label: locales.PythonPluginsDescription(), Disabled: busy, Rows: 3, MaxRows: 8, AutoResize: true}).DimDisabled(false).FillWidth()
@@ -756,7 +756,7 @@ func (d *fileDialog) build(c *ui.Context, theme nui.Theme, v *View) {
 	}
 	nui.ModalWithOptions(c.Key("file-dialog"), theme, &d.open, nui.ModalOptions{Title: title, Dismissible: nui.Set(!d.busy), Close: &nui.ButtonOptions{Disabled: d.busy}, Footer: func(c *ui.Context, palette nui.Theme) {
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.PythonPluginsCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: d.busy}).DimDisabled(false).OnClick(func() { d.open = false })
+			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: d.busy}).DimDisabled(false).OnClick(func() { d.open = false })
 			nui.Button(c.Key("submit"), palette, locales.PythonPluginsConfirm(), nui.ButtonOptions{Leading: lucide.Check(), Loading: d.busy}).DimDisabled(false).OnClick(func() { d.submit(v) })
 		})
 	}}, func(palette nui.Theme) {
@@ -774,7 +774,7 @@ func (d *fileDialog) build(c *ui.Context, theme nui.Theme, v *View) {
 func (v *View) dialogs(c *ui.Context, theme nui.Theme, plugin *store.Plugin) {
 	plugins := v.Data.Plugins
 	if plugin != nil {
-		v.metadata.build(c, theme, v, locales.PythonPluginsEditPlugin(), locales.PythonPluginsSave(), "plugin:update:"+plugin.ID, func(d *pluginDialog) {
+		v.metadata.build(c, theme, v, locales.PythonPluginsEditPlugin(), locales.CommonSave(), "plugin:update:"+plugin.ID, func(d *pluginDialog) {
 			if strings.TrimSpace(d.name) == "" {
 				d.err = locales.PythonPluginsNameRequired()
 				return
@@ -824,8 +824,8 @@ func (v *View) confirmModal(c *ui.Context, theme nui.Theme, key, title, message 
 	busy := *pending
 	nui.ModalWithOptions(c.Key(key), theme, open, nui.ModalOptions{Title: title, Width: nui.Set[float32](440), Dismissible: nui.Set(!busy), Close: &nui.ButtonOptions{Disabled: busy}, Footer: func(c *ui.Context, palette nui.Theme) {
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.PythonPluginsCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).DimDisabled(false).OnClick(func() { *open = false })
-			nui.Button(c.Key("confirm"), palette, locales.PythonPluginsDelete(), nui.ButtonOptions{Color: nui.Error, Leading: lucide.Trash(), Loading: busy}).DimDisabled(false).OnClick(func() {
+			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).DimDisabled(false).OnClick(func() { *open = false })
+			nui.Button(c.Key("confirm"), palette, locales.CommonDelete(), nui.ButtonOptions{Color: nui.Error, Leading: lucide.Trash(), Loading: busy}).DimDisabled(false).OnClick(func() {
 				if !*pending {
 					*pending = true
 					run()

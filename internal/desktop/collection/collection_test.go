@@ -253,7 +253,7 @@ func TestEmptyAndLoadFailure(t *testing.T) {
 	}
 	id := f.folder("", "Partial")
 	f.backend.err = errors.New("storage broke")
-	f.click(locales.ApiCollectionRefresh())
+	f.click(locales.CommonRefresh())
 	if !f.has("storage broke") {
 		t.Fatalf("%v", f.tester.Texts())
 	}
@@ -262,7 +262,7 @@ func TestEmptyAndLoadFailure(t *testing.T) {
 	}
 	_ = id
 	f.backend.err = nil
-	f.click(locales.ApiCollectionRefresh())
+	f.click(locales.CommonRefresh())
 	if !f.has("Partial") {
 		t.Fatalf("%v", f.tester.Texts())
 	}
@@ -311,7 +311,7 @@ func TestCreateRenameCopyDelete(t *testing.T) {
 	if !f.has("Renamed") || f.has("Req") {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	f.menu("Renamed", locales.ApiCollectionCopy())
+	f.menu("Renamed", locales.CommonCopy())
 	folders := f.data.Collection.Rows()
 	copies := 0
 	for _, row := range folders {
@@ -322,7 +322,7 @@ func TestCreateRenameCopyDelete(t *testing.T) {
 	if copies != 2 {
 		t.Fatalf("%+v", folders)
 	}
-	f.menu("Parent", locales.ApiCollectionDelete())
+	f.menu("Parent", locales.CommonDelete())
 	if !f.confirm.Open() {
 		t.Fatal("deleting asks")
 	}
@@ -367,7 +367,7 @@ func TestMultiSelectDelete(t *testing.T) {
 	if got := f.view.deleteRoots(f.data.Collection.Rows()); len(got) != 2 {
 		t.Fatalf("a checked folder absorbs its children: %v", got)
 	}
-	f.click(locales.ApiCollectionDelete())
+	f.click(locales.CommonDelete())
 	if !f.has(locales.ApiCollectionDeleteMultiConfirm("2")) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
@@ -499,7 +499,7 @@ func TestSavingANewTabLinksIt(t *testing.T) {
 	if !f.view.save.open || f.view.save.name != "example.com/users" || f.view.save.parent != folder {
 		t.Fatalf("%+v", f.view.save)
 	}
-	f.click(locales.ApiCollectionSave())
+	f.click(locales.CommonSave())
 	if tab.APIID == "" || workspace.IsDirty(key) || f.view.save.open {
 		t.Fatalf("%+v", tab)
 	}
@@ -547,7 +547,7 @@ func TestSaveDialogPicksFolderFromTree(t *testing.T) {
 	if f.view.save.parent != sibling || !f.view.save.folders.Selection.Has(sibling) {
 		t.Fatalf("Ctrl-click cleared the destination: %q", f.view.save.parent)
 	}
-	f.click(locales.ApiCollectionSave())
+	f.click(locales.CommonSave())
 	tab := workspace.FindTab(key)
 	if f.view.save.open || tab.APIID == "" || f.data.Collection.ParentOf(tab.APIID) != sibling {
 		t.Fatalf("saved into %q", f.data.Collection.ParentOf(tab.APIID))
@@ -575,7 +575,7 @@ func TestSaveDialogDropsDeletedDestination(t *testing.T) {
 	if f.view.save.parent != "" || f.view.save.folders.Selection.Len() != 0 {
 		t.Fatalf("deleted destination kept: %q", f.view.save.parent)
 	}
-	if save, ok := f.tester.AccessByRole(ui.RoleButton, locales.ApiCollectionSave()); !ok || !save.Disabled {
+	if save, ok := f.tester.AccessByRole(ui.RoleButton, locales.CommonSave()); !ok || !save.Disabled {
 		t.Fatal("save stays available without a destination")
 	}
 	f.click("Keep")
@@ -627,7 +627,7 @@ func TestDeletingRequestClosesItsTab(t *testing.T) {
 	if f.data.Workspace.FindTabByAPIID(id) == nil {
 		t.Fatal("opened")
 	}
-	f.menu("Folder", locales.ApiCollectionDelete())
+	f.menu("Folder", locales.CommonDelete())
 	f.confirm.Accept()
 	f.settle()
 	if f.data.Workspace.FindTabByAPIID(id) != nil {
@@ -729,12 +729,12 @@ func TestRowMenuSelectsItsRow(t *testing.T) {
 	if f.data.Collection.SelectedNodeID != child {
 		t.Fatalf("selected %q, want %q", f.data.Collection.SelectedNodeID, child)
 	}
-	for _, label := range []string{locales.ApiCollectionNewChildFolder(), locales.ApiCollectionRename(), locales.ApiCollectionMoveToRoot(), locales.ApiCollectionDelete()} {
+	for _, label := range []string{locales.ApiCollectionNewChildFolder(), locales.ApiCollectionRename(), locales.ApiCollectionMoveToRoot(), locales.CommonDelete()} {
 		if _, ok := menutest.Item(f.tester, label); !ok {
 			t.Fatalf("no %q in %v", label, f.tester.Texts())
 		}
 	}
-	if _, ok := menutest.Item(f.tester, locales.ApiCollectionCopy()); ok {
+	if _, ok := menutest.Item(f.tester, locales.CommonCopy()); ok {
 		t.Fatal("a folder offers Copy")
 	}
 	menutest.Close(f.tester, f.settle)

@@ -83,7 +83,7 @@ func (v *View) tree(c *ui.Context, theme nui.Theme) {
 				behavior = nui.SelectionToggle
 			}
 			nui.Tree(c.Key("tree"), theme, &v.treeState, nui.TreeOptions{
-				Label: locales.ApiCollectionTitle(), Height: v.treeViewport.Bounds(c).H,
+				Label: locales.MenuApiCollection(), Height: v.treeViewport.Bounds(c).H,
 				Multiple: v.multi, SelectionBehavior: behavior, ExpandOnClick: nui.Set(!v.multi),
 				BuildLeading: v.treeLeading, Build: v.treeLabel,
 				OnSelect: func(event *nui.TreeEvent) {

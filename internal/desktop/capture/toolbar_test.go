@@ -97,7 +97,7 @@ func TestQuickSettingSavesKeepFieldsStable(t *testing.T) {
 				case "port":
 					f.click("Proxy port: 8080")
 					pending = func() { f.workspace.toolbar.applying = true }
-					controls = []control{{ui.RoleTextField, locales.ToolbarPort()}, {ui.RoleButton, locales.ToolbarCancel()}}
+					controls = []control{{ui.RoleTextField, locales.ToolbarPort()}, {ui.RoleButton, locales.CommonCancel()}}
 				case "dns-apply", "dns-clear":
 					f.click(locales.ToolbarDnsCache())
 					pending = func() {
@@ -110,12 +110,12 @@ func TestQuickSettingSavesKeepFieldsStable(t *testing.T) {
 					f.workspace.toolbar.hosts.include = []hostFilterRow{{id: 1, value: "*.example.com"}}
 					f.settle()
 					pending = func() { f.workspace.toolbar.applying = true }
-					controls = []control{{ui.RoleTextField, locales.SettingsIncludeHosts()}, {ui.RoleButton, locales.ToolbarCancel()}}
+					controls = []control{{ui.RoleTextField, locales.SettingsIncludeHosts()}, {ui.RoleButton, locales.CommonCancel()}}
 				case "alias":
 					f.workspace.ShowAliasDialog()
 					f.settle()
 					pending = func() { f.workspace.alias.saving = true }
-					controls = []control{{ui.RoleTextField, locales.CaptureSetAlias()}, {ui.RoleButton, locales.HistoryCancel()}}
+					controls = []control{{ui.RoleTextField, locales.CaptureSetAlias()}, {ui.RoleButton, locales.CommonCancel()}}
 				}
 				f.tester.Move(1, 1)
 				f.tester.SetFocused(false)

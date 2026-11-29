@@ -857,7 +857,7 @@ func TestPythonTrustConfirmationDetectAndTest(t *testing.T) {
 	if config.Enabled || !f.confirm.Open() || !f.has(locales.SettingsPythonTrustedCodeConfirmMessage()) {
 		t.Fatal("asks first", config.Enabled)
 	}
-	f.click(locales.SettingsPythonTrustedCodeCancel())
+	f.click(locales.CommonCancel())
 	if config.Enabled {
 		t.Fatal("declining keeps it off")
 	}
@@ -898,7 +898,7 @@ func TestPythonTrustConfirmationDetectAndTest(t *testing.T) {
 	}
 	f.data.Settings.PythonStatus = &pythonpluginservice.RuntimeStatus{Enabled: true, Error: "worker crashed"}
 	f.settle()
-	if !f.has("worker crashed") || !f.has(locales.SettingsPythonRuntimeError()) {
+	if !f.has("worker crashed") || !f.has(locales.PythonRuntimeError()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 }

@@ -154,7 +154,7 @@ func caErrorText(code string) (text string, ok bool) {
 	case "ca_trust_timeout":
 		return locales.SettingsCaTrustErrorsCaTrustTimeout(), true
 	case "ca_trust_uninstall_first":
-		return locales.SettingsCaTrustErrorsCaTrustUninstallFirst(), true
+		return locales.SettingsCaTrustUninstallFirst(), true
 	case "ca_trust_unsupported":
 		return locales.SettingsCaTrustErrorsCaTrustUnsupported(), true
 	case "ca_trust_verification_failed":

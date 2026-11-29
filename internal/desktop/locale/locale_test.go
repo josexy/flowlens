@@ -31,7 +31,7 @@ func TestMessagesAndComponentsSwitchAtRuntime(t *testing.T) {
 	view := func(c *ui.Context) {
 		theme := nui.App(c, nui.DefaultApp())
 		ui.Column(c).Fill().Children(func() {
-			ui.Text(c, locales.TrayClose())
+			ui.Text(c, locales.CommonClose())
 			nui.Input(c.Key("field"), theme, &value, nui.InputOptions{Clearable: true})
 		})
 	}

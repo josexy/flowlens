@@ -21,7 +21,7 @@ import (
 )
 
 func confirmRequest(title, text, confirm string, color nui.Color, run func()) widgets.ConfirmRequest {
-	return widgets.ConfirmRequest{Title: title, Message: text, CancelLabel: locales.HistoryCancel(), Confirm: widgets.ConfirmAction{Label: confirm, Color: color, Run: run}}
+	return widgets.ConfirmRequest{Title: title, Message: text, CancelLabel: locales.CommonCancel(), Confirm: widgets.ConfirmAction{Label: confirm, Color: color, Run: run}}
 }
 
 type pythonState struct {
@@ -58,15 +58,15 @@ func (v *View) runtimeBadge() (string, nui.Color) {
 	status := v.Data.Settings.PythonStatus
 	switch {
 	case status == nil:
-		return locales.SettingsPythonRuntimeUnknown(), nui.Neutral
+		return locales.PythonRuntimeUnknown(), nui.Neutral
 	case !status.Enabled:
-		return locales.SettingsPythonRuntimeDisabled(), nui.Neutral
+		return locales.PythonRuntimeDisabled(), nui.Neutral
 	case status.Error != "":
-		return locales.SettingsPythonRuntimeError(), nui.Error
+		return locales.PythonRuntimeError(), nui.Error
 	case status.Ready:
-		return locales.SettingsPythonRuntimeReady(), nui.Success
+		return locales.PythonRuntimeReady(), nui.Success
 	default:
-		return locales.SettingsPythonRuntimeIdle(), nui.Warning
+		return locales.PythonRuntimeIdle(), nui.Warning
 	}
 }
 
@@ -76,7 +76,7 @@ func (v *View) requestPython(config *settingservice.PythonPluginConfig, enabled 
 		return
 	}
 	v.Confirm.Ask(widgets.ConfirmRequest{
-		Title: locales.SettingsPythonTrustedCodeTitle(), Message: locales.SettingsPythonTrustedCodeConfirmMessage(), CancelLabel: locales.SettingsPythonTrustedCodeCancel(),
+		Title: locales.SettingsPythonTrustedCodeTitle(), Message: locales.SettingsPythonTrustedCodeConfirmMessage(), CancelLabel: locales.CommonCancel(),
 		Confirm: widgets.ConfirmAction{Label: locales.SettingsPythonTrustedCodeConfirm(), Color: nui.Warning, Run: func() {
 			v.python.accepted = true
 			config.Enabled = true
@@ -206,7 +206,7 @@ func (v *View) pythonPage(c *ui.Context, palette nui.Theme, draft *settingservic
 		})
 		runtime := v.Data.Settings.PythonStatus
 		if runtime != nil && runtime.Error != "" {
-			nui.Alert(c.Key("runtime-error"), palette, nui.AlertOptions{Title: locales.SettingsPythonRuntimeError(), Description: runtime.Error, Color: nui.Error, Variant: nui.Soft})
+			nui.Alert(c.Key("runtime-error"), palette, nui.AlertOptions{Title: locales.PythonRuntimeError(), Description: runtime.Error, Color: nui.Error, Variant: nui.Soft})
 		} else if version := runtimeVersion(runtime); version != "" && (state.status == nil || !state.status.Ready) {
 			ui.Text(c.Key("runtime-version"), locales.SettingsPythonRuntimeVersion(version)).FontSize(apptheme.TextSize(c, 12)).TextColor(palette.Muted)
 		}
@@ -222,7 +222,7 @@ func (v *View) discoveryDialog(c *ui.Context, palette nui.Theme, config *setting
 	v.Dispatcher.NoteModal()
 	nui.ModalWithOptions(c.Key("python-detect"), palette, &state.discovery, nui.ModalOptions{Title: locales.SettingsPythonInterpreterDetectTitle(), Width: nui.Set[float32](560), Footer: func(c *ui.Context, theme nui.Theme) {
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), theme, locales.SettingsPythonInterpreterDetectCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral}).OnClick(func() { state.discovery = false })
+			nui.Button(c.Key("cancel"), theme, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral}).OnClick(func() { state.discovery = false })
 			nui.Button(c.Key("use"), theme, locales.SettingsPythonInterpreterDetectUse(), nui.ButtonOptions{Disabled: state.selected == ""}).OnClick(func() { v.useInterpreter(config, state.selected) })
 		})
 	}}, func(theme nui.Theme) {
@@ -499,11 +499,11 @@ func (v *View) storagePage(c *ui.Context, palette nui.Theme, draft *settingservi
 			nui.Alert(c.Key("all-done"), palette, nui.AlertOptions{Title: locales.SettingsClearAllDataSuccess(), Color: nui.Success, Variant: nui.Subtle})
 		}
 		blocked := state.pending
-		v.dangerRow(c, palette, "clear-cache", locales.SettingsClearCacheFiles(), locales.SettingsClearCacheFilesDesc(), locales.SettingsClearAction(), nui.Neutral, nui.Outline, blocked, false, func() {
-			v.Confirm.Ask(confirmRequest(locales.SettingsClearCacheFiles(), locales.SettingsClearCacheFilesConfirm(), locales.SettingsClearAction(), nui.Warning, func() { v.clearData(proxyservice.LocalDataScopeCache, &state.cacheDone) }))
+		v.dangerRow(c, palette, "clear-cache", locales.SettingsClearCacheFiles(), locales.SettingsClearCacheFilesDesc(), locales.CommonClear(), nui.Neutral, nui.Outline, blocked, false, func() {
+			v.Confirm.Ask(confirmRequest(locales.SettingsClearCacheFiles(), locales.SettingsClearCacheFilesConfirm(), locales.CommonClear(), nui.Warning, func() { v.clearData(proxyservice.LocalDataScopeCache, &state.cacheDone) }))
 		})
-		v.dangerRow(c, palette, "clear-all", locales.SettingsClearAllData(), locales.SettingsClearAllDataDesc(), locales.SettingsClearAction(), nui.Error, nui.Solid, blocked, false, func() {
-			v.Confirm.Ask(confirmRequest(locales.SettingsClearAllData(), locales.SettingsClearAllDataConfirm(), locales.SettingsClearAction(), nui.Error, func() { v.clearData(proxyservice.LocalDataScopeCacheAndHistory, &state.allDone) }))
+		v.dangerRow(c, palette, "clear-all", locales.SettingsClearAllData(), locales.SettingsClearAllDataDesc(), locales.CommonClear(), nui.Error, nui.Solid, blocked, false, func() {
+			v.Confirm.Ask(confirmRequest(locales.SettingsClearAllData(), locales.SettingsClearAllDataConfirm(), locales.CommonClear(), nui.Error, func() { v.clearData(proxyservice.LocalDataScopeCacheAndHistory, &state.allDone) }))
 		})
 	})
 }
@@ -552,7 +552,7 @@ func (v *View) requestBinding(config *settingservice.ShortcutConfig, command sho
 		names[index] = conflict.Label()
 	}
 	v.Confirm.Ask(widgets.ConfirmRequest{
-		Title: locales.ShortcutsConflictTitle(), Message: locales.ShortcutsConflictMessage(v.keyLabels(binding), command.Label(), strings.Join(names, locales.SettingsFieldSeparator())), CancelLabel: locales.ShortcutsCancel(),
+		Title: locales.ShortcutsConflictTitle(), Message: locales.ShortcutsConflictMessage(v.keyLabels(binding), command.Label(), strings.Join(names, locales.SettingsFieldSeparator())), CancelLabel: locales.CommonCancel(),
 		Confirm: widgets.ConfirmAction{Label: locales.ShortcutsReplace(), Color: nui.Warning, Run: func() {
 			v.applyOverride(config, command, binding, scopeOf(config, command))
 			for _, conflict := range conflicts {
@@ -630,7 +630,7 @@ func (v *View) shortcutsPage(c *ui.Context, palette nui.Theme, draft *settingser
 			nui.Input(c, palette, &state.search, nui.InputOptions{Label: locales.ShortcutsSearchPlaceholder(), Placeholder: locales.ShortcutsSearchPlaceholder(), Leading: lucide.Search()}).FillWidth()
 		})
 		nui.Button(c.Key("reset-all"), palette, locales.ShortcutsResetAll(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Leading: lucide.RotateCcw()}).OnClick(func() {
-			v.Confirm.Ask(widgets.ConfirmRequest{Title: locales.ShortcutsResetAll(), Message: locales.ShortcutsResetAllConfirm(), CancelLabel: locales.ShortcutsCancel(), Confirm: widgets.ConfirmAction{Label: locales.ShortcutsResetAll(), Color: nui.Warning, Run: func() {
+			v.Confirm.Ask(widgets.ConfirmRequest{Title: locales.ShortcutsResetAll(), Message: locales.ShortcutsResetAllConfirm(), CancelLabel: locales.CommonCancel(), Confirm: widgets.ConfirmAction{Label: locales.ShortcutsResetAll(), Color: nui.Warning, Run: func() {
 				for _, command := range shortcuts.Catalog {
 					delete(config.Overrides, command.ID)
 				}

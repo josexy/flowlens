@@ -45,7 +45,7 @@ func TestCreateDialogBlocksDuplicateSubmissionAndClosingWhileBusy(t *testing.T) 
 	// Leave the worker result queued on the main dispatcher while exercising
 	// the pending dialog. No backend timing or sleeps are involved.
 	f.tester.Frame()
-	for _, label := range []string{locales.ApiCollectionCreate(), locales.ApiCollectionCancel(), locales.ApiCollectionFolderNamePlaceholder()} {
+	for _, label := range []string{locales.ApiCollectionCreate(), locales.CommonCancel(), locales.ApiCollectionFolderNamePlaceholder()} {
 		if control, ok := f.tester.Access(label); !ok || !control.Disabled {
 			t.Fatalf("%s is not disabled while submitting: %+v", label, control)
 		}
@@ -72,7 +72,7 @@ func TestCreateDialogCancelClearsDraft(t *testing.T) {
 			f.tester.Type("Discard")
 			switch closeWith {
 			case "cancel":
-				f.click(locales.ApiCollectionCancel())
+				f.click(locales.CommonCancel())
 			case "close":
 				f.click("Close " + locales.ApiCollectionNewChildFolder())
 			case "escape":

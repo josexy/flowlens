@@ -34,16 +34,6 @@ type Messages struct{ locale string }
 // source language.
 func In(locale string) Messages { return Messages{locale} }
 
-// ApiCollectionCancel says "Cancel"
-// in the language the app shows.
-func ApiCollectionCancel() string { return In(i18n.Locale()).ApiCollectionCancel() }
-
-// ApiCollectionCancel says "Cancel"
-// in the language of msgs.
-func (msgs Messages) ApiCollectionCancel() string {
-	return Catalog.Format(msgs.locale, "apiCollectionCancel", nil)
-}
-
 // ApiCollectionCollapseAll says "Collapse All"
 // in the language the app shows.
 func ApiCollectionCollapseAll() string { return In(i18n.Locale()).ApiCollectionCollapseAll() }
@@ -62,16 +52,6 @@ func ApiCollectionCopied() string { return In(i18n.Locale()).ApiCollectionCopied
 // in the language of msgs.
 func (msgs Messages) ApiCollectionCopied() string {
 	return Catalog.Format(msgs.locale, "apiCollectionCopied", nil)
-}
-
-// ApiCollectionCopy says "Copy"
-// in the language the app shows.
-func ApiCollectionCopy() string { return In(i18n.Locale()).ApiCollectionCopy() }
-
-// ApiCollectionCopy says "Copy"
-// in the language of msgs.
-func (msgs Messages) ApiCollectionCopy() string {
-	return Catalog.Format(msgs.locale, "apiCollectionCopy", nil)
 }
 
 // ApiCollectionCopyFailed says "Failed to copy API: {error}"
@@ -120,16 +100,6 @@ func (msgs Messages) ApiCollectionCreateFolderFirst() string {
 	return Catalog.Format(msgs.locale, "apiCollectionCreateFolderFirst", nil)
 }
 
-// ApiCollectionDelete says "Delete"
-// in the language the app shows.
-func ApiCollectionDelete() string { return In(i18n.Locale()).ApiCollectionDelete() }
-
-// ApiCollectionDelete says "Delete"
-// in the language of msgs.
-func (msgs Messages) ApiCollectionDelete() string {
-	return Catalog.Format(msgs.locale, "apiCollectionDelete", nil)
-}
-
 // ApiCollectionDeleteApiConfirm says "Delete API \"{name}\"?"
 // in the language the app shows.
 func ApiCollectionDeleteApiConfirm(name string) string {
@@ -154,36 +124,16 @@ func (msgs Messages) ApiCollectionDeleteFolderConfirm(name string) string {
 	return Catalog.Format(msgs.locale, "apiCollectionDeleteFolderConfirm", map[string]any{"name": name})
 }
 
-// ApiCollectionDeleteMultiConfirm says "Delete the selected {count} items? Folders and everything inside them will also be deleted."
+// ApiCollectionDeleteMultiConfirm says "Delete {count} selected items, including all contents of selected folders?"
 // in the language the app shows.
 func ApiCollectionDeleteMultiConfirm(count string) string {
 	return In(i18n.Locale()).ApiCollectionDeleteMultiConfirm(count)
 }
 
-// ApiCollectionDeleteMultiConfirm says "Delete the selected {count} items? Folders and everything inside them will also be deleted."
+// ApiCollectionDeleteMultiConfirm says "Delete {count} selected items, including all contents of selected folders?"
 // in the language of msgs.
 func (msgs Messages) ApiCollectionDeleteMultiConfirm(count string) string {
 	return Catalog.Format(msgs.locale, "apiCollectionDeleteMultiConfirm", map[string]any{"count": count})
-}
-
-// ApiCollectionDeleteTitle says "Delete"
-// in the language the app shows.
-func ApiCollectionDeleteTitle() string { return In(i18n.Locale()).ApiCollectionDeleteTitle() }
-
-// ApiCollectionDeleteTitle says "Delete"
-// in the language of msgs.
-func (msgs Messages) ApiCollectionDeleteTitle() string {
-	return Catalog.Format(msgs.locale, "apiCollectionDeleteTitle", nil)
-}
-
-// ApiCollectionDeleted says "Deleted"
-// in the language the app shows.
-func ApiCollectionDeleted() string { return In(i18n.Locale()).ApiCollectionDeleted() }
-
-// ApiCollectionDeleted says "Deleted"
-// in the language of msgs.
-func (msgs Messages) ApiCollectionDeleted() string {
-	return Catalog.Format(msgs.locale, "apiCollectionDeleted", nil)
 }
 
 // ApiCollectionDestinationFolder says "Destination Folder"
@@ -328,16 +278,6 @@ func (msgs Messages) ApiCollectionOpenFailed(error string) string {
 	return Catalog.Format(msgs.locale, "apiCollectionOpenFailed", map[string]any{"error": error})
 }
 
-// ApiCollectionRefresh says "Refresh"
-// in the language the app shows.
-func ApiCollectionRefresh() string { return In(i18n.Locale()).ApiCollectionRefresh() }
-
-// ApiCollectionRefresh says "Refresh"
-// in the language of msgs.
-func (msgs Messages) ApiCollectionRefresh() string {
-	return Catalog.Format(msgs.locale, "apiCollectionRefresh", nil)
-}
-
 // ApiCollectionRename says "Rename"
 // in the language the app shows.
 func ApiCollectionRename() string { return In(i18n.Locale()).ApiCollectionRename() }
@@ -384,16 +324,6 @@ func (msgs Messages) ApiCollectionRenameNameRequired() string {
 	return Catalog.Format(msgs.locale, "apiCollectionRenameNameRequired", nil)
 }
 
-// ApiCollectionRenameTitle says "Rename"
-// in the language the app shows.
-func ApiCollectionRenameTitle() string { return In(i18n.Locale()).ApiCollectionRenameTitle() }
-
-// ApiCollectionRenameTitle says "Rename"
-// in the language of msgs.
-func (msgs Messages) ApiCollectionRenameTitle() string {
-	return Catalog.Format(msgs.locale, "apiCollectionRenameTitle", nil)
-}
-
 // ApiCollectionRenamed says "Renamed"
 // in the language the app shows.
 func ApiCollectionRenamed() string { return In(i18n.Locale()).ApiCollectionRenamed() }
@@ -424,26 +354,6 @@ func ApiCollectionRequestNamePlaceholder() string {
 // in the language of msgs.
 func (msgs Messages) ApiCollectionRequestNamePlaceholder() string {
 	return Catalog.Format(msgs.locale, "apiCollectionRequestNamePlaceholder", nil)
-}
-
-// ApiCollectionRootFolder says "Root Folder"
-// in the language the app shows.
-func ApiCollectionRootFolder() string { return In(i18n.Locale()).ApiCollectionRootFolder() }
-
-// ApiCollectionRootFolder says "Root Folder"
-// in the language of msgs.
-func (msgs Messages) ApiCollectionRootFolder() string {
-	return Catalog.Format(msgs.locale, "apiCollectionRootFolder", nil)
-}
-
-// ApiCollectionSave says "Save"
-// in the language the app shows.
-func ApiCollectionSave() string { return In(i18n.Locale()).ApiCollectionSave() }
-
-// ApiCollectionSave says "Save"
-// in the language of msgs.
-func (msgs Messages) ApiCollectionSave() string {
-	return Catalog.Format(msgs.locale, "apiCollectionSave", nil)
 }
 
 // ApiCollectionSaveFailed says "Failed to save API: {error}"
@@ -488,16 +398,6 @@ func ApiCollectionSelectItem(name string) string {
 // in the language of msgs.
 func (msgs Messages) ApiCollectionSelectItem(name string) string {
 	return Catalog.Format(msgs.locale, "apiCollectionSelectItem", map[string]any{"name": name})
-}
-
-// ApiCollectionTitle says "API Collection"
-// in the language the app shows.
-func ApiCollectionTitle() string { return In(i18n.Locale()).ApiCollectionTitle() }
-
-// ApiCollectionTitle says "API Collection"
-// in the language of msgs.
-func (msgs Messages) ApiCollectionTitle() string {
-	return Catalog.Format(msgs.locale, "apiCollectionTitle", nil)
 }
 
 // AppLoading says "Loading"
@@ -664,26 +564,6 @@ func (msgs Messages) CaptureRestartSuccess() string {
 	return Catalog.Format(msgs.locale, "captureRestartSuccess", nil)
 }
 
-// CaptureRestartTitle says "Restart Capture"
-// in the language the app shows.
-func CaptureRestartTitle() string { return In(i18n.Locale()).CaptureRestartTitle() }
-
-// CaptureRestartTitle says "Restart Capture"
-// in the language of msgs.
-func (msgs Messages) CaptureRestartTitle() string {
-	return Catalog.Format(msgs.locale, "captureRestartTitle", nil)
-}
-
-// CaptureSaveAlias says "Save"
-// in the language the app shows.
-func CaptureSaveAlias() string { return In(i18n.Locale()).CaptureSaveAlias() }
-
-// CaptureSaveAlias says "Save"
-// in the language of msgs.
-func (msgs Messages) CaptureSaveAlias() string {
-	return Catalog.Format(msgs.locale, "captureSaveAlias", nil)
-}
-
 // CaptureSetAlias says "Set Alias"
 // in the language the app shows.
 func CaptureSetAlias() string { return In(i18n.Locale()).CaptureSetAlias() }
@@ -694,11 +574,11 @@ func (msgs Messages) CaptureSetAlias() string {
 	return Catalog.Format(msgs.locale, "captureSetAlias", nil)
 }
 
-// CategoryEmpty says "No traffic data available for classification"
+// CategoryEmpty says "No traffic to categorize"
 // in the language the app shows.
 func CategoryEmpty() string { return In(i18n.Locale()).CategoryEmpty() }
 
-// CategoryEmpty says "No traffic data available for classification"
+// CategoryEmpty says "No traffic to categorize"
 // in the language of msgs.
 func (msgs Messages) CategoryEmpty() string {
 	return Catalog.Format(msgs.locale, "categoryEmpty", nil)
@@ -796,14 +676,114 @@ func (msgs Messages) CategoryTitle() string {
 	return Catalog.Format(msgs.locale, "categoryTitle", nil)
 }
 
-// CategoryUnsupported says "No capture or history context is available"
+// CategoryUnsupported says "No capture or history session is open"
 // in the language the app shows.
 func CategoryUnsupported() string { return In(i18n.Locale()).CategoryUnsupported() }
 
-// CategoryUnsupported says "No capture or history context is available"
+// CategoryUnsupported says "No capture or history session is open"
 // in the language of msgs.
 func (msgs Messages) CategoryUnsupported() string {
 	return Catalog.Format(msgs.locale, "categoryUnsupported", nil)
+}
+
+// CommonAdd says "Add"
+// in the language the app shows.
+func CommonAdd() string { return In(i18n.Locale()).CommonAdd() }
+
+// CommonAdd says "Add"
+// in the language of msgs.
+func (msgs Messages) CommonAdd() string {
+	return Catalog.Format(msgs.locale, "commonAdd", nil)
+}
+
+// CommonCancel says "Cancel"
+// in the language the app shows.
+func CommonCancel() string { return In(i18n.Locale()).CommonCancel() }
+
+// CommonCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) CommonCancel() string {
+	return Catalog.Format(msgs.locale, "commonCancel", nil)
+}
+
+// CommonClear says "Clear"
+// in the language the app shows.
+func CommonClear() string { return In(i18n.Locale()).CommonClear() }
+
+// CommonClear says "Clear"
+// in the language of msgs.
+func (msgs Messages) CommonClear() string {
+	return Catalog.Format(msgs.locale, "commonClear", nil)
+}
+
+// CommonClose says "Close"
+// in the language the app shows.
+func CommonClose() string { return In(i18n.Locale()).CommonClose() }
+
+// CommonClose says "Close"
+// in the language of msgs.
+func (msgs Messages) CommonClose() string {
+	return Catalog.Format(msgs.locale, "commonClose", nil)
+}
+
+// CommonCopy says "Copy"
+// in the language the app shows.
+func CommonCopy() string { return In(i18n.Locale()).CommonCopy() }
+
+// CommonCopy says "Copy"
+// in the language of msgs.
+func (msgs Messages) CommonCopy() string {
+	return Catalog.Format(msgs.locale, "commonCopy", nil)
+}
+
+// CommonDelete says "Delete"
+// in the language the app shows.
+func CommonDelete() string { return In(i18n.Locale()).CommonDelete() }
+
+// CommonDelete says "Delete"
+// in the language of msgs.
+func (msgs Messages) CommonDelete() string {
+	return Catalog.Format(msgs.locale, "commonDelete", nil)
+}
+
+// CommonDeleted says "Deleted"
+// in the language the app shows.
+func CommonDeleted() string { return In(i18n.Locale()).CommonDeleted() }
+
+// CommonDeleted says "Deleted"
+// in the language of msgs.
+func (msgs Messages) CommonDeleted() string {
+	return Catalog.Format(msgs.locale, "commonDeleted", nil)
+}
+
+// CommonDisabled says "Disabled"
+// in the language the app shows.
+func CommonDisabled() string { return In(i18n.Locale()).CommonDisabled() }
+
+// CommonDisabled says "Disabled"
+// in the language of msgs.
+func (msgs Messages) CommonDisabled() string {
+	return Catalog.Format(msgs.locale, "commonDisabled", nil)
+}
+
+// CommonEnabled says "Enabled"
+// in the language the app shows.
+func CommonEnabled() string { return In(i18n.Locale()).CommonEnabled() }
+
+// CommonEnabled says "Enabled"
+// in the language of msgs.
+func (msgs Messages) CommonEnabled() string {
+	return Catalog.Format(msgs.locale, "commonEnabled", nil)
+}
+
+// CommonError says "Error"
+// in the language the app shows.
+func CommonError() string { return In(i18n.Locale()).CommonError() }
+
+// CommonError says "Error"
+// in the language of msgs.
+func (msgs Messages) CommonError() string {
+	return Catalog.Format(msgs.locale, "commonError", nil)
 }
 
 // CommonName says "Name"
@@ -826,36 +806,54 @@ func (msgs Messages) CommonNoContent() string {
 	return Catalog.Format(msgs.locale, "commonNoContent", nil)
 }
 
-// CommonValue says "Value"
+// CommonProxyUrlPlaceholder says "e.g. http://127.0.0.1:8888"
 // in the language the app shows.
-func CommonValue() string { return In(i18n.Locale()).CommonValue() }
+func CommonProxyUrlPlaceholder() string { return In(i18n.Locale()).CommonProxyUrlPlaceholder() }
 
-// CommonValue says "Value"
+// CommonProxyUrlPlaceholder says "e.g. http://127.0.0.1:8888"
 // in the language of msgs.
-func (msgs Messages) CommonValue() string {
-	return Catalog.Format(msgs.locale, "commonValue", nil)
+func (msgs Messages) CommonProxyUrlPlaceholder() string {
+	return Catalog.Format(msgs.locale, "commonProxyUrlPlaceholder", nil)
 }
 
-// ContextMenuTrafficTableCancel says "Cancel"
+// CommonRefresh says "Refresh"
 // in the language the app shows.
-func ContextMenuTrafficTableCancel() string { return In(i18n.Locale()).ContextMenuTrafficTableCancel() }
+func CommonRefresh() string { return In(i18n.Locale()).CommonRefresh() }
 
-// ContextMenuTrafficTableCancel says "Cancel"
+// CommonRefresh says "Refresh"
 // in the language of msgs.
-func (msgs Messages) ContextMenuTrafficTableCancel() string {
-	return Catalog.Format(msgs.locale, "contextMenuTrafficTableCancel", nil)
+func (msgs Messages) CommonRefresh() string {
+	return Catalog.Format(msgs.locale, "commonRefresh", nil)
 }
 
-// ContextMenuTrafficTableConfirm says "Delete"
+// CommonSave says "Save"
 // in the language the app shows.
-func ContextMenuTrafficTableConfirm() string {
-	return In(i18n.Locale()).ContextMenuTrafficTableConfirm()
+func CommonSave() string { return In(i18n.Locale()).CommonSave() }
+
+// CommonSave says "Save"
+// in the language of msgs.
+func (msgs Messages) CommonSave() string {
+	return Catalog.Format(msgs.locale, "commonSave", nil)
 }
 
-// ContextMenuTrafficTableConfirm says "Delete"
+// CommonStop says "Stop"
+// in the language the app shows.
+func CommonStop() string { return In(i18n.Locale()).CommonStop() }
+
+// CommonStop says "Stop"
 // in the language of msgs.
-func (msgs Messages) ContextMenuTrafficTableConfirm() string {
-	return Catalog.Format(msgs.locale, "contextMenuTrafficTableConfirm", nil)
+func (msgs Messages) CommonStop() string {
+	return Catalog.Format(msgs.locale, "commonStop", nil)
+}
+
+// CommonWordWrap says "Word wrap"
+// in the language the app shows.
+func CommonWordWrap() string { return In(i18n.Locale()).CommonWordWrap() }
+
+// CommonWordWrap says "Word wrap"
+// in the language of msgs.
+func (msgs Messages) CommonWordWrap() string {
+	return Catalog.Format(msgs.locale, "commonWordWrap", nil)
 }
 
 // ContextMenuTrafficTableCopied says "Copied to clipboard"
@@ -866,16 +864,6 @@ func ContextMenuTrafficTableCopied() string { return In(i18n.Locale()).ContextMe
 // in the language of msgs.
 func (msgs Messages) ContextMenuTrafficTableCopied() string {
 	return Catalog.Format(msgs.locale, "contextMenuTrafficTableCopied", nil)
-}
-
-// ContextMenuTrafficTableCopy says "Copy"
-// in the language the app shows.
-func ContextMenuTrafficTableCopy() string { return In(i18n.Locale()).ContextMenuTrafficTableCopy() }
-
-// ContextMenuTrafficTableCopy says "Copy"
-// in the language of msgs.
-func (msgs Messages) ContextMenuTrafficTableCopy() string {
-	return Catalog.Format(msgs.locale, "contextMenuTrafficTableCopy", nil)
 }
 
 // ContextMenuTrafficTableCopyClientaddr says "Client Address"
@@ -1010,16 +998,6 @@ func (msgs Messages) ContextMenuTrafficTableCurlCopiedSkipped(copied string, ski
 	return Catalog.Format(msgs.locale, "contextMenuTrafficTableCurlCopiedSkipped", map[string]any{"copied": copied, "skipped": skipped})
 }
 
-// ContextMenuTrafficTableDelete says "Delete"
-// in the language the app shows.
-func ContextMenuTrafficTableDelete() string { return In(i18n.Locale()).ContextMenuTrafficTableDelete() }
-
-// ContextMenuTrafficTableDelete says "Delete"
-// in the language of msgs.
-func (msgs Messages) ContextMenuTrafficTableDelete() string {
-	return Catalog.Format(msgs.locale, "contextMenuTrafficTableDelete", nil)
-}
-
 // ContextMenuTrafficTableDeleteMultiConfirm says "Delete the selected {count} entries?"
 // in the language the app shows.
 func ContextMenuTrafficTableDeleteMultiConfirm(count string) string {
@@ -1030,18 +1008,6 @@ func ContextMenuTrafficTableDeleteMultiConfirm(count string) string {
 // in the language of msgs.
 func (msgs Messages) ContextMenuTrafficTableDeleteMultiConfirm(count string) string {
 	return Catalog.Format(msgs.locale, "contextMenuTrafficTableDeleteMultiConfirm", map[string]any{"count": count})
-}
-
-// ContextMenuTrafficTableDeleteMultiFailed says "Failed to delete selected entries: {error}"
-// in the language the app shows.
-func ContextMenuTrafficTableDeleteMultiFailed(error string) string {
-	return In(i18n.Locale()).ContextMenuTrafficTableDeleteMultiFailed(error)
-}
-
-// ContextMenuTrafficTableDeleteMultiFailed says "Failed to delete selected entries: {error}"
-// in the language of msgs.
-func (msgs Messages) ContextMenuTrafficTableDeleteMultiFailed(error string) string {
-	return Catalog.Format(msgs.locale, "contextMenuTrafficTableDeleteMultiFailed", map[string]any{"error": error})
 }
 
 // ContextMenuTrafficTableDeleteMultiSuccess says "Deleted {count} entries."
@@ -1078,16 +1044,6 @@ func (msgs Messages) ContextMenuTrafficTableEditLimit(limit string) string {
 	return Catalog.Format(msgs.locale, "contextMenuTrafficTableEditLimit", map[string]any{"limit": limit})
 }
 
-// ContextMenuTrafficTableExport says "Export"
-// in the language the app shows.
-func ContextMenuTrafficTableExport() string { return In(i18n.Locale()).ContextMenuTrafficTableExport() }
-
-// ContextMenuTrafficTableExport says "Export"
-// in the language of msgs.
-func (msgs Messages) ContextMenuTrafficTableExport() string {
-	return Catalog.Format(msgs.locale, "contextMenuTrafficTableExport", nil)
-}
-
 // ContextMenuTrafficTableHighlight says "Highlight"
 // in the language the app shows.
 func ContextMenuTrafficTableHighlight() string {
@@ -1110,18 +1066,6 @@ func ContextMenuTrafficTableHighlightBlue() string {
 // in the language of msgs.
 func (msgs Messages) ContextMenuTrafficTableHighlightBlue() string {
 	return Catalog.Format(msgs.locale, "contextMenuTrafficTableHighlightBlue", nil)
-}
-
-// ContextMenuTrafficTableHighlightClear says "Clear"
-// in the language the app shows.
-func ContextMenuTrafficTableHighlightClear() string {
-	return In(i18n.Locale()).ContextMenuTrafficTableHighlightClear()
-}
-
-// ContextMenuTrafficTableHighlightClear says "Clear"
-// in the language of msgs.
-func (msgs Messages) ContextMenuTrafficTableHighlightClear() string {
-	return Catalog.Format(msgs.locale, "contextMenuTrafficTableHighlightClear", nil)
 }
 
 // ContextMenuTrafficTableHighlightGreen says "Green"
@@ -1206,25 +1150,13 @@ func (msgs Messages) ContextMenuTrafficTableResendN(n string) string {
 	return Catalog.Format(msgs.locale, "contextMenuTrafficTableResendN", map[string]any{"n": n})
 }
 
-// ContextMenuTrafficTableResendTimes says "Resend N Times"
-// in the language the app shows.
-func ContextMenuTrafficTableResendTimes() string {
-	return In(i18n.Locale()).ContextMenuTrafficTableResendTimes()
-}
-
-// ContextMenuTrafficTableResendTimes says "Resend N Times"
-// in the language of msgs.
-func (msgs Messages) ContextMenuTrafficTableResendTimes() string {
-	return Catalog.Format(msgs.locale, "contextMenuTrafficTableResendTimes", nil)
-}
-
-// ContextMenuTrafficTableShowDetails says "Show"
+// ContextMenuTrafficTableShowDetails says "View Details"
 // in the language the app shows.
 func ContextMenuTrafficTableShowDetails() string {
 	return In(i18n.Locale()).ContextMenuTrafficTableShowDetails()
 }
 
-// ContextMenuTrafficTableShowDetails says "Show"
+// ContextMenuTrafficTableShowDetails says "View Details"
 // in the language of msgs.
 func (msgs Messages) ContextMenuTrafficTableShowDetails() string {
 	return Catalog.Format(msgs.locale, "contextMenuTrafficTableShowDetails", nil)
@@ -1238,16 +1170,6 @@ func DetailAlpn() string { return In(i18n.Locale()).DetailAlpn() }
 // in the language of msgs.
 func (msgs Messages) DetailAlpn() string {
 	return Catalog.Format(msgs.locale, "detailAlpn", nil)
-}
-
-// DetailBinaryData says "Binary Data"
-// in the language the app shows.
-func DetailBinaryData() string { return In(i18n.Locale()).DetailBinaryData() }
-
-// DetailBinaryData says "Binary Data"
-// in the language of msgs.
-func (msgs Messages) DetailBinaryData() string {
-	return Catalog.Format(msgs.locale, "detailBinaryData", nil)
 }
 
 // DetailBodyCopied says "Body copied"
@@ -1662,18 +1584,6 @@ func (msgs Messages) DetailCookieHeaderCopied() string {
 	return Catalog.Format(msgs.locale, "detailCookieHeaderCopied", nil)
 }
 
-// DetailCookieHeaderCopyFailed says "Failed to copy cookie header: {error}"
-// in the language the app shows.
-func DetailCookieHeaderCopyFailed(error string) string {
-	return In(i18n.Locale()).DetailCookieHeaderCopyFailed(error)
-}
-
-// DetailCookieHeaderCopyFailed says "Failed to copy cookie header: {error}"
-// in the language of msgs.
-func (msgs Messages) DetailCookieHeaderCopyFailed(error string) string {
-	return Catalog.Format(msgs.locale, "detailCookieHeaderCopyFailed", map[string]any{"error": error})
-}
-
 // DetailCookieList says "Cookie List"
 // in the language the app shows.
 func DetailCookieList() string { return In(i18n.Locale()).DetailCookieList() }
@@ -1860,16 +1770,6 @@ func (msgs Messages) DetailCopySetCookieHeader() string {
 	return Catalog.Format(msgs.locale, "detailCopySetCookieHeader", nil)
 }
 
-// DetailError says "Error"
-// in the language the app shows.
-func DetailError() string { return In(i18n.Locale()).DetailError() }
-
-// DetailError says "Error"
-// in the language of msgs.
-func (msgs Messages) DetailError() string {
-	return Catalog.Format(msgs.locale, "detailError", nil)
-}
-
 // DetailFormatted says "Fmt"
 // in the language the app shows.
 func DetailFormatted() string { return In(i18n.Locale()).DetailFormatted() }
@@ -1930,18 +1830,6 @@ func (msgs Messages) DetailHeaderSortDesc() string {
 	return Catalog.Format(msgs.locale, "detailHeaderSortDesc", nil)
 }
 
-// DetailHeadersCopyFailed says "Failed to copy headers: {error}"
-// in the language the app shows.
-func DetailHeadersCopyFailed(error string) string {
-	return In(i18n.Locale()).DetailHeadersCopyFailed(error)
-}
-
-// DetailHeadersCopyFailed says "Failed to copy headers: {error}"
-// in the language of msgs.
-func (msgs Messages) DetailHeadersCopyFailed(error string) string {
-	return Catalog.Format(msgs.locale, "detailHeadersCopyFailed", map[string]any{"error": error})
-}
-
 // DetailHex says "Hex"
 // in the language the app shows.
 func DetailHex() string { return In(i18n.Locale()).DetailHex() }
@@ -1992,68 +1880,6 @@ func (msgs Messages) DetailHexExport() string {
 	return Catalog.Format(msgs.locale, "detailHexExport", nil)
 }
 
-// DetailHexFirstPage says "First segment"
-// in the language the app shows.
-func DetailHexFirstPage() string { return In(i18n.Locale()).DetailHexFirstPage() }
-
-// DetailHexFirstPage says "First segment"
-// in the language of msgs.
-func (msgs Messages) DetailHexFirstPage() string {
-	return Catalog.Format(msgs.locale, "detailHexFirstPage", nil)
-}
-
-// DetailHexLargeBodyTitle says "Large hex view"
-// in the language the app shows.
-func DetailHexLargeBodyTitle() string { return In(i18n.Locale()).DetailHexLargeBodyTitle() }
-
-// DetailHexLargeBodyTitle says "Large hex view"
-// in the language of msgs.
-func (msgs Messages) DetailHexLargeBodyTitle() string {
-	return Catalog.Format(msgs.locale, "detailHexLargeBodyTitle", nil)
-}
-
-// DetailHexLastPage says "Last segment"
-// in the language the app shows.
-func DetailHexLastPage() string { return In(i18n.Locale()).DetailHexLastPage() }
-
-// DetailHexLastPage says "Last segment"
-// in the language of msgs.
-func (msgs Messages) DetailHexLastPage() string {
-	return Catalog.Format(msgs.locale, "detailHexLastPage", nil)
-}
-
-// DetailHexNextPage says "Next segment"
-// in the language the app shows.
-func DetailHexNextPage() string { return In(i18n.Locale()).DetailHexNextPage() }
-
-// DetailHexNextPage says "Next segment"
-// in the language of msgs.
-func (msgs Messages) DetailHexNextPage() string {
-	return Catalog.Format(msgs.locale, "detailHexNextPage", nil)
-}
-
-// DetailHexPage says "Segment {current} / {total}"
-// in the language the app shows.
-func DetailHexPage(current string, total string) string {
-	return In(i18n.Locale()).DetailHexPage(current, total)
-}
-
-// DetailHexPage says "Segment {current} / {total}"
-// in the language of msgs.
-func (msgs Messages) DetailHexPage(current string, total string) string {
-	return Catalog.Format(msgs.locale, "detailHexPage", map[string]any{"current": current, "total": total})
-}
-
-// DetailHexPreviousPage says "Previous segment"
-// in the language the app shows.
-func DetailHexPreviousPage() string { return In(i18n.Locale()).DetailHexPreviousPage() }
-
-// DetailHexPreviousPage says "Previous segment"
-// in the language of msgs.
-func (msgs Messages) DetailHexPreviousPage() string {
-	return Catalog.Format(msgs.locale, "detailHexPreviousPage", nil)
-}
-
 // DetailHexSelectionCopied says "Selection copied"
 // in the language the app shows.
 func DetailHexSelectionCopied() string { return In(i18n.Locale()).DetailHexSelectionCopied() }
@@ -2092,16 +1918,6 @@ func DetailImageReset() string { return In(i18n.Locale()).DetailImageReset() }
 // in the language of msgs.
 func (msgs Messages) DetailImageReset() string {
 	return Catalog.Format(msgs.locale, "detailImageReset", nil)
-}
-
-// DetailImageSave says "Save"
-// in the language the app shows.
-func DetailImageSave() string { return In(i18n.Locale()).DetailImageSave() }
-
-// DetailImageSave says "Save"
-// in the language of msgs.
-func (msgs Messages) DetailImageSave() string {
-	return Catalog.Format(msgs.locale, "detailImageSave", nil)
 }
 
 // DetailImageZoomHint says "Ctrl + wheel to zoom"
@@ -2144,16 +1960,6 @@ func DetailLegacyMetricsUnavailable() string {
 // in the language of msgs.
 func (msgs Messages) DetailLegacyMetricsUnavailable() string {
 	return Catalog.Format(msgs.locale, "detailLegacyMetricsUnavailable", nil)
-}
-
-// DetailLoadHexDump says "Load"
-// in the language the app shows.
-func DetailLoadHexDump() string { return In(i18n.Locale()).DetailLoadHexDump() }
-
-// DetailLoadHexDump says "Load"
-// in the language of msgs.
-func (msgs Messages) DetailLoadHexDump() string {
-	return Catalog.Format(msgs.locale, "detailLoadHexDump", nil)
 }
 
 // DetailLocalConnectionTime says "Local Conn Time"
@@ -2256,16 +2062,6 @@ func (msgs Messages) DetailNoHeaders() string {
 	return Catalog.Format(msgs.locale, "detailNoHeaders", nil)
 }
 
-// DetailNoMessages says "No messages"
-// in the language the app shows.
-func DetailNoMessages() string { return In(i18n.Locale()).DetailNoMessages() }
-
-// DetailNoMessages says "No messages"
-// in the language of msgs.
-func (msgs Messages) DetailNoMessages() string {
-	return Catalog.Format(msgs.locale, "detailNoMessages", nil)
-}
-
 // DetailNoQueryParameters says "No query parameters"
 // in the language the app shows.
 func DetailNoQueryParameters() string { return In(i18n.Locale()).DetailNoQueryParameters() }
@@ -2366,18 +2162,6 @@ func (msgs Messages) DetailProcessPathCopied() string {
 	return Catalog.Format(msgs.locale, "detailProcessPathCopied", nil)
 }
 
-// DetailProcessPathCopyFailed says "Failed to copy executable path: {error}"
-// in the language the app shows.
-func DetailProcessPathCopyFailed(error string) string {
-	return In(i18n.Locale()).DetailProcessPathCopyFailed(error)
-}
-
-// DetailProcessPathCopyFailed says "Failed to copy executable path: {error}"
-// in the language of msgs.
-func (msgs Messages) DetailProcessPathCopyFailed(error string) string {
-	return Catalog.Format(msgs.locale, "detailProcessPathCopyFailed", map[string]any{"error": error})
-}
-
 // DetailProcessPid says "PID"
 // in the language the app shows.
 func DetailProcessPid() string { return In(i18n.Locale()).DetailProcessPid() }
@@ -2412,30 +2196,6 @@ func (msgs Messages) DetailProcessReasonMetadataDenied() string {
 	return Catalog.Format(msgs.locale, "detailProcessReasonMetadataDenied", nil)
 }
 
-// DetailProcessReasonMultipleSocketOwners says "Multiple processes may own this connection."
-// in the language the app shows.
-func DetailProcessReasonMultipleSocketOwners() string {
-	return In(i18n.Locale()).DetailProcessReasonMultipleSocketOwners()
-}
-
-// DetailProcessReasonMultipleSocketOwners says "Multiple processes may own this connection."
-// in the language of msgs.
-func (msgs Messages) DetailProcessReasonMultipleSocketOwners() string {
-	return Catalog.Format(msgs.locale, "detailProcessReasonMultipleSocketOwners", nil)
-}
-
-// DetailProcessReasonPermissionDenied says "Insufficient permission to identify the process."
-// in the language the app shows.
-func DetailProcessReasonPermissionDenied() string {
-	return In(i18n.Locale()).DetailProcessReasonPermissionDenied()
-}
-
-// DetailProcessReasonPermissionDenied says "Insufficient permission to identify the process."
-// in the language of msgs.
-func (msgs Messages) DetailProcessReasonPermissionDenied() string {
-	return Catalog.Format(msgs.locale, "detailProcessReasonPermissionDenied", nil)
-}
-
 // DetailProcessReasonQueueFull says "Process lookup busy; capture continued."
 // in the language the app shows.
 func DetailProcessReasonQueueFull() string { return In(i18n.Locale()).DetailProcessReasonQueueFull() }
@@ -2456,30 +2216,6 @@ func DetailProcessReasonRemoteClient() string {
 // in the language of msgs.
 func (msgs Messages) DetailProcessReasonRemoteClient() string {
 	return Catalog.Format(msgs.locale, "detailProcessReasonRemoteClient", nil)
-}
-
-// DetailProcessReasonSocketOwnerNotFound says "Owning process not found."
-// in the language the app shows.
-func DetailProcessReasonSocketOwnerNotFound() string {
-	return In(i18n.Locale()).DetailProcessReasonSocketOwnerNotFound()
-}
-
-// DetailProcessReasonSocketOwnerNotFound says "Owning process not found."
-// in the language of msgs.
-func (msgs Messages) DetailProcessReasonSocketOwnerNotFound() string {
-	return Catalog.Format(msgs.locale, "detailProcessReasonSocketOwnerNotFound", nil)
-}
-
-// DetailProcessReasonUnavailable says "Process information is unavailable."
-// in the language the app shows.
-func DetailProcessReasonUnavailable() string {
-	return In(i18n.Locale()).DetailProcessReasonUnavailable()
-}
-
-// DetailProcessReasonUnavailable says "Process information is unavailable."
-// in the language of msgs.
-func (msgs Messages) DetailProcessReasonUnavailable() string {
-	return Catalog.Format(msgs.locale, "detailProcessReasonUnavailable", nil)
 }
 
 // DetailProcessStatusAmbiguous says "Multiple processes may own this connection."
@@ -2598,18 +2334,6 @@ func (msgs Messages) DetailQueryCopied() string {
 	return Catalog.Format(msgs.locale, "detailQueryCopied", nil)
 }
 
-// DetailQueryCopyFailed says "Failed to copy query parameters: {error}"
-// in the language the app shows.
-func DetailQueryCopyFailed(error string) string {
-	return In(i18n.Locale()).DetailQueryCopyFailed(error)
-}
-
-// DetailQueryCopyFailed says "Failed to copy query parameters: {error}"
-// in the language of msgs.
-func (msgs Messages) DetailQueryCopyFailed(error string) string {
-	return Catalog.Format(msgs.locale, "detailQueryCopyFailed", map[string]any{"error": error})
-}
-
 // DetailQueryList says "Query Parameters"
 // in the language the app shows.
 func DetailQueryList() string { return In(i18n.Locale()).DetailQueryList() }
@@ -2638,18 +2362,6 @@ func DetailRawHttpCopied() string { return In(i18n.Locale()).DetailRawHttpCopied
 // in the language of msgs.
 func (msgs Messages) DetailRawHttpCopied() string {
 	return Catalog.Format(msgs.locale, "detailRawHttpCopied", nil)
-}
-
-// DetailRawHttpCopyFailed says "Failed to copy raw HTTP message: {error}"
-// in the language the app shows.
-func DetailRawHttpCopyFailed(error string) string {
-	return In(i18n.Locale()).DetailRawHttpCopyFailed(error)
-}
-
-// DetailRawHttpCopyFailed says "Failed to copy raw HTTP message: {error}"
-// in the language of msgs.
-func (msgs Messages) DetailRawHttpCopyFailed(error string) string {
-	return Catalog.Format(msgs.locale, "detailRawHttpCopyFailed", map[string]any{"error": error})
 }
 
 // DetailRawHttpWaiting says "Waiting for response headers..."
@@ -2798,16 +2510,6 @@ func (msgs Messages) DetailRemoteSourceAddress() string {
 	return Catalog.Format(msgs.locale, "detailRemoteSourceAddress", nil)
 }
 
-// DetailRequest says "Request"
-// in the language the app shows.
-func DetailRequest() string { return In(i18n.Locale()).DetailRequest() }
-
-// DetailRequest says "Request"
-// in the language of msgs.
-func (msgs Messages) DetailRequest() string {
-	return Catalog.Format(msgs.locale, "detailRequest", nil)
-}
-
 // DetailRequestBody says "Body"
 // in the language the app shows.
 func DetailRequestBody() string { return In(i18n.Locale()).DetailRequestBody() }
@@ -2942,16 +2644,6 @@ func DetailRequestTime() string { return In(i18n.Locale()).DetailRequestTime() }
 // in the language of msgs.
 func (msgs Messages) DetailRequestTime() string {
 	return Catalog.Format(msgs.locale, "detailRequestTime", nil)
-}
-
-// DetailResponse says "Response"
-// in the language the app shows.
-func DetailResponse() string { return In(i18n.Locale()).DetailResponse() }
-
-// DetailResponse says "Response"
-// in the language of msgs.
-func (msgs Messages) DetailResponse() string {
-	return Catalog.Format(msgs.locale, "detailResponse", nil)
 }
 
 // DetailResponseBody says "Body"
@@ -3360,11 +3052,11 @@ func (msgs Messages) DetailSseTab() string {
 	return Catalog.Format(msgs.locale, "detailSseTab", nil)
 }
 
-// DetailSseUnavailable says "This body is Base64-encoded and cannot be parsed as SSE. Save it or open the Hex tab."
+// DetailSseUnavailable says "Base64-encoded body cannot be parsed as SSE. Save it or view in Hex."
 // in the language the app shows.
 func DetailSseUnavailable() string { return In(i18n.Locale()).DetailSseUnavailable() }
 
-// DetailSseUnavailable says "This body is Base64-encoded and cannot be parsed as SSE. Save it or open the Hex tab."
+// DetailSseUnavailable says "Base64-encoded body cannot be parsed as SSE. Save it or view in Hex."
 // in the language of msgs.
 func (msgs Messages) DetailSseUnavailable() string {
 	return Catalog.Format(msgs.locale, "detailSseUnavailable", nil)
@@ -3690,11 +3382,11 @@ func (msgs Messages) FilterText() string {
 	return Catalog.Format(msgs.locale, "filterText", nil)
 }
 
-// FilterWebsocket says "Websocket"
+// FilterWebsocket says "WebSocket"
 // in the language the app shows.
 func FilterWebsocket() string { return In(i18n.Locale()).FilterWebsocket() }
 
-// FilterWebsocket says "Websocket"
+// FilterWebsocket says "WebSocket"
 // in the language of msgs.
 func (msgs Messages) FilterWebsocket() string {
 	return Catalog.Format(msgs.locale, "filterWebsocket", nil)
@@ -3708,26 +3400,6 @@ func FilterXml() string { return In(i18n.Locale()).FilterXml() }
 // in the language of msgs.
 func (msgs Messages) FilterXml() string {
 	return Catalog.Format(msgs.locale, "filterXml", nil)
-}
-
-// HarExportExportSelected says "Export HAR"
-// in the language the app shows.
-func HarExportExportSelected() string { return In(i18n.Locale()).HarExportExportSelected() }
-
-// HarExportExportSelected says "Export HAR"
-// in the language of msgs.
-func (msgs Messages) HarExportExportSelected() string {
-	return Catalog.Format(msgs.locale, "harExportExportSelected", nil)
-}
-
-// HarExportExportSession says "Export HAR"
-// in the language the app shows.
-func HarExportExportSession() string { return In(i18n.Locale()).HarExportExportSession() }
-
-// HarExportExportSession says "Export HAR"
-// in the language of msgs.
-func (msgs Messages) HarExportExportSession() string {
-	return Catalog.Format(msgs.locale, "harExportExportSession", nil)
 }
 
 // HarExportFailed says "Failed to export HAR: {error}"
@@ -3814,16 +3486,6 @@ func (msgs Messages) HarImportNoEntries() string {
 	return Catalog.Format(msgs.locale, "harImportNoEntries", nil)
 }
 
-// HarImportOpenFailed says "History was saved but could not be opened. Refresh the history list."
-// in the language the app shows.
-func HarImportOpenFailed() string { return In(i18n.Locale()).HarImportOpenFailed() }
-
-// HarImportOpenFailed says "History was saved but could not be opened. Refresh the history list."
-// in the language of msgs.
-func (msgs Messages) HarImportOpenFailed() string {
-	return Catalog.Format(msgs.locale, "harImportOpenFailed", nil)
-}
-
 // HarImportProgress says "Importing {current}/{total}"
 // in the language the app shows.
 func HarImportProgress(current string, total string) string {
@@ -3858,16 +3520,6 @@ func (msgs Messages) HarImportTitle() string {
 	return Catalog.Format(msgs.locale, "harImportTitle", nil)
 }
 
-// HistoryCancel says "Cancel"
-// in the language the app shows.
-func HistoryCancel() string { return In(i18n.Locale()).HistoryCancel() }
-
-// HistoryCancel says "Cancel"
-// in the language of msgs.
-func (msgs Messages) HistoryCancel() string {
-	return Catalog.Format(msgs.locale, "historyCancel", nil)
-}
-
 // HistoryClearAll says "Clear All"
 // in the language the app shows.
 func HistoryClearAll() string { return In(i18n.Locale()).HistoryClearAll() }
@@ -3888,16 +3540,6 @@ func (msgs Messages) HistoryClearAllConfirm() string {
 	return Catalog.Format(msgs.locale, "historyClearAllConfirm", nil)
 }
 
-// HistoryDelete says "Delete"
-// in the language the app shows.
-func HistoryDelete() string { return In(i18n.Locale()).HistoryDelete() }
-
-// HistoryDelete says "Delete"
-// in the language of msgs.
-func (msgs Messages) HistoryDelete() string {
-	return Catalog.Format(msgs.locale, "historyDelete", nil)
-}
-
 // HistoryDeleteConfirm says "Delete this history record?"
 // in the language the app shows.
 func HistoryDeleteConfirm() string { return In(i18n.Locale()).HistoryDeleteConfirm() }
@@ -3908,16 +3550,6 @@ func (msgs Messages) HistoryDeleteConfirm() string {
 	return Catalog.Format(msgs.locale, "historyDeleteConfirm", nil)
 }
 
-// HistoryDeleted says "Deleted"
-// in the language the app shows.
-func HistoryDeleted() string { return In(i18n.Locale()).HistoryDeleted() }
-
-// HistoryDeleted says "Deleted"
-// in the language of msgs.
-func (msgs Messages) HistoryDeleted() string {
-	return Catalog.Format(msgs.locale, "historyDeleted", nil)
-}
-
 // HistoryEmpty says "No history records"
 // in the language the app shows.
 func HistoryEmpty() string { return In(i18n.Locale()).HistoryEmpty() }
@@ -3926,16 +3558,6 @@ func HistoryEmpty() string { return In(i18n.Locale()).HistoryEmpty() }
 // in the language of msgs.
 func (msgs Messages) HistoryEmpty() string {
 	return Catalog.Format(msgs.locale, "historyEmpty", nil)
-}
-
-// HistoryRefresh says "Refresh"
-// in the language the app shows.
-func HistoryRefresh() string { return In(i18n.Locale()).HistoryRefresh() }
-
-// HistoryRefresh says "Refresh"
-// in the language of msgs.
-func (msgs Messages) HistoryRefresh() string {
-	return Catalog.Format(msgs.locale, "historyRefresh", nil)
 }
 
 // HistorySelectHint says "Select a history record to view traffic"
@@ -3958,16 +3580,6 @@ func (msgs Messages) HistoryTitle() string {
 	return Catalog.Format(msgs.locale, "historyTitle", nil)
 }
 
-// LanguageEn says "English"
-// in the language the app shows.
-func LanguageEn() string { return In(i18n.Locale()).LanguageEn() }
-
-// LanguageEn says "English"
-// in the language of msgs.
-func (msgs Messages) LanguageEn() string {
-	return Catalog.Format(msgs.locale, "languageEn", nil)
-}
-
 // LanguageSwitch says "Switch Language"
 // in the language the app shows.
 func LanguageSwitch() string { return In(i18n.Locale()).LanguageSwitch() }
@@ -3978,16 +3590,6 @@ func (msgs Messages) LanguageSwitch() string {
 	return Catalog.Format(msgs.locale, "languageSwitch", nil)
 }
 
-// LanguageZh says "Chinese"
-// in the language the app shows.
-func LanguageZh() string { return In(i18n.Locale()).LanguageZh() }
-
-// LanguageZh says "Chinese"
-// in the language of msgs.
-func (msgs Messages) LanguageZh() string {
-	return Catalog.Format(msgs.locale, "languageZh", nil)
-}
-
 // MemstatsChartTitle says "Memory Usage Over Time"
 // in the language the app shows.
 func MemstatsChartTitle() string { return In(i18n.Locale()).MemstatsChartTitle() }
@@ -3996,16 +3598,6 @@ func MemstatsChartTitle() string { return In(i18n.Locale()).MemstatsChartTitle()
 // in the language of msgs.
 func (msgs Messages) MemstatsChartTitle() string {
 	return Catalog.Format(msgs.locale, "memstatsChartTitle", nil)
-}
-
-// MemstatsClear says "Clear"
-// in the language the app shows.
-func MemstatsClear() string { return In(i18n.Locale()).MemstatsClear() }
-
-// MemstatsClear says "Clear"
-// in the language of msgs.
-func (msgs Messages) MemstatsClear() string {
-	return Catalog.Format(msgs.locale, "memstatsClear", nil)
 }
 
 // MemstatsDetails says "Go runtime details"
@@ -4170,16 +3762,6 @@ func (msgs Messages) MemstatsOverhead() string {
 	return Catalog.Format(msgs.locale, "memstatsOverhead", nil)
 }
 
-// MemstatsRefresh says "Refresh"
-// in the language the app shows.
-func MemstatsRefresh() string { return In(i18n.Locale()).MemstatsRefresh() }
-
-// MemstatsRefresh says "Refresh"
-// in the language of msgs.
-func (msgs Messages) MemstatsRefresh() string {
-	return Catalog.Format(msgs.locale, "memstatsRefresh", nil)
-}
-
 // MemstatsSectionGc says "Garbage Collection"
 // in the language the app shows.
 func MemstatsSectionGc() string { return In(i18n.Locale()).MemstatsSectionGc() }
@@ -4270,16 +3852,6 @@ func (msgs Messages) MenuCategory() string {
 	return Catalog.Format(msgs.locale, "menuCategory", nil)
 }
 
-// MenuHistory says "History"
-// in the language the app shows.
-func MenuHistory() string { return In(i18n.Locale()).MenuHistory() }
-
-// MenuHistory says "History"
-// in the language of msgs.
-func (msgs Messages) MenuHistory() string {
-	return Catalog.Format(msgs.locale, "menuHistory", nil)
-}
-
 // MenuMemstats says "Memory"
 // in the language the app shows.
 func MenuMemstats() string { return In(i18n.Locale()).MenuMemstats() }
@@ -4340,16 +3912,6 @@ func (msgs Messages) PythonPluginsAddRule() string {
 	return Catalog.Format(msgs.locale, "pythonPluginsAddRule", nil)
 }
 
-// PythonPluginsCancel says "Cancel"
-// in the language the app shows.
-func PythonPluginsCancel() string { return In(i18n.Locale()).PythonPluginsCancel() }
-
-// PythonPluginsCancel says "Cancel"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsCancel() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsCancel", nil)
-}
-
 // PythonPluginsConfirm says "Confirm"
 // in the language the app shows.
 func PythonPluginsConfirm() string { return In(i18n.Locale()).PythonPluginsConfirm() }
@@ -4388,16 +3950,6 @@ func PythonPluginsCreateTitle() string { return In(i18n.Locale()).PythonPluginsC
 // in the language of msgs.
 func (msgs Messages) PythonPluginsCreateTitle() string {
 	return Catalog.Format(msgs.locale, "pythonPluginsCreateTitle", nil)
-}
-
-// PythonPluginsDelete says "Delete"
-// in the language the app shows.
-func PythonPluginsDelete() string { return In(i18n.Locale()).PythonPluginsDelete() }
-
-// PythonPluginsDelete says "Delete"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsDelete() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsDelete", nil)
 }
 
 // PythonPluginsDeleteFailed says "Could not delete plugin: {error}"
@@ -4498,16 +4050,6 @@ func (msgs Messages) PythonPluginsDescription() string {
 	return Catalog.Format(msgs.locale, "pythonPluginsDescription", nil)
 }
 
-// PythonPluginsDisabled says "Disabled"
-// in the language the app shows.
-func PythonPluginsDisabled() string { return In(i18n.Locale()).PythonPluginsDisabled() }
-
-// PythonPluginsDisabled says "Disabled"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsDisabled() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsDisabled", nil)
-}
-
 // PythonPluginsEditPlugin says "Edit Plugin"
 // in the language the app shows.
 func PythonPluginsEditPlugin() string { return In(i18n.Locale()).PythonPluginsEditPlugin() }
@@ -4548,16 +4090,6 @@ func PythonPluginsEnableFailed(error string) string {
 // in the language of msgs.
 func (msgs Messages) PythonPluginsEnableFailed(error string) string {
 	return Catalog.Format(msgs.locale, "pythonPluginsEnableFailed", map[string]any{"error": error})
-}
-
-// PythonPluginsEnabled says "Enabled"
-// in the language the app shows.
-func PythonPluginsEnabled() string { return In(i18n.Locale()).PythonPluginsEnabled() }
-
-// PythonPluginsEnabled says "Enabled"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsEnabled() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsEnabled", nil)
 }
 
 // PythonPluginsFileDeleted says "File deleted"
@@ -4652,16 +4184,6 @@ func (msgs Messages) PythonPluginsMetadataSaved() string {
 	return Catalog.Format(msgs.locale, "pythonPluginsMetadataSaved", nil)
 }
 
-// PythonPluginsName says "Name"
-// in the language the app shows.
-func PythonPluginsName() string { return In(i18n.Locale()).PythonPluginsName() }
-
-// PythonPluginsName says "Name"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsName() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsName", nil)
-}
-
 // PythonPluginsNameRequired says "Enter a plugin name"
 // in the language the app shows.
 func PythonPluginsNameRequired() string { return In(i18n.Locale()).PythonPluginsNameRequired() }
@@ -4720,16 +4242,6 @@ func PythonPluginsNoSearchResults() string { return In(i18n.Locale()).PythonPlug
 // in the language of msgs.
 func (msgs Messages) PythonPluginsNoSearchResults() string {
 	return Catalog.Format(msgs.locale, "pythonPluginsNoSearchResults", nil)
-}
-
-// PythonPluginsOpenDirectory says "Open plugin directory"
-// in the language the app shows.
-func PythonPluginsOpenDirectory() string { return In(i18n.Locale()).PythonPluginsOpenDirectory() }
-
-// PythonPluginsOpenDirectory says "Open plugin directory"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsOpenDirectory() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsOpenDirectory", nil)
 }
 
 // PythonPluginsOpenDirectoryFailed says "Could not open directory: {error}"
@@ -4916,66 +4428,6 @@ func (msgs Messages) PythonPluginsRulesHint() string {
 	return Catalog.Format(msgs.locale, "pythonPluginsRulesHint", nil)
 }
 
-// PythonPluginsRuntimeDisabled says "Not enabled"
-// in the language the app shows.
-func PythonPluginsRuntimeDisabled() string { return In(i18n.Locale()).PythonPluginsRuntimeDisabled() }
-
-// PythonPluginsRuntimeDisabled says "Not enabled"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsRuntimeDisabled() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsRuntimeDisabled", nil)
-}
-
-// PythonPluginsRuntimeError says "Runtime error"
-// in the language the app shows.
-func PythonPluginsRuntimeError() string { return In(i18n.Locale()).PythonPluginsRuntimeError() }
-
-// PythonPluginsRuntimeError says "Runtime error"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsRuntimeError() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsRuntimeError", nil)
-}
-
-// PythonPluginsRuntimeIdle says "Waiting for first use"
-// in the language the app shows.
-func PythonPluginsRuntimeIdle() string { return In(i18n.Locale()).PythonPluginsRuntimeIdle() }
-
-// PythonPluginsRuntimeIdle says "Waiting for first use"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsRuntimeIdle() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsRuntimeIdle", nil)
-}
-
-// PythonPluginsRuntimeReady says "Ready"
-// in the language the app shows.
-func PythonPluginsRuntimeReady() string { return In(i18n.Locale()).PythonPluginsRuntimeReady() }
-
-// PythonPluginsRuntimeReady says "Ready"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsRuntimeReady() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsRuntimeReady", nil)
-}
-
-// PythonPluginsRuntimeUnknown says "Status unknown"
-// in the language the app shows.
-func PythonPluginsRuntimeUnknown() string { return In(i18n.Locale()).PythonPluginsRuntimeUnknown() }
-
-// PythonPluginsRuntimeUnknown says "Status unknown"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsRuntimeUnknown() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsRuntimeUnknown", nil)
-}
-
-// PythonPluginsSave says "Save"
-// in the language the app shows.
-func PythonPluginsSave() string { return In(i18n.Locale()).PythonPluginsSave() }
-
-// PythonPluginsSave says "Save"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsSave() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsSave", nil)
-}
-
 // PythonPluginsSaveFile says "Save current file"
 // in the language the app shows.
 func PythonPluginsSaveFile() string { return In(i18n.Locale()).PythonPluginsSaveFile() }
@@ -5006,16 +4458,6 @@ func PythonPluginsSearchPlaceholder() string {
 // in the language of msgs.
 func (msgs Messages) PythonPluginsSearchPlaceholder() string {
 	return Catalog.Format(msgs.locale, "pythonPluginsSearchPlaceholder", nil)
-}
-
-// PythonPluginsTitle says "Python Plugins"
-// in the language the app shows.
-func PythonPluginsTitle() string { return In(i18n.Locale()).PythonPluginsTitle() }
-
-// PythonPluginsTitle says "Python Plugins"
-// in the language of msgs.
-func (msgs Messages) PythonPluginsTitle() string {
-	return Catalog.Format(msgs.locale, "pythonPluginsTitle", nil)
 }
 
 // PythonPluginsValidate says "Validate"
@@ -5096,14 +4538,54 @@ func (msgs Messages) PythonPluginsValidationValid() string {
 	return Catalog.Format(msgs.locale, "pythonPluginsValidationValid", nil)
 }
 
-// ResendModalCancel says "Cancel"
+// PythonRuntimeDisabled says "Not enabled"
 // in the language the app shows.
-func ResendModalCancel() string { return In(i18n.Locale()).ResendModalCancel() }
+func PythonRuntimeDisabled() string { return In(i18n.Locale()).PythonRuntimeDisabled() }
 
-// ResendModalCancel says "Cancel"
+// PythonRuntimeDisabled says "Not enabled"
 // in the language of msgs.
-func (msgs Messages) ResendModalCancel() string {
-	return Catalog.Format(msgs.locale, "resendModalCancel", nil)
+func (msgs Messages) PythonRuntimeDisabled() string {
+	return Catalog.Format(msgs.locale, "pythonRuntimeDisabled", nil)
+}
+
+// PythonRuntimeError says "Runtime error"
+// in the language the app shows.
+func PythonRuntimeError() string { return In(i18n.Locale()).PythonRuntimeError() }
+
+// PythonRuntimeError says "Runtime error"
+// in the language of msgs.
+func (msgs Messages) PythonRuntimeError() string {
+	return Catalog.Format(msgs.locale, "pythonRuntimeError", nil)
+}
+
+// PythonRuntimeIdle says "Waiting for first use"
+// in the language the app shows.
+func PythonRuntimeIdle() string { return In(i18n.Locale()).PythonRuntimeIdle() }
+
+// PythonRuntimeIdle says "Waiting for first use"
+// in the language of msgs.
+func (msgs Messages) PythonRuntimeIdle() string {
+	return Catalog.Format(msgs.locale, "pythonRuntimeIdle", nil)
+}
+
+// PythonRuntimeReady says "Ready"
+// in the language the app shows.
+func PythonRuntimeReady() string { return In(i18n.Locale()).PythonRuntimeReady() }
+
+// PythonRuntimeReady says "Ready"
+// in the language of msgs.
+func (msgs Messages) PythonRuntimeReady() string {
+	return Catalog.Format(msgs.locale, "pythonRuntimeReady", nil)
+}
+
+// PythonRuntimeUnknown says "Status unknown"
+// in the language the app shows.
+func PythonRuntimeUnknown() string { return In(i18n.Locale()).PythonRuntimeUnknown() }
+
+// PythonRuntimeUnknown says "Status unknown"
+// in the language of msgs.
+func (msgs Messages) PythonRuntimeUnknown() string {
+	return Catalog.Format(msgs.locale, "pythonRuntimeUnknown", nil)
 }
 
 // ResendModalCancelled says "Resending stopped. Requests already sent cannot be undone."
@@ -5166,16 +4648,6 @@ func (msgs Messages) ResendModalInterval() string {
 	return Catalog.Format(msgs.locale, "resendModalInterval", nil)
 }
 
-// ResendModalStop says "Stop"
-// in the language the app shows.
-func ResendModalStop() string { return In(i18n.Locale()).ResendModalStop() }
-
-// ResendModalStop says "Stop"
-// in the language of msgs.
-func (msgs Messages) ResendModalStop() string {
-	return Catalog.Format(msgs.locale, "resendModalStop", nil)
-}
-
 // ResendModalSuccess says "Done: {success} succeeded, {failed} failed"
 // in the language the app shows.
 func ResendModalSuccess(failed string, success string) string {
@@ -5206,18 +4678,6 @@ func ResendModalUpstreamProxy() string { return In(i18n.Locale()).ResendModalUps
 // in the language of msgs.
 func (msgs Messages) ResendModalUpstreamProxy() string {
 	return Catalog.Format(msgs.locale, "resendModalUpstreamProxy", nil)
-}
-
-// ResendModalUpstreamProxyPlaceholder says "e.g. http://127.0.0.1:8888"
-// in the language the app shows.
-func ResendModalUpstreamProxyPlaceholder() string {
-	return In(i18n.Locale()).ResendModalUpstreamProxyPlaceholder()
-}
-
-// ResendModalUpstreamProxyPlaceholder says "e.g. http://127.0.0.1:8888"
-// in the language of msgs.
-func (msgs Messages) ResendModalUpstreamProxyPlaceholder() string {
-	return Catalog.Format(msgs.locale, "resendModalUpstreamProxyPlaceholder", nil)
 }
 
 // ResendModalUseProxy says "Via MITM Proxy"
@@ -5270,16 +4730,6 @@ func (msgs Messages) RewriteRulesActionResponse() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesActionResponse", nil)
 }
 
-// RewriteRulesAddOperation says "Add"
-// in the language the app shows.
-func RewriteRulesAddOperation() string { return In(i18n.Locale()).RewriteRulesAddOperation() }
-
-// RewriteRulesAddOperation says "Add"
-// in the language of msgs.
-func (msgs Messages) RewriteRulesAddOperation() string {
-	return Catalog.Format(msgs.locale, "rewriteRulesAddOperation", nil)
-}
-
 // RewriteRulesBody says "Body"
 // in the language the app shows.
 func RewriteRulesBody() string { return In(i18n.Locale()).RewriteRulesBody() }
@@ -5330,21 +4780,11 @@ func (msgs Messages) RewriteRulesBodyReplace() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesBodyReplace", nil)
 }
 
-// RewriteRulesCancel says "Cancel"
-// in the language the app shows.
-func RewriteRulesCancel() string { return In(i18n.Locale()).RewriteRulesCancel() }
-
-// RewriteRulesCancel says "Cancel"
-// in the language of msgs.
-func (msgs Messages) RewriteRulesCancel() string {
-	return Catalog.Format(msgs.locale, "rewriteRulesCancel", nil)
-}
-
-// RewriteRulesConflict says "This rule changed or was deleted elsewhere. Your edits are kept. Saving overwrites the latest version or recreates a …"
+// RewriteRulesConflict says "Rule changed or deleted elsewhere; your edits are kept. Saving overwrites it, or recreates it disabled."
 // in the language the app shows.
 func RewriteRulesConflict() string { return In(i18n.Locale()).RewriteRulesConflict() }
 
-// RewriteRulesConflict says "This rule changed or was deleted elsewhere. Your edits are kept. Saving overwrites the latest version or recreates a …"
+// RewriteRulesConflict says "Rule changed or deleted elsewhere; your edits are kept. Saving overwrites it, or recreates it disabled."
 // in the language of msgs.
 func (msgs Messages) RewriteRulesConflict() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesConflict", nil)
@@ -5360,16 +4800,6 @@ func (msgs Messages) RewriteRulesDelete() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesDelete", nil)
 }
 
-// RewriteRulesDeleteAction says "Delete"
-// in the language the app shows.
-func RewriteRulesDeleteAction() string { return In(i18n.Locale()).RewriteRulesDeleteAction() }
-
-// RewriteRulesDeleteAction says "Delete"
-// in the language of msgs.
-func (msgs Messages) RewriteRulesDeleteAction() string {
-	return Catalog.Format(msgs.locale, "rewriteRulesDeleteAction", nil)
-}
-
 // RewriteRulesDeleteConfirm says "Delete “{name}”? This cannot be undone."
 // in the language the app shows.
 func RewriteRulesDeleteConfirm(name string) string {
@@ -5382,13 +4812,13 @@ func (msgs Messages) RewriteRulesDeleteConfirm(name string) string {
 	return Catalog.Format(msgs.locale, "rewriteRulesDeleteConfirm", map[string]any{"name": name})
 }
 
-// RewriteRulesDeleteDirty says "“{name}” has unsaved changes. Deleting it permanently removes the rule and its unsaved changes."
+// RewriteRulesDeleteDirty says "“{name}” has unsaved changes. Delete the rule and discard them permanently?"
 // in the language the app shows.
 func RewriteRulesDeleteDirty(name string) string {
 	return In(i18n.Locale()).RewriteRulesDeleteDirty(name)
 }
 
-// RewriteRulesDeleteDirty says "“{name}” has unsaved changes. Deleting it permanently removes the rule and its unsaved changes."
+// RewriteRulesDeleteDirty says "“{name}” has unsaved changes. Delete the rule and discard them permanently?"
 // in the language of msgs.
 func (msgs Messages) RewriteRulesDeleteDirty(name string) string {
 	return Catalog.Format(msgs.locale, "rewriteRulesDeleteDirty", map[string]any{"name": name})
@@ -5586,16 +5016,6 @@ func (msgs Messages) RewriteRulesMoveUp() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesMoveUp", nil)
 }
 
-// RewriteRulesName says "Name"
-// in the language the app shows.
-func RewriteRulesName() string { return In(i18n.Locale()).RewriteRulesName() }
-
-// RewriteRulesName says "Name"
-// in the language of msgs.
-func (msgs Messages) RewriteRulesName() string {
-	return Catalog.Format(msgs.locale, "rewriteRulesName", nil)
-}
-
 // RewriteRulesNewName says "Untitled rule"
 // in the language the app shows.
 func RewriteRulesNewName() string { return In(i18n.Locale()).RewriteRulesNewName() }
@@ -5656,26 +5076,6 @@ func (msgs Messages) RewriteRulesOperation() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesOperation", nil)
 }
 
-// RewriteRulesOperationAdd says "Add"
-// in the language the app shows.
-func RewriteRulesOperationAdd() string { return In(i18n.Locale()).RewriteRulesOperationAdd() }
-
-// RewriteRulesOperationAdd says "Add"
-// in the language of msgs.
-func (msgs Messages) RewriteRulesOperationAdd() string {
-	return Catalog.Format(msgs.locale, "rewriteRulesOperationAdd", nil)
-}
-
-// RewriteRulesOperationDelete says "Delete"
-// in the language the app shows.
-func RewriteRulesOperationDelete() string { return In(i18n.Locale()).RewriteRulesOperationDelete() }
-
-// RewriteRulesOperationDelete says "Delete"
-// in the language of msgs.
-func (msgs Messages) RewriteRulesOperationDelete() string {
-	return Catalog.Format(msgs.locale, "rewriteRulesOperationDelete", nil)
-}
-
 // RewriteRulesOperationSet says "Set"
 // in the language the app shows.
 func RewriteRulesOperationSet() string { return In(i18n.Locale()).RewriteRulesOperationSet() }
@@ -5696,11 +5096,11 @@ func (msgs Messages) RewriteRulesOperationsHelp() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesOperationsHelp", nil)
 }
 
-// RewriteRulesOperationsHint says "Run in order. Add keeps duplicates; Set replaces all matches with one value; Delete removes all matches."
+// RewriteRulesOperationsHint says "Runs in order: Add keeps duplicates, Set replaces all matches, Delete removes all."
 // in the language the app shows.
 func RewriteRulesOperationsHint() string { return In(i18n.Locale()).RewriteRulesOperationsHint() }
 
-// RewriteRulesOperationsHint says "Run in order. Add keeps duplicates; Set replaces all matches with one value; Delete removes all matches."
+// RewriteRulesOperationsHint says "Runs in order: Add keeps duplicates, Set replaces all matches, Delete removes all."
 // in the language of msgs.
 func (msgs Messages) RewriteRulesOperationsHint() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesOperationsHint", nil)
@@ -5852,11 +5252,11 @@ func (msgs Messages) RewriteRulesRegexTestEdit() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesRegexTestEdit", nil)
 }
 
-// RewriteRulesRegexTestHint says "Edit a sample, then preview. Changing the pattern or replacement updates the preview automatically. No save or reques…"
+// RewriteRulesRegexTestHint says "Edit a sample and preview. Pattern or replacement edits auto-update; nothing is saved or sent."
 // in the language the app shows.
 func RewriteRulesRegexTestHint() string { return In(i18n.Locale()).RewriteRulesRegexTestHint() }
 
-// RewriteRulesRegexTestHint says "Edit a sample, then preview. Changing the pattern or replacement updates the preview automatically. No save or reques…"
+// RewriteRulesRegexTestHint says "Edit a sample and preview. Pattern or replacement edits auto-update; nothing is saved or sent."
 // in the language of msgs.
 func (msgs Messages) RewriteRulesRegexTestHint() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesRegexTestHint", nil)
@@ -5924,16 +5324,6 @@ func (msgs Messages) RewriteRulesRegexTestUpdating() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesRegexTestUpdating", nil)
 }
 
-// RewriteRulesRegexTestWrap says "Word wrap"
-// in the language the app shows.
-func RewriteRulesRegexTestWrap() string { return In(i18n.Locale()).RewriteRulesRegexTestWrap() }
-
-// RewriteRulesRegexTestWrap says "Word wrap"
-// in the language of msgs.
-func (msgs Messages) RewriteRulesRegexTestWrap() string {
-	return Catalog.Format(msgs.locale, "rewriteRulesRegexTestWrap", nil)
-}
-
 // RewriteRulesRemoveOperation says "Remove"
 // in the language the app shows.
 func RewriteRulesRemoveOperation() string { return In(i18n.Locale()).RewriteRulesRemoveOperation() }
@@ -5982,16 +5372,6 @@ func RewriteRulesRevert() string { return In(i18n.Locale()).RewriteRulesRevert()
 // in the language of msgs.
 func (msgs Messages) RewriteRulesRevert() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesRevert", nil)
-}
-
-// RewriteRulesSave says "Save"
-// in the language the app shows.
-func RewriteRulesSave() string { return In(i18n.Locale()).RewriteRulesSave() }
-
-// RewriteRulesSave says "Save"
-// in the language of msgs.
-func (msgs Messages) RewriteRulesSave() string {
-	return Catalog.Format(msgs.locale, "rewriteRulesSave", nil)
 }
 
 // RewriteRulesSaveContinue says "Save and continue"
@@ -6054,16 +5434,6 @@ func RewriteRulesTestUrl() string { return In(i18n.Locale()).RewriteRulesTestUrl
 // in the language of msgs.
 func (msgs Messages) RewriteRulesTestUrl() string {
 	return Catalog.Format(msgs.locale, "rewriteRulesTestUrl", nil)
-}
-
-// RewriteRulesTitle says "Rewrite Rules"
-// in the language the app shows.
-func RewriteRulesTitle() string { return In(i18n.Locale()).RewriteRulesTitle() }
-
-// RewriteRulesTitle says "Rewrite Rules"
-// in the language of msgs.
-func (msgs Messages) RewriteRulesTitle() string {
-	return Catalog.Format(msgs.locale, "rewriteRulesTitle", nil)
 }
 
 // RewriteRulesUnavailable says "Unavailable"
@@ -6178,16 +5548,6 @@ func (msgs Messages) SettingsAddClientCert() string {
 	return Catalog.Format(msgs.locale, "settingsAddClientCert", nil)
 }
 
-// SettingsAddDomainFilter says "Add"
-// in the language the app shows.
-func SettingsAddDomainFilter() string { return In(i18n.Locale()).SettingsAddDomainFilter() }
-
-// SettingsAddDomainFilter says "Add"
-// in the language of msgs.
-func (msgs Messages) SettingsAddDomainFilter() string {
-	return Catalog.Format(msgs.locale, "settingsAddDomainFilter", nil)
-}
-
 // SettingsAddPathManually says "Enter Path Manually"
 // in the language the app shows.
 func SettingsAddPathManually() string { return In(i18n.Locale()).SettingsAddPathManually() }
@@ -6196,16 +5556,6 @@ func SettingsAddPathManually() string { return In(i18n.Locale()).SettingsAddPath
 // in the language of msgs.
 func (msgs Messages) SettingsAddPathManually() string {
 	return Catalog.Format(msgs.locale, "settingsAddPathManually", nil)
-}
-
-// SettingsAddRootCa says "Add"
-// in the language the app shows.
-func SettingsAddRootCa() string { return In(i18n.Locale()).SettingsAddRootCa() }
-
-// SettingsAddRootCa says "Add"
-// in the language of msgs.
-func (msgs Messages) SettingsAddRootCa() string {
-	return Catalog.Format(msgs.locale, "settingsAddRootCa", nil)
 }
 
 // SettingsAddRootCaAction says "Add Root CA"
@@ -6288,11 +5638,11 @@ func (msgs Messages) SettingsCaCertExists() string {
 	return Catalog.Format(msgs.locale, "settingsCaCertExists", nil)
 }
 
-// SettingsCaFilesMissing says "Custom CA certificate or key file not found. Check the paths or select the files."
+// SettingsCaFilesMissing says "Custom CA certificate or key not found. Check or reselect files."
 // in the language the app shows.
 func SettingsCaFilesMissing() string { return In(i18n.Locale()).SettingsCaFilesMissing() }
 
-// SettingsCaFilesMissing says "Custom CA certificate or key file not found. Check the paths or select the files."
+// SettingsCaFilesMissing says "Custom CA certificate or key not found. Check or reselect files."
 // in the language of msgs.
 func (msgs Messages) SettingsCaFilesMissing() string {
 	return Catalog.Format(msgs.locale, "settingsCaFilesMissing", nil)
@@ -6516,28 +5866,16 @@ func (msgs Messages) SettingsCaTrustErrorsCaTrustLoginKeychainUnavailable() stri
 	return Catalog.Format(msgs.locale, "settingsCaTrustErrorsCaTrustLoginKeychainUnavailable", nil)
 }
 
-// SettingsCaTrustErrorsCaTrustTimeout says "System authentication or the certificate operation timed out. Check its status and retry."
+// SettingsCaTrustErrorsCaTrustTimeout says "Authentication or certificate operation timed out. Check status and retry."
 // in the language the app shows.
 func SettingsCaTrustErrorsCaTrustTimeout() string {
 	return In(i18n.Locale()).SettingsCaTrustErrorsCaTrustTimeout()
 }
 
-// SettingsCaTrustErrorsCaTrustTimeout says "System authentication or the certificate operation timed out. Check its status and retry."
+// SettingsCaTrustErrorsCaTrustTimeout says "Authentication or certificate operation timed out. Check status and retry."
 // in the language of msgs.
 func (msgs Messages) SettingsCaTrustErrorsCaTrustTimeout() string {
 	return Catalog.Format(msgs.locale, "settingsCaTrustErrorsCaTrustTimeout", nil)
-}
-
-// SettingsCaTrustErrorsCaTrustUninstallFirst says "Uninstall the current user's CA before regenerating it."
-// in the language the app shows.
-func SettingsCaTrustErrorsCaTrustUninstallFirst() string {
-	return In(i18n.Locale()).SettingsCaTrustErrorsCaTrustUninstallFirst()
-}
-
-// SettingsCaTrustErrorsCaTrustUninstallFirst says "Uninstall the current user's CA before regenerating it."
-// in the language of msgs.
-func (msgs Messages) SettingsCaTrustErrorsCaTrustUninstallFirst() string {
-	return Catalog.Format(msgs.locale, "settingsCaTrustErrorsCaTrustUninstallFirst", nil)
 }
 
 // SettingsCaTrustErrorsCaTrustUnsupported says "One-click CA installation and removal are not yet supported on this platform."
@@ -6552,13 +5890,13 @@ func (msgs Messages) SettingsCaTrustErrorsCaTrustUnsupported() string {
 	return Catalog.Format(msgs.locale, "settingsCaTrustErrorsCaTrustUnsupported", nil)
 }
 
-// SettingsCaTrustErrorsCaTrustVerificationFailed says "The installation status could not be verified after the operation. Refresh and retry."
+// SettingsCaTrustErrorsCaTrustVerificationFailed says "Could not verify CA installation status. Refresh and retry."
 // in the language the app shows.
 func SettingsCaTrustErrorsCaTrustVerificationFailed() string {
 	return In(i18n.Locale()).SettingsCaTrustErrorsCaTrustVerificationFailed()
 }
 
-// SettingsCaTrustErrorsCaTrustVerificationFailed says "The installation status could not be verified after the operation. Refresh and retry."
+// SettingsCaTrustErrorsCaTrustVerificationFailed says "Could not verify CA installation status. Refresh and retry."
 // in the language of msgs.
 func (msgs Messages) SettingsCaTrustErrorsCaTrustVerificationFailed() string {
 	return Catalog.Format(msgs.locale, "settingsCaTrustErrorsCaTrustVerificationFailed", nil)
@@ -6636,13 +5974,13 @@ func (msgs Messages) SettingsCaTrustPartial() string {
 	return Catalog.Format(msgs.locale, "settingsCaTrustPartial", nil)
 }
 
-// SettingsCaTrustStatusUnavailable says "Current user: installation status unavailable. Reopen Proxy settings to retry."
+// SettingsCaTrustStatusUnavailable says "Current user: status unavailable. Reopen Proxy settings to retry."
 // in the language the app shows.
 func SettingsCaTrustStatusUnavailable() string {
 	return In(i18n.Locale()).SettingsCaTrustStatusUnavailable()
 }
 
-// SettingsCaTrustStatusUnavailable says "Current user: installation status unavailable. Reopen Proxy settings to retry."
+// SettingsCaTrustStatusUnavailable says "Current user: status unavailable. Reopen Proxy settings to retry."
 // in the language of msgs.
 func (msgs Messages) SettingsCaTrustStatusUnavailable() string {
 	return Catalog.Format(msgs.locale, "settingsCaTrustStatusUnavailable", nil)
@@ -6774,16 +6112,6 @@ func (msgs Messages) SettingsCertificateFileFilter() string {
 	return Catalog.Format(msgs.locale, "settingsCertificateFileFilter", nil)
 }
 
-// SettingsClearAction says "Clear"
-// in the language the app shows.
-func SettingsClearAction() string { return In(i18n.Locale()).SettingsClearAction() }
-
-// SettingsClearAction says "Clear"
-// in the language of msgs.
-func (msgs Messages) SettingsClearAction() string {
-	return Catalog.Format(msgs.locale, "settingsClearAction", nil)
-}
-
 // SettingsClearAllData says "Clear Caches and History"
 // in the language the app shows.
 func SettingsClearAllData() string { return In(i18n.Locale()).SettingsClearAllData() }
@@ -6804,11 +6132,11 @@ func (msgs Messages) SettingsClearAllDataConfirm() string {
 	return Catalog.Format(msgs.locale, "settingsClearAllDataConfirm", nil)
 }
 
-// SettingsClearAllDataDesc says "Clear caches and readable history. Keep collections and settings."
+// SettingsClearAllDataDesc says "Clear caches and readable history. Keep API collections and settings."
 // in the language the app shows.
 func SettingsClearAllDataDesc() string { return In(i18n.Locale()).SettingsClearAllDataDesc() }
 
-// SettingsClearAllDataDesc says "Clear caches and readable history. Keep collections and settings."
+// SettingsClearAllDataDesc says "Clear caches and readable history. Keep API collections and settings."
 // in the language of msgs.
 func (msgs Messages) SettingsClearAllDataDesc() string {
 	return Catalog.Format(msgs.locale, "settingsClearAllDataDesc", nil)
@@ -6866,26 +6194,6 @@ func (msgs Messages) SettingsClearCacheSuccess() string {
 	return Catalog.Format(msgs.locale, "settingsClearCacheSuccess", nil)
 }
 
-// SettingsClientCertDisabled says "Disabled"
-// in the language the app shows.
-func SettingsClientCertDisabled() string { return In(i18n.Locale()).SettingsClientCertDisabled() }
-
-// SettingsClientCertDisabled says "Disabled"
-// in the language of msgs.
-func (msgs Messages) SettingsClientCertDisabled() string {
-	return Catalog.Format(msgs.locale, "settingsClientCertDisabled", nil)
-}
-
-// SettingsClientCertEnabled says "Enabled"
-// in the language the app shows.
-func SettingsClientCertEnabled() string { return In(i18n.Locale()).SettingsClientCertEnabled() }
-
-// SettingsClientCertEnabled says "Enabled"
-// in the language of msgs.
-func (msgs Messages) SettingsClientCertEnabled() string {
-	return Catalog.Format(msgs.locale, "settingsClientCertEnabled", nil)
-}
-
 // SettingsClientCertFile says "Certificate File"
 // in the language the app shows.
 func SettingsClientCertFile() string { return In(i18n.Locale()).SettingsClientCertFile() }
@@ -6896,23 +6204,13 @@ func (msgs Messages) SettingsClientCertFile() string {
 	return Catalog.Format(msgs.locale, "settingsClientCertFile", nil)
 }
 
-// SettingsClientCertHostname says "Hostname"
-// in the language the app shows.
-func SettingsClientCertHostname() string { return In(i18n.Locale()).SettingsClientCertHostname() }
-
-// SettingsClientCertHostname says "Hostname"
-// in the language of msgs.
-func (msgs Messages) SettingsClientCertHostname() string {
-	return Catalog.Format(msgs.locale, "settingsClientCertHostname", nil)
-}
-
-// SettingsClientCertMissingFields says "Fill in before enabling: {fields}"
+// SettingsClientCertMissingFields says "Required while enabled: {fields}"
 // in the language the app shows.
 func SettingsClientCertMissingFields(fields string) string {
 	return In(i18n.Locale()).SettingsClientCertMissingFields(fields)
 }
 
-// SettingsClientCertMissingFields says "Fill in before enabling: {fields}"
+// SettingsClientCertMissingFields says "Required while enabled: {fields}"
 // in the language of msgs.
 func (msgs Messages) SettingsClientCertMissingFields(fields string) string {
 	return Catalog.Format(msgs.locale, "settingsClientCertMissingFields", map[string]any{"fields": fields})
@@ -6928,16 +6226,6 @@ func SettingsClientCertNewTitle(index string) string {
 // in the language of msgs.
 func (msgs Messages) SettingsClientCertNewTitle(index string) string {
 	return Catalog.Format(msgs.locale, "settingsClientCertNewTitle", map[string]any{"index": index})
-}
-
-// SettingsClientCertPath says "Certificate Path"
-// in the language the app shows.
-func SettingsClientCertPath() string { return In(i18n.Locale()).SettingsClientCertPath() }
-
-// SettingsClientCertPath says "Certificate Path"
-// in the language of msgs.
-func (msgs Messages) SettingsClientCertPath() string {
-	return Catalog.Format(msgs.locale, "settingsClientCertPath", nil)
 }
 
 // SettingsClientCertPathPlaceholder says "Select a .crt / .cer / .pem file"
@@ -7018,16 +6306,6 @@ func SettingsClientKeyFile() string { return In(i18n.Locale()).SettingsClientKey
 // in the language of msgs.
 func (msgs Messages) SettingsClientKeyFile() string {
 	return Catalog.Format(msgs.locale, "settingsClientKeyFile", nil)
-}
-
-// SettingsClientKeyPath says "Key Path"
-// in the language the app shows.
-func SettingsClientKeyPath() string { return In(i18n.Locale()).SettingsClientKeyPath() }
-
-// SettingsClientKeyPath says "Key Path"
-// in the language of msgs.
-func (msgs Messages) SettingsClientKeyPath() string {
-	return Catalog.Format(msgs.locale, "settingsClientKeyPath", nil)
 }
 
 // SettingsClientKeyPathPlaceholder says "Select a .key / .pem file"
@@ -7120,16 +6398,6 @@ func SettingsErrorLoadCaInfo() string { return In(i18n.Locale()).SettingsErrorLo
 // in the language of msgs.
 func (msgs Messages) SettingsErrorLoadCaInfo() string {
 	return Catalog.Format(msgs.locale, "settingsErrorLoadCaInfo", nil)
-}
-
-// SettingsErrorLoadFonts says "Failed to load system fonts."
-// in the language the app shows.
-func SettingsErrorLoadFonts() string { return In(i18n.Locale()).SettingsErrorLoadFonts() }
-
-// SettingsErrorLoadFonts says "Failed to load system fonts."
-// in the language of msgs.
-func (msgs Messages) SettingsErrorLoadFonts() string {
-	return Catalog.Format(msgs.locale, "settingsErrorLoadFonts", nil)
 }
 
 // SettingsErrorSelectCertificateFile says "Failed to select certificate file: {error}"
@@ -7628,16 +6896,6 @@ func (msgs Messages) SettingsOtherUnsavedNotice() string {
 	return Catalog.Format(msgs.locale, "settingsOtherUnsavedNotice", nil)
 }
 
-// SettingsPathTagPlaceholder says "Enter a path and press Enter"
-// in the language the app shows.
-func SettingsPathTagPlaceholder() string { return In(i18n.Locale()).SettingsPathTagPlaceholder() }
-
-// SettingsPathTagPlaceholder says "Enter a path and press Enter"
-// in the language of msgs.
-func (msgs Messages) SettingsPathTagPlaceholder() string {
-	return Catalog.Format(msgs.locale, "settingsPathTagPlaceholder", nil)
-}
-
 // SettingsPrivateKeyFileFilter says "Private Key Files"
 // in the language the app shows.
 func SettingsPrivateKeyFileFilter() string { return In(i18n.Locale()).SettingsPrivateKeyFileFilter() }
@@ -7708,18 +6966,6 @@ func (msgs Messages) SettingsPythonInterpreterDetect() string {
 	return Catalog.Format(msgs.locale, "settingsPythonInterpreterDetect", nil)
 }
 
-// SettingsPythonInterpreterDetectCancel says "Cancel"
-// in the language the app shows.
-func SettingsPythonInterpreterDetectCancel() string {
-	return In(i18n.Locale()).SettingsPythonInterpreterDetectCancel()
-}
-
-// SettingsPythonInterpreterDetectCancel says "Cancel"
-// in the language of msgs.
-func (msgs Messages) SettingsPythonInterpreterDetectCancel() string {
-	return Catalog.Format(msgs.locale, "settingsPythonInterpreterDetectCancel", nil)
-}
-
 // SettingsPythonInterpreterDetectCurrent says "Current"
 // in the language the app shows.
 func SettingsPythonInterpreterDetectCurrent() string {
@@ -7732,13 +6978,13 @@ func (msgs Messages) SettingsPythonInterpreterDetectCurrent() string {
 	return Catalog.Format(msgs.locale, "settingsPythonInterpreterDetectCurrent", nil)
 }
 
-// SettingsPythonInterpreterDetectDescription says "Choose the Python interpreter used by plugins; it takes effect only after you save settings."
+// SettingsPythonInterpreterDetectDescription says "Choose a Python interpreter for plugins. Save settings to apply."
 // in the language the app shows.
 func SettingsPythonInterpreterDetectDescription() string {
 	return In(i18n.Locale()).SettingsPythonInterpreterDetectDescription()
 }
 
-// SettingsPythonInterpreterDetectDescription says "Choose the Python interpreter used by plugins; it takes effect only after you save settings."
+// SettingsPythonInterpreterDetectDescription says "Choose a Python interpreter for plugins. Save settings to apply."
 // in the language of msgs.
 func (msgs Messages) SettingsPythonInterpreterDetectDescription() string {
 	return Catalog.Format(msgs.locale, "settingsPythonInterpreterDetectDescription", nil)
@@ -7910,56 +7156,6 @@ func (msgs Messages) SettingsPythonPluginsEnabledLabel() string {
 	return Catalog.Format(msgs.locale, "settingsPythonPluginsEnabledLabel", nil)
 }
 
-// SettingsPythonRuntimeDisabled says "Not enabled"
-// in the language the app shows.
-func SettingsPythonRuntimeDisabled() string { return In(i18n.Locale()).SettingsPythonRuntimeDisabled() }
-
-// SettingsPythonRuntimeDisabled says "Not enabled"
-// in the language of msgs.
-func (msgs Messages) SettingsPythonRuntimeDisabled() string {
-	return Catalog.Format(msgs.locale, "settingsPythonRuntimeDisabled", nil)
-}
-
-// SettingsPythonRuntimeError says "Runtime error"
-// in the language the app shows.
-func SettingsPythonRuntimeError() string { return In(i18n.Locale()).SettingsPythonRuntimeError() }
-
-// SettingsPythonRuntimeError says "Runtime error"
-// in the language of msgs.
-func (msgs Messages) SettingsPythonRuntimeError() string {
-	return Catalog.Format(msgs.locale, "settingsPythonRuntimeError", nil)
-}
-
-// SettingsPythonRuntimeIdle says "Waiting for first use"
-// in the language the app shows.
-func SettingsPythonRuntimeIdle() string { return In(i18n.Locale()).SettingsPythonRuntimeIdle() }
-
-// SettingsPythonRuntimeIdle says "Waiting for first use"
-// in the language of msgs.
-func (msgs Messages) SettingsPythonRuntimeIdle() string {
-	return Catalog.Format(msgs.locale, "settingsPythonRuntimeIdle", nil)
-}
-
-// SettingsPythonRuntimeReady says "Ready"
-// in the language the app shows.
-func SettingsPythonRuntimeReady() string { return In(i18n.Locale()).SettingsPythonRuntimeReady() }
-
-// SettingsPythonRuntimeReady says "Ready"
-// in the language of msgs.
-func (msgs Messages) SettingsPythonRuntimeReady() string {
-	return Catalog.Format(msgs.locale, "settingsPythonRuntimeReady", nil)
-}
-
-// SettingsPythonRuntimeUnknown says "Status unknown"
-// in the language the app shows.
-func SettingsPythonRuntimeUnknown() string { return In(i18n.Locale()).SettingsPythonRuntimeUnknown() }
-
-// SettingsPythonRuntimeUnknown says "Status unknown"
-// in the language of msgs.
-func (msgs Messages) SettingsPythonRuntimeUnknown() string {
-	return Catalog.Format(msgs.locale, "settingsPythonRuntimeUnknown", nil)
-}
-
 // SettingsPythonRuntimeVersion says "Current environment: {version}"
 // in the language the app shows.
 func SettingsPythonRuntimeVersion(version string) string {
@@ -7970,18 +7166,6 @@ func SettingsPythonRuntimeVersion(version string) string {
 // in the language of msgs.
 func (msgs Messages) SettingsPythonRuntimeVersion(version string) string {
 	return Catalog.Format(msgs.locale, "settingsPythonRuntimeVersion", map[string]any{"version": version})
-}
-
-// SettingsPythonTrustedCodeCancel says "Cancel"
-// in the language the app shows.
-func SettingsPythonTrustedCodeCancel() string {
-	return In(i18n.Locale()).SettingsPythonTrustedCodeCancel()
-}
-
-// SettingsPythonTrustedCodeCancel says "Cancel"
-// in the language of msgs.
-func (msgs Messages) SettingsPythonTrustedCodeCancel() string {
-	return Catalog.Format(msgs.locale, "settingsPythonTrustedCodeCancel", nil)
 }
 
 // SettingsPythonTrustedCodeConfirm says "I Understand and Enable"
@@ -7996,13 +7180,13 @@ func (msgs Messages) SettingsPythonTrustedCodeConfirm() string {
 	return Catalog.Format(msgs.locale, "settingsPythonTrustedCodeConfirm", nil)
 }
 
-// SettingsPythonTrustedCodeConfirmMessage says "When enabled, Python plugins and current request scripts can run locally. Run trusted code only."
+// SettingsPythonTrustedCodeConfirmMessage says "Python plugins and request scripts will run locally. Only run trusted code."
 // in the language the app shows.
 func SettingsPythonTrustedCodeConfirmMessage() string {
 	return In(i18n.Locale()).SettingsPythonTrustedCodeConfirmMessage()
 }
 
-// SettingsPythonTrustedCodeConfirmMessage says "When enabled, Python plugins and current request scripts can run locally. Run trusted code only."
+// SettingsPythonTrustedCodeConfirmMessage says "Python plugins and request scripts will run locally. Only run trusted code."
 // in the language of msgs.
 func (msgs Messages) SettingsPythonTrustedCodeConfirmMessage() string {
 	return Catalog.Format(msgs.locale, "settingsPythonTrustedCodeConfirmMessage", nil)
@@ -8060,16 +7244,6 @@ func (msgs Messages) SettingsQuitDirtyTitle() string {
 	return Catalog.Format(msgs.locale, "settingsQuitDirtyTitle", nil)
 }
 
-// SettingsRefresh says "Refresh"
-// in the language the app shows.
-func SettingsRefresh() string { return In(i18n.Locale()).SettingsRefresh() }
-
-// SettingsRefresh says "Refresh"
-// in the language of msgs.
-func (msgs Messages) SettingsRefresh() string {
-	return Catalog.Format(msgs.locale, "settingsRefresh", nil)
-}
-
 // SettingsRegenerateCa says "Regenerate CA"
 // in the language the app shows.
 func SettingsRegenerateCa() string { return In(i18n.Locale()).SettingsRegenerateCa() }
@@ -8080,11 +7254,11 @@ func (msgs Messages) SettingsRegenerateCa() string {
 	return Catalog.Format(msgs.locale, "settingsRegenerateCa", nil)
 }
 
-// SettingsRegenerateCaConfirm says "The current CA certificate and key will be backed up and replaced. Applies after a proxy restart."
+// SettingsRegenerateCaConfirm says "Back up and replace the current CA certificate and key? Takes effect after proxy restart."
 // in the language the app shows.
 func SettingsRegenerateCaConfirm() string { return In(i18n.Locale()).SettingsRegenerateCaConfirm() }
 
-// SettingsRegenerateCaConfirm says "The current CA certificate and key will be backed up and replaced. Applies after a proxy restart."
+// SettingsRegenerateCaConfirm says "Back up and replace the current CA certificate and key? Takes effect after proxy restart."
 // in the language of msgs.
 func (msgs Messages) SettingsRegenerateCaConfirm() string {
 	return Catalog.Format(msgs.locale, "settingsRegenerateCaConfirm", nil)
@@ -8176,16 +7350,6 @@ func (msgs Messages) SettingsRootCaPathPlaceholder() string {
 	return Catalog.Format(msgs.locale, "settingsRootCaPathPlaceholder", nil)
 }
 
-// SettingsRootCaPaths says "Root CA Paths"
-// in the language the app shows.
-func SettingsRootCaPaths() string { return In(i18n.Locale()).SettingsRootCaPaths() }
-
-// SettingsRootCaPaths says "Root CA Paths"
-// in the language of msgs.
-func (msgs Messages) SettingsRootCaPaths() string {
-	return Catalog.Format(msgs.locale, "settingsRootCaPaths", nil)
-}
-
 // SettingsRootCasCount says "Extra CAs: {count}"
 // in the language the app shows.
 func SettingsRootCasCount(count string) string { return In(i18n.Locale()).SettingsRootCasCount(count) }
@@ -8246,16 +7410,6 @@ func SettingsSavedPartialRestartNotice(reasons string) string {
 // in the language of msgs.
 func (msgs Messages) SettingsSavedPartialRestartNotice(reasons string) string {
 	return Catalog.Format(msgs.locale, "settingsSavedPartialRestartNotice", map[string]any{"reasons": reasons})
-}
-
-// SettingsSavedRestartNotice says "Settings saved; restart the proxy to apply them."
-// in the language the app shows.
-func SettingsSavedRestartNotice() string { return In(i18n.Locale()).SettingsSavedRestartNotice() }
-
-// SettingsSavedRestartNotice says "Settings saved; restart the proxy to apply them."
-// in the language of msgs.
-func (msgs Messages) SettingsSavedRestartNotice() string {
-	return Catalog.Format(msgs.locale, "settingsSavedRestartNotice", nil)
 }
 
 // SettingsSectionAppearance says "Appearance"
@@ -8350,16 +7504,6 @@ func (msgs Messages) SettingsSectionHistoryRetention() string {
 	return Catalog.Format(msgs.locale, "settingsSectionHistoryRetention", nil)
 }
 
-// SettingsSectionLogs says "Logging"
-// in the language the app shows.
-func SettingsSectionLogs() string { return In(i18n.Locale()).SettingsSectionLogs() }
-
-// SettingsSectionLogs says "Logging"
-// in the language of msgs.
-func (msgs Messages) SettingsSectionLogs() string {
-	return Catalog.Format(msgs.locale, "settingsSectionLogs", nil)
-}
-
 // SettingsSectionPythonPlugins says "Python Environment"
 // in the language the app shows.
 func SettingsSectionPythonPlugins() string { return In(i18n.Locale()).SettingsSectionPythonPlugins() }
@@ -8378,16 +7522,6 @@ func SettingsSectionRootCas() string { return In(i18n.Locale()).SettingsSectionR
 // in the language of msgs.
 func (msgs Messages) SettingsSectionRootCas() string {
 	return Catalog.Format(msgs.locale, "settingsSectionRootCas", nil)
-}
-
-// SettingsSectionTls says "TLS / Certificates"
-// in the language the app shows.
-func SettingsSectionTls() string { return In(i18n.Locale()).SettingsSectionTls() }
-
-// SettingsSectionTls says "TLS / Certificates"
-// in the language of msgs.
-func (msgs Messages) SettingsSectionTls() string {
-	return Catalog.Format(msgs.locale, "settingsSectionTls", nil)
 }
 
 // SettingsSectionUpstreamTls says "Upstream TLS"
@@ -8930,18 +8064,6 @@ func (msgs Messages) SettingsThemeColorsPaletteZinc() string {
 	return Catalog.Format(msgs.locale, "settingsThemeColorsPaletteZinc", nil)
 }
 
-// SettingsThemeColorsPreviewFailed says "Could not preview colors: {error}"
-// in the language the app shows.
-func SettingsThemeColorsPreviewFailed(error string) string {
-	return In(i18n.Locale()).SettingsThemeColorsPreviewFailed(error)
-}
-
-// SettingsThemeColorsPreviewFailed says "Could not preview colors: {error}"
-// in the language of msgs.
-func (msgs Messages) SettingsThemeColorsPreviewFailed(error string) string {
-	return Catalog.Format(msgs.locale, "settingsThemeColorsPreviewFailed", map[string]any{"error": error})
-}
-
 // SettingsThemeColorsPrimary says "Primary Color"
 // in the language the app shows.
 func SettingsThemeColorsPrimary() string { return In(i18n.Locale()).SettingsThemeColorsPrimary() }
@@ -9000,18 +8122,6 @@ func SettingsUpdateDirtyMessage() string { return In(i18n.Locale()).SettingsUpda
 // in the language of msgs.
 func (msgs Messages) SettingsUpdateDirtyMessage() string {
 	return Catalog.Format(msgs.locale, "settingsUpdateDirtyMessage", nil)
-}
-
-// SettingsUpstreamProxyCustomPlaceholder says "e.g. http://127.0.0.1:8888"
-// in the language the app shows.
-func SettingsUpstreamProxyCustomPlaceholder() string {
-	return In(i18n.Locale()).SettingsUpstreamProxyCustomPlaceholder()
-}
-
-// SettingsUpstreamProxyCustomPlaceholder says "e.g. http://127.0.0.1:8888"
-// in the language of msgs.
-func (msgs Messages) SettingsUpstreamProxyCustomPlaceholder() string {
-	return Catalog.Format(msgs.locale, "settingsUpstreamProxyCustomPlaceholder", nil)
 }
 
 // SettingsUpstreamProxyCustomRequired says "Enter a valid custom upstream proxy URL."
@@ -9214,16 +8324,6 @@ func (msgs Messages) ShortcutsApplyErrorsUnsupported() string {
 	return Catalog.Format(msgs.locale, "shortcutsApplyErrorsUnsupported", nil)
 }
 
-// ShortcutsCancel says "Cancel"
-// in the language the app shows.
-func ShortcutsCancel() string { return In(i18n.Locale()).ShortcutsCancel() }
-
-// ShortcutsCancel says "Cancel"
-// in the language of msgs.
-func (msgs Messages) ShortcutsCancel() string {
-	return Catalog.Format(msgs.locale, "shortcutsCancel", nil)
-}
-
 // ShortcutsCategoriesApplication says "Application"
 // in the language the app shows.
 func ShortcutsCategoriesApplication() string {
@@ -9276,16 +8376,6 @@ func ShortcutsCategoriesWorkspace() string { return In(i18n.Locale()).ShortcutsC
 // in the language of msgs.
 func (msgs Messages) ShortcutsCategoriesWorkspace() string {
 	return Catalog.Format(msgs.locale, "shortcutsCategoriesWorkspace", nil)
-}
-
-// ShortcutsClear says "Clear"
-// in the language the app shows.
-func ShortcutsClear() string { return In(i18n.Locale()).ShortcutsClear() }
-
-// ShortcutsClear says "Clear"
-// in the language of msgs.
-func (msgs Messages) ShortcutsClear() string {
-	return Catalog.Format(msgs.locale, "shortcutsClear", nil)
 }
 
 // ShortcutsClearFor says "Clear shortcut for {command}"
@@ -9464,13 +8554,13 @@ func (msgs Messages) ShortcutsCommandsWorkbenchPythonPlugins() string {
 	return Catalog.Format(msgs.locale, "shortcutsCommandsWorkbenchPythonPlugins", nil)
 }
 
-// ShortcutsCommandsWorkbenchRewriteRules says "Rewrite Rules"
+// ShortcutsCommandsWorkbenchRewriteRules says "Open Rewrite Rules"
 // in the language the app shows.
 func ShortcutsCommandsWorkbenchRewriteRules() string {
 	return In(i18n.Locale()).ShortcutsCommandsWorkbenchRewriteRules()
 }
 
-// ShortcutsCommandsWorkbenchRewriteRules says "Rewrite Rules"
+// ShortcutsCommandsWorkbenchRewriteRules says "Open Rewrite Rules"
 // in the language of msgs.
 func (msgs Messages) ShortcutsCommandsWorkbenchRewriteRules() string {
 	return Catalog.Format(msgs.locale, "shortcutsCommandsWorkbenchRewriteRules", nil)
@@ -9608,16 +8698,6 @@ func (msgs Messages) ShortcutsReplace() string {
 	return Catalog.Format(msgs.locale, "shortcutsReplace", nil)
 }
 
-// ShortcutsReset says "Default"
-// in the language the app shows.
-func ShortcutsReset() string { return In(i18n.Locale()).ShortcutsReset() }
-
-// ShortcutsReset says "Default"
-// in the language of msgs.
-func (msgs Messages) ShortcutsReset() string {
-	return Catalog.Format(msgs.locale, "shortcutsReset", nil)
-}
-
 // ShortcutsResetAll says "Reset All Shortcuts"
 // in the language the app shows.
 func ShortcutsResetAll() string { return In(i18n.Locale()).ShortcutsResetAll() }
@@ -9688,16 +8768,6 @@ func (msgs Messages) ShortcutsRuntimeUnsupported() string {
 	return Catalog.Format(msgs.locale, "shortcutsRuntimeUnsupported", nil)
 }
 
-// ShortcutsScopeApplication says "Application"
-// in the language the app shows.
-func ShortcutsScopeApplication() string { return In(i18n.Locale()).ShortcutsScopeApplication() }
-
-// ShortcutsScopeApplication says "Application"
-// in the language of msgs.
-func (msgs Messages) ShortcutsScopeApplication() string {
-	return Catalog.Format(msgs.locale, "shortcutsScopeApplication", nil)
-}
-
 // ShortcutsScopeGlobal says "Global"
 // in the language the app shows.
 func ShortcutsScopeGlobal() string { return In(i18n.Locale()).ShortcutsScopeGlobal() }
@@ -9726,16 +8796,6 @@ func ShortcutsSearchPlaceholder() string { return In(i18n.Locale()).ShortcutsSea
 // in the language of msgs.
 func (msgs Messages) ShortcutsSearchPlaceholder() string {
 	return Catalog.Format(msgs.locale, "shortcutsSearchPlaceholder", nil)
-}
-
-// ShortcutsTitle says "Keyboard Shortcuts"
-// in the language the app shows.
-func ShortcutsTitle() string { return In(i18n.Locale()).ShortcutsTitle() }
-
-// ShortcutsTitle says "Keyboard Shortcuts"
-// in the language of msgs.
-func (msgs Messages) ShortcutsTitle() string {
-	return Catalog.Format(msgs.locale, "shortcutsTitle", nil)
 }
 
 // ShortcutsWarningsMacNonANSICompatibility says "Displayed keys may differ on non-ANSI macOS keyboards."
@@ -9874,16 +8934,6 @@ func (msgs Messages) StatusActionGithub() string {
 	return Catalog.Format(msgs.locale, "statusActionGithub", nil)
 }
 
-// StatusActionUpdate says "Check for updates"
-// in the language the app shows.
-func StatusActionUpdate() string { return In(i18n.Locale()).StatusActionUpdate() }
-
-// StatusActionUpdate says "Check for updates"
-// in the language of msgs.
-func (msgs Messages) StatusActionUpdate() string {
-	return Catalog.Format(msgs.locale, "statusActionUpdate", nil)
-}
-
 // StatusEnvironmentAppVersion says "App version"
 // in the language the app shows.
 func StatusEnvironmentAppVersion() string { return In(i18n.Locale()).StatusEnvironmentAppVersion() }
@@ -9944,16 +8994,6 @@ func StatusEnvironmentPlatform() string { return In(i18n.Locale()).StatusEnviron
 // in the language of msgs.
 func (msgs Messages) StatusEnvironmentPlatform() string {
 	return Catalog.Format(msgs.locale, "statusEnvironmentPlatform", nil)
-}
-
-// StatusEnvironmentRetry says "Retry"
-// in the language the app shows.
-func StatusEnvironmentRetry() string { return In(i18n.Locale()).StatusEnvironmentRetry() }
-
-// StatusEnvironmentRetry says "Retry"
-// in the language of msgs.
-func (msgs Messages) StatusEnvironmentRetry() string {
-	return Catalog.Format(msgs.locale, "statusEnvironmentRetry", nil)
 }
 
 // StatusEnvironmentTitle says "Environment"
@@ -10040,16 +9080,6 @@ func (msgs Messages) StatusUpdateAvailable() string {
 	return Catalog.Format(msgs.locale, "statusUpdateAvailable", nil)
 }
 
-// StatusUpdateChecking says "Checking for updates"
-// in the language the app shows.
-func StatusUpdateChecking() string { return In(i18n.Locale()).StatusUpdateChecking() }
-
-// StatusUpdateChecking says "Checking for updates"
-// in the language of msgs.
-func (msgs Messages) StatusUpdateChecking() string {
-	return Catalog.Format(msgs.locale, "statusUpdateChecking", nil)
-}
-
 // StatusUpdateError says "Update failed"
 // in the language the app shows.
 func StatusUpdateError() string { return In(i18n.Locale()).StatusUpdateError() }
@@ -10058,26 +9088,6 @@ func StatusUpdateError() string { return In(i18n.Locale()).StatusUpdateError() }
 // in the language of msgs.
 func (msgs Messages) StatusUpdateError() string {
 	return Catalog.Format(msgs.locale, "statusUpdateError", nil)
-}
-
-// StatusUpdateFailed says "Update action failed: {error}"
-// in the language the app shows.
-func StatusUpdateFailed(error string) string { return In(i18n.Locale()).StatusUpdateFailed(error) }
-
-// StatusUpdateFailed says "Update action failed: {error}"
-// in the language of msgs.
-func (msgs Messages) StatusUpdateFailed(error string) string {
-	return Catalog.Format(msgs.locale, "statusUpdateFailed", map[string]any{"error": error})
-}
-
-// StatusUpdateReady says "Restart now"
-// in the language the app shows.
-func StatusUpdateReady() string { return In(i18n.Locale()).StatusUpdateReady() }
-
-// StatusUpdateReady says "Restart now"
-// in the language of msgs.
-func (msgs Messages) StatusUpdateReady() string {
-	return Catalog.Format(msgs.locale, "statusUpdateReady", nil)
 }
 
 // ThemeAuto says "Auto"
@@ -10200,16 +9210,6 @@ func (msgs Messages) ToolbarCaKeyPath() string {
 	return Catalog.Format(msgs.locale, "toolbarCaKeyPath", nil)
 }
 
-// ToolbarCancel says "Cancel"
-// in the language the app shows.
-func ToolbarCancel() string { return In(i18n.Locale()).ToolbarCancel() }
-
-// ToolbarCancel says "Cancel"
-// in the language of msgs.
-func (msgs Messages) ToolbarCancel() string {
-	return Catalog.Format(msgs.locale, "toolbarCancel", nil)
-}
-
 // ToolbarClear says "Clear"
 // in the language the app shows.
 func ToolbarClear() string { return In(i18n.Locale()).ToolbarClear() }
@@ -10248,6 +9248,16 @@ func ToolbarCopied() string { return In(i18n.Locale()).ToolbarCopied() }
 // in the language of msgs.
 func (msgs Messages) ToolbarCopied() string {
 	return Catalog.Format(msgs.locale, "toolbarCopied", nil)
+}
+
+// ToolbarCopyAddress says "Copy address"
+// in the language the app shows.
+func ToolbarCopyAddress() string { return In(i18n.Locale()).ToolbarCopyAddress() }
+
+// ToolbarCopyAddress says "Copy address"
+// in the language of msgs.
+func (msgs Messages) ToolbarCopyAddress() string {
+	return Catalog.Format(msgs.locale, "toolbarCopyAddress", nil)
 }
 
 // ToolbarDisableHttp2 says "Disable HTTP/2"
@@ -10360,18 +9370,6 @@ func (msgs Messages) ToolbarDnsCacheEnabled() string {
 	return Catalog.Format(msgs.locale, "toolbarDnsCacheEnabled", nil)
 }
 
-// ToolbarDnsCacheFailed says "Operation failed: {error}"
-// in the language the app shows.
-func ToolbarDnsCacheFailed(error string) string {
-	return In(i18n.Locale()).ToolbarDnsCacheFailed(error)
-}
-
-// ToolbarDnsCacheFailed says "Operation failed: {error}"
-// in the language of msgs.
-func (msgs Messages) ToolbarDnsCacheFailed(error string) string {
-	return Catalog.Format(msgs.locale, "toolbarDnsCacheFailed", map[string]any{"error": error})
-}
-
 // ToolbarDnsCacheInvalidTtl says "Enter a whole number between 1 and 3600"
 // in the language the app shows.
 func ToolbarDnsCacheInvalidTtl() string { return In(i18n.Locale()).ToolbarDnsCacheInvalidTtl() }
@@ -10456,6 +9454,16 @@ func (msgs Messages) ToolbarOperationFailed(error string) string {
 	return Catalog.Format(msgs.locale, "toolbarOperationFailed", map[string]any{"error": error})
 }
 
+// ToolbarPauseRecording says "Pause"
+// in the language the app shows.
+func ToolbarPauseRecording() string { return In(i18n.Locale()).ToolbarPauseRecording() }
+
+// ToolbarPauseRecording says "Pause"
+// in the language of msgs.
+func (msgs Messages) ToolbarPauseRecording() string {
+	return Catalog.Format(msgs.locale, "toolbarPauseRecording", nil)
+}
+
 // ToolbarPort says "Port"
 // in the language the app shows.
 func ToolbarPort() string { return In(i18n.Locale()).ToolbarPort() }
@@ -10464,6 +9472,16 @@ func ToolbarPort() string { return In(i18n.Locale()).ToolbarPort() }
 // in the language of msgs.
 func (msgs Messages) ToolbarPort() string {
 	return Catalog.Format(msgs.locale, "toolbarPort", nil)
+}
+
+// ToolbarProxyActions says "Proxy actions"
+// in the language the app shows.
+func ToolbarProxyActions() string { return In(i18n.Locale()).ToolbarProxyActions() }
+
+// ToolbarProxyActions says "Proxy actions"
+// in the language of msgs.
+func (msgs Messages) ToolbarProxyActions() string {
+	return Catalog.Format(msgs.locale, "toolbarProxyActions", nil)
 }
 
 // ToolbarProxyNotRunning says "Proxy not running"
@@ -10530,14 +9548,14 @@ func (msgs Messages) ToolbarQuickSettingsFailed(error string) string {
 	return Catalog.Format(msgs.locale, "toolbarQuickSettingsFailed", map[string]any{"error": error})
 }
 
-// ToolbarSave says "Save"
+// ToolbarResumeRecording says "Resume"
 // in the language the app shows.
-func ToolbarSave() string { return In(i18n.Locale()).ToolbarSave() }
+func ToolbarResumeRecording() string { return In(i18n.Locale()).ToolbarResumeRecording() }
 
-// ToolbarSave says "Save"
+// ToolbarResumeRecording says "Resume"
 // in the language of msgs.
-func (msgs Messages) ToolbarSave() string {
-	return Catalog.Format(msgs.locale, "toolbarSave", nil)
+func (msgs Messages) ToolbarResumeRecording() string {
+	return Catalog.Format(msgs.locale, "toolbarResumeRecording", nil)
 }
 
 // ToolbarSkipVerifyTls says "Skip TLS Verification"
@@ -10568,36 +9586,6 @@ func ToolbarSkipVerifyTlsOn() string { return In(i18n.Locale()).ToolbarSkipVerif
 // in the language of msgs.
 func (msgs Messages) ToolbarSkipVerifyTlsOn() string {
 	return Catalog.Format(msgs.locale, "toolbarSkipVerifyTlsOn", nil)
-}
-
-// ToolbarPauseRecording says "Pause"
-// in the language the app shows.
-func ToolbarPauseRecording() string { return In(i18n.Locale()).ToolbarPauseRecording() }
-
-// ToolbarPauseRecording says "Pause"
-// in the language of msgs.
-func (msgs Messages) ToolbarPauseRecording() string {
-	return Catalog.Format(msgs.locale, "toolbarPauseRecording", nil)
-}
-
-// ToolbarResumeRecording says "Resume"
-// in the language the app shows.
-func ToolbarResumeRecording() string { return In(i18n.Locale()).ToolbarResumeRecording() }
-
-// ToolbarResumeRecording says "Resume"
-// in the language of msgs.
-func (msgs Messages) ToolbarResumeRecording() string {
-	return Catalog.Format(msgs.locale, "toolbarResumeRecording", nil)
-}
-
-// ToolbarProxyActions says "Proxy actions"
-// in the language the app shows.
-func ToolbarProxyActions() string { return In(i18n.Locale()).ToolbarProxyActions() }
-
-// ToolbarProxyActions says "Proxy actions"
-// in the language of msgs.
-func (msgs Messages) ToolbarProxyActions() string {
-	return Catalog.Format(msgs.locale, "toolbarProxyActions", nil)
 }
 
 // ToolbarStart says "Start Proxy"
@@ -11034,16 +10022,6 @@ func (msgs Messages) TrafficStatus() string {
 	return Catalog.Format(msgs.locale, "trafficStatus", nil)
 }
 
-// TrafficTime says "Time"
-// in the language the app shows.
-func TrafficTime() string { return In(i18n.Locale()).TrafficTime() }
-
-// TrafficTime says "Time"
-// in the language of msgs.
-func (msgs Messages) TrafficTime() string {
-	return Catalog.Format(msgs.locale, "trafficTime", nil)
-}
-
 // TrafficType says "Type"
 // in the language the app shows.
 func TrafficType() string { return In(i18n.Locale()).TrafficType() }
@@ -11062,16 +10040,6 @@ func TrafficWsMsgsTruncated() string { return In(i18n.Locale()).TrafficWsMsgsTru
 // in the language of msgs.
 func (msgs Messages) TrafficWsMsgsTruncated() string {
 	return Catalog.Format(msgs.locale, "trafficWsMsgsTruncated", nil)
-}
-
-// TrayClose says "Close"
-// in the language the app shows.
-func TrayClose() string { return In(i18n.Locale()).TrayClose() }
-
-// TrayClose says "Close"
-// in the language of msgs.
-func (msgs Messages) TrayClose() string {
-	return Catalog.Format(msgs.locale, "trayClose", nil)
 }
 
 // TrayOpenMainWindow says "Open Main Window"
@@ -11094,16 +10062,6 @@ func (msgs Messages) UpdaterActionBackground() string {
 	return Catalog.Format(msgs.locale, "updaterActionBackground", nil)
 }
 
-// UpdaterActionCancel says "Cancel"
-// in the language the app shows.
-func UpdaterActionCancel() string { return In(i18n.Locale()).UpdaterActionCancel() }
-
-// UpdaterActionCancel says "Cancel"
-// in the language of msgs.
-func (msgs Messages) UpdaterActionCancel() string {
-	return Catalog.Format(msgs.locale, "updaterActionCancel", nil)
-}
-
 // UpdaterActionCheck says "Check for updates"
 // in the language the app shows.
 func UpdaterActionCheck() string { return In(i18n.Locale()).UpdaterActionCheck() }
@@ -11112,16 +10070,6 @@ func UpdaterActionCheck() string { return In(i18n.Locale()).UpdaterActionCheck()
 // in the language of msgs.
 func (msgs Messages) UpdaterActionCheck() string {
 	return Catalog.Format(msgs.locale, "updaterActionCheck", nil)
-}
-
-// UpdaterActionClose says "Close"
-// in the language the app shows.
-func UpdaterActionClose() string { return In(i18n.Locale()).UpdaterActionClose() }
-
-// UpdaterActionClose says "Close"
-// in the language of msgs.
-func (msgs Messages) UpdaterActionClose() string {
-	return Catalog.Format(msgs.locale, "updaterActionClose", nil)
 }
 
 // UpdaterActionDownload says "Install update"
@@ -11204,13 +10152,13 @@ func (msgs Messages) UpdaterAutoRestartDescription() string {
 	return Catalog.Format(msgs.locale, "updaterAutoRestartDescription", nil)
 }
 
-// UpdaterAvailableManualDescription says "Download the package for your platform from the release page and follow its installation instructions."
+// UpdaterAvailableManualDescription says "Download the installer for your platform from the release page to update."
 // in the language the app shows.
 func UpdaterAvailableManualDescription() string {
 	return In(i18n.Locale()).UpdaterAvailableManualDescription()
 }
 
-// UpdaterAvailableManualDescription says "Download the package for your platform from the release page and follow its installation instructions."
+// UpdaterAvailableManualDescription says "Download the installer for your platform from the release page to update."
 // in the language of msgs.
 func (msgs Messages) UpdaterAvailableManualDescription() string {
 	return Catalog.Format(msgs.locale, "updaterAvailableManualDescription", nil)
@@ -11240,11 +10188,11 @@ func (msgs Messages) UpdaterAvailableTitle(version string) string {
 	return Catalog.Format(msgs.locale, "updaterAvailableTitle", map[string]any{"version": version})
 }
 
-// UpdaterCheckingDescription says "Connecting to GitHub and reading the latest release information."
+// UpdaterCheckingDescription says "Checking GitHub for the latest release."
 // in the language the app shows.
 func UpdaterCheckingDescription() string { return In(i18n.Locale()).UpdaterCheckingDescription() }
 
-// UpdaterCheckingDescription says "Connecting to GitHub and reading the latest release information."
+// UpdaterCheckingDescription says "Checking GitHub for the latest release."
 // in the language of msgs.
 func (msgs Messages) UpdaterCheckingDescription() string {
 	return Catalog.Format(msgs.locale, "updaterCheckingDescription", nil)
@@ -11282,11 +10230,11 @@ func (msgs Messages) UpdaterDownloadProgress() string {
 	return Catalog.Format(msgs.locale, "updaterDownloadProgress", nil)
 }
 
-// UpdaterErrorDescription says "The update encountered an error. Try again."
+// UpdaterErrorDescription says "Update failed. Try again."
 // in the language the app shows.
 func UpdaterErrorDescription() string { return In(i18n.Locale()).UpdaterErrorDescription() }
 
-// UpdaterErrorDescription says "The update encountered an error. Try again."
+// UpdaterErrorDescription says "Update failed. Try again."
 // in the language of msgs.
 func (msgs Messages) UpdaterErrorDescription() string {
 	return Catalog.Format(msgs.locale, "updaterErrorDescription", nil)
@@ -11302,21 +10250,21 @@ func (msgs Messages) UpdaterErrorTitle() string {
 	return Catalog.Format(msgs.locale, "updaterErrorTitle", nil)
 }
 
-// UpdaterFinishingDescription says "Finishing the update. Wait for installation to complete; you can hide this window."
+// UpdaterFinishingDescription says "Finishing installation… You can hide this window while it completes."
 // in the language the app shows.
 func UpdaterFinishingDescription() string { return In(i18n.Locale()).UpdaterFinishingDescription() }
 
-// UpdaterFinishingDescription says "Finishing the update. Wait for installation to complete; you can hide this window."
+// UpdaterFinishingDescription says "Finishing installation… You can hide this window while it completes."
 // in the language of msgs.
 func (msgs Messages) UpdaterFinishingDescription() string {
 	return Catalog.Format(msgs.locale, "updaterFinishingDescription", nil)
 }
 
-// UpdaterIdleDescription says "Check for a newer version of FlowLens for this platform."
+// UpdaterIdleDescription says "Check for a newer FlowLens release."
 // in the language the app shows.
 func UpdaterIdleDescription() string { return In(i18n.Locale()).UpdaterIdleDescription() }
 
-// UpdaterIdleDescription says "Check for a newer version of FlowLens for this platform."
+// UpdaterIdleDescription says "Check for a newer FlowLens release."
 // in the language of msgs.
 func (msgs Messages) UpdaterIdleDescription() string {
 	return Catalog.Format(msgs.locale, "updaterIdleDescription", nil)
@@ -11408,11 +10356,11 @@ func (msgs Messages) UpdaterPublishedAt() string {
 	return Catalog.Format(msgs.locale, "updaterPublishedAt", nil)
 }
 
-// UpdaterReadyDescription says "The update is ready for the next launch. Restart now, or keep working and restart later."
+// UpdaterReadyDescription says "Update ready. Restart now, or restart later to apply it."
 // in the language the app shows.
 func UpdaterReadyDescription() string { return In(i18n.Locale()).UpdaterReadyDescription() }
 
-// UpdaterReadyDescription says "The update is ready for the next launch. Restart now, or keep working and restart later."
+// UpdaterReadyDescription says "Update ready. Restart now, or restart later to apply it."
 // in the language of msgs.
 func (msgs Messages) UpdaterReadyDescription() string {
 	return Catalog.Format(msgs.locale, "updaterReadyDescription", nil)
@@ -11490,11 +10438,11 @@ func (msgs Messages) UpdaterUnknownSize() string {
 	return Catalog.Format(msgs.locale, "updaterUnknownSize", nil)
 }
 
-// UpdaterUpToDateDescription says "This FlowLens installation does not need an update."
+// UpdaterUpToDateDescription says "No update needed."
 // in the language the app shows.
 func UpdaterUpToDateDescription() string { return In(i18n.Locale()).UpdaterUpToDateDescription() }
 
-// UpdaterUpToDateDescription says "This FlowLens installation does not need an update."
+// UpdaterUpToDateDescription says "No update needed."
 // in the language of msgs.
 func (msgs Messages) UpdaterUpToDateDescription() string {
 	return Catalog.Format(msgs.locale, "updaterUpToDateDescription", nil)
@@ -11520,16 +10468,6 @@ func (msgs Messages) UpdaterWindowTitle() string {
 	return Catalog.Format(msgs.locale, "updaterWindowTitle", nil)
 }
 
-// WorkspaceClose says "Close"
-// in the language the app shows.
-func WorkspaceClose() string { return In(i18n.Locale()).WorkspaceClose() }
-
-// WorkspaceClose says "Close"
-// in the language of msgs.
-func (msgs Messages) WorkspaceClose() string {
-	return Catalog.Format(msgs.locale, "workspaceClose", nil)
-}
-
 // WorkspaceHttpRequestAddCookie says "Add cookie"
 // in the language the app shows.
 func WorkspaceHttpRequestAddCookie() string { return In(i18n.Locale()).WorkspaceHttpRequestAddCookie() }
@@ -11538,16 +10476,6 @@ func WorkspaceHttpRequestAddCookie() string { return In(i18n.Locale()).Workspace
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestAddCookie() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestAddCookie", nil)
-}
-
-// WorkspaceHttpRequestAddHeader says "Add"
-// in the language the app shows.
-func WorkspaceHttpRequestAddHeader() string { return In(i18n.Locale()).WorkspaceHttpRequestAddHeader() }
-
-// WorkspaceHttpRequestAddHeader says "Add"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestAddHeader() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestAddHeader", nil)
 }
 
 // WorkspaceHttpRequestAddQueryParameter says "Add query parameter"
@@ -11594,18 +10522,6 @@ func WorkspaceHttpRequestBodyTypeFile() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestBodyTypeFile() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestBodyTypeFile", nil)
-}
-
-// WorkspaceHttpRequestBodyTypeForm says "Form"
-// in the language the app shows.
-func WorkspaceHttpRequestBodyTypeForm() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestBodyTypeForm()
-}
-
-// WorkspaceHttpRequestBodyTypeForm says "Form"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestBodyTypeForm() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestBodyTypeForm", nil)
 }
 
 // WorkspaceHttpRequestBodyTypeFormData says "Form-Data"
@@ -11822,18 +10738,6 @@ func (msgs Messages) WorkspaceHttpRequestConsoleCopyEntry() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestConsoleCopyEntry", nil)
 }
 
-// WorkspaceHttpRequestConsoleCopyFailed says "Failed to copy console output: {error}"
-// in the language the app shows.
-func WorkspaceHttpRequestConsoleCopyFailed(error string) string {
-	return In(i18n.Locale()).WorkspaceHttpRequestConsoleCopyFailed(error)
-}
-
-// WorkspaceHttpRequestConsoleCopyFailed says "Failed to copy console output: {error}"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestConsoleCopyFailed(error string) string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestConsoleCopyFailed", map[string]any{"error": error})
-}
-
 // WorkspaceHttpRequestConsoleCurrentScript says "Current script"
 // in the language the app shows.
 func WorkspaceHttpRequestConsoleCurrentScript() string {
@@ -11966,13 +10870,13 @@ func (msgs Messages) WorkspaceHttpRequestConsoleRunning() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestConsoleRunning", nil)
 }
 
-// WorkspaceHttpRequestConsoleSave says "Save console output"
+// WorkspaceHttpRequestConsoleSave says "Save all output"
 // in the language the app shows.
 func WorkspaceHttpRequestConsoleSave() string {
 	return In(i18n.Locale()).WorkspaceHttpRequestConsoleSave()
 }
 
-// WorkspaceHttpRequestConsoleSave says "Save console output"
+// WorkspaceHttpRequestConsoleSave says "Save all output"
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestConsoleSave() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestConsoleSave", nil)
@@ -12062,18 +10966,6 @@ func (msgs Messages) WorkspaceHttpRequestConsoleWrap() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestConsoleWrap", nil)
 }
 
-// WorkspaceHttpRequestCookieList says "Cookie List"
-// in the language the app shows.
-func WorkspaceHttpRequestCookieList() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestCookieList()
-}
-
-// WorkspaceHttpRequestCookieList says "Cookie List"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestCookieList() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestCookieList", nil)
-}
-
 // WorkspaceHttpRequestCookieNamePlaceholder says "Cookie name"
 // in the language the app shows.
 func WorkspaceHttpRequestCookieNamePlaceholder() string {
@@ -12098,16 +10990,6 @@ func (msgs Messages) WorkspaceHttpRequestCookieValuePlaceholder() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestCookieValuePlaceholder", nil)
 }
 
-// WorkspaceHttpRequestCookies says "Cookie"
-// in the language the app shows.
-func WorkspaceHttpRequestCookies() string { return In(i18n.Locale()).WorkspaceHttpRequestCookies() }
-
-// WorkspaceHttpRequestCookies says "Cookie"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestCookies() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestCookies", nil)
-}
-
 // WorkspaceHttpRequestCookiesCleared says "Cookies cleared"
 // in the language the app shows.
 func WorkspaceHttpRequestCookiesCleared() string {
@@ -12130,30 +11012,6 @@ func (msgs Messages) WorkspaceHttpRequestCopyQuery() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestCopyQuery", nil)
 }
 
-// WorkspaceHttpRequestCopyRequestHeadersJson says "Copy headers as JSON"
-// in the language the app shows.
-func WorkspaceHttpRequestCopyRequestHeadersJson() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestCopyRequestHeadersJson()
-}
-
-// WorkspaceHttpRequestCopyRequestHeadersJson says "Copy headers as JSON"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestCopyRequestHeadersJson() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestCopyRequestHeadersJson", nil)
-}
-
-// WorkspaceHttpRequestCopyRequestHeadersText says "Copy headers as text"
-// in the language the app shows.
-func WorkspaceHttpRequestCopyRequestHeadersText() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestCopyRequestHeadersText()
-}
-
-// WorkspaceHttpRequestCopyRequestHeadersText says "Copy headers as text"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestCopyRequestHeadersText() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestCopyRequestHeadersText", nil)
-}
-
 // WorkspaceHttpRequestCopyResponseErrorDetails says "Copy error details"
 // in the language the app shows.
 func WorkspaceHttpRequestCopyResponseErrorDetails() string {
@@ -12166,54 +11024,6 @@ func (msgs Messages) WorkspaceHttpRequestCopyResponseErrorDetails() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestCopyResponseErrorDetails", nil)
 }
 
-// WorkspaceHttpRequestCopyResponseHeadersJson says "Copy headers as JSON"
-// in the language the app shows.
-func WorkspaceHttpRequestCopyResponseHeadersJson() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestCopyResponseHeadersJson()
-}
-
-// WorkspaceHttpRequestCopyResponseHeadersJson says "Copy headers as JSON"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestCopyResponseHeadersJson() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestCopyResponseHeadersJson", nil)
-}
-
-// WorkspaceHttpRequestCopyResponseHeadersText says "Copy headers as text"
-// in the language the app shows.
-func WorkspaceHttpRequestCopyResponseHeadersText() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestCopyResponseHeadersText()
-}
-
-// WorkspaceHttpRequestCopyResponseHeadersText says "Copy headers as text"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestCopyResponseHeadersText() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestCopyResponseHeadersText", nil)
-}
-
-// WorkspaceHttpRequestCopyResponseTrailersJson says "Copy trailers as JSON"
-// in the language the app shows.
-func WorkspaceHttpRequestCopyResponseTrailersJson() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestCopyResponseTrailersJson()
-}
-
-// WorkspaceHttpRequestCopyResponseTrailersJson says "Copy trailers as JSON"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestCopyResponseTrailersJson() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestCopyResponseTrailersJson", nil)
-}
-
-// WorkspaceHttpRequestCopyResponseTrailersText says "Copy trailers as text"
-// in the language the app shows.
-func WorkspaceHttpRequestCopyResponseTrailersText() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestCopyResponseTrailersText()
-}
-
-// WorkspaceHttpRequestCopyResponseTrailersText says "Copy trailers as text"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestCopyResponseTrailersText() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestCopyResponseTrailersText", nil)
-}
-
 // WorkspaceHttpRequestCustomProxy says "Custom Proxy URL"
 // in the language the app shows.
 func WorkspaceHttpRequestCustomProxy() string {
@@ -12224,18 +11034,6 @@ func WorkspaceHttpRequestCustomProxy() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestCustomProxy() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestCustomProxy", nil)
-}
-
-// WorkspaceHttpRequestCustomProxyPlaceholder says "e.g. http://127.0.0.1:8888"
-// in the language the app shows.
-func WorkspaceHttpRequestCustomProxyPlaceholder() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestCustomProxyPlaceholder()
-}
-
-// WorkspaceHttpRequestCustomProxyPlaceholder says "e.g. http://127.0.0.1:8888"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestCustomProxyPlaceholder() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestCustomProxyPlaceholder", nil)
 }
 
 // WorkspaceHttpRequestDisableMitmProxy says "Stop using MITM proxy"
@@ -12296,16 +11094,6 @@ func (msgs Messages) WorkspaceHttpRequestFileDropHint() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestFileDropHint", nil)
 }
 
-// WorkspaceHttpRequestFileName says "Name"
-// in the language the app shows.
-func WorkspaceHttpRequestFileName() string { return In(i18n.Locale()).WorkspaceHttpRequestFileName() }
-
-// WorkspaceHttpRequestFileName says "Name"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestFileName() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestFileName", nil)
-}
-
 // WorkspaceHttpRequestFilePath says "Path"
 // in the language the app shows.
 func WorkspaceHttpRequestFilePath() string { return In(i18n.Locale()).WorkspaceHttpRequestFilePath() }
@@ -12328,13 +11116,13 @@ func (msgs Messages) WorkspaceHttpRequestFilePathUnresolved() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestFilePathUnresolved", nil)
 }
 
-// WorkspaceHttpRequestFileRequired says "Please choose a file to send"
+// WorkspaceHttpRequestFileRequired says "Choose a file to send"
 // in the language the app shows.
 func WorkspaceHttpRequestFileRequired() string {
 	return In(i18n.Locale()).WorkspaceHttpRequestFileRequired()
 }
 
-// WorkspaceHttpRequestFileRequired says "Please choose a file to send"
+// WorkspaceHttpRequestFileRequired says "Choose a file to send"
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestFileRequired() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestFileRequired", nil)
@@ -12374,18 +11162,6 @@ func (msgs Messages) WorkspaceHttpRequestFormDataClearAll() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestFormDataClearAll", nil)
 }
 
-// WorkspaceHttpRequestFormDataColAction says "Action"
-// in the language the app shows.
-func WorkspaceHttpRequestFormDataColAction() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestFormDataColAction()
-}
-
-// WorkspaceHttpRequestFormDataColAction says "Action"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestFormDataColAction() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestFormDataColAction", nil)
-}
-
 // WorkspaceHttpRequestFormDataColEnabled says "On"
 // in the language the app shows.
 func WorkspaceHttpRequestFormDataColEnabled() string {
@@ -12396,30 +11172,6 @@ func WorkspaceHttpRequestFormDataColEnabled() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestFormDataColEnabled() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestFormDataColEnabled", nil)
-}
-
-// WorkspaceHttpRequestFormDataColName says "Name"
-// in the language the app shows.
-func WorkspaceHttpRequestFormDataColName() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestFormDataColName()
-}
-
-// WorkspaceHttpRequestFormDataColName says "Name"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestFormDataColName() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestFormDataColName", nil)
-}
-
-// WorkspaceHttpRequestFormDataColValue says "Value"
-// in the language the app shows.
-func WorkspaceHttpRequestFormDataColValue() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestFormDataColValue()
-}
-
-// WorkspaceHttpRequestFormDataColValue says "Value"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestFormDataColValue() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestFormDataColValue", nil)
 }
 
 // WorkspaceHttpRequestFormDataFilePlaceholder says "No file selected"
@@ -12530,30 +11282,6 @@ func (msgs Messages) WorkspaceHttpRequestFormDataValuePlaceholder() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestFormDataValuePlaceholder", nil)
 }
 
-// WorkspaceHttpRequestHeaderDuplicateIgnored says "Duplicate header; this row will be ignored."
-// in the language the app shows.
-func WorkspaceHttpRequestHeaderDuplicateIgnored() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestHeaderDuplicateIgnored()
-}
-
-// WorkspaceHttpRequestHeaderDuplicateIgnored says "Duplicate header; this row will be ignored."
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestHeaderDuplicateIgnored() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestHeaderDuplicateIgnored", nil)
-}
-
-// WorkspaceHttpRequestHeaderFieldsTruncated says "Header block truncated; fields or order may be incomplete."
-// in the language the app shows.
-func WorkspaceHttpRequestHeaderFieldsTruncated() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestHeaderFieldsTruncated()
-}
-
-// WorkspaceHttpRequestHeaderFieldsTruncated says "Header block truncated; fields or order may be incomplete."
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestHeaderFieldsTruncated() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestHeaderFieldsTruncated", nil)
-}
-
 // WorkspaceHttpRequestHeaderInvalidName says "Header \"{name}\" is invalid or unsupported by this protocol."
 // in the language the app shows.
 func WorkspaceHttpRequestHeaderInvalidName(name string) string {
@@ -12564,16 +11292,6 @@ func WorkspaceHttpRequestHeaderInvalidName(name string) string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestHeaderInvalidName(name string) string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestHeaderInvalidName", map[string]any{"name": name})
-}
-
-// WorkspaceHttpRequestHeaderKey says "Header"
-// in the language the app shows.
-func WorkspaceHttpRequestHeaderKey() string { return In(i18n.Locale()).WorkspaceHttpRequestHeaderKey() }
-
-// WorkspaceHttpRequestHeaderKey says "Header"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestHeaderKey() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestHeaderKey", nil)
 }
 
 // WorkspaceHttpRequestHeaderKeyPlaceholder says "Header key"
@@ -12588,18 +11306,6 @@ func (msgs Messages) WorkspaceHttpRequestHeaderKeyPlaceholder() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestHeaderKeyPlaceholder", nil)
 }
 
-// WorkspaceHttpRequestHeaderValue says "Value"
-// in the language the app shows.
-func WorkspaceHttpRequestHeaderValue() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestHeaderValue()
-}
-
-// WorkspaceHttpRequestHeaderValue says "Value"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestHeaderValue() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestHeaderValue", nil)
-}
-
 // WorkspaceHttpRequestHeaderValuePlaceholder says "Header value"
 // in the language the app shows.
 func WorkspaceHttpRequestHeaderValuePlaceholder() string {
@@ -12610,18 +11316,6 @@ func WorkspaceHttpRequestHeaderValuePlaceholder() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestHeaderValuePlaceholder() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestHeaderValuePlaceholder", nil)
-}
-
-// WorkspaceHttpRequestHeadersCopyFailed says "Failed to copy headers: {error}"
-// in the language the app shows.
-func WorkspaceHttpRequestHeadersCopyFailed(error string) string {
-	return In(i18n.Locale()).WorkspaceHttpRequestHeadersCopyFailed(error)
-}
-
-// WorkspaceHttpRequestHeadersCopyFailed says "Failed to copy headers: {error}"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestHeadersCopyFailed(error string) string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestHeadersCopyFailed", map[string]any{"error": error})
 }
 
 // WorkspaceHttpRequestHttp2Fingerprint says "HTTP/2 Fingerprint"
@@ -12896,18 +11590,6 @@ func (msgs Messages) WorkspaceHttpRequestProxyMode() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestProxyMode", nil)
 }
 
-// WorkspaceHttpRequestProxyModeCustom says "Custom Proxy"
-// in the language the app shows.
-func WorkspaceHttpRequestProxyModeCustom() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestProxyModeCustom()
-}
-
-// WorkspaceHttpRequestProxyModeCustom says "Custom Proxy"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestProxyModeCustom() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestProxyModeCustom", nil)
-}
-
 // WorkspaceHttpRequestProxyModeMitm says "MITM Proxy"
 // in the language the app shows.
 func WorkspaceHttpRequestProxyModeMitm() string {
@@ -12920,40 +11602,6 @@ func (msgs Messages) WorkspaceHttpRequestProxyModeMitm() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestProxyModeMitm", nil)
 }
 
-// WorkspaceHttpRequestProxyModeNone says "No Proxy"
-// in the language the app shows.
-func WorkspaceHttpRequestProxyModeNone() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestProxyModeNone()
-}
-
-// WorkspaceHttpRequestProxyModeNone says "No Proxy"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestProxyModeNone() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestProxyModeNone", nil)
-}
-
-// WorkspaceHttpRequestProxyModeSystem says "System Proxy"
-// in the language the app shows.
-func WorkspaceHttpRequestProxyModeSystem() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestProxyModeSystem()
-}
-
-// WorkspaceHttpRequestProxyModeSystem says "System Proxy"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestProxyModeSystem() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestProxyModeSystem", nil)
-}
-
-// WorkspaceHttpRequestQuery says "Query"
-// in the language the app shows.
-func WorkspaceHttpRequestQuery() string { return In(i18n.Locale()).WorkspaceHttpRequestQuery() }
-
-// WorkspaceHttpRequestQuery says "Query"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestQuery() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestQuery", nil)
-}
-
 // WorkspaceHttpRequestQueryCopied says "Query copied"
 // in the language the app shows.
 func WorkspaceHttpRequestQueryCopied() string {
@@ -12964,18 +11612,6 @@ func WorkspaceHttpRequestQueryCopied() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestQueryCopied() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestQueryCopied", nil)
-}
-
-// WorkspaceHttpRequestQueryCopyFailed says "Failed to copy query: {error}"
-// in the language the app shows.
-func WorkspaceHttpRequestQueryCopyFailed(error string) string {
-	return In(i18n.Locale()).WorkspaceHttpRequestQueryCopyFailed(error)
-}
-
-// WorkspaceHttpRequestQueryCopyFailed says "Failed to copy query: {error}"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestQueryCopyFailed(error string) string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestQueryCopyFailed", map[string]any{"error": error})
 }
 
 // WorkspaceHttpRequestQueryKeyPlaceholder says "Parameter name"
@@ -13024,18 +11660,6 @@ func (msgs Messages) WorkspaceHttpRequestQueryValuePlaceholder() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestQueryValuePlaceholder", nil)
 }
 
-// WorkspaceHttpRequestRequestBody says "Body"
-// in the language the app shows.
-func WorkspaceHttpRequestRequestBody() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestRequestBody()
-}
-
-// WorkspaceHttpRequestRequestBody says "Body"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestRequestBody() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestRequestBody", nil)
-}
-
 // WorkspaceHttpRequestRequestCancelledDescription says "Stopped waiting; the server may have processed the request."
 // in the language the app shows.
 func WorkspaceHttpRequestRequestCancelledDescription() string {
@@ -13072,18 +11696,6 @@ func (msgs Messages) WorkspaceHttpRequestRequestHeaderList() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestRequestHeaderList", nil)
 }
 
-// WorkspaceHttpRequestRequestHeaders says "Headers"
-// in the language the app shows.
-func WorkspaceHttpRequestRequestHeaders() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestRequestHeaders()
-}
-
-// WorkspaceHttpRequestRequestHeaders says "Headers"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestRequestHeaders() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestRequestHeaders", nil)
-}
-
 // WorkspaceHttpRequestRequestHeadersCleared says "Headers cleared"
 // in the language the app shows.
 func WorkspaceHttpRequestRequestHeadersCleared() string {
@@ -13094,30 +11706,6 @@ func WorkspaceHttpRequestRequestHeadersCleared() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestRequestHeadersCleared() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestRequestHeadersCleared", nil)
-}
-
-// WorkspaceHttpRequestRequestHeadersCopiedJson says "Headers copied as JSON"
-// in the language the app shows.
-func WorkspaceHttpRequestRequestHeadersCopiedJson() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestRequestHeadersCopiedJson()
-}
-
-// WorkspaceHttpRequestRequestHeadersCopiedJson says "Headers copied as JSON"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestRequestHeadersCopiedJson() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestRequestHeadersCopiedJson", nil)
-}
-
-// WorkspaceHttpRequestRequestHeadersCopiedText says "Headers copied as text"
-// in the language the app shows.
-func WorkspaceHttpRequestRequestHeadersCopiedText() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestRequestHeadersCopiedText()
-}
-
-// WorkspaceHttpRequestRequestHeadersCopiedText says "Headers copied as text"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestRequestHeadersCopiedText() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestRequestHeadersCopiedText", nil)
 }
 
 // WorkspaceHttpRequestRequestNotStarted says "Request has not started"
@@ -13154,30 +11742,6 @@ func WorkspaceHttpRequestRequestTimeoutPlaceholder() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestRequestTimeoutPlaceholder() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestRequestTimeoutPlaceholder", nil)
-}
-
-// WorkspaceHttpRequestResponseBody says "Body"
-// in the language the app shows.
-func WorkspaceHttpRequestResponseBody() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestResponseBody()
-}
-
-// WorkspaceHttpRequestResponseBody says "Body"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestResponseBody() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestResponseBody", nil)
-}
-
-// WorkspaceHttpRequestResponseError says "Error"
-// in the language the app shows.
-func WorkspaceHttpRequestResponseError() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestResponseError()
-}
-
-// WorkspaceHttpRequestResponseError says "Error"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestResponseError() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestResponseError", nil)
 }
 
 // WorkspaceHttpRequestResponseErrorDetails says "Error details"
@@ -13228,42 +11792,6 @@ func (msgs Messages) WorkspaceHttpRequestResponseHeaderList() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestResponseHeaderList", nil)
 }
 
-// WorkspaceHttpRequestResponseHeaders says "Headers"
-// in the language the app shows.
-func WorkspaceHttpRequestResponseHeaders() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestResponseHeaders()
-}
-
-// WorkspaceHttpRequestResponseHeaders says "Headers"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestResponseHeaders() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestResponseHeaders", nil)
-}
-
-// WorkspaceHttpRequestResponseHeadersCopiedJson says "Headers copied as JSON"
-// in the language the app shows.
-func WorkspaceHttpRequestResponseHeadersCopiedJson() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestResponseHeadersCopiedJson()
-}
-
-// WorkspaceHttpRequestResponseHeadersCopiedJson says "Headers copied as JSON"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestResponseHeadersCopiedJson() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestResponseHeadersCopiedJson", nil)
-}
-
-// WorkspaceHttpRequestResponseHeadersCopiedText says "Headers copied as text"
-// in the language the app shows.
-func WorkspaceHttpRequestResponseHeadersCopiedText() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestResponseHeadersCopiedText()
-}
-
-// WorkspaceHttpRequestResponseHeadersCopiedText says "Headers copied as text"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestResponseHeadersCopiedText() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestResponseHeadersCopiedText", nil)
-}
-
 // WorkspaceHttpRequestResponseSendingTitle says "Sending"
 // in the language the app shows.
 func WorkspaceHttpRequestResponseSendingTitle() string {
@@ -13276,54 +11804,6 @@ func (msgs Messages) WorkspaceHttpRequestResponseSendingTitle() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestResponseSendingTitle", nil)
 }
 
-// WorkspaceHttpRequestResponseTrailerList says "Trailer List"
-// in the language the app shows.
-func WorkspaceHttpRequestResponseTrailerList() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestResponseTrailerList()
-}
-
-// WorkspaceHttpRequestResponseTrailerList says "Trailer List"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestResponseTrailerList() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestResponseTrailerList", nil)
-}
-
-// WorkspaceHttpRequestResponseTrailers says "Trailers"
-// in the language the app shows.
-func WorkspaceHttpRequestResponseTrailers() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestResponseTrailers()
-}
-
-// WorkspaceHttpRequestResponseTrailers says "Trailers"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestResponseTrailers() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestResponseTrailers", nil)
-}
-
-// WorkspaceHttpRequestResponseTrailersCopiedJson says "Trailers copied as JSON"
-// in the language the app shows.
-func WorkspaceHttpRequestResponseTrailersCopiedJson() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestResponseTrailersCopiedJson()
-}
-
-// WorkspaceHttpRequestResponseTrailersCopiedJson says "Trailers copied as JSON"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestResponseTrailersCopiedJson() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestResponseTrailersCopiedJson", nil)
-}
-
-// WorkspaceHttpRequestResponseTrailersCopiedText says "Trailers copied as text"
-// in the language the app shows.
-func WorkspaceHttpRequestResponseTrailersCopiedText() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestResponseTrailersCopiedText()
-}
-
-// WorkspaceHttpRequestResponseTrailersCopiedText says "Trailers copied as text"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestResponseTrailersCopiedText() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestResponseTrailersCopiedText", nil)
-}
-
 // WorkspaceHttpRequestSend says "Send"
 // in the language the app shows.
 func WorkspaceHttpRequestSend() string { return In(i18n.Locale()).WorkspaceHttpRequestSend() }
@@ -13332,18 +11812,6 @@ func WorkspaceHttpRequestSend() string { return In(i18n.Locale()).WorkspaceHttpR
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestSend() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestSend", nil)
-}
-
-// WorkspaceHttpRequestSendFailed says "Send failed: {error}"
-// in the language the app shows.
-func WorkspaceHttpRequestSendFailed(error string) string {
-	return In(i18n.Locale()).WorkspaceHttpRequestSendFailed(error)
-}
-
-// WorkspaceHttpRequestSendFailed says "Send failed: {error}"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestSendFailed(error string) string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestSendFailed", map[string]any{"error": error})
 }
 
 // WorkspaceHttpRequestSendRequest says "Send request"
@@ -13368,18 +11836,6 @@ func (msgs Messages) WorkspaceHttpRequestSettings() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestSettings", nil)
 }
 
-// WorkspaceHttpRequestSettingsPlaceholder says "Request settings"
-// in the language the app shows.
-func WorkspaceHttpRequestSettingsPlaceholder() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestSettingsPlaceholder()
-}
-
-// WorkspaceHttpRequestSettingsPlaceholder says "Request settings"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestSettingsPlaceholder() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestSettingsPlaceholder", nil)
-}
-
 // WorkspaceHttpRequestSkipVerifyTls says "Skip TLS Verification"
 // in the language the app shows.
 func WorkspaceHttpRequestSkipVerifyTls() string {
@@ -13390,16 +11846,6 @@ func WorkspaceHttpRequestSkipVerifyTls() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestSkipVerifyTls() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestSkipVerifyTls", nil)
-}
-
-// WorkspaceHttpRequestStop says "Stop"
-// in the language the app shows.
-func WorkspaceHttpRequestStop() string { return In(i18n.Locale()).WorkspaceHttpRequestStop() }
-
-// WorkspaceHttpRequestStop says "Stop"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestStop() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestStop", nil)
 }
 
 // WorkspaceHttpRequestStopRequest says "Stop request"
@@ -13580,18 +12026,6 @@ func (msgs Messages) WorkspaceHttpRequestTlsFingerprintSafari() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestTlsFingerprintSafari", nil)
 }
 
-// WorkspaceHttpRequestTrailerFieldsTruncated says "Trailers truncated; fields or order may be incomplete."
-// in the language the app shows.
-func WorkspaceHttpRequestTrailerFieldsTruncated() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestTrailerFieldsTruncated()
-}
-
-// WorkspaceHttpRequestTrailerFieldsTruncated says "Trailers truncated; fields or order may be incomplete."
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestTrailerFieldsTruncated() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestTrailerFieldsTruncated", nil)
-}
-
 // WorkspaceHttpRequestUrlPlaceholder says "Enter request URL"
 // in the language the app shows.
 func WorkspaceHttpRequestUrlPlaceholder() string {
@@ -13602,54 +12036,6 @@ func WorkspaceHttpRequestUrlPlaceholder() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceHttpRequestUrlPlaceholder() string {
 	return Catalog.Format(msgs.locale, "workspaceHttpRequestUrlPlaceholder", nil)
-}
-
-// WorkspaceHttpRequestUrlencodedAddRow says "Add Row"
-// in the language the app shows.
-func WorkspaceHttpRequestUrlencodedAddRow() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestUrlencodedAddRow()
-}
-
-// WorkspaceHttpRequestUrlencodedAddRow says "Add Row"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestUrlencodedAddRow() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestUrlencodedAddRow", nil)
-}
-
-// WorkspaceHttpRequestUrlencodedClearAll says "Clear All"
-// in the language the app shows.
-func WorkspaceHttpRequestUrlencodedClearAll() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestUrlencodedClearAll()
-}
-
-// WorkspaceHttpRequestUrlencodedClearAll says "Clear All"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestUrlencodedClearAll() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestUrlencodedClearAll", nil)
-}
-
-// WorkspaceHttpRequestUrlencodedNamePlaceholder says "Field name"
-// in the language the app shows.
-func WorkspaceHttpRequestUrlencodedNamePlaceholder() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestUrlencodedNamePlaceholder()
-}
-
-// WorkspaceHttpRequestUrlencodedNamePlaceholder says "Field name"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestUrlencodedNamePlaceholder() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestUrlencodedNamePlaceholder", nil)
-}
-
-// WorkspaceHttpRequestUrlencodedValuePlaceholder says "Field value"
-// in the language the app shows.
-func WorkspaceHttpRequestUrlencodedValuePlaceholder() string {
-	return In(i18n.Locale()).WorkspaceHttpRequestUrlencodedValuePlaceholder()
-}
-
-// WorkspaceHttpRequestUrlencodedValuePlaceholder says "Field value"
-// in the language of msgs.
-func (msgs Messages) WorkspaceHttpRequestUrlencodedValuePlaceholder() string {
-	return Catalog.Format(msgs.locale, "workspaceHttpRequestUrlencodedValuePlaceholder", nil)
 }
 
 // WorkspaceTabBarNew says "New"
@@ -13758,18 +12144,6 @@ func WorkspaceTabContextCloseConfirmTitle() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceTabContextCloseConfirmTitle() string {
 	return Catalog.Format(msgs.locale, "workspaceTabContextCloseConfirmTitle", nil)
-}
-
-// WorkspaceTabContextCloseCurrent says "Close"
-// in the language the app shows.
-func WorkspaceTabContextCloseCurrent() string {
-	return In(i18n.Locale()).WorkspaceTabContextCloseCurrent()
-}
-
-// WorkspaceTabContextCloseCurrent says "Close"
-// in the language of msgs.
-func (msgs Messages) WorkspaceTabContextCloseCurrent() string {
-	return Catalog.Format(msgs.locale, "workspaceTabContextCloseCurrent", nil)
 }
 
 // WorkspaceTabContextCloseOther says "Close Others"
@@ -13886,16 +12260,6 @@ func WorkspaceTabContextForceCloseRight() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceTabContextForceCloseRight() string {
 	return Catalog.Format(msgs.locale, "workspaceTabContextForceCloseRight", nil)
-}
-
-// WorkspaceTabContextSaveApi says "Save API"
-// in the language the app shows.
-func WorkspaceTabContextSaveApi() string { return In(i18n.Locale()).WorkspaceTabContextSaveApi() }
-
-// WorkspaceTabContextSaveApi says "Save API"
-// in the language of msgs.
-func (msgs Messages) WorkspaceTabContextSaveApi() string {
-	return Catalog.Format(msgs.locale, "workspaceTabContextSaveApi", nil)
 }
 
 // WorkspaceWebsocketClientBinarySize says "Binary Message ({size} B)"
@@ -14126,18 +12490,6 @@ func (msgs Messages) WorkspaceWebsocketClientDraftTypeXml() string {
 	return Catalog.Format(msgs.locale, "workspaceWebsocketClientDraftTypeXml", nil)
 }
 
-// WorkspaceWebsocketClientFileRequired says "Please choose a file to send first"
-// in the language the app shows.
-func WorkspaceWebsocketClientFileRequired() string {
-	return In(i18n.Locale()).WorkspaceWebsocketClientFileRequired()
-}
-
-// WorkspaceWebsocketClientFileRequired says "Please choose a file to send first"
-// in the language of msgs.
-func (msgs Messages) WorkspaceWebsocketClientFileRequired() string {
-	return Catalog.Format(msgs.locale, "workspaceWebsocketClientFileRequired", nil)
-}
-
 // WorkspaceWebsocketClientFilterAll says "All"
 // in the language the app shows.
 func WorkspaceWebsocketClientFilterAll() string {
@@ -14270,18 +12622,6 @@ func (msgs Messages) WorkspaceWebsocketClientNotConnected() string {
 	return Catalog.Format(msgs.locale, "workspaceWebsocketClientNotConnected", nil)
 }
 
-// WorkspaceWebsocketClientRequestHeaders says "Headers"
-// in the language the app shows.
-func WorkspaceWebsocketClientRequestHeaders() string {
-	return In(i18n.Locale()).WorkspaceWebsocketClientRequestHeaders()
-}
-
-// WorkspaceWebsocketClientRequestHeaders says "Headers"
-// in the language of msgs.
-func (msgs Messages) WorkspaceWebsocketClientRequestHeaders() string {
-	return Catalog.Format(msgs.locale, "workspaceWebsocketClientRequestHeaders", nil)
-}
-
 // WorkspaceWebsocketClientResponse says "Response"
 // in the language the app shows.
 func WorkspaceWebsocketClientResponse() string {
@@ -14292,18 +12632,6 @@ func WorkspaceWebsocketClientResponse() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceWebsocketClientResponse() string {
 	return Catalog.Format(msgs.locale, "workspaceWebsocketClientResponse", nil)
-}
-
-// WorkspaceWebsocketClientResponseError says "Error"
-// in the language the app shows.
-func WorkspaceWebsocketClientResponseError() string {
-	return In(i18n.Locale()).WorkspaceWebsocketClientResponseError()
-}
-
-// WorkspaceWebsocketClientResponseError says "Error"
-// in the language of msgs.
-func (msgs Messages) WorkspaceWebsocketClientResponseError() string {
-	return Catalog.Format(msgs.locale, "workspaceWebsocketClientResponseError", nil)
 }
 
 // WorkspaceWebsocketClientResponseErrorDescription says "No handshake response was received."
@@ -14390,16 +12718,6 @@ func (msgs Messages) WorkspaceWebsocketClientSettings() string {
 	return Catalog.Format(msgs.locale, "workspaceWebsocketClientSettings", nil)
 }
 
-// WorkspaceWebsocketClientStop says "Stop"
-// in the language the app shows.
-func WorkspaceWebsocketClientStop() string { return In(i18n.Locale()).WorkspaceWebsocketClientStop() }
-
-// WorkspaceWebsocketClientStop says "Stop"
-// in the language of msgs.
-func (msgs Messages) WorkspaceWebsocketClientStop() string {
-	return Catalog.Format(msgs.locale, "workspaceWebsocketClientStop", nil)
-}
-
 // WorkspaceWebsocketClientStopConnecting says "Stop connection attempt"
 // in the language the app shows.
 func WorkspaceWebsocketClientStopConnecting() string {
@@ -14422,14 +12740,4 @@ func WorkspaceWebsocketClientUrlPlaceholder() string {
 // in the language of msgs.
 func (msgs Messages) WorkspaceWebsocketClientUrlPlaceholder() string {
 	return Catalog.Format(msgs.locale, "workspaceWebsocketClientUrlPlaceholder", nil)
-}
-
-// WorkspaceWordWrap says "Word wrap"
-// in the language the app shows.
-func WorkspaceWordWrap() string { return In(i18n.Locale()).WorkspaceWordWrap() }
-
-// WorkspaceWordWrap says "Word wrap"
-// in the language of msgs.
-func (msgs Messages) WorkspaceWordWrap() string {
-	return Catalog.Format(msgs.locale, "workspaceWordWrap", nil)
 }

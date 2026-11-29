@@ -175,9 +175,9 @@ func (v *View) Dialogs(c *ui.Context, theme nui.Theme) {
 	d.syncFolders(v.Data.Collection)
 	nui.ModalWithOptions(c.Key("save-api"), theme, &d.open, nui.ModalOptions{Title: locales.ApiCollectionSaveModalTitle(), Width: nui.Set[float32](460), Dismissible: nui.Set(!d.saving), Footer: func(c *ui.Context, palette nui.Theme) {
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.ApiCollectionCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: d.saving}).DimDisabled(false).OnClick(func() { d.open = false })
+			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: d.saving}).DimDisabled(false).OnClick(func() { d.open = false })
 			invalid := strings.TrimSpace(d.name) == "" || d.parent == ""
-			nui.Button(c.Key("save"), palette, locales.ApiCollectionSave(), nui.ButtonOptions{Color: nui.Primary, Leading: lucide.Save(), Disabled: invalid || d.saving, Loading: d.saving}).DimDisabled(invalid).OnClick(v.submitSave)
+			nui.Button(c.Key("save"), palette, locales.CommonSave(), nui.ButtonOptions{Color: nui.Primary, Leading: lucide.Save(), Disabled: invalid || d.saving, Loading: d.saving}).DimDisabled(invalid).OnClick(v.submitSave)
 		})
 	}}, func(palette nui.Theme) {
 		ui.Column(c).FillWidth().Gap(12).Children(func() {

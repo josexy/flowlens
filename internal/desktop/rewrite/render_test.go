@@ -51,7 +51,7 @@ func TestRenderDeleteRuleDialog(t *testing.T) {
 				f.pump()
 				f.click(locales.RewriteRulesDelete())
 				f.tester.Advance(time.Second)
-				cancel, ok := f.tester.AccessByRole(ui.RoleButton, locales.RewriteRulesCancel())
+				cancel, ok := f.tester.AccessByRole(ui.RoleButton, locales.CommonCancel())
 				if !ok {
 					t.Fatal("missing cancel button")
 				}
@@ -61,7 +61,7 @@ func TestRenderDeleteRuleDialog(t *testing.T) {
 						buttons = append(buttons, node.Name)
 					}
 				}
-				if !slices.Equal(buttons, []string{locales.RewriteRulesCancel(), locales.RewriteRulesDeleteAction()}) {
+				if !slices.Equal(buttons, []string{locales.CommonCancel(), locales.CommonDelete()}) {
 					t.Fatalf("delete footer buttons: %v", buttons)
 				}
 				message := locales.RewriteRulesDeleteConfirm(f.view.remove.name)
@@ -140,7 +140,7 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 						labels = append(labels, locales.RewriteRulesEnableRule("edited"))
 					}
 					if kind != store.RewriteMutationSave {
-						labels = append(labels, locales.RewriteRulesSave())
+						labels = append(labels, locales.CommonSave())
 					}
 					bounds := make(map[string]ui.Rect)
 					for _, label := range labels {
@@ -163,7 +163,7 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 						}
 						return nil
 					}
-					label := locales.RewriteRulesSave()
+					label := locales.CommonSave()
 					switch kind {
 					case store.RewriteMutationEnabled:
 						label = locales.RewriteRulesEnableAll()

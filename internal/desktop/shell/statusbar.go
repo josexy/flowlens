@@ -82,21 +82,21 @@ func (a *App) showLayoutToggle() bool {
 func (a *App) updateStatus() (string, *ui.SVG, nui.Color) {
 	updater := a.Store.Updater
 	if updater == nil {
-		return locales.StatusActionUpdate(), lucide.RefreshCw(), nui.Neutral
+		return locales.UpdaterActionCheck(), lucide.RefreshCw(), nui.Neutral
 	}
 	switch updater.Phase() {
 	case appservice.UpdatePhaseReady:
-		return locales.StatusUpdateReady(), lucide.CircleCheck(), nui.Primary
+		return locales.UpdaterActionRestart(), lucide.CircleCheck(), nui.Primary
 	case appservice.UpdatePhaseError:
 		return locales.StatusUpdateError(), lucide.CircleAlert(), nui.Error
 	case appservice.UpdatePhaseChecking:
-		return locales.StatusUpdateChecking(), lucide.LoaderCircle(), nui.Neutral
+		return locales.UpdaterCheckingTitle(), lucide.LoaderCircle(), nui.Neutral
 	case appservice.UpdatePhaseInstalling:
 		return locales.UpdaterInstallingTitle(), lucide.LoaderCircle(), nui.Primary
 	case appservice.UpdatePhaseAvailable:
 		return locales.StatusUpdateAvailable(), lucide.Download(), nui.Primary
 	}
-	return locales.StatusActionUpdate(), lucide.RefreshCw(), nui.Neutral
+	return locales.UpdaterActionCheck(), lucide.RefreshCw(), nui.Neutral
 }
 
 func (a *App) statusButton(c *ui.Context, theme nui.Theme, key, label string, icon *ui.SVG, disabled bool, run func()) {

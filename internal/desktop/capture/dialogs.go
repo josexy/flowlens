@@ -73,7 +73,7 @@ func (d *hostFilterDialog) section(c *ui.Context, theme nui.Theme, key, title st
 			ui.Text(c, title).Bold().FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Highlighted)
 			ui.Text(c, strconv.Itoa(len(*rows))).SingleLine().FontSize(apptheme.TextSize(c, 14)).FontWeight(500).TextColor(theme.Muted).Background(theme.Elevated).PaddingX(6).MinWidth(18).MinHeight(18).Radius(9)
 			ui.Box(c).Grow(1)
-			add := nui.Button(c.Key(key+"-add"), theme, locales.SettingsAddDomainFilter(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Leading: lucide.Plus(), Disabled: saving}).DimDisabled(false)
+			add := nui.Button(c.Key(key+"-add"), theme, locales.CommonAdd(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Leading: lucide.Plus(), Disabled: saving}).DimDisabled(false)
 			if !saving {
 				add.OnClick(func() { d.add(rows) })
 			}
@@ -128,11 +128,11 @@ func (d *hostFilterDialog) build(c *ui.Context, theme nui.Theme, w *Workspace, _
 		Title: locales.ToolbarHostFilterTitle(), Dismissible: nui.Set(!saving), Close: &nui.ButtonOptions{Disabled: saving},
 		Footer: func(c *ui.Context, palette nui.Theme) {
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				cancel := nui.Button(c.Key("host-cancel"), palette, locales.ToolbarCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: saving}).DimDisabled(false)
+				cancel := nui.Button(c.Key("host-cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: saving}).DimDisabled(false)
 				if !saving {
 					cancel.OnClick(func() { d.open = false })
 				}
-				save := nui.Button(c.Key("host-save"), palette, locales.ToolbarSave(), nui.ButtonOptions{Leading: lucide.Save(), Loading: saving, Disabled: saving}).DimDisabled(false)
+				save := nui.Button(c.Key("host-save"), palette, locales.CommonSave(), nui.ButtonOptions{Leading: lucide.Save(), Loading: saving, Disabled: saving}).DimDisabled(false)
 				if !saving {
 					save.OnClick(func() {
 						include, exclude := normalizeHostRows(d.include), normalizeHostRows(d.exclude)
@@ -193,11 +193,11 @@ func (d *aliasDialog) build(c *ui.Context, theme nui.Theme, w *Workspace) {
 		Title: locales.CaptureSetAlias(), Dismissible: nui.Set(!saving), Close: &nui.ButtonOptions{Disabled: saving},
 		Footer: func(c *ui.Context, palette nui.Theme) {
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				cancel := nui.Button(c.Key("alias-cancel"), palette, locales.HistoryCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: saving}).DimDisabled(false)
+				cancel := nui.Button(c.Key("alias-cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: saving}).DimDisabled(false)
 				if !saving {
 					cancel.OnClick(func() { d.open = false })
 				}
-				save := nui.Button(c.Key("alias-save"), palette, locales.CaptureSaveAlias(), nui.ButtonOptions{Leading: lucide.Save(), Loading: saving, Disabled: saving}).DimDisabled(false)
+				save := nui.Button(c.Key("alias-save"), palette, locales.CommonSave(), nui.ButtonOptions{Leading: lucide.Save(), Loading: saving, Disabled: saving}).DimDisabled(false)
 				if !saving {
 					save.OnClick(func() { d.save(w) })
 				}
@@ -229,10 +229,10 @@ func (w *Workspace) Restart() {
 		return
 	}
 	w.Confirm.Ask(widgets.ConfirmRequest{
-		Title: locales.CaptureRestartTitle(), Message: locales.CaptureRestartConfirm(),
+		Title: locales.CaptureRestart(), Message: locales.CaptureRestartConfirm(),
 		Confirm:     widgets.ConfirmAction{Label: locales.CaptureRestartSave(), Run: func() { restart(true, locales.CaptureRestartSavedSuccess()) }},
 		Secondary:   &widgets.ConfirmAction{Label: locales.CaptureRestartDiscard(), Color: nui.Error, Run: func() { restart(false, locales.CaptureRestartDiscardedSuccess()) }},
-		CancelLabel: locales.HistoryCancel(),
+		CancelLabel: locales.CommonCancel(),
 	})
 }
 
@@ -343,12 +343,12 @@ func (d *resendDialog) build(c *ui.Context, theme nui.Theme, t *Table) {
 		Title: locales.ResendModalTitle(), Dismissible: nui.Set(!sending), CloseButton: nui.Set(!sending),
 		Footer: func(c *ui.Context, palette nui.Theme) {
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				cancel := nui.Button(c.Key("resend-cancel"), palette, locales.ResendModalCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: sending})
+				cancel := nui.Button(c.Key("resend-cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: sending})
 				if !sending {
 					cancel.OnClick(func() { d.open = false })
 				}
 				if sending {
-					nui.Button(c.Key("resend-stop"), palette, locales.ResendModalStop(), nui.ButtonOptions{Color: nui.Error, Leading: lucide.Square()}).OnClick(d.stop)
+					nui.Button(c.Key("resend-stop"), palette, locales.CommonStop(), nui.ButtonOptions{Color: nui.Error, Leading: lucide.Square()}).OnClick(d.stop)
 					return
 				}
 				confirm := nui.Button(c.Key("resend-confirm"), palette, locales.ResendModalConfirm(), nui.ButtonOptions{Disabled: !valid})
@@ -370,7 +370,7 @@ func (d *resendDialog) build(c *ui.Context, theme nui.Theme, t *Table) {
 				ui.Row(c.Key("upstream")).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 					ui.Text(c, locales.ResendModalUpstreamProxy()).Width(120).Shrink(0).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Toned)
 					ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-						nui.Input(c, palette, &d.upstream, nui.InputOptions{Label: locales.ResendModalUpstreamProxy(), Placeholder: locales.ResendModalUpstreamProxyPlaceholder(), Disabled: sending})
+						nui.Input(c, palette, &d.upstream, nui.InputOptions{Label: locales.ResendModalUpstreamProxy(), Placeholder: locales.CommonProxyUrlPlaceholder(), Disabled: sending})
 					})
 				})
 			}

@@ -42,7 +42,7 @@ func (t *appTray) menu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Label: locales.TrayOpenMainWindow(), Click: func(*mygo.MenuItem, *mygo.Window) { t.show() }},
 		{Type: mygo.MenuItemSeparator},
-		{Label: locales.TrayClose(), Click: func(*mygo.MenuItem, *mygo.Window) { t.quit() }},
+		{Label: locales.CommonClose(), Click: func(*mygo.MenuItem, *mygo.Window) { t.quit() }},
 	})
 }
 

@@ -206,7 +206,7 @@ func (e *Editor) reveal(c *ui.Context, box ui.Element, key string) {
 // closeButton shows on the active tab and the tab under the pointer.
 func (e *Editor) closeButton(c *ui.Context, theme nui.Theme, tab *logic.WorkspaceTab, title string, shown bool) {
 	button := ui.ButtonBase(c.Key("close")).Size(18, 18).Shrink(0).Radius(9).Margin(0, 6, 0, 0).Center().
-		Label(locales.WorkspaceTabContextCloseCurrent() + " " + title)
+		Label(locales.CommonClose() + " " + title)
 	color := theme.Muted
 	background := ui.Color{}
 	opacity := float32(0)
@@ -225,7 +225,7 @@ func (e *Editor) closeButton(c *ui.Context, theme nui.Theme, tab *logic.Workspac
 			ui.Icon(c, lucide.X()).Size(12, 12).Shrink(0).TextColor(color)
 		})
 	})
-	nui.Tooltip(c, theme, button, locales.WorkspaceClose(), nui.TooltipOptions{})
+	nui.Tooltip(c, theme, button, locales.CommonClose(), nui.TooltipOptions{})
 }
 
 // tabEdgeScroll is how far the strip scrolls in a frame while a dragged tab
@@ -340,8 +340,8 @@ func (e *Editor) closeWithPrompt(key string) {
 	}
 	e.Confirm.Ask(widgets.ConfirmRequest{
 		Title: locales.WorkspaceTabContextCloseConfirmTitle(), Message: locales.WorkspaceTabContextCloseConfirmContent(),
-		Confirm:     widgets.ConfirmAction{Label: locales.WorkspaceTabContextCloseCurrent(), Color: nui.Error, Run: func() { workspace.CloseTab(key) }},
-		CancelLabel: locales.HistoryCancel(),
+		Confirm:     widgets.ConfirmAction{Label: locales.CommonClose(), Color: nui.Error, Run: func() { workspace.CloseTab(key) }},
+		CancelLabel: locales.CommonCancel(),
 	})
 }
 
@@ -354,7 +354,7 @@ func (e *Editor) closeSeveral(keys []string, title, message string) {
 	e.Confirm.Ask(widgets.ConfirmRequest{
 		Title: title, Message: message,
 		Confirm:     widgets.ConfirmAction{Label: title, Color: nui.Error, Run: func() { workspace.CloseTabs(keys, true) }},
-		CancelLabel: locales.HistoryCancel(),
+		CancelLabel: locales.CommonCancel(),
 	})
 }
 
@@ -364,7 +364,7 @@ func (e *Editor) tabMenuItems(index int, tab *logic.WorkspaceTab) []nui.MenuItem
 	var items []nui.MenuItem
 	if tab.HTTP != nil || tab.WebSocket != nil {
 		items = append(items, nui.MenuItem{
-			ID: "save-api", Label: locales.WorkspaceTabContextSaveApi(), Shortcut: e.menuShortcut(shortcuts.AppSave), Disabled: e.Host.SaveTab == nil,
+			ID: "save-api", Label: locales.ApiCollectionSaveModalTitle(), Shortcut: e.menuShortcut(shortcuts.AppSave), Disabled: e.Host.SaveTab == nil,
 			OnSelect: func() { e.Host.SaveTab(tab.Key) },
 		}, widgets.MenuSeparator("save-separator"))
 	}
@@ -373,7 +373,7 @@ func (e *Editor) tabMenuItems(index int, tab *logic.WorkspaceTab) []nui.MenuItem
 	all := workspace.ClosableKeys(func(int, *logic.WorkspaceTab) bool { return true })
 	return append(items,
 		nui.MenuItem{
-			ID: "close", Label: locales.WorkspaceTabContextCloseCurrent(), Shortcut: e.menuShortcut(shortcuts.WorkspaceCloseTab), Disabled: !tab.Closable,
+			ID: "close", Label: locales.CommonClose(), Shortcut: e.menuShortcut(shortcuts.WorkspaceCloseTab), Disabled: !tab.Closable,
 			OnSelect: func() { e.closeWithPrompt(tab.Key) },
 		},
 		nui.MenuItem{ID: "force-close", Label: locales.WorkspaceTabContextForceCloseCurrent(), Disabled: !tab.Closable, OnSelect: func() { workspace.CloseTab(tab.Key) }},

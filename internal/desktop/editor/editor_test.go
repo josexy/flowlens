@@ -969,7 +969,7 @@ func TestResponseTabsSwitchOnClick(t *testing.T) {
 	if state.ActiveResponseTab != logic.ResponseTabConsole {
 		t.Fatalf("console click left %q", state.ActiveResponseTab)
 	}
-	f.clickTab(locales.WorkspaceHttpRequestResponseHeaders() + "(1)")
+	f.clickTab(locales.DetailResponseHeaders() + "(1)")
 	if state.ActiveResponseTab != logic.ResponseTabHeaders || !f.tester.HasText("Content-Type") {
 		t.Fatalf("headers click left %q: %v", state.ActiveResponseTab, f.tester.Texts())
 	}

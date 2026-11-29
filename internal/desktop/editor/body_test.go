@@ -46,13 +46,13 @@ func TestURLEncodedActionsUseTheirOwnCopy(t *testing.T) {
 	tab.HTTP.ActiveRequestTab = logic.RequestTabBody
 	tab.HTTP.RequestBodyType = logic.BodyTypeURLEncoded
 	f.settle()
-	for _, text := range []string{locales.WorkspaceHttpRequestUrlencodedNamePlaceholder(), locales.WorkspaceHttpRequestUrlencodedValuePlaceholder()} {
+	for _, text := range []string{locales.WorkspaceHttpRequestFormDataNamePlaceholder(), locales.WorkspaceHttpRequestFormDataValuePlaceholder()} {
 		if !f.tester.HasText(text) {
 			t.Fatalf("missing %q in %v", text, f.tester.Texts())
 		}
 	}
-	rendertest.RequireTooltip(t, f.tester, locales.WorkspaceHttpRequestUrlencodedAddRow(), locales.WorkspaceHttpRequestUrlencodedAddRow())
-	rendertest.RequireTooltip(t, f.tester, locales.WorkspaceHttpRequestUrlencodedClearAll(), locales.WorkspaceHttpRequestUrlencodedClearAll())
+	rendertest.RequireTooltip(t, f.tester, locales.WorkspaceHttpRequestFormDataAddRow(), locales.WorkspaceHttpRequestFormDataAddRow())
+	rendertest.RequireTooltip(t, f.tester, locales.WorkspaceHttpRequestFormDataClearAll(), locales.WorkspaceHttpRequestFormDataClearAll())
 }
 
 func TestFileChooseShowsTooltip(t *testing.T) {
@@ -117,7 +117,7 @@ func TestHTTPGridsKeyboardEditingPreservesOrderedFields(t *testing.T) {
 	state.ActiveRequestTab, state.RequestBodyType = logic.RequestTabBody, logic.BodyTypeURLEncoded
 	state.RequestBodyURLEncoded = []logic.EditableRow{{Key: "a", Value: "1", Enabled: true}, {Key: "a", Value: ""}}
 	f.settle()
-	f.keyboardCell(locales.WorkspaceHttpRequestUrlencodedValuePlaceholder()+" 2", "disabled draft", ui.KeyEnter)
+	f.keyboardCell(locales.WorkspaceHttpRequestFormDataValuePlaceholder()+" 2", "disabled draft", ui.KeyEnter)
 	if state.RequestBodyURLEncoded[1].Value != "disabled draft" || state.RequestBodyURLEncoded[1].Enabled || state.RequestBodyURLEncoded[0].Value != "1" {
 		t.Fatal(state.RequestBodyURLEncoded)
 	}

@@ -545,7 +545,7 @@ func TestInvalidFieldsShowMessagesAndAreNotSaved(t *testing.T) {
 	f := newFixture(t)
 	f.data.Rewrite.SelectedRule().Name, f.data.Rewrite.SelectedRule().URLPattern = " ", ""
 	f.pump()
-	f.click(locales.RewriteRulesSave())
+	f.click(locales.CommonSave())
 	f.idle()
 	if !f.has(locales.RewriteRulesValidationNameRequired()) || !f.has(locales.RewriteRulesValidationUrlRequired()) || f.backend.count("save") != 0 {
 		t.Fatalf("%v", f.tester.Texts())
@@ -555,8 +555,8 @@ func TestInvalidFieldsShowMessagesAndAreNotSaved(t *testing.T) {
 func TestFormEditsRedirectAndOperationsInOrder(t *testing.T) {
 	f := newFixture(t)
 	rule := f.data.Rewrite.SelectedRule()
-	f.click(locales.RewriteRulesAddOperation() + " " + locales.RewriteRulesRequestHeaders())
-	f.click(locales.RewriteRulesAddOperation() + " " + locales.RewriteRulesRequestHeaders())
+	f.click(locales.CommonAdd() + " " + locales.RewriteRulesRequestHeaders())
+	f.click(locales.CommonAdd() + " " + locales.RewriteRulesRequestHeaders())
 	f.click(locales.RewriteRulesFieldName() + " 1")
 	f.tester.Type("First")
 	f.pump()
@@ -570,7 +570,7 @@ func TestFormEditsRedirectAndOperationsInOrder(t *testing.T) {
 	if rule.Action.Headers[0].Name != "Second" || rule.Action.Headers[1].Name != "First" {
 		t.Fatalf("%+v", rule.Action.Headers)
 	}
-	f.click(locales.RewriteRulesSave())
+	f.click(locales.CommonSave())
 	f.idle()
 	saved := f.backend.snapshot().Rules[0]
 	if saved.Action.Headers[0].Name != "Second" || saved.Action.Headers[1].Name != "First" {
@@ -644,7 +644,7 @@ func TestConflictBannerResolves(t *testing.T) {
 	if f.data.Rewrite.SelectedDraft().Conflict {
 		t.Fatal("kept")
 	}
-	f.click(locales.RewriteRulesSave())
+	f.click(locales.CommonSave())
 	f.idle()
 	if f.backend.snapshot().Rules[0].Name != "local" {
 		t.Fatal(f.backend.snapshot().Rules[0].Name)
@@ -655,15 +655,15 @@ func TestDeleteDirtyOffersCancelDelete(t *testing.T) {
 	f := newFixture(t)
 	f.edit("edited")
 	f.click(locales.RewriteRulesDelete())
-	if !f.view.remove.open || !f.has(locales.RewriteRulesDeleteDirty("edited")) || !f.has(locales.RewriteRulesDeleteAction()) {
+	if !f.view.remove.open || !f.has(locales.RewriteRulesDeleteDirty("edited")) || !f.has(locales.CommonDelete()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	f.click(locales.RewriteRulesCancel())
+	f.click(locales.CommonCancel())
 	if f.view.remove.open || len(f.backend.log()) != 0 || !f.data.Rewrite.IsDirty("a") || f.data.Rewrite.SelectedRule().Name != "edited" {
 		t.Fatal("cancel must keep the draft without writing")
 	}
 	f.click(locales.RewriteRulesDelete())
-	f.click(locales.RewriteRulesDeleteAction())
+	f.click(locales.CommonDelete())
 	f.idle()
 	if !slices.Equal(f.backend.log(), []string{"delete:a"}) || f.view.remove.open || f.data.Rewrite.HasDirtyDrafts() {
 		t.Fatal(f.backend.log())
@@ -677,7 +677,7 @@ func TestDeleteDirtyOffersCancelDelete(t *testing.T) {
 func TestDeleteDoesNotRequireValidDraft(t *testing.T) {
 	f := newFixture(t)
 	f.edit("")
-	f.click(locales.RewriteRulesSave())
+	f.click(locales.CommonSave())
 	if f.data.Rewrite.FieldErrors("a").First() == "" {
 		t.Fatal("missing validation error before deletion")
 	}
@@ -685,7 +685,7 @@ func TestDeleteDoesNotRequireValidDraft(t *testing.T) {
 	if _, ok := f.tester.AccessByRole(ui.RoleAlert, locales.RewriteRulesValidationNameRequired()); ok {
 		t.Fatal("delete dialog must not require fixing the draft")
 	}
-	f.click(locales.RewriteRulesDeleteAction())
+	f.click(locales.CommonDelete())
 	f.idle()
 	if f.view.remove.open || !slices.Equal(f.backend.log(), []string{"delete:a"}) || f.ids() != "b" || f.data.Rewrite.HasDirtyDrafts() {
 		t.Fatal(f.backend.log(), f.ids())
@@ -698,7 +698,7 @@ func TestDeleteNeverDeletesFallbackAfterConcurrentRemoval(t *testing.T) {
 	f.backend.setServer(store.RewriteState{Revision: 2, Rules: []store.RewriteRule{testRule("b")}})
 	f.emit(2)
 	f.await("snapshot", func() bool { return f.data.Rewrite.State.Revision == 2 })
-	f.click(locales.RewriteRulesDeleteAction())
+	f.click(locales.CommonDelete())
 	f.idle()
 	f.settle()
 	if len(f.backend.log()) != 0 || f.ids() != "b" || f.data.Rewrite.SelectedID != "b" || f.view.remove.open {
@@ -712,7 +712,7 @@ func TestDeleteNewDraftDoesNotWrite(t *testing.T) {
 	f.pump()
 	f.click(locales.RewriteRulesDelete())
 	f.data.Rewrite.Select("b")
-	f.click(locales.RewriteRulesDeleteAction())
+	f.click(locales.CommonDelete())
 	f.idle()
 	f.settle()
 	if len(f.backend.log()) != 0 || f.data.Rewrite.HasDirtyDrafts() || f.data.Rewrite.SelectedID != "b" || f.ids() != "a,b" || f.view.remove.open {
@@ -731,10 +731,10 @@ func TestDeleteFailureKeepsDraftAndAllowsRetry(t *testing.T) {
 		return store.RewriteState{}, errors.New("disk full")
 	}
 	f.click(locales.RewriteRulesDelete())
-	f.click(locales.RewriteRulesDeleteAction())
+	f.click(locales.CommonDelete())
 	for range 3 {
 		f.pump()
-		for _, label := range []string{locales.RewriteRulesCancel(), locales.RewriteRulesDeleteAction()} {
+		for _, label := range []string{locales.CommonCancel(), locales.CommonDelete()} {
 			button, ok := f.tester.AccessByRole(ui.RoleButton, label)
 			if !ok || !button.Disabled {
 				t.Fatalf("pending deletion must disable %q: %+v", label, button)
@@ -748,7 +748,7 @@ func TestDeleteFailureKeepsDraftAndAllowsRetry(t *testing.T) {
 		t.Fatal("failed deletion must keep the draft and dialog", f.tester.Texts())
 	}
 	f.backend.remove = nil
-	f.click(locales.RewriteRulesDeleteAction())
+	f.click(locales.CommonDelete())
 	f.idle()
 	if f.view.remove.open || !slices.Equal(f.backend.log(), []string{"delete:a"}) || f.data.Rewrite.HasDirtyDrafts() || f.ids() != "b" {
 		t.Fatal("retry must delete without saving", f.backend.log(), f.ids())
@@ -851,7 +851,7 @@ func TestQuitGuardFailedSaveCancelDiscard(t *testing.T) {
 	if len(*replies) != 0 || !f.view.QuitPending() || !f.data.Rewrite.HasDirtyDrafts() || f.selected != 1 {
 		t.Fatal(*replies, f.selected)
 	}
-	f.click(locales.RewriteRulesCancel())
+	f.click(locales.CommonCancel())
 	if (*replies)[0] != DecisionCancel || !f.data.Rewrite.HasDirtyDrafts() {
 		t.Fatal(*replies)
 	}
@@ -877,7 +877,7 @@ func TestQuitGuardCancelledPromptTakesNoLaterDecision(t *testing.T) {
 	f := newFixture(t)
 	f.edit("draft")
 	first := askQuit(f, "quit")
-	f.click(locales.RewriteRulesCancel())
+	f.click(locales.CommonCancel())
 	if len(*first) != 1 || (*first)[0] != DecisionCancel || f.view.QuitPending() {
 		t.Fatal(*first)
 	}

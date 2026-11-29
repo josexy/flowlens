@@ -267,7 +267,7 @@ func TestCreateSearchEnableAndDirectory(t *testing.T) {
 	}
 	f.view.search = ""
 	f.settle()
-	f.click(locales.PythonPluginsEnabled() + " Alpha")
+	f.click(locales.CommonEnabled() + " Alpha")
 	plugin, err := f.backend.GetPlugin(f.data.Plugins.Plugins[0].ID)
 	if err != nil || !plugin.Enabled {
 		t.Fatal(err, plugin)
@@ -276,7 +276,7 @@ func TestCreateSearchEnableAndDirectory(t *testing.T) {
 	if !slices.Contains(f.backend.opened, "root") {
 		t.Fatal(f.backend.opened)
 	}
-	if !f.has(locales.PythonPluginsRuntimeReady()) {
+	if !f.has(locales.PythonRuntimeReady()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 }
@@ -402,7 +402,7 @@ func TestFilesCreateSaveRenameDeleteAndEscape(t *testing.T) {
 	if !strings.Contains(strings.ToLower(locales.PythonPluginsDeleteFileConfirm("x")), "unsaved") {
 		t.Fatal("the confirmation mentions unsaved content")
 	}
-	f.click(locales.PythonPluginsDelete())
+	f.click(locales.CommonDelete())
 	if f.view.deleting.file || f.view.deleting.fileBusy {
 		t.Fatal("delete file dialog did not close")
 	}
@@ -482,7 +482,7 @@ func TestMetadataAndDeletePlugin(t *testing.T) {
 	f.view.metadata.name = "New name"
 	f.view.metadata.description = "new text"
 	f.settle()
-	f.click(locales.PythonPluginsSave() + " " + locales.PythonPluginsEditPlugin())
+	f.click(locales.CommonSave() + " " + locales.PythonPluginsEditPlugin())
 	stored, err := f.backend.GetPlugin(plugin.ID)
 	if err != nil || stored.Name != "New name" || stored.Description != "new text" || f.view.metadata.open {
 		t.Fatal(err, stored)
@@ -491,7 +491,7 @@ func TestMetadataAndDeletePlugin(t *testing.T) {
 	if !f.has(locales.PythonPluginsDeletePluginConfirm("New name")) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	f.click(locales.PythonPluginsDelete())
+	f.click(locales.CommonDelete())
 	if listed, _ := f.backend.ListPlugins(); len(listed) != 0 || !f.has(locales.PythonPluginsEmpty()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
@@ -679,7 +679,7 @@ func TestKeyboardPluginAndFileNavigationPreservesDrafts(t *testing.T) {
 	f.data.Plugins.EditorContent = "first draft"
 	f.settle()
 	second := f.create("Second", "")
-	keytest.TabTo(t, f.tester, locales.PythonPluginsEnabled()+" First")
+	keytest.TabTo(t, f.tester, locales.CommonEnabled()+" First")
 	f.tester.Key(0, ui.KeySpace)
 	f.settle()
 	plugin, err := f.backend.GetPlugin(first.ID)
