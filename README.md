@@ -22,13 +22,10 @@ FlowLens captures proxy traffic and lets you inspect, edit, replay, and organize
 
 ## Screenshots
 
-### Light Theme
-
-![FlowLens traffic inspector in light theme](screenshots/screenshot_light.png)
-
-### Dark Theme
-
-![FlowLens traffic inspector in dark theme](screenshots/screenshot_dark.png)
+| Platform | Light Theme | Dark Theme |
+| --- | --- | --- |
+| **Windows** | ![FlowLens traffic inspector in light theme on Windows](screenshots/screenshot_light.png) | ![FlowLens traffic inspector in dark theme on Windows](screenshots/screenshot_dark.png) |
+| **macOS** | ![FlowLens HTTP Request Editor with Python hooks and console in light theme on macOS](screenshots/screenshot_macos_light.jpg) | ![FlowLens traffic inspector and image preview in dark theme on macOS](screenshots/screenshot_macos_dark.jpg) |
 
 ## Highlights
 

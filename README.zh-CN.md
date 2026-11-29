@@ -22,13 +22,10 @@ FlowLens 支持捕获代理流量，以及查看、编辑、重放和整理请�
 
 ## 界面预览
 
-### 浅色主题
-
-![FlowLens 浅色主题流量检视界面](screenshots/screenshot_light.png)
-
-### 深色主题
-
-![FlowLens 深色主题流量检视界面](screenshots/screenshot_dark.png)
+| 平台 | 浅色主题 | 深色主题 |
+| --- | --- | --- |
+| **Windows** | ![FlowLens Windows 浅色主题流量检视界面](screenshots/screenshot_light.png) | ![FlowLens Windows 深色主题流量检视界面](screenshots/screenshot_dark.png) |
+| **macOS** | ![FlowLens macOS 浅色主题 HTTP 请求编辑器与 Python 脚本控制台](screenshots/screenshot_macos_light.jpg) | ![FlowLens macOS 深色主题流量检视与图片预览界面](screenshots/screenshot_macos_dark.jpg) |
 
 ## 核心特性
 
