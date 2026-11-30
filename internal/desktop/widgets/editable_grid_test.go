@@ -237,6 +237,38 @@ func TestEditableGridEditorGrowsForLongText(t *testing.T) {
 	}
 }
 
+func TestEditableGridEditorAlignsWithCellBorder(t *testing.T) {
+	p := newEditProbe(t, []gridRow{
+		{enabled: true, key: ":method", value: "GET"},
+		{enabled: true, key: ":authority", value: "www.example.com"},
+	})
+	for _, label := range []string{"Key 1", "Value 1", "Key 2", "Value 2"} {
+		t.Run(label, func(t *testing.T) {
+			cell, ok := p.tester.Access(label)
+			if !ok {
+				t.Fatalf("missing cell %q", label)
+			}
+			p.open(t, label)
+			editor, ok := p.tester.Access("cell-editor")
+			if !ok {
+				t.Fatal("no cell editor")
+			}
+			want := ui.Rect{
+				X: cell.Bounds.X - 1,
+				Y: cell.Bounds.Y - 1,
+				W: cell.Bounds.W + 1,
+				H: cell.Bounds.H + 2,
+			}
+			if editor.Bounds != want {
+				t.Fatalf("editor bounds = %v, want flush cell border %v", editor.Bounds, want)
+			}
+			p.tester.Key(0, ui.KeyEscape)
+			p.tester.Frame()
+			p.tester.Frame()
+		})
+	}
+}
+
 func TestEditableGridResizeBounds(t *testing.T) {
 	p := newEditProbe(t, []gridRow{{enabled: true, key: "accept", value: "*/*"}})
 	drag := func(dx float32) ui.Rect {

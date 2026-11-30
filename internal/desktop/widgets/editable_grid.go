@@ -81,7 +81,7 @@ type editableGridState struct {
 }
 
 // EditableGrid builds a compact, virtualized key/value grid. Its text cells
-// use native button activation and an anchored Textarea with native Tab order.
+// use native button activation and an anchored inline editor with native Tab order.
 // Enter or blur commits; Escape restores the value from when editing began.
 func EditableGrid(c *ui.Context, theme nui.Theme, o EditableGridOptions) ui.Element {
 	area := ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Clip()
@@ -255,49 +255,49 @@ func editableGridResizer(c *ui.Context, state *editableGridState, key ui.Element
 }
 
 // editableGridEditor grows past the row within the grid's clip. It edits
-// the row's field in place and follows the cell through the current layout.
+// the row's field in place flush with the cell's border and follows the cell
+// through the current layout.
 func editableGridEditor(c *ui.Context, theme nui.Theme, state *editableGridState, cell, area ui.Element) {
 	open := state.open
 	text := open.text
 	// AttachTo keeps native Tab order next to the source cell and also
 	// keeps a long editor inside the window when the grid is near an edge.
-	box := ui.Box(c.Key(open)).AttachTo(cell, ui.AnchorTopStart, ui.AnchorTopStart).Left(8).Top(4).Width(max(cell.Bounds().W-16, 80)).ZIndex(1)
-	box.Shadow(0, 8, 20, 0, ui.RGBA(15, 23, 42, 0.12)).Children(func() {
-		nui.Textarea(c, theme, text, nui.TextareaOptions{
-			Size: nui.MD, Variant: nui.Outline, Label: "cell-editor", Style: func(_, editor, _, _ ui.Element) {
-				editor.AutoFocus()
-				// Composition confirmation must not become a grid command
-				// even on platforms forwarding its final key to the input.
-				editor.OnTextKey(func(k ui.TextKey) bool {
-					if state.composing && (k.Key == ui.KeyEnter || k.Key == ui.KeyEscape) {
-						return true
-					}
-					if k.Mods&^ui.Shift != 0 {
-						return false
-					}
-					switch k.Key {
-					case ui.KeyEnter:
-						state.committed, state.returnFocus = true, true
-						return true
-					case ui.KeyEscape:
-						state.committed, state.canceled, state.returnFocus = true, true, true
-						return true
-					}
-					return false // Tab follows the native focus order.
-				})
-				focused := editor.Focused()
-				if focused && state.select_ {
-					editor.SetTextSelection(0, len([]rune(*text)))
-					state.select_ = false
-				}
-				if state.focused && !focused {
-					state.committed = true
-				}
-				state.focused = focused
-			},
-			Rows: 1, AutoResize: true, MaxRows: gridEditorMaxRows(theme, area.Bounds(), cell.Bounds()),
-		}).FillWidth()
+	// Both key and value cells carry their own 1px right divider inside Bounds.
+	box, editor := buildGridCellEditor(c, theme, cell, area, gridCellEditorOptions{
+		key:       open,
+		text:      text,
+		padX:      editableGridCellPadding,
+		extraW:    1,
+		minHeight: EditableGridRowHeight,
 	})
+	// Composition confirmation must not become a grid command
+	// even on platforms forwarding its final key to the input.
+	editor.OnTextKey(func(k ui.TextKey) bool {
+		if state.composing && (k.Key == ui.KeyEnter || k.Key == ui.KeyEscape) {
+			return true
+		}
+		if k.Mods&^ui.Shift != 0 {
+			return false
+		}
+		switch k.Key {
+		case ui.KeyEnter:
+			state.committed, state.returnFocus = true, true
+			return true
+		case ui.KeyEscape:
+			state.committed, state.canceled, state.returnFocus = true, true, true
+			return true
+		}
+		return false // Tab follows the native focus order.
+	})
+	focused := editor.Focused()
+	if focused && state.select_ {
+		editor.SetTextSelection(0, len([]rune(*text)))
+		state.select_ = false
+	}
+	if state.focused && !focused {
+		state.committed = true
+	}
+	state.focused = focused
 	box.ObserveInput(func(ev ui.InputEvent) {
 		switch ev.Kind {
 		case ui.InputCompose:
@@ -306,7 +306,7 @@ func editableGridEditor(c *ui.Context, theme nui.Theme, state *editableGridState
 			state.composing = false
 		}
 	})
-	// Blur is observed while building the Textarea. Hide this pass's
+	// Blur is observed while building the editor. Hide this pass's
 	// editor immediately: an idle native window may not build another
 	// frame just because state.open is cleared below.
 	if state.committed {

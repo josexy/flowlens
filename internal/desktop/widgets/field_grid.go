@@ -10,13 +10,11 @@ import (
 
 // FieldGrid measurements preserve one-line values and a generous resize handle.
 const (
-	FieldGridRowHeight      float32 = 32
-	FieldGridNameMinWidth   float32 = 140
-	FieldGridValueMinWidth  float32 = 160
-	fieldGridCellPaddingX   float32 = 8
-	fieldGridResizeHandle   float32 = 6
-	fieldGridEditorInsetX   float32 = 8
-	fieldGridEditorInsetTop float32 = 4
+	FieldGridRowHeight     float32 = 32
+	FieldGridNameMinWidth  float32 = 140
+	FieldGridValueMinWidth float32 = 160
+	fieldGridCellPaddingX  float32 = 8
+	fieldGridResizeHandle  float32 = 6
 )
 
 // FieldGridOptions configures a FieldGrid.
@@ -171,42 +169,109 @@ func fieldGridResizer(c *ui.Context, state *fieldGridState, name ui.Element) {
 	}
 }
 
-// fieldGridEditor shows the open cell's text in a read-only editor over the
-// cell. Its grid parent clips it while AttachTo follows the current layout.
+type gridCellEditorOptions struct {
+	key        any
+	text       *string
+	readOnly   bool
+	padX       float32
+	extraW     float32
+	fontWeight int
+	minHeight  float32
+}
+
+// buildGridCellEditor overlays a plain MyGo TextAreaBase flush with cell's 1px
+// grid borders (sharp corners, primary border, cell background, matching text
+// padding and typography) so single-line text stays in place and longer values
+// grow downward within area without moving rows.
+func buildGridCellEditor(c *ui.Context, theme nui.Theme, cell, area ui.Element, o gridCellEditorOptions) (box, editor ui.Element) {
+	cellBounds := cell.Bounds()
+	areaBounds := area.Bounds()
+	fontSize := apptheme.TextSize(c, 14)
+	const lineHeight float32 = 1.45
+	linePx := fontSize * lineHeight
+	padY := max((cellBounds.H-linePx)/2, 3)
+	minH := max(cellBounds.H+2, o.minHeight)
+	room := areaBounds.Y + areaBounds.H - (cellBounds.Y - 1)
+	if areaBounds.H > 0 && room > 0 {
+		minH = min(minH, room)
+	}
+	maxRows := gridEditorMaxRows(linePx, padY, areaBounds, cellBounds)
+
+	box = ui.Box(c.Key(o.key)).AttachTo(cell, ui.AnchorTopStart, ui.AnchorTopStart).Left(-1).Top(-1).Width(max(cellBounds.W+o.extraW, 80)).ZIndex(1)
+	box.Children(func() {
+		editor = ui.TextAreaBase(c.Key("input"), o.text).
+			FillWidth().
+			MinHeight(minH).
+			Lines(1, maxRows).
+			PaddingX(o.padX).
+			PaddingY(padY).
+			Background(theme.Background).
+			Border(1, theme.Primary).
+			Radius(0).
+			Font(theme.Font).
+			FontSize(fontSize).
+			LineHeight(lineHeight).
+			TextColor(theme.Text).
+			Cursor(ui.CursorText).
+			ReadOnly(o.readOnly).
+			FocusRing(false).
+			Label("cell-editor").
+			AutoFocus()
+		if o.fontWeight > 0 {
+			editor.FontWeight(o.fontWeight)
+		}
+		if areaBounds.H > 0 && room > 0 {
+			editor.MaxHeight(room)
+		}
+	})
+	return box, editor
+}
+
+// fieldGridEditor shows the open cell's text in a read-only editor flush with
+// the cell's border. Its grid parent clips it while AttachTo follows the
+// current layout.
 func fieldGridEditor(c *ui.Context, theme nui.Theme, state *fieldGridState, cell, area ui.Element) {
 	if state.open == nil {
 		return
 	}
+	// Name cells include their own right divider inside their bounds, while
+	// value cells sit inside the row's right border.
+	extraW := float32(1)
+	fontWeight := 500
+	if state.open.value {
+		extraW = 2
+		fontWeight = 0
+	}
 	// Keyed by the cell, so a newly opened cell gets a new editor, which
 	// takes the focus.
-	box := ui.Box(c.Key("flowlens-field-grid-editor:"+state.open.key+":"+strconv.FormatBool(state.open.value))).AttachTo(cell, ui.AnchorTopStart, ui.AnchorTopStart).Left(fieldGridEditorInsetX).Top(fieldGridEditorInsetTop).Width(max(cell.Bounds().W-2*fieldGridEditorInsetX, 80)).ZIndex(1)
-	box.Shadow(0, 8, 20, 0, ui.RGBA(15, 23, 42, 0.12)).Children(func() {
-		nui.Textarea(c, theme, &state.text, nui.TextareaOptions{
-			ReadOnly: true, Size: nui.MD, Variant: nui.Outline, Label: "cell-editor", Style: func(_, editor, _, _ ui.Element) {
-				editor.AutoFocus()
-				focused := editor.Focused()
-				if focused && state.selectNext {
-					editor.SetTextSelection(0, len([]rune(state.text)))
-					state.selectNext = false
-				}
-				if state.focused && !focused {
-					state.open = nil
-				}
-				state.focused = focused
-			},
-			Rows: 1, AutoResize: true, MaxRows: gridEditorMaxRows(theme, area.Bounds(), cell.Bounds()),
-		}).FillWidth()
+	box, editor := buildGridCellEditor(c, theme, cell, area, gridCellEditorOptions{
+		key:        "flowlens-field-grid-editor:" + state.open.key + ":" + strconv.FormatBool(state.open.value),
+		text:       &state.text,
+		readOnly:   true,
+		padX:       fieldGridCellPaddingX,
+		extraW:     extraW,
+		fontWeight: fontWeight,
+		minHeight:  FieldGridRowHeight,
 	})
+	focused := editor.Focused()
+	if focused && state.selectNext {
+		editor.SetTextSelection(0, len([]rune(state.text)))
+		state.selectNext = false
+	}
+	if state.focused && !focused {
+		state.open = nil
+	}
+	state.focused = focused
 	box.Hidden(state.open == nil)
 }
 
-// Bound the MD textarea to the room below its cell, leaving space for its
-// focus ring. Long values then scroll inside the input instead of growing
-// an inaccessible text area past the grid. MD uses a 20px line and 6px
-// vertical padding, scaled by the theme, plus a 1px outline on both sides.
-func gridEditorMaxRows(theme nui.Theme, viewport, cell ui.Rect) int {
-	line := theme.FontSize / 14 * theme.TextScale * 20
-	padding := 12*theme.Density + 2
-	room := viewport.Y + viewport.H - cell.Y - 2*fieldGridEditorInsetTop
-	return max(1, int((room-padding)/max(line, 1)))
+// Bound the cell editor to the room below its cell's top border so long values
+// scroll inside the input instead of growing past the grid viewport.
+func gridEditorMaxRows(linePx, padY float32, viewport, cell ui.Rect) int {
+	if viewport.H <= 0 {
+		return 1
+	}
+	room := viewport.Y + viewport.H - (cell.Y - 1)
+	chrome := 2*padY + 2
+	return max(1, int((room-chrome)/max(linePx, 1)))
 }

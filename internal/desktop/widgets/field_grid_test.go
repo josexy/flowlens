@@ -121,6 +121,47 @@ func TestFieldGridClickOpensReadOnlyEditor(t *testing.T) {
 	}
 }
 
+func TestFieldGridEditorAlignsWithCellBorder(t *testing.T) {
+	p := newGridProbe(t, []KeyValue{{":method", "GET"}, {":authority", "www.example.com"}}, 700)
+	list, ok := p.tester.Access("fields")
+	if !ok {
+		t.Fatal("missing grid list")
+	}
+	for _, tc := range []struct {
+		name      string
+		rowName   string
+		clickText string
+		value     bool
+	}{
+		{name: "row0-name", rowName: ":method", clickText: ":method", value: false},
+		{name: "row0-value", rowName: ":method", clickText: "GET", value: true},
+		{name: "row1-name", rowName: ":authority", clickText: ":authority", value: false},
+		{name: "row1-value", rowName: ":authority", clickText: "www.example.com", value: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nameCell, ok := p.tester.Access(tc.rowName)
+			if !ok {
+				t.Fatalf("missing name cell %q", tc.rowName)
+			}
+			p.click(t, tc.clickText)
+			editor, ok := p.tester.Access("cell-editor")
+			if !ok {
+				t.Fatal("no cell editor")
+			}
+			wantX := nameCell.Bounds.X - 1
+			wantW := nameCell.Bounds.W + 1
+			if tc.value {
+				wantX = nameCell.Bounds.X + nameCell.Bounds.W - 1
+				wantW = list.Bounds.X + list.Bounds.W - wantX
+			}
+			want := ui.Rect{X: wantX, Y: nameCell.Bounds.Y - 1, W: wantW, H: nameCell.Bounds.H + 2}
+			if editor.Bounds != want {
+				t.Fatalf("editor bounds = %v, want flush cell border %v", editor.Bounds, want)
+			}
+		})
+	}
+}
+
 func TestFieldGridEditorClosesWhenRowChanges(t *testing.T) {
 	p := newGridProbe(t, []KeyValue{{"accept", "*/*"}}, 700)
 	p.click(t, "*/*")
