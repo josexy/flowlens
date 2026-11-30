@@ -23,7 +23,7 @@ Switching workspace tabs or closing a history tab keeps the current sidebar sect
 
 ## Set Up Capture
 
-Start the proxy from the toolbar and point your client to its listener address.
+Start the proxy from the right side of the main title bar (available in every workbench section) and point your client to its listener address. Hover the bottom-left status bar proxy icon to check the current state and formatted listening address, or click it while running to copy the address to the clipboard.
 
 | Setting | Default |
 | --- | --- |
@@ -46,7 +46,7 @@ Upstream proxy modes:
 
 - **Start Proxy** begins forwarding and recording.
 - **Pause** stops recording new traffic while forwarding continues. **Resume** records new traffic in the same session; skipped traffic is not recovered.
-- Choose **Stop Proxy** from the button's dropdown to stop forwarding.
+- Click the **Stop Proxy** power icon grouped beside **Pause** / **Resume** in the title bar to stop forwarding.
 
 Previously admitted requests, downloads, SSE streams, and WebSocket connections continue recording to completion while paused. Requests and connections started while paused stay unrecorded; each HTTP request on a reused connection gets its own decision. Existing records remain available to inspect, save, and export.
 
@@ -73,7 +73,7 @@ Uninstall removes only the exact certificate and user trust record, keeping file
 
 ### Managed System Proxy
 
-The toolbar's system-proxy control temporarily points operating-system proxy settings at the active FlowLens listener:
+The title bar's system-proxy control temporarily points operating-system proxy settings at the active FlowLens listener:
 
 - **Windows:** Supports HTTP/HTTPS. SOCKS5 is disabled because WinINet clients do not reliably support a SOCKS system proxy.
 - **macOS:** Supports HTTP/HTTPS and SOCKS5.
@@ -84,7 +84,7 @@ FlowLens snapshots the original system proxy settings in memory and restores the
 
 ### DNS Cache
 
-Click the globe button beside the HTTP cache control, enable caching, set an expiration of `1`–`3600` seconds, and click **Apply**. Defaults are disabled and 60 seconds; settings persist across restarts.
+Click the globe button in the title bar's quick proxy settings, enable caching, set an expiration of `1`–`3600` seconds, and click **Apply**. Defaults are disabled and 60 seconds; settings persist across restarts.
 
 Capture, Request Editor, resend, and WebSocket connections share up to 1,024 successful domain lookups. The duration is FlowLens's expiration period, not the DNS record TTL. An upstream proxy may resolve destinations itself.
 
@@ -98,7 +98,7 @@ Capture, Request Editor, resend, and WebSocket connections share up to 1,024 suc
 - **Selection:** Click selects a row; `Ctrl`-click (`Cmd` on macOS) toggles it; `Shift`-click selects a range. With table focus, use arrows to move, `Shift`+arrows to extend, and `Primary+A` to select all.
 - **Details:** Double-click without modifiers to toggle details, or use `Enter` / **Show** to open them. Changing selection updates an open panel. **Close details** preserves selection and returns focus to the table; deselecting the last row closes details.
 - **Long values:** Shortened cells end in `…`. Copy or inspect the record for full values; search, sorting, and exports use the complete record.
-- **Cleanup:** Clearing/restarting capture releases its view caches. Closing details or changing records releases the previous viewer; reopening reloads it. Stopping the proxy keeps captured records. See [memory use](#check-flowlens-memory-use) for delayed OS memory recovery.
+- **Cleanup:** Use the trash icon to the right of the live capture filter bar's search box to clear live traffic (saved history filter bars omit it). Clearing/restarting capture releases its view caches. Closing details or changing records releases the previous viewer; reopening reloads it. Stopping the proxy keeps captured records. See [memory use](#check-flowlens-memory-use) for delayed OS memory recovery.
 - **Exports:** Capture/history menus export all or selected entries as CSV/HAR. Row menus also save individual requests, responses, headers, bodies, or combined exchanges.
 
 ### Categories
@@ -250,7 +250,7 @@ Open **Settings > Shortcuts** to search commands, record or clear bindings, and 
 | Send active request | `Primary+Enter` |
 | Focus capture or history filter | `Primary+F` |
 
-**Toggle Proxy**, **Toggle Recording**, **Toggle System Proxy**, **Clear Traffic**, and **Show Main Window** have no default binding.
+**Toggle Proxy**, **Toggle Recording**, **Toggle System Proxy**, **Clear Traffic**, and **Show Main Window** have no default binding. **Toggle Proxy**, **Toggle Recording**, and **Toggle System Proxy** work from any workbench section when no dialog blocks input.
 
 - **Scope:** Application shortcuts trigger only while a FlowLens window is focused and the command applies to the active page, tab, or dialog. Text inputs and code editors retain normal keystrokes unless a command explicitly applies.
 - **Single-step bindings:** Each command takes one binding; multi-key chords and alternate bindings are not supported.
@@ -263,13 +263,13 @@ Open **Settings > Shortcuts** to search commands, record or clear bindings, and 
 - Only one instance runs per build mode; launching FlowLens again focuses the existing window.
 - Window size, position, and maximized state persist across launches when possible.
 - Settings open in a dedicated window and prompt before discarding unsaved edits.
-- Switching between the custom and native title bar takes effect after restart. The native title bar follows the active theme; switch between light, dark, and system appearance from the sidebar.
+- Every window uses FlowLens's custom title bar (keeping native window controls on macOS). The main title bar right-aligns global proxy controls across every workbench section; switch between light, dark, and system appearance from the sidebar.
 
 ## Settings, Logs, and Storage
 
 | Section | Contents |
 | --- | --- |
-| **General** | Theme colors, UI and code fonts, animations, title bar, and close behavior |
+| **General** | Theme colors, UI and code fonts, animations, and close behavior |
 | **Proxy** | Process attribution, upstream proxy, built-in or custom CA, extra trusted roots, and per-host client certificates |
 | **Python** | Interpreter selection, hook timeout, and global plugin master switch |
 | **Shortcuts** | In-app bindings and optional system-wide shortcuts |

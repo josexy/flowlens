@@ -8170,48 +8170,6 @@ func (msgs Messages) SettingsUpstreamProxyModeSystem() string {
 	return Catalog.Format(msgs.locale, "settingsUpstreamProxyModeSystem", nil)
 }
 
-// SettingsWindowFrameModeCustom says "Custom Title Bar"
-// in the language the app shows.
-func SettingsWindowFrameModeCustom() string { return In(i18n.Locale()).SettingsWindowFrameModeCustom() }
-
-// SettingsWindowFrameModeCustom says "Custom Title Bar"
-// in the language of msgs.
-func (msgs Messages) SettingsWindowFrameModeCustom() string {
-	return Catalog.Format(msgs.locale, "settingsWindowFrameModeCustom", nil)
-}
-
-// SettingsWindowFrameModeLabel says "Window Title Bar"
-// in the language the app shows.
-func SettingsWindowFrameModeLabel() string { return In(i18n.Locale()).SettingsWindowFrameModeLabel() }
-
-// SettingsWindowFrameModeLabel says "Window Title Bar"
-// in the language of msgs.
-func (msgs Messages) SettingsWindowFrameModeLabel() string {
-	return Catalog.Format(msgs.locale, "settingsWindowFrameModeLabel", nil)
-}
-
-// SettingsWindowFrameModeRestartNotice says "Window style changed; restart the app to apply it."
-// in the language the app shows.
-func SettingsWindowFrameModeRestartNotice() string {
-	return In(i18n.Locale()).SettingsWindowFrameModeRestartNotice()
-}
-
-// SettingsWindowFrameModeRestartNotice says "Window style changed; restart the app to apply it."
-// in the language of msgs.
-func (msgs Messages) SettingsWindowFrameModeRestartNotice() string {
-	return Catalog.Format(msgs.locale, "settingsWindowFrameModeRestartNotice", nil)
-}
-
-// SettingsWindowFrameModeSystem says "System Title Bar"
-// in the language the app shows.
-func SettingsWindowFrameModeSystem() string { return In(i18n.Locale()).SettingsWindowFrameModeSystem() }
-
-// SettingsWindowFrameModeSystem says "System Title Bar"
-// in the language of msgs.
-func (msgs Messages) SettingsWindowFrameModeSystem() string {
-	return Catalog.Format(msgs.locale, "settingsWindowFrameModeSystem", nil)
-}
-
 // SettingsWsMaxMessagesHint says "Stops capture at this limit"
 // in the language the app shows.
 func SettingsWsMaxMessagesHint() string { return In(i18n.Locale()).SettingsWsMaxMessagesHint() }
@@ -9030,6 +8988,30 @@ func (msgs Messages) StatusLayoutSaveFailed(error string) string {
 	return Catalog.Format(msgs.locale, "statusLayoutSaveFailed", map[string]any{"error": error})
 }
 
+// StatusProxyPausedCopy says "Paused: {address} (Click to copy)"
+// in the language the app shows.
+func StatusProxyPausedCopy(address string) string {
+	return In(i18n.Locale()).StatusProxyPausedCopy(address)
+}
+
+// StatusProxyPausedCopy says "Paused: {address} (Click to copy)"
+// in the language of msgs.
+func (msgs Messages) StatusProxyPausedCopy(address string) string {
+	return Catalog.Format(msgs.locale, "statusProxyPausedCopy", map[string]any{"address": address})
+}
+
+// StatusProxyRunningCopy says "Running: {address} (Click to copy)"
+// in the language the app shows.
+func StatusProxyRunningCopy(address string) string {
+	return In(i18n.Locale()).StatusProxyRunningCopy(address)
+}
+
+// StatusProxyRunningCopy says "Running: {address} (Click to copy)"
+// in the language of msgs.
+func (msgs Messages) StatusProxyRunningCopy(address string) string {
+	return Catalog.Format(msgs.locale, "statusProxyRunningCopy", map[string]any{"address": address})
+}
+
 // StatusSelected says "(Selected {count} items)"
 // in the language the app shows.
 func StatusSelected(count string) string { return In(i18n.Locale()).StatusSelected(count) }
@@ -9472,16 +9454,6 @@ func ToolbarPort() string { return In(i18n.Locale()).ToolbarPort() }
 // in the language of msgs.
 func (msgs Messages) ToolbarPort() string {
 	return Catalog.Format(msgs.locale, "toolbarPort", nil)
-}
-
-// ToolbarProxyActions says "Proxy actions"
-// in the language the app shows.
-func ToolbarProxyActions() string { return In(i18n.Locale()).ToolbarProxyActions() }
-
-// ToolbarProxyActions says "Proxy actions"
-// in the language of msgs.
-func (msgs Messages) ToolbarProxyActions() string {
-	return Catalog.Format(msgs.locale, "toolbarProxyActions", nil)
 }
 
 // ToolbarProxyNotRunning says "Proxy not running"

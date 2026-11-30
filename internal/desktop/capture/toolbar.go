@@ -2,7 +2,6 @@ package capture
 
 import (
 	"context"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -27,11 +26,8 @@ const (
 	localIPsJob  = "capture/local-ips"
 )
 
-var addressSchemePattern = regexp.MustCompile(`(?i)^[a-z][a-z\d+\-.]*://`)
-
 type toolbarState struct {
 	modeMenu, hostMenu nui.MenuState
-	proxyMenu          nui.MenuState
 	proxyAction        ui.Handle
 	focusProxyAction   bool
 	hostOptions        []settingservice.LocalIPAddress
@@ -62,22 +58,6 @@ func (w *Workspace) proxyConfig() *settingservice.ProxyConfig {
 		return nil
 	}
 	return w.Data.Settings.Current.ProxyConfig
-}
-
-func proxyScheme(mode settingservice.ProxyMode) string {
-	if mode == settingservice.ProxyModeSOCKS5 {
-		return "socks5"
-	}
-	return "http"
-}
-
-// ProxyDisplayAddress returns the listening address with a scheme.
-func ProxyDisplayAddress(address string, mode settingservice.ProxyMode) string {
-	address = strings.TrimSpace(address)
-	if address == "" || addressSchemePattern.MatchString(address) {
-		return address
-	}
-	return proxyScheme(mode) + "://" + address
 }
 
 func validPort(value nui.Optional[float64]) bool {
@@ -245,139 +225,91 @@ func (w *Workspace) booleanButton(c *ui.Context, theme nui.Theme, key string, ic
 	})
 }
 
-func (w *Workspace) buildToolbar(c *ui.Context, theme nui.Theme) {
+// ProxyControls builds the global proxy quick settings and compact split proxy
+// control for the main window title bar.
+func (w *Workspace) ProxyControls(c *ui.Context, theme nui.Theme) {
 	config := w.proxyConfig()
-	row := ui.Row(c).FillWidth().Shrink(0).MinHeight(36).AlignItems(ui.Center).Gap(8).PaddingX(8).PaddingY(4).Background(theme.MutedBackground)
-	row.BorderWidth(0, 0, 1, 0).BorderColor(theme.Border)
-	row.Children(func() {
-		panel := ui.Row(c).Grow(1).Basis(0).MinWidth(0).MinHeight(28).AlignItems(ui.Center).Gap(8).PaddingX(8).PaddingY(3).Background(theme.Background).Radius(4)
-		panel.Border(1, theme.Border).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.05)).Children(func() {
-			w.statusText(c, theme, config)
-			ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
-				if config != nil {
-					w.quickSettings(c, theme, config)
-				}
+	ui.Row(c.Key("proxy-controls")).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
+		if config != nil {
+			ui.Row(c.Key("quick-settings")).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
+				w.quickSettings(c, theme, config)
 			})
-		})
-		w.startStopButtons(c, theme)
+		}
+		w.splitProxyControl(c, theme)
 	})
-	if config != nil {
+}
+
+// ProxyOverlay builds global proxy modals (such as the domain filter dialog)
+// regardless of which workbench section is active.
+func (w *Workspace) ProxyOverlay(c *ui.Context, theme nui.Theme) {
+	if config := w.proxyConfig(); config != nil {
 		w.toolbar.hosts.build(c, theme, w, config)
 	}
 }
 
-func (w *Workspace) statusText(c *ui.Context, theme nui.Theme, config *settingservice.ProxyConfig) {
+func (w *Workspace) splitProxyControl(c *ui.Context, theme nui.Theme) {
 	proxy := w.Data.Proxy
-	mode := settingservice.ProxyModeHTTP
-	if config != nil {
-		mode = config.Mode
+	// Keep the icon-only proxy control a stable width across stopped, recording,
+	// and paused states, matching two joined square nui.SM segments.
+	density := theme.Density
+	if density <= 0 {
+		density = 1
 	}
-	address := ProxyDisplayAddress(proxy.Status.Address, mode)
-	ui.Row(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(8).Clip().Children(func() {
-		color := theme.Error
-		if proxy.Status.Running {
-			color = theme.Success
+	segmentWidth := apptheme.TextSize(c, 16) + 12*density
+	controlWidth := segmentWidth*2 - 1 // FieldGroup overlaps adjacent borders.
+	busy := proxy.Toggling || w.toolbar.applying
+	// Quick-setting saves block conflicting actions without dimming the
+	// group or its buttons; only a proxy operation changes their busy look.
+	label, color, variant, icon := locales.ToolbarStart(), nui.Primary, nui.Solid, lucide.Power()
+	run := w.toggleProxy
+	if proxy.Status.Running {
+		run = w.toggleRecording
+		label, color, variant, icon = locales.ToolbarPauseRecording(), nui.Neutral, nui.Outline, lucide.Pause()
+		if proxy.Status.RecordingPaused {
+			label, color, variant, icon = locales.ToolbarResumeRecording(), nui.Primary, nui.Solid, lucide.Play()
 		}
-		ui.Box(c).Size(7, 7).Radius(4).Background(color).Shrink(0)
-		text := locales.ToolbarProxyNotRunning()
-		if proxy.Status.Running {
-			text = locales.ToolbarProxyRunning(address)
-		}
-		ui.Text(c, text).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Toned)
-		if proxy.Status.Running && address != "" {
-			nui.Button(c.Key("copy-address"), theme, "", nui.ButtonOptions{
-				Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Square: true,
-				Leading: lucide.Copy(), AccessibleLabel: locales.ToolbarCopyAddress(),
-			}).OnClick(func() {
-				w.Table.clipboard = &address
-				w.Notifier.Success(locales.ToolbarCopied())
-			})
-		}
-	})
-}
-
-func (w *Workspace) startStopButtons(c *ui.Context, theme nui.Theme) {
-	proxy := w.Data.Proxy
-	ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-		arrowWidth := apptheme.TextSize(c, 32)
-		var controlWidth float32
-		for index, text := range []string{locales.ToolbarStart(), locales.ToolbarPauseRecording(), locales.ToolbarResumeRecording()} {
-			width, _ := c.MeasureText(0, ui.Span{Text: text, Font: theme.Font, Size: apptheme.TextSize(c, 14), Weight: 500})
-			if index > 0 {
-				width += arrowWidth - 1 // FieldGroup overlaps adjacent borders.
+	}
+	var primaryAnchor, stopAnchor ui.Element
+	items := []nui.FieldGroupItem{{ID: "primary", Build: func(c *ui.Context, palette nui.Theme) ui.Element {
+		primaryAnchor = nui.Button(c, palette, "", nui.ButtonOptions{
+			Color: color, Variant: variant, Size: nui.SM, Square: true, Leading: icon,
+			AccessibleLabel: label, Loading: proxy.Toggling, Disabled: busy,
+		}).DimDisabled(proxy.Toggling).Grow(1).Basis(0).MinWidth(0).Justify(ui.Center).Bind(&w.toolbar.proxyAction)
+		if !busy {
+			primaryAnchor.OnClick(run)
+			if w.toolbar.focusProxyAction {
+				w.toolbar.focusProxyAction = false
+				w.toolbar.proxyAction.Focus(c)
 			}
-			controlWidth = max(controlWidth, width)
 		}
-		// Match nui.MD's icon, horizontal padding and gap, including outline borders.
-		density := theme.Density
-		if density <= 0 {
-			density = 1
-		}
-		controlWidth += apptheme.TextSize(c, 20) + 26*density + 2
-		busy := proxy.Toggling || w.toolbar.applying
-		// Quick-setting saves block conflicting actions without dimming the
-		// group or its buttons; only a proxy operation changes their busy look.
-		label, color, variant, icon := locales.ToolbarStart(), nui.Primary, nui.Solid, lucide.Power()
-		run := w.toggleProxy
-		if proxy.Status.Running {
-			run = w.toggleRecording
-			label, color, variant, icon = locales.ToolbarPauseRecording(), nui.Neutral, nui.Outline, lucide.Pause()
-			if proxy.Status.RecordingPaused {
-				label, color, variant, icon = locales.ToolbarResumeRecording(), nui.Primary, nui.Solid, lucide.Play()
-			}
-		} else {
-			w.toolbar.proxyMenu.Open = false
-		}
-		var menuAnchor ui.Element
-		items := []nui.FieldGroupItem{{ID: "primary", Build: func(c *ui.Context, palette nui.Theme) ui.Element {
-			button := nui.Button(c, palette, label, nui.ButtonOptions{
-				Color: color, Variant: variant, Size: nui.MD, Leading: icon, Loading: proxy.Toggling, Disabled: busy,
-			}).DimDisabled(proxy.Toggling).Grow(1).Basis(0).MinWidth(0).Justify(ui.Center).Bind(&w.toolbar.proxyAction)
+		return primaryAnchor
+	}}}
+	if proxy.Status.Running {
+		items = append(items, nui.FieldGroupItem{ID: "stop", Build: func(c *ui.Context, palette nui.Theme) ui.Element {
+			stopAnchor = nui.Button(c, palette, "", nui.ButtonOptions{
+				Color: nui.Error, Variant: nui.Outline, Size: nui.SM, Leading: lucide.Power(), Square: true,
+				AccessibleLabel: locales.ToolbarStop(), Disabled: busy,
+			}).DimDisabled(proxy.Toggling).Width(segmentWidth).Justify(ui.Center).Shrink(0)
 			if !busy {
-				button.OnClick(run)
-				if w.toolbar.focusProxyAction {
-					w.toolbar.focusProxyAction = false
-					w.toolbar.proxyAction.Focus(c)
-				}
+				stopAnchor.OnClick(func() {
+					// The stop button disappears after stopping; restore focus to
+					// the Start Proxy button.
+					w.toolbar.focusProxyAction = true
+					w.toggleProxy()
+				})
 			}
-			return button
-		}}}
-		if proxy.Status.Running {
-			items = append(items, nui.FieldGroupItem{ID: "menu", Build: func(c *ui.Context, palette nui.Theme) ui.Element {
-				menuAnchor = nui.Button(c, palette, "", nui.ButtonOptions{
-					Color: color, Variant: variant, Leading: lucide.ChevronDown(), Square: true,
-					AccessibleLabel: locales.ToolbarProxyActions(), Disabled: busy,
-				}).DimDisabled(proxy.Toggling).Width(arrowWidth).Shrink(0)
-				if variant == nui.Solid {
-					menuAnchor.BorderWidth(0, 0, 0, 1).BorderColor(theme.Background.Alpha(0.3))
-				}
-				return menuAnchor
-			}})
-		}
-		// Each button owns its disabled opacity; dimming the group would apply it twice.
-		nui.FieldGroup(c.Key("proxy-control"), theme, nui.FieldGroupOptions{Disabled: busy}, items).
-			DimDisabled(false).Width(controlWidth).Shrink(0)
-		if proxy.Status.Running {
-			widgets.DropdownMenu(c.Key("proxy-menu"), theme, menuAnchor, &w.toolbar.proxyMenu, func() []nui.MenuItem {
-				return []nui.MenuItem{{
-					ID: "stop-proxy", Label: locales.ToolbarStop(), Icon: lucide.Power(), Color: nui.Error,
-					Disabled: busy,
-					// The trigger disappears after stopping; restore focus to the
-					// primary action without queueing focus on the hidden arrow.
-					Close: nui.Set(false),
-					OnSelect: func() {
-						w.toolbar.proxyMenu.Open = false
-						w.toolbar.focusProxyAction = true
-						w.toggleProxy()
-					},
-				}}
-			}, nui.MenuOptions{Label: locales.ToolbarProxyActions(), Disabled: busy}, busy).MinWidth(controlWidth)
-		}
-		toolbarButton(c, theme, toolButton{
-			key: "clear", icon: lucide.Trash(), tooltip: locales.ToolbarClear(), color: nui.Error,
-			disabled: !w.captureTabActive() || len(w.Data.Traffic.Entries) == 0, kbds: w.kbds(shortcuts.CaptureClearTraffic), run: w.clearTraffic,
-		})
-	})
+			return stopAnchor
+		}})
+	}
+	// Each button owns its disabled opacity; dimming the group would apply it twice.
+	nui.FieldGroup(c.Key("proxy-control"), theme, nui.FieldGroupOptions{Size: nui.SM, Disabled: busy}, items).
+		DimDisabled(false).Width(controlWidth).Shrink(0)
+	if primaryAnchor.Valid() {
+		nui.Tooltip(c, theme, primaryAnchor, label, nui.TooltipOptions{})
+	}
+	if stopAnchor.Valid() {
+		nui.Tooltip(c, theme, stopAnchor, locales.ToolbarStop(), nui.TooltipOptions{})
+	}
 }
 
 // captureTabActive reports whether the live capture tab is on show.

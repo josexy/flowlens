@@ -111,9 +111,6 @@ func TestUpdateFillsCommonConfigDefaults(t *testing.T) {
 	if settings.WindowConfig.Width <= 0 || settings.WindowConfig.Height <= 0 {
 		t.Fatalf("WindowConfig size was not initialized: %+v", settings.WindowConfig)
 	}
-	if settings.WindowConfig.FrameMode != WindowFrameModeCustom {
-		t.Fatalf("expected default window frame mode %q, got %q", WindowFrameModeCustom, settings.WindowConfig.FrameMode)
-	}
 	if settings.WindowConfig.MainWindowCloseBehavior != MainWindowCloseBehaviorHideToTray {
 		t.Fatalf(
 			"expected default main window close behavior %q, got %q",
@@ -402,7 +399,6 @@ func TestUpdateSanitizesCommonPreferenceDefaults(t *testing.T) {
 		WindowConfig: &WindowConfig{
 			Width:                   100,
 			Height:                  100,
-			FrameMode:               WindowFrameMode("floating"),
 			MainWindowCloseBehavior: MainWindowCloseBehavior("minimize"),
 		},
 	}); err != nil {
@@ -424,9 +420,6 @@ func TestUpdateSanitizesCommonPreferenceDefaults(t *testing.T) {
 	}
 	if settings.WindowConfig.Width <= 100 || settings.WindowConfig.Height <= 100 {
 		t.Fatalf("expected undersized window config to be clamped, got %+v", settings.WindowConfig)
-	}
-	if settings.WindowConfig.FrameMode != WindowFrameModeCustom {
-		t.Fatalf("expected invalid window frame mode to fall back to %q, got %q", WindowFrameModeCustom, settings.WindowConfig.FrameMode)
 	}
 	if settings.WindowConfig.MainWindowCloseBehavior != MainWindowCloseBehaviorHideToTray {
 		t.Fatalf(
@@ -516,20 +509,46 @@ func TestSetLogPreferencesUpdateLoadedSettings(t *testing.T) {
 	}
 }
 
-func TestActiveWindowFrameModeIsRuntimeOnly(t *testing.T) {
-	svc := &SettingService{}
-	if got := svc.GetActiveWindowFrameMode(); got != WindowFrameModeCustom {
-		t.Fatalf("expected default active window frame mode %q, got %q", WindowFrameModeCustom, got)
+func TestLegacyWindowFrameModeSystemLoadsCleanly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-window-frame.db")
+	db, err := appdatabase.OpenAt(path)
+	if err != nil {
+		t.Fatalf("OpenAt: %v", err)
+	}
+	defer db.Close()
+
+	legacyPayload := `{"positionX":120,"positionY":80,"width":1440,"height":900,"hasPosition":true,"isMaximized":false,"isFullScreen":false,"frameMode":"system","mainWindowCloseBehavior":"quit"}`
+	if _, err := db.Exec(`
+		INSERT INTO app_settings(section, payload_version, payload_json, updated_at)
+		VALUES (?, ?, ?, ?)
+	`, settingsSectionWindow, settingsPayloadVersion, legacyPayload, time.Now().UnixMilli()); err != nil {
+		t.Fatalf("insert legacy window section: %v", err)
 	}
 
-	SetActiveWindowFrameMode(svc, WindowFrameModeSystem)
-	if got := svc.GetActiveWindowFrameMode(); got != WindowFrameModeSystem {
-		t.Fatalf("expected active window frame mode %q, got %q", WindowFrameModeSystem, got)
+	svc := New(db)
+	if err := svc.Load(); err != nil {
+		t.Fatalf("Load legacy window section: %v", err)
+	}
+	got, err := svc.GetWindowConfig()
+	if err != nil {
+		t.Fatalf("GetWindowConfig: %v", err)
+	}
+	if got.PositionX != 120 || got.PositionY != 80 || got.Width != 1440 || got.Height != 900 || !got.HasPosition {
+		t.Fatalf("unexpected window geometry after legacy load: %+v", got)
+	}
+	if got.MainWindowCloseBehavior != MainWindowCloseBehaviorQuit {
+		t.Fatalf("MainWindowCloseBehavior = %q, want %q", got.MainWindowCloseBehavior, MainWindowCloseBehaviorQuit)
 	}
 
-	SetActiveWindowFrameMode(svc, WindowFrameMode("floating"))
-	if got := svc.GetActiveWindowFrameMode(); got != WindowFrameModeCustom {
-		t.Fatalf("expected invalid active window frame mode to fall back to %q, got %q", WindowFrameModeCustom, got)
+	if err := svc.Save(); err != nil {
+		t.Fatalf("Save after legacy load: %v", err)
+	}
+	var savedPayload string
+	if err := db.QueryRow(`SELECT payload_json FROM app_settings WHERE section = ?`, settingsSectionWindow).Scan(&savedPayload); err != nil {
+		t.Fatalf("query saved window section: %v", err)
+	}
+	if strings.Contains(savedPayload, "frameMode") {
+		t.Fatalf("expected saved window payload to omit legacy frameMode, got %s", savedPayload)
 	}
 }
 

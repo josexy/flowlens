@@ -16,8 +16,8 @@ type generalState struct {
 	fonts                                                  []settingservice.FontOption
 	fontsLoaded, fontsBusy                                 bool
 	appFont, codeFont                                      nui.SelectMenuState
-	appValue, codeValue                                    nui.SelectionState[string]
-	primaryChoice, neutralChoice, frameChoice, closeChoice widgets.SelectState[string]
+	appValue, codeValue                       nui.SelectionState[string]
+	primaryChoice, neutralChoice, closeChoice widgets.SelectState[string]
 	fontLocale, appFamily, codeFamily                      string
 	fontRevision, seenFontRevision                         uint64
 	fontReady                                              bool
@@ -202,18 +202,6 @@ func (v *View) generalPage(c *ui.Context, palette nui.Theme, draft *settingservi
 		v.sizeRow(c, palette, "code-size", locales.SettingsCodeFontSizeLabel(), &state.codeSize, &common.CodeFontSize, apptheme.MinCodeFontSize, apptheme.MaxCodeFontSize, apptheme.DefaultCodeFontSize)
 	})
 	v.section(c, palette, "behavior", locales.SettingsSectionBehavior(), false, nil, func() {
-		row(c, palette, "frame", locales.SettingsWindowFrameModeLabel(), "", func() {
-			value := string(window.FrameMode)
-			ui.Box(c.Key("menu")).Width(320).Children(func() {
-				nui.Select(c.Key("select"), palette, &value, state.frameChoice.Prepare(c.Locale(), func() []nui.Option[string] {
-					return []nui.Option[string]{
-						option(string(settingservice.WindowFrameModeCustom), locales.SettingsWindowFrameModeCustom()),
-						option(string(settingservice.WindowFrameModeSystem), locales.SettingsWindowFrameModeSystem()),
-					}
-				}), nui.SelectOptions{Label: locales.SettingsWindowFrameModeLabel()})
-			})
-			window.FrameMode = settingservice.WindowFrameMode(value)
-		})
 		row(c, palette, "close", locales.SettingsMainWindowCloseBehaviorLabel(), "", func() {
 			value := string(window.MainWindowCloseBehavior)
 			ui.Box(c.Key("menu")).Width(320).Children(func() {
@@ -226,8 +214,5 @@ func (v *View) generalPage(c *ui.Context, palette nui.Theme, draft *settingservi
 			})
 			window.MainWindowCloseBehavior = settingservice.MainWindowCloseBehavior(value)
 		})
-		if window.FrameMode != v.Data.Settings.ActiveFrameMode {
-			nui.Alert(c.Key("restart"), palette, nui.AlertOptions{Title: locales.SettingsWindowFrameModeRestartNotice(), Color: nui.Warning, Variant: nui.Soft})
-		}
 	})
 }

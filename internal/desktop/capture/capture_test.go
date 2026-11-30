@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -287,15 +288,19 @@ func newFixtureSized(t testing.TB, entries []*logic.TrafficEntry, width, height 
 	view := func(c *ui.Context) {
 		theme := nui.App(c, data.Settings.Theme().Config)
 		dispatch.Begin()
-		ui.Row(c).Fill().Children(func() {
-			ui.Box(c).Width(240).FillHeight().Shrink(0).Children(func() {
-				if f.showCategories {
-					workspace.CategorySidebar(c, theme)
-					return
-				}
-				workspace.Sidebar(c, theme)
+		workspace.DeclareProxyShortcuts()
+		ui.Column(c).Fill().Children(func() {
+			widgets.WindowFrame{IconOnly: true, Height: 38, Trailing: workspace.ProxyControls}.Build(c, theme)
+			ui.Row(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
+				ui.Box(c).Width(240).FillHeight().Shrink(0).Children(func() {
+					if f.showCategories {
+						workspace.CategorySidebar(c, theme)
+						return
+					}
+					workspace.Sidebar(c, theme)
+				})
+				ui.Column(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() { workspace.Content(c, theme) })
 			})
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() { workspace.Content(c, theme) })
 		})
 		notifier.Show(c, theme)
 		nui.ToastViewport(c, theme, nui.ToastViewportOptions{Limit: 3})
@@ -303,6 +308,7 @@ func newFixtureSized(t testing.TB, entries []*logic.TrafficEntry, width, height 
 			dispatch.NoteModal()
 		}
 		confirm.Build(c, theme)
+		workspace.ProxyOverlay(c, theme)
 		dispatch.Install(c)
 		if f.afterBuild != nil {
 			f.afterBuild()
@@ -457,18 +463,17 @@ func TestFocusFilterShortcut(t *testing.T) {
 
 func TestStartAndStop(t *testing.T) {
 	f := newFixture(t)
-	f.requireText("Proxy not running")
+	f.requireText("Start Proxy")
 	f.click("Start Proxy")
 	if f.backend.starts != 1 || !f.data.Proxy.Status.Running {
 		t.Fatal("not started")
 	}
-	f.requireText("http://127.0.0.1:8080")
-	f.click("Proxy actions")
+	f.requireText("Pause")
 	f.click("Stop Proxy")
 	if f.backend.stops != 1 || f.data.Proxy.Status.Running {
 		t.Fatal("not stopped")
 	}
-	f.requireText("Proxy not running")
+	f.requireText("Start Proxy")
 }
 
 func TestStartFailureStaysStopped(t *testing.T) {
@@ -476,18 +481,9 @@ func TestStartFailureStaysStopped(t *testing.T) {
 	f.backend.startErr = errors.New("port in use")
 	f.click("Start Proxy")
 	f.requireText("port in use")
-	f.requireText("Proxy not running")
+	f.requireText("Start Proxy")
 	if f.data.Proxy.LastError == "" {
 		t.Fatal("error not recorded")
-	}
-}
-
-func TestProxyDisplayAddress(t *testing.T) {
-	if got := ProxyDisplayAddress("1.2.3.4:1", settingservice.ProxyModeSOCKS5); got != "socks5://1.2.3.4:1" {
-		t.Fatal(got)
-	}
-	if got := ProxyDisplayAddress("http://x", settingservice.ProxyModeSOCKS5); got != "http://x" {
-		t.Fatal(got)
 	}
 }
 
@@ -1437,6 +1433,61 @@ func TestClearDisabledWhenEmpty(t *testing.T) {
 	f.settle()
 	if f.backend.cleared != 0 {
 		t.Fatal("cleared nothing")
+	}
+}
+
+func TestClearTrafficInLiveFilterBarAndOmittedInHistory(t *testing.T) {
+	f := newHistoryFixture(t)
+	f.data.Traffic.Entries = []*logic.TrafficEntry{entry(1, "live.test")}
+	f.data.Traffic.Statistics.Total = 1
+	f.data.Settings.Current.Shortcuts = &settingservice.ShortcutConfig{
+		Overrides: map[string]settingservice.ShortcutOverride{
+			shortcuts.CaptureClearTraffic: {Binding: &settingservice.ShortcutBinding{Key: "K", Modifiers: []settingservice.ShortcutModifier{"primary"}}},
+		},
+	}
+	f.settle()
+
+	search, ok := f.tester.AccessByRole(ui.RoleTextField, locales.FilterSearchPlaceholder())
+	if !ok {
+		t.Fatal("missing live search box")
+	}
+	clear, ok := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarClear())
+	if !ok || clear.Disabled {
+		t.Fatalf("missing or disabled live Clear Traffic button: %+v (ok=%v)", clear, ok)
+	}
+	if clear.Bounds.X < search.Bounds.X+search.Bounds.W || math.Abs(float64(clear.Bounds.Y-search.Bounds.Y)) > 8 {
+		t.Fatalf("expected Clear Traffic to the right of search box on the filter bar: search=%+v clear=%+v", search.Bounds, clear.Bounds)
+	}
+	// Hover Clear Traffic to verify tooltip includes label and resolved shortcut binding.
+	f.tester.Move(clear.Bounds.X+clear.Bounds.W/2, clear.Bounds.Y+clear.Bounds.H/2)
+	f.tester.Advance(time.Second)
+	f.tester.Frame()
+	if !f.tester.HasText(locales.ToolbarClear()) || !f.tester.HasText("K") {
+		t.Fatalf("expected Clear Traffic tooltip with resolved shortcut binding, texts=%v", f.tester.Texts())
+	}
+
+	// Open a saved history session: filter bar must omit Clear Traffic and shortcut must not clear live traffic.
+	f.click("session one")
+	f.requireText("saved.test")
+	if _, ok := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarClear()); ok {
+		t.Fatal("saved history filter bar must omit the live Clear Traffic button")
+	}
+	if f.dispatch.Invoke(shortcuts.CaptureClearTraffic) {
+		t.Fatal("CaptureClearTraffic shortcut must not run on a saved history tab")
+	}
+
+	// Return to live capture and clear via button; button becomes disabled when empty.
+	f.click("Capture")
+	f.click(locales.ToolbarClear())
+	if f.backend.cleared != 1 {
+		t.Fatalf("cleared = %d, want 1", f.backend.cleared)
+	}
+	f.data.Traffic.Entries = nil
+	f.data.Traffic.Statistics.Total = 0
+	f.settle()
+	clearAfter, ok := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarClear())
+	if !ok || !clearAfter.Disabled {
+		t.Fatalf("expected Clear Traffic button disabled after clearing: %+v (ok=%v)", clearAfter, ok)
 	}
 }
 

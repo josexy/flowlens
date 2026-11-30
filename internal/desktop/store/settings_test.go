@@ -182,13 +182,12 @@ func TestWindowSectionKeepsCurrentGeometry(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.store.Draft.WindowConfig.Width = 1
-	h.store.Draft.WindowConfig.FrameMode = settingservice.WindowFrameModeSystem
 	h.store.Draft.WindowConfig.MainWindowCloseBehavior = settingservice.MainWindowCloseBehaviorQuit
 	h.store.MarkDirty(SectionWindow)
 	h.store.Save(nil)
 	h.settle()
 	got, _ := h.service.Snapshot()
-	if got.WindowConfig.Width != 1500 || got.WindowConfig.FrameMode != settingservice.WindowFrameModeSystem || got.WindowConfig.MainWindowCloseBehavior != settingservice.MainWindowCloseBehaviorQuit {
+	if got.WindowConfig.Width != 1500 || got.WindowConfig.MainWindowCloseBehavior != settingservice.MainWindowCloseBehaviorQuit {
 		t.Fatalf("window = %+v", got.WindowConfig)
 	}
 }

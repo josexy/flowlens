@@ -9,6 +9,7 @@ import (
 	"time"
 
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
+	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 )
 
 func TestRawHTTP1RequestKeepsEscapedTargetsAndFields(t *testing.T) {
@@ -497,6 +498,29 @@ func TestRawPanelMatchesLogicalHeaderSizeFixtures(t *testing.T) {
 			entry.Request, entry.Response = &requestMessage, &responseMessage
 			if got, known := TrafficTotalSizeBytes(&entry); !known || got != requestSize+responseSize+responseBody {
 				t.Errorf("exchange size = %d (known %v), want %d", got, known, requestSize+responseSize+responseBody)
+			}
+		})
+	}
+}
+
+func TestProxyDisplayAddress(t *testing.T) {
+	cases := []struct {
+		name    string
+		address string
+		mode    settingservice.ProxyMode
+		want    string
+	}{
+		{name: "empty", address: "   ", mode: settingservice.ProxyModeHTTP, want: ""},
+		{name: "http default", address: "127.0.0.1:8080", mode: settingservice.ProxyModeHTTP, want: "http://127.0.0.1:8080"},
+		{name: "unknown mode defaults to http", address: " 127.0.0.1:8888 ", mode: "", want: "http://127.0.0.1:8888"},
+		{name: "socks5", address: "1.2.3.4:1080", mode: settingservice.ProxyModeSOCKS5, want: "socks5://1.2.3.4:1080"},
+		{name: "preserves existing scheme", address: "http://127.0.0.1:8080", mode: settingservice.ProxyModeSOCKS5, want: "http://127.0.0.1:8080"},
+		{name: "preserves uppercase scheme", address: "SOCKS5://127.0.0.1:1080", mode: settingservice.ProxyModeHTTP, want: "SOCKS5://127.0.0.1:1080"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ProxyDisplayAddress(tc.address, tc.mode); got != tc.want {
+				t.Fatalf("ProxyDisplayAddress(%q, %q) = %q, want %q", tc.address, tc.mode, got, tc.want)
 			}
 		})
 	}

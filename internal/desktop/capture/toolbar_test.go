@@ -37,11 +37,11 @@ func TestQuickSettingSavesKeepProxyControlsStable(t *testing.T) {
 				}
 				controls := []ui.AccessInfo{primary}
 				if state != "stopped" {
-					arrow, ok := f.tester.AccessByRole(ui.RoleMenuButton, locales.ToolbarProxyActions())
-					if !ok || arrow.Disabled {
-						t.Fatal("proxy menu unavailable before saving")
+					stop, ok := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarStop())
+					if !ok || stop.Disabled {
+						t.Fatal("stop button unavailable before saving")
 					}
-					controls = append(controls, arrow)
+					controls = append(controls, stop)
 				}
 				// Leave the save completion queued so its pending frames can be inspected.
 				if err := f.tester.Click(locales.ToolbarDisableHttp2()); err != nil {

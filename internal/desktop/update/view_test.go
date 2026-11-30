@@ -149,10 +149,34 @@ func TestIdleChecks(t *testing.T) {
 	}
 }
 
+func (f *fixture) clickFooter(label string) {
+	f.t.Helper()
+	for _, info := range f.tester.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == label && info.Bounds.Y >= 32 {
+			f.tester.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+			f.settle()
+			return
+		}
+	}
+	f.t.Fatalf("no footer button %q in %v", label, f.tester.Texts())
+}
+
+func (f *fixture) hasFooterButton(label string) bool {
+	for _, info := range f.tester.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == label && info.Bounds.Y >= 32 {
+			return true
+		}
+	}
+	return false
+}
+
 func TestCheckingCanBeCanceled(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseChecking, self)
 	f.want(locales.UpdaterCheckingTitle())
-	f.refuse(locales.UpdaterActionCheck(), locales.CommonClose())
+	f.refuse(locales.UpdaterActionCheck())
+	if f.hasFooterButton(locales.CommonClose()) {
+		t.Fatalf("unexpected footer Close button while checking: %v", f.tester.Texts())
+	}
 	f.click(locales.CommonCancel())
 	if f.backend.cancels != 1 {
 		t.Fatal(f.backend.cancels)
@@ -162,7 +186,7 @@ func TestCheckingCanBeCanceled(t *testing.T) {
 func TestUpToDate(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseUpToDate, self)
 	f.want(locales.UpdaterUpToDateTitle(), locales.UpdaterUpToDateDescription(), locales.UpdaterActionCheck())
-	f.click(locales.CommonClose())
+	f.clickFooter(locales.CommonClose())
 	if f.closed != 1 {
 		t.Fatal(f.closed)
 	}
@@ -338,7 +362,7 @@ func TestPublishedAtToleratesOtherFormats(t *testing.T) {
 func TestCustomFrameDrawsWindowControls(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseIdle, self)
 	closes := 0
-	f.view.Host.Frame = widgets.WindowFrame{Custom: true, Title: "Update window", Close: func() { closes++ }}
+	f.view.Host.Frame = widgets.WindowFrame{Title: "Update window", Close: func() { closes++ }}
 	f.settle()
 	f.want("Update window")
 	f.click("Close")

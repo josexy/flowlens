@@ -20,7 +20,7 @@ func TestRenderUpdater(t *testing.T) {
 			t.Run(language+"/"+state, func(t *testing.T) {
 				f := newFixture(t, appservice.UpdatePhaseAvailable, self)
 				i18n.SetLocaleFunc(func() string { return language })
-				f.view.Host.Frame = widgets.WindowFrame{Custom: true, Title: locales.UpdaterWindowTitle(), Close: func() { f.closed++ }}
+				f.view.Host.Frame = widgets.WindowFrame{Title: locales.UpdaterWindowTitle(), Close: func() { f.closed++ }}
 				// The minimum native window size, including its custom title bar.
 				f.tester = ui.NewTester(f.view.Build, 520, 520)
 				f.tester.SetLocale(language)

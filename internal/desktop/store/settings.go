@@ -94,7 +94,6 @@ type SettingsBackend interface {
 	SaveTrafficDetailConfig(*settingservice.TrafficDetailConfig) error
 	SetThemeMode(string) error
 	SetLanguage(string) error
-	GetActiveWindowFrameMode() settingservice.WindowFrameMode
 }
 
 // ShortcutApplier registers shortcut configuration with the system.
@@ -158,7 +157,6 @@ type SettingsStore struct {
 	SavingTrafficTableConfig  bool
 	SavingTrafficDetailConfig bool
 
-	ActiveFrameMode      settingservice.WindowFrameMode
 	LastProxyApplyResult *proxyservice.ProxyConfigApplyResult
 	LastShortcutResult   *shortcutservice.ShortcutApplyResult
 	PythonStatus         *pythonpluginservice.RuntimeStatus
@@ -181,7 +179,6 @@ func (s *SettingsStore) Load() error {
 	}
 	NormalizeSettings(current)
 	s.Current = current
-	s.ActiveFrameMode = sanitizeFrameMode(s.deps.Backend.GetActiveWindowFrameMode())
 	if s.deps.Shortcuts != nil {
 		s.ShortcutRuntime = s.deps.Shortcuts.GetShortcutRuntimeState()
 	}
@@ -227,11 +224,6 @@ func (s *SettingsStore) Language() string {
 		return locale.Chinese
 	}
 	return locale.Normalize(s.Current.CommonConfig.Language)
-}
-
-// UsesCustomFrame reports whether the running windows draw their own title bar.
-func (s *SettingsStore) UsesCustomFrame() bool {
-	return s.ActiveFrameMode == settingservice.WindowFrameModeCustom
 }
 
 // TrafficDetailLayout returns the saved detail panel layout.
@@ -804,7 +796,6 @@ func MergeSettingsForSave(draft, latest *settingservice.Settings, sections []Set
 		merged.ProcessAttributionConfig = copied.ProcessAttributionConfig
 	}
 	if has(SectionWindow) {
-		merged.WindowConfig.FrameMode = copied.WindowConfig.FrameMode
 		merged.WindowConfig.MainWindowCloseBehavior = copied.WindowConfig.MainWindowCloseBehavior
 	}
 	if has(SectionTrafficTable) {
@@ -814,13 +805,6 @@ func MergeSettingsForSave(draft, latest *settingservice.Settings, sections []Set
 		merged.Shortcuts = copied.Shortcuts
 	}
 	return merged
-}
-
-func sanitizeFrameMode(mode settingservice.WindowFrameMode) settingservice.WindowFrameMode {
-	if mode == settingservice.WindowFrameModeSystem {
-		return mode
-	}
-	return settingservice.WindowFrameModeCustom
 }
 
 func normalizeDetailLayout(layout settingservice.TrafficDetailLayout) settingservice.TrafficDetailLayout {
@@ -850,7 +834,6 @@ func NormalizeSettings(s *settingservice.Settings) {
 	if s.WindowConfig == nil {
 		s.WindowConfig = &settingservice.WindowConfig{}
 	}
-	s.WindowConfig.FrameMode = sanitizeFrameMode(s.WindowConfig.FrameMode)
 	if s.WindowConfig.MainWindowCloseBehavior != settingservice.MainWindowCloseBehaviorQuit {
 		s.WindowConfig.MainWindowCloseBehavior = settingservice.MainWindowCloseBehaviorHideToTray
 	}
@@ -957,7 +940,6 @@ func (s *SettingsStore) ResetDraftToDefaults(shortcutIDs []string) {
 	common.LogLevel, common.LogDisabled, common.AppFontFamily, common.CodeFontFamily = defaultLogLevel, false, "", ""
 	common.AppFontSize, common.CodeFontSize = theme.DefaultAppFontSize, theme.DefaultCodeFontSize
 	common.ThemePrimaryColor, common.ThemeNeutralColor = theme.DefaultPrimaryColor, theme.DefaultNeutralColor
-	draft.WindowConfig.FrameMode = sanitizeFrameMode("")
 	draft.WindowConfig.MainWindowCloseBehavior = settingservice.MainWindowCloseBehaviorHideToTray
 	proxy := draft.ProxyConfig
 	proxy.Mode, proxy.Host, proxy.Port = settingservice.ProxyModeHTTP, defaultProxyAddress, defaultProxyPort

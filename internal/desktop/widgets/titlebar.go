@@ -10,53 +10,91 @@ import (
 )
 
 const (
-	titleBarHeight     = 32
-	titleBarIconSize   = 18
-	windowControlWidth = 42
-	windowControlIcon  = 16
+	defaultTitleBarHeight = 32
+	titleBarIconSize      = 18
+	titleBarBrandWidth    = 44
+	windowControlWidth    = 42
+	windowControlIcon     = 16
+	trailingDividerHeight = 16
 )
 
-// WindowFrame is the title bar a window draws in custom title bar mode.
+// WindowFrame is the custom title bar a window draws.
 type WindowFrame struct {
-	Custom bool
 	// MacOS keeps the native window controls.
-	MacOS          bool
-	Title          string
+	MacOS bool
+	// Title is shown on secondary windows. Ignored when IconOnly is true.
+	Title string
+	// IconOnly omits title text, rendering only the app icon in a 44 px left
+	// brand box on Windows/Linux and leaving native traffic lights on macOS.
+	IconOnly bool
+	// Height overrides the default 32 px title bar height when positive.
+	Height float32
+	// Trailing builds right-aligned content inside the title bar, separated
+	// from Windows/Linux window controls by a vertical divider.
+	Trailing       func(c *ui.Context, theme nui.Theme)
 	Minimize       func()
 	ToggleMaximize func()
 	IsMaximized    func() bool
 	Close          func()
 }
 
-// Build draws the title bar, or nothing in system title bar mode.
+// Build draws the custom title bar.
 func (f WindowFrame) Build(c *ui.Context, theme nui.Theme) {
-	if !f.Custom {
-		return
+	height := f.Height
+	if height <= 0 {
+		height = defaultTitleBarHeight
 	}
 	bar := c.TitleBar()
-	row := ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Stretch).Height(max(bar.Height, titleBarHeight)).Padding(0, bar.Right, 0, bar.Left).DragWindow()
+	row := ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Stretch).Height(max(bar.Height, height)).Padding(0, bar.Right, 0, bar.Left).DragWindow()
 	row.Background(theme.Background).Draw(func(p *ui.Painter, bounds ui.Rect) {
 		// Paint a single device pixel under the controls so their hover fills reach the edge.
 		pixel := 1 / p.Scale()
 		p.Fill(ui.Rect{X: bounds.X, Y: bounds.Y + bounds.H - pixel, W: bounds.W, H: pixel}, theme.Border, 0)
 	})
 	row.Children(func() {
-		title := ui.Row(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(10)
-		if f.MacOS {
-			title.Justify(ui.Center).PaddingX(88)
+		if f.IconOnly {
+			if !f.MacOS {
+				ui.Box(c.Key("brand")).Width(titleBarBrandWidth).FillHeight().Center().Shrink(0).Children(func() {
+					if icon := AppIcon(); icon != nil {
+						ui.Image(c, icon).Size(titleBarIconSize, titleBarIconSize).Fit(ui.Contain).Shrink(0)
+					}
+				})
+			}
+			ui.Box(c.Key("drag")).Grow(1).Basis(0).MinWidth(0).FillHeight()
 		} else {
-			title.Padding(0, 0, 0, 12)
-		}
-		title.Children(func() {
-			if icon := AppIcon(); icon != nil {
-				ui.Image(c, icon).Size(titleBarIconSize, titleBarIconSize).Fit(ui.Contain).Shrink(0)
-			}
-			weight := 600
+			title := ui.Row(c.Key("title")).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(10)
 			if f.MacOS {
-				weight = 500
+				title.Justify(ui.Center).PaddingX(88)
+			} else {
+				title.Padding(0, 0, 0, 12)
 			}
-			ui.Text(c, f.Title).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).FontWeight(weight).TextColor(theme.Text)
-		})
+			title.Children(func() {
+				if icon := AppIcon(); icon != nil {
+					ui.Image(c, icon).Size(titleBarIconSize, titleBarIconSize).Fit(ui.Contain).Shrink(0)
+				}
+				weight := 600
+				if f.MacOS {
+					weight = 500
+				}
+				ui.Text(c, f.Title).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).FontWeight(weight).TextColor(theme.Text)
+			})
+		}
+		if f.Trailing != nil {
+			trailing := ui.Row(c.Key("trailing")).Shrink(0).AlignItems(ui.Center)
+			if f.MacOS {
+				trailing.Padding(0, 10, 0, 0)
+			} else {
+				trailing.Padding(0, 8, 0, 0)
+			}
+			trailing.Children(func() {
+				f.Trailing(c, theme)
+			})
+			if !f.MacOS {
+				ui.Box(c.Key("trailing-divider")).Shrink(0).FillHeight().Center().Padding(0, 4, 0, 0).Children(func() {
+					ui.Box(c).Size(1, trailingDividerHeight).Background(theme.Border)
+				})
+			}
+		}
 		if !f.MacOS {
 			f.controls(c, theme)
 		}

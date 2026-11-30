@@ -49,9 +49,10 @@ func filterTabLabel(tab string) string {
 	}
 }
 
-// BuildFilterBar builds the type tabs and the search box. The tabs scroll
+// BuildFilterBar builds the type tabs, the search box, and an optional trailing
+// control (such as live capture's Clear Traffic button). The tabs scroll
 // sideways when they overflow, with a vertical wheel too.
-func BuildFilterBar(c *ui.Context, theme nui.Theme, filter *store.FilterStore, focus *ui.Handle) {
+func BuildFilterBar(c *ui.Context, theme nui.Theme, filter *store.FilterStore, focus *ui.Handle, trailing func(c *ui.Context, theme nui.Theme)) {
 	row := ui.Row(c).FillWidth().Shrink(0).MinHeight(32).AlignItems(ui.Center).Gap(6).PaddingX(8).PaddingY(2).Background(theme.Background)
 	row.BorderWidth(0, 0, 1, 0).BorderColor(theme.Border)
 	row.Children(func() {
@@ -70,5 +71,8 @@ func BuildFilterBar(c *ui.Context, theme nui.Theme, filter *store.FilterStore, f
 				Style: func(_, editor, _, _ ui.Element) { editor.Bind(focus) },
 			})
 		})
+		if trailing != nil {
+			trailing(c, theme)
+		}
 	})
 }

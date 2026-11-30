@@ -68,7 +68,6 @@ type SettingService struct {
 	loadMu                  sync.Mutex
 	persistMu               sync.Mutex
 	settings                *Settings
-	activeWindowFrameMode   WindowFrameMode
 	repository              *settingRepository
 	themeSavedColors        themeColors
 	dnsCacheSavedEnabled    bool
@@ -80,13 +79,6 @@ type SettingService struct {
 
 func New(db *sql.DB) *SettingService {
 	return &SettingService{repository: newSettingRepository(db)}
-}
-
-func SetActiveWindowFrameMode(service *SettingService, mode WindowFrameMode) {
-	if service == nil {
-		return
-	}
-	service.setActiveWindowFrameMode(mode)
 }
 
 func (s *SettingService) ServiceStartup(ctx context.Context) error {
@@ -158,24 +150,6 @@ func GetMainWindowCloseBehavior(service *SettingService) (MainWindowCloseBehavio
 		return MainWindowCloseBehaviorHideToTray, nil
 	}
 	return behavior, nil
-}
-
-func (s *SettingService) GetActiveWindowFrameMode() WindowFrameMode {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if !isValidWindowFrameMode(s.activeWindowFrameMode) {
-		return WindowFrameModeCustom
-	}
-	return s.activeWindowFrameMode
-}
-
-func (s *SettingService) setActiveWindowFrameMode(mode WindowFrameMode) {
-	if !isValidWindowFrameMode(mode) {
-		mode = WindowFrameModeCustom
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.activeWindowFrameMode = mode
 }
 
 func (s *SettingService) Get() (*Settings, error) {
@@ -940,9 +914,6 @@ func (s *SettingService) setupDefaultSettingsLocked() {
 	if s.settings.WindowConfig == nil {
 		s.settings.WindowConfig = &WindowConfig{}
 	}
-	if !isValidWindowFrameMode(s.settings.WindowConfig.FrameMode) {
-		s.settings.WindowConfig.FrameMode = WindowFrameModeCustom
-	}
 	if !isValidMainWindowCloseBehavior(s.settings.WindowConfig.MainWindowCloseBehavior) {
 		s.settings.WindowConfig.MainWindowCloseBehavior = MainWindowCloseBehaviorHideToTray
 	}
@@ -1485,10 +1456,6 @@ func isValidThemeMode(mode string) bool {
 
 func isValidLanguage(language string) bool {
 	return language == "zh" || language == "en"
-}
-
-func isValidWindowFrameMode(mode WindowFrameMode) bool {
-	return mode == WindowFrameModeCustom || mode == WindowFrameModeSystem
 }
 
 func isValidMainWindowCloseBehavior(behavior MainWindowCloseBehavior) bool {

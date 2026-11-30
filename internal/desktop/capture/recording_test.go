@@ -4,17 +4,17 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
-	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+	"github.com/josexy/flowlens/internal/desktop/widgets"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	"github.com/josexy/flowlens/locales"
@@ -29,9 +29,9 @@ func TestRecordingSplitButton(t *testing.T) {
 	}
 	f.click("Start Proxy")
 	primary, ok := f.tester.AccessByRole(ui.RoleButton, "Pause")
-	arrow, arrowOK := f.tester.AccessByRole(ui.RoleMenuButton, "Proxy actions")
-	if !ok || !arrowOK || primary.Bounds.X != start.Bounds.X || math.Abs(float64(arrow.Bounds.X+arrow.Bounds.W-start.Bounds.X-start.Bounds.W)) > 1 {
-		t.Fatalf("split control changed width: start=%+v primary=%+v arrow=%+v", start.Bounds, primary.Bounds, arrow.Bounds)
+	stop, stopOK := f.tester.AccessByRole(ui.RoleButton, "Stop Proxy")
+	if !ok || !stopOK || primary.Bounds.X != start.Bounds.X || math.Abs(float64(stop.Bounds.X+stop.Bounds.W-start.Bounds.X-start.Bounds.W)) > 1 {
+		t.Fatalf("proxy control changed width: start=%+v primary=%+v stop=%+v", start.Bounds, primary.Bounds, stop.Bounds)
 	}
 	f.click("Pause")
 	f.requireNoText("Paused")
@@ -46,21 +46,9 @@ func TestRecordingSplitButton(t *testing.T) {
 	if f.data.Proxy.Status.RecordingPaused {
 		t.Fatal("recording did not resume")
 	}
-	f.click("Proxy actions")
-	if _, ok := menutest.Item(f.tester, "Stop Proxy"); !ok {
-		t.Fatal("missing stop menu item")
-	}
-	f.tester.Key(0, ui.KeyEscape)
-	f.settle()
-	if menutest.Shown(f.tester) || !f.tester.Focused("Proxy actions") {
-		t.Fatal("Escape did not close the menu and restore trigger focus")
-	}
-	f.tester.Key(0, ui.KeySpace)
-	f.settle()
-	f.tester.Key(0, ui.KeyEnter)
-	f.settle()
+	f.click("Stop Proxy")
 	if f.data.Proxy.Status.Running || !f.tester.Focused("Start Proxy") {
-		t.Fatal("keyboard stop did not return focus to Start Proxy")
+		t.Fatal("stopping did not return focus to Start Proxy")
 	}
 }
 
@@ -79,12 +67,8 @@ func TestRecordingCommandAndBusyGuard(t *testing.T) {
 		t.Fatal("recording command unavailable")
 	}
 	f.tester.Frame()
-	for _, label := range []string{"Pause", "Proxy actions"} {
-		role := ui.RoleButton
-		if label == "Proxy actions" {
-			role = ui.RoleMenuButton
-		}
-		control, ok := f.tester.AccessByRole(role, label)
+	for _, label := range []string{"Pause", "Stop Proxy"} {
+		control, ok := f.tester.AccessByRole(ui.RoleButton, label)
 		if !ok || !control.Disabled {
 			t.Fatalf("pending operation left %q enabled", label)
 		}
@@ -152,14 +136,15 @@ func TestRenderRecordingSplitButton(t *testing.T) {
 			mode := "light"
 			f.tester = ui.NewTester(func(c *ui.Context) {
 				palette := apptheme.Begin(c, apptheme.Resolve(apptheme.Appearance{Mode: mode}).Config)
-				ui.Column(c).Fill().Background(palette.Background).Children(func() { f.workspace.buildToolbar(c, palette) })
+				ui.Column(c).Fill().Background(palette.Background).Children(func() {
+					widgets.WindowFrame{IconOnly: true, Height: 38, Trailing: f.workspace.ProxyControls}.Build(c, palette)
+				})
 			}, 1200, 160)
 			f.tester.SetLocale(language)
 			for _, state := range []string{"stopped", "recording", "paused"} {
 				f.data.Proxy.Status = proxyservice.ProxyStatus{Running: state != "stopped", RecordingPaused: state == "paused", Address: "127.0.0.1:8080"}
 				for _, appearance := range []string{"light", "dark"} {
 					mode = appearance
-					f.workspace.toolbar.proxyMenu.Open = false
 					rendertest.SettleTheme(f.tester)
 					label := locales.ToolbarStart()
 					if state == "recording" {
@@ -172,17 +157,15 @@ func TestRenderRecordingSplitButton(t *testing.T) {
 					if !ok || control.Bounds.W <= 0 || control.Bounds.X+control.Bounds.W > 1200 {
 						t.Fatalf("%s %s: missing/clipped primary %+v", state, appearance, control)
 					}
-					if state == "paused" {
-						f.click(locales.ToolbarProxyActions())
-						if !menutest.Shown(f.tester) {
-							t.Fatalf("menu did not open: state=%+v texts=%v", f.data.Proxy.Status, f.tester.Texts())
+					if state != "stopped" {
+						stop, stopOK := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarStop())
+						if !stopOK || stop.Bounds.W <= 0 || stop.Bounds.X+stop.Bounds.W > 1200 {
+							t.Fatalf("%s %s: missing/clipped stop button %+v", state, appearance, stop)
 						}
-						rendertest.SettleTheme(f.tester)
 					}
 					rendertest.Shoot(t, f.tester, "proxy-split-"+language+"-"+state+"-"+appearance)
 					if state == "paused" {
 						f.tester.SetSize(740, 160)
-						f.workspace.toolbar.proxyMenu.Open = false
 						f.settle()
 						rendertest.SettleTheme(f.tester)
 						primary, _ := f.tester.AccessByRole(ui.RoleButton, label)
@@ -211,21 +194,19 @@ func TestRecordingKeyboardFocusSurvivesStopAndStart(t *testing.T) {
 			t.Fatalf("lost keyboard focus after switching to %s", label)
 		}
 	}
-	f.click(locales.ToolbarProxyActions())
-	f.tester.Key(0, ui.KeyEnter)
-	f.settle()
+	f.click(locales.ToolbarStop())
 	if !f.tester.Focused(locales.ToolbarStart()) {
 		t.Fatal("stop did not focus Start Proxy")
 	}
 	f.tester.Key(0, ui.KeySpace)
 	f.settle()
 	if !f.tester.Focused(locales.ToolbarPauseRecording()) {
-		t.Fatalf("restarting moved focus away from primary action; arrow focused: %v", f.tester.Focused(locales.ToolbarProxyActions()))
+		t.Fatalf("restarting moved focus away from primary action; stop focused: %v", f.tester.Focused(locales.ToolbarStop()))
 	}
 	f.tester.Key(0, ui.KeySpace)
 	f.settle()
-	if !f.data.Proxy.Status.RecordingPaused || f.workspace.toolbar.proxyMenu.Open {
-		t.Fatal("Space opened the menu instead of pausing after restarting")
+	if !f.data.Proxy.Status.RecordingPaused {
+		t.Fatal("Space did not pause after restarting")
 	}
 }
 
@@ -237,36 +218,41 @@ func TestRecordingControlsDimOnceDuringOperations(t *testing.T) {
 			color := nui.Primary
 			f.tester = ui.NewTester(func(c *ui.Context) {
 				palette := apptheme.Begin(c, apptheme.Resolve(apptheme.Appearance{Mode: mode, DisableAnimations: true}).Config)
-				ui.Column(c).Fill().Background(palette.MutedBackground).Children(func() {
-					f.workspace.buildToolbar(c, palette)
-					nui.Button(c, palette, "Reference", nui.ButtonOptions{Color: color, Variant: variant, Disabled: true}).Width(160).Height(32)
+				ui.Column(c).Fill().Background(palette.Background).Children(func() {
+					widgets.WindowFrame{IconOnly: true, Height: 38, Trailing: f.workspace.ProxyControls}.Build(c, palette)
+					nui.Button(c, palette, "Reference", nui.ButtonOptions{Color: color, Variant: variant, Size: nui.SM, Disabled: true}).Width(160).Height(28)
+					nui.Button(c, palette, "StopReference", nui.ButtonOptions{Color: nui.Error, Variant: nui.Outline, Size: nui.SM, Disabled: true}).Width(160).Height(28)
 				})
-			}, 1200, 120)
+			}, 1200, 140)
 			f.data.Proxy.Toggling = true
 			for _, state := range []string{"stopped", "recording", "paused"} {
 				f.data.Proxy.Status = proxyservice.ProxyStatus{Running: state != "stopped", RecordingPaused: state == "paused"}
-				labels := []string{locales.ToolbarStart()}
+				primaryLabel := locales.ToolbarStart()
 				variant, color = nui.Solid, nui.Primary
 				switch state {
 				case "recording":
-					labels = []string{locales.ToolbarPauseRecording(), locales.ToolbarProxyActions()}
+					primaryLabel = locales.ToolbarPauseRecording()
 					variant, color = nui.Outline, nui.Neutral
 				case "paused":
-					labels = []string{locales.ToolbarResumeRecording(), locales.ToolbarProxyActions()}
+					primaryLabel = locales.ToolbarResumeRecording()
 				}
 				f.tester.Frame()
-				reference, _ := f.tester.Find("Reference")
 				frame := f.tester.Image()
-				want := frame.RGBAAt(int(reference.X+4), int(reference.Y+reference.H/2))
-				for _, label := range labels {
+				check := func(label, refName string) {
 					control, ok := f.tester.Access(label)
 					if !ok || !control.Disabled {
 						t.Fatalf("%s is not guarded during a proxy operation", label)
 					}
+					reference, _ := f.tester.Find(refName)
+					want := frame.RGBAAt(int(reference.X+4), int(reference.Y+reference.H/2))
 					got := frame.RGBAAt(int(control.Bounds.X+4), int(control.Bounds.Y+control.Bounds.H/2))
 					if got != want {
 						t.Errorf("%s dims more than a standard disabled button: got %v, want %v", label, got, want)
 					}
+				}
+				check(primaryLabel, "Reference")
+				if state != "stopped" {
+					check(locales.ToolbarStop(), "StopReference")
 				}
 				rendertest.Shoot(t, f.tester, "proxy-operation-"+state+"-"+mode)
 			}
@@ -274,41 +260,35 @@ func TestRecordingControlsDimOnceDuringOperations(t *testing.T) {
 	}
 }
 
-func TestRecordingStopMenuOmitsShortcut(t *testing.T) {
-	for _, language := range []string{"en", "zh-Hans"} {
-		for _, mode := range []string{"light", "dark"} {
-			for _, size := range []int{16, 24} {
-				t.Run(fmt.Sprintf("%s-%s-%d", language, mode, size), func(t *testing.T) {
-					f := newFixture(t)
-					i18n.SetLocaleFunc(func() string { return language })
-					f.data.Settings.Current.Shortcuts = &settingservice.ShortcutConfig{Overrides: map[string]settingservice.ShortcutOverride{
-						shortcuts.CaptureToggleProxy: {Binding: &settingservice.ShortcutBinding{Key: "F12", Modifiers: []settingservice.ShortcutModifier{"control", "shift", "alt"}}},
-					}}
-					f.tester = ui.NewTester(func(c *ui.Context) {
-						palette := apptheme.Begin(c, apptheme.Resolve(apptheme.Appearance{Mode: mode, AppFontSize: size, DisableAnimations: true}).Config)
-						ui.Column(c).Fill().Background(palette.Background).Children(func() { f.workspace.buildToolbar(c, palette) })
-					}, 1200, 160)
-					f.tester.SetLocale(language)
-					f.click(locales.ToolbarStart())
-					f.click(locales.ToolbarProxyActions())
-					menu, ok := f.tester.AccessByRole(ui.RoleMenu, locales.ToolbarProxyActions())
-					if !ok || menu.Bounds.X < 0 || menu.Bounds.X+menu.Bounds.W > 1200 {
-						t.Fatalf("menu is missing or outside the window: %+v", menu.Bounds)
-					}
-					label, ok := f.tester.Find(locales.ToolbarStop())
-					if !ok || label.W <= 0 || label.H <= 0 || label.X < menu.Bounds.X || label.X+label.W > menu.Bounds.X+menu.Bounds.W {
-						t.Errorf("Stop Proxy label is missing or clipped: label=%+v menu=%+v", label, menu.Bounds)
-					}
-					for _, key := range f.workspace.kbds(shortcuts.CaptureToggleProxy) {
-						text := strings.ToUpper(nui.FormatKey(key, runtime.GOOS))
-						if _, ok := f.tester.Find(text); ok {
-							t.Errorf("Stop Proxy menu displays shortcut key %s", text)
-						}
-					}
-					rendertest.Shoot(t, f.tester, "proxy-stop-menu-"+t.Name())
-				})
-			}
-		}
+func TestRecordingControlTooltipsShowLabelsWithoutShortcuts(t *testing.T) {
+	f := newFixture(t)
+	f.data.Settings.Current.Shortcuts = &settingservice.ShortcutConfig{Overrides: map[string]settingservice.ShortcutOverride{
+		shortcuts.CaptureToggleProxy:     {Binding: &settingservice.ShortcutBinding{Key: "F12", Modifiers: []settingservice.ShortcutModifier{"control"}}},
+		shortcuts.CaptureToggleRecording: {Binding: &settingservice.ShortcutBinding{Key: "F11", Modifiers: []settingservice.ShortcutModifier{"control"}}},
+	}}
+	f.settle()
+	f.click(locales.ToolbarStart())
+
+	pause, ok := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarPauseRecording())
+	if !ok {
+		t.Fatal("missing Pause button")
+	}
+	f.tester.Move(pause.Bounds.X+pause.Bounds.W/2, pause.Bounds.Y+pause.Bounds.H/2)
+	f.tester.Advance(time.Second)
+	f.tester.Frame()
+	if !f.tester.HasText(locales.ToolbarPauseRecording()) || f.tester.HasText("F11") || strings.Contains(strings.ToUpper(pause.Description), "F11") {
+		t.Fatalf("pause tooltip should show label without shortcut: desc=%q texts=%v", pause.Description, f.tester.Texts())
+	}
+
+	stop, ok := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarStop())
+	if !ok {
+		t.Fatal("missing Stop Proxy button")
+	}
+	f.tester.Move(stop.Bounds.X+stop.Bounds.W/2, stop.Bounds.Y+stop.Bounds.H/2)
+	f.tester.Advance(time.Second)
+	f.tester.Frame()
+	if !f.tester.HasText(locales.ToolbarStop()) || f.tester.HasText("F12") || strings.Contains(strings.ToUpper(stop.Description), "F12") {
+		t.Fatalf("stop tooltip should show label without shortcut: desc=%q texts=%v", stop.Description, f.tester.Texts())
 	}
 }
 
@@ -320,17 +300,18 @@ func TestRecordingControlGeometryAcrossStates(t *testing.T) {
 					f := newFixture(t)
 					i18n.SetLocaleFunc(func() string { return language })
 					label := locales.ToolbarStart()
-					var minLabelWidth float32
+					var minIconWidth float32
 					f.tester = ui.NewTester(func(c *ui.Context) {
 						palette := apptheme.Begin(c, apptheme.Resolve(apptheme.Appearance{AppFontSize: size, DisableAnimations: true}).Config)
-						width, _ := c.MeasureText(0, ui.Span{Text: label, Font: palette.Font, Size: apptheme.TextSize(c, 14), Weight: 500})
-						minLabelWidth = (width + apptheme.TextSize(c, 20) + 6*palette.Density) * zoom
-						ui.Column(c).Fill().Background(palette.Background).Children(func() { f.workspace.buildToolbar(c, palette) })
+						minIconWidth = apptheme.TextSize(c, 16) * zoom
+						ui.Column(c).Fill().Background(palette.Background).Children(func() {
+							widgets.WindowFrame{IconOnly: true, Height: 38, Trailing: f.workspace.ProxyControls}.Build(c, palette)
+						})
 					}, 1200, 180)
 					f.tester.SetLocale(language)
 					f.tester.SetPreferences(ui.Preferences{TextScale: zoom})
 					start, _ := f.tester.Find(label)
-					clear, _ := f.tester.Find(locales.ToolbarClear())
+					quick, _ := f.tester.Find(locales.ToolbarQuickMode("HTTP"))
 					for _, state := range []string{"stopped", "recording", "paused", "recording", "stopped"} {
 						f.data.Proxy.Status = proxyservice.ProxyStatus{Running: state != "stopped", RecordingPaused: state == "paused"}
 						label = locales.ToolbarStart()
@@ -344,20 +325,20 @@ func TestRecordingControlGeometryAcrossStates(t *testing.T) {
 							f.data.Proxy.Toggling = busy
 							f.tester.Frame()
 							primary, ok := f.tester.Find(label)
-							if !ok || primary.W < minLabelWidth || primary.X < 0 || primary.X+primary.W > 1200 {
-								t.Fatalf("%s busy=%v: label clipped: %+v, minimum width %v", state, busy, primary, minLabelWidth)
+							if !ok || primary.W < minIconWidth || primary.X < 0 || primary.X+primary.W > 1200 {
+								t.Fatalf("%s busy=%v: icon clipped: %+v, minimum width %v", state, busy, primary, minIconWidth)
 							}
 							control := primary
 							if state != "stopped" {
-								arrow, ok := f.tester.Find(locales.ToolbarProxyActions())
-								if !ok || arrow.Y != primary.Y || arrow.H != primary.H {
-									t.Fatalf("%s: split segments misaligned", state)
+								stop, ok := f.tester.Find(locales.ToolbarStop())
+								if !ok || stop.Y != primary.Y || stop.H != primary.H {
+									t.Fatalf("%s: grouped proxy buttons misaligned", state)
 								}
-								control.W = arrow.X + arrow.W - primary.X
+								control.W = stop.X + stop.W - primary.X
 							}
-							currentClear, _ := f.tester.Find(locales.ToolbarClear())
-							if control.X != start.X || control.Y != start.Y || control.H != start.H || math.Abs(float64(control.W-start.W)) > 1 || currentClear != clear {
-								t.Fatalf("%s busy=%v shifted the toolbar: start=%+v current=%+v", state, busy, start, control)
+							currentQuick, _ := f.tester.Find(locales.ToolbarQuickMode("HTTP"))
+							if control.X != start.X || control.Y != start.Y || control.H != start.H || math.Abs(float64(control.W-start.W)) > 1 || currentQuick != quick {
+								t.Fatalf("%s busy=%v shifted the titlebar proxy controls: start=%+v current=%+v", state, busy, start, control)
 							}
 						}
 					}

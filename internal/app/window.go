@@ -38,14 +38,18 @@ func applyNativeThemeMode(mode string) {
 	mygo.Theme.SetSource(source)
 }
 
-// secondaryFrame prepares a Settings or Software Update window for the active
-// title bar mode and returns its title bar.
-func secondaryFrame(options *mygo.WindowOptions, custom bool, title string, window func() *mygo.Window) widgets.WindowFrame {
+// applyCustomTitleBar configures a window to draw FlowLens's custom title bar,
+// preserving native window buttons only on macOS.
+func applyCustomTitleBar(options *mygo.WindowOptions, macOS bool) {
+	options.TitleBarStyle = mygo.TitleBarHidden
+	options.HideWindowButtons = !macOS
+}
+
+// secondaryFrame prepares a Settings or Software Update window for the custom
+// title bar and returns its frame widget.
+func secondaryFrame(options *mygo.WindowOptions, title string, window func() *mygo.Window) widgets.WindowFrame {
 	macOS := runtime.GOOS == "darwin"
-	if custom {
-		options.TitleBarStyle = mygo.TitleBarHidden
-		options.HideWindowButtons = !macOS
-	}
+	applyCustomTitleBar(options, macOS)
 	act := func(run func(*mygo.Window)) func() {
 		return func() {
 			if current := window(); current != nil {
@@ -54,7 +58,7 @@ func secondaryFrame(options *mygo.WindowOptions, custom bool, title string, wind
 		}
 	}
 	return widgets.WindowFrame{
-		Custom: custom, MacOS: macOS, Title: title,
+		MacOS: macOS, Title: title,
 		Minimize: act((*mygo.Window).Minimize),
 		ToggleMaximize: act(func(current *mygo.Window) {
 			if current.IsMaximized() {
@@ -128,16 +132,6 @@ func currentWindowConfig(settingSvc *settingservice.SettingService) *settingserv
 	}
 	copied := *windowConfig
 	return &copied
-}
-
-func windowFrameModeFromConfig(windowConfig *settingservice.WindowConfig) settingservice.WindowFrameMode {
-	if windowConfig == nil {
-		return settingservice.WindowFrameModeCustom
-	}
-	if windowConfig.FrameMode == settingservice.WindowFrameModeSystem {
-		return settingservice.WindowFrameModeSystem
-	}
-	return settingservice.WindowFrameModeCustom
 }
 
 func currentMainWindowCloseBehavior(settingSvc *settingservice.SettingService) settingservice.MainWindowCloseBehavior {

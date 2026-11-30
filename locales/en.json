@@ -626,6 +626,20 @@
       }
     }
   },
+  "@statusProxyPausedCopy": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "@statusProxyRunningCopy": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
   "@statusSelected": {
     "placeholders": {
       "count": {
@@ -1640,10 +1654,6 @@
   "settingsUpstreamProxyModeCustom": "Custom Proxy",
   "settingsUpstreamProxyModeNone": "No Proxy",
   "settingsUpstreamProxyModeSystem": "System Proxy",
-  "settingsWindowFrameModeCustom": "Custom Title Bar",
-  "settingsWindowFrameModeLabel": "Window Title Bar",
-  "settingsWindowFrameModeRestartNotice": "Window style changed; restart the app to apply it.",
-  "settingsWindowFrameModeSystem": "System Title Bar",
   "settingsWsMaxMessagesHint": "Stops capture at this limit",
   "settingsWsMaxMessagesLabel": "Max WebSocket Messages",
   "settingsYes": "Yes",
@@ -1719,6 +1729,8 @@
   "statusEnvironmentTitle": "Environment",
   "statusGithubOpenFailed": "Failed to open the GitHub project: {error}",
   "statusLayoutSaveFailed": "Failed to save layout: {error}",
+  "statusProxyPausedCopy": "Paused: {address} (Click to copy)",
+  "statusProxyRunningCopy": "Running: {address} (Click to copy)",
   "statusSelected": "(Selected {count} items)",
   "statusSwitchHorizontalLayout": "Horizontal layout",
   "statusSwitchVerticalLayout": "Vertical layout",
@@ -1763,7 +1775,6 @@
   "toolbarOperationFailed": "Operation failed: {error}",
   "toolbarPauseRecording": "Pause",
   "toolbarPort": "Port",
-  "toolbarProxyActions": "Proxy actions",
   "toolbarProxyNotRunning": "Proxy not running",
   "toolbarProxyRunning": "Proxying on {address}",
   "toolbarQuickHost": "Listening host IP: {host}",

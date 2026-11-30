@@ -29,11 +29,14 @@ type environmentDialog struct {
 }
 
 func (a *App) statusBar(c *ui.Context, theme nui.Theme) {
-	row := ui.Row(c).FillWidth().MinHeight(statusBarHeight).Shrink(0).AlignItems(ui.Center).Justify(ui.End).PaddingX(16).Background(theme.Background)
+	row := ui.Row(c).FillWidth().MinHeight(statusBarHeight).Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 16, 0, 0).Background(theme.Background)
 	row.Draw(func(p *ui.Painter, bounds ui.Rect) {
 		p.Fill(ui.Rect{X: bounds.X, Y: bounds.Y, W: bounds.W, H: 1 / p.Scale()}, theme.Border, 0)
 	})
 	row.Children(func() {
+		ui.Box(c.Key("proxy-status-slot")).Width(primarySidebarWidth).Center().Shrink(0).Children(func() {
+			a.proxyStatusButton(c, theme)
+		})
 		total, selected := 0, 0
 		if a.Counts != nil {
 			total, selected = a.Counts()
@@ -60,6 +63,68 @@ func (a *App) statusBar(c *ui.Context, theme nui.Theme) {
 			}
 		})
 	})
+}
+
+func (a *App) proxyStatusButton(c *ui.Context, theme nui.Theme) {
+	var running, paused bool
+	var rawAddress string
+	if a.Store.Proxy != nil {
+		running = a.Store.Proxy.Status.Running
+		paused = a.Store.Proxy.Status.RecordingPaused
+		rawAddress = a.Store.Proxy.Status.Address
+	}
+	mode := settingservice.ProxyModeHTTP
+	if a.Store.Settings != nil && a.Store.Settings.Current != nil && a.Store.Settings.Current.ProxyConfig != nil {
+		mode = a.Store.Settings.Current.ProxyConfig.Mode
+	}
+	address := logic.ProxyDisplayAddress(rawAddress, mode)
+
+	tooltip := locales.ToolbarProxyNotRunning()
+	foreground := theme.Error
+	if running {
+		if paused {
+			foreground = theme.Warning
+			tooltip = locales.StatusProxyPausedCopy(address)
+		} else {
+			foreground = theme.Success
+			tooltip = locales.StatusProxyRunningCopy(address)
+		}
+	}
+
+	canCopy := running && address != ""
+	disabled := !canCopy
+	buildButton := func() ui.Element {
+		button := ui.ButtonBase(c.Key("proxy-status")).Size(24, 24).Radius(6).Center().Label(tooltip).Disabled(disabled)
+		switch {
+		case disabled:
+			button.DimDisabled(false)
+		case button.Pressed():
+			button.Background(foreground.Alpha(0.14))
+		case button.Hovered():
+			button.Background(foreground.Alpha(0.10))
+		}
+		if canCopy {
+			copied := address
+			button.OnClick(func() {
+				a.clipboard = &copied
+				a.Notifier.Success(locales.ToolbarCopied())
+			})
+		}
+		button.Children(func() {
+			ui.Icon(c, lucide.Radio()).Size(16, 16).TextColor(foreground)
+		})
+		return button
+	}
+
+	if disabled {
+		wrap := ui.Box(c.Key("proxy-status-wrap")).Size(24, 24).Center().Shrink(0).Children(func() {
+			buildButton()
+		})
+		nui.Tooltip(c, theme, wrap, tooltip, nui.TooltipOptions{Placement: nui.Set(nui.TopStart)})
+		return
+	}
+	button := buildButton()
+	nui.Tooltip(c, theme, button, tooltip, nui.TooltipOptions{Placement: nui.Set(nui.TopStart)})
 }
 
 // showLayoutToggle reports whether a traffic table, which the layout applies

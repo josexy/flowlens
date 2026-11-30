@@ -3,10 +3,15 @@ package logic
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 )
+
+var proxyAddressSchemePattern = regexp.MustCompile(`(?i)^[a-z][a-z\d+\-.]*://`)
 
 // UnknownValue is shown for values that were never measured.
 const UnknownValue = "—"
@@ -169,4 +174,17 @@ func RequestTargetFromURL(rawURL string) (string, bool) {
 		return withoutFragment, true
 	}
 	return "", false
+}
+
+// ProxyDisplayAddress returns the listening address with a scheme matching the proxy mode.
+func ProxyDisplayAddress(address string, mode settingservice.ProxyMode) string {
+	address = strings.TrimSpace(address)
+	if address == "" || proxyAddressSchemePattern.MatchString(address) {
+		return address
+	}
+	scheme := "http"
+	if mode == settingservice.ProxyModeSOCKS5 {
+		scheme = "socks5"
+	}
+	return scheme + "://" + address
 }

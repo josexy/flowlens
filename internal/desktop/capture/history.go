@@ -442,7 +442,7 @@ func (w *Workspace) historyPane(c *ui.Context, theme nui.Theme) {
 		})
 		return
 	}
-	BuildFilterBar(c, theme, history.Filter, &w.historyFilterFocus)
+	BuildFilterBar(c, theme, history.Filter, &w.historyFilterFocus, nil)
 	area := ui.Box(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() { w.historyTableAndDetail(c, theme) })
 	w.dropTarget(c, theme, area)
 }

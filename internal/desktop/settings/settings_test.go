@@ -477,7 +477,7 @@ func TestSaveKeepsNewerLayout(t *testing.T) {
 	}
 }
 
-func TestGeneralPreviewAndRestartNotice(t *testing.T) {
+func TestGeneralPreviewAndBehaviorControls(t *testing.T) {
 	f := newFixture(t)
 	f.draft().CommonConfig.ThemePrimaryColor = "emerald"
 	f.settle()
@@ -492,15 +492,8 @@ func TestGeneralPreviewAndRestartNotice(t *testing.T) {
 	}
 	f.view.Begin()
 	f.settle()
-	window := f.draft().WindowConfig
-	if window.FrameMode == settingservice.WindowFrameModeCustom {
-		window.FrameMode = settingservice.WindowFrameModeSystem
-	} else {
-		window.FrameMode = settingservice.WindowFrameModeCustom
-	}
-	f.settle()
-	if !f.has(locales.SettingsWindowFrameModeRestartNotice()) {
-		t.Fatalf("%v", f.tester.Texts())
+	if !f.has(locales.SettingsMainWindowCloseBehaviorLabel()) {
+		t.Fatalf("missing close behavior setting: %v", f.tester.Texts())
 	}
 	f.draft().CommonConfig.AppFontSize = 20
 	f.settle()
@@ -1149,7 +1142,7 @@ func TestDiscardForUpdateUsesItsOwnWording(t *testing.T) {
 func TestCustomFrameDrawsWindowControls(t *testing.T) {
 	f := newFixture(t)
 	closes := 0
-	f.view.Host.Frame = widgets.WindowFrame{Custom: true, Title: "Settings window", Close: func() { closes++ }}
+	f.view.Host.Frame = widgets.WindowFrame{Title: "Settings window", Close: func() { closes++ }}
 	f.settle()
 	if !f.has("Settings window") {
 		t.Fatalf("%v", f.tester.Texts())
@@ -1163,10 +1156,8 @@ func TestCustomFrameDrawsWindowControls(t *testing.T) {
 	if f.has("Minimize") {
 		t.Fatal("macOS keeps its native controls")
 	}
-	f.view.Host.Frame = widgets.WindowFrame{Title: "Settings window"}
-	f.settle()
-	if f.has("Settings window") {
-		t.Fatal("the system draws the title bar")
+	if !f.has("Settings window") {
+		t.Fatal("macOS custom title bar keeps its window title")
 	}
 }
 

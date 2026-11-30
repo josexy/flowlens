@@ -281,8 +281,6 @@ func startServices(db *sql.DB) (_ *launched, startErr error) {
 		return nil, failed(startupfailure.StageSettings, err)
 	}
 	initialWindowConfig := currentWindowConfig(all.setting)
-	settingservice.SetActiveWindowFrameMode(all.setting, windowFrameModeFromConfig(initialWindowConfig))
-	data.Settings.ActiveFrameMode = all.setting.GetActiveWindowFrameMode()
 	if err := all.lifecycle.Start(); err != nil {
 		return nil, failed(startupfailure.StageServices, err)
 	}
@@ -331,7 +329,6 @@ func openMainWindow(started *launched, shown func()) {
 		logger.G().Warnf("Register fonts: %v", err)
 	}
 
-	useCustomFrame := data.Settings.UsesCustomFrame()
 	macOS := runtime.GOOS == "darwin"
 	displays := screenRects()
 	placement := mainWindowPlacement(windowConfig, displays)
@@ -460,7 +457,9 @@ func openMainWindow(started *launched, shown func()) {
 	statistics := memstats.New(data.MemStats)
 	statistics.Select = func() { data.Workbench.ShowSection(store.WorkspaceMemStats) }
 	app.Surfaces[store.WorkspaceMemStats] = shell.Surface{Sidebar: statistics.Sidebar, Content: statistics.Content}
-	app.Overlays = append(app.Overlays, rules.Overlay)
+	app.TitleBarTrailing = captureWorkspace.ProxyControls
+	app.GlobalShortcuts = append(app.GlobalShortcuts, captureWorkspace.DeclareProxyShortcuts)
+	app.Overlays = append(app.Overlays, captureWorkspace.ProxyOverlay, rules.Overlay)
 	settingsWindow := newSettingsWindowController(all, data, func() { captureWorkspace.Restart() })
 	updateWindow := &updateWindowController{data: data}
 	app.Host.OpenSettings = settingsWindow.open
@@ -483,10 +482,7 @@ func openMainWindow(started *launched, shown func()) {
 	if placement.Positioned {
 		options.X, options.Y = placement.X, placement.Y
 	}
-	if useCustomFrame {
-		options.TitleBarStyle = mygo.TitleBarHidden
-		options.HideWindowButtons = !macOS
-	}
+	applyCustomTitleBar(&options, macOS)
 	window = mygo.NewWindow(options)
 	data.Runtime.Dispatcher.SetMain(window)
 	data.Events.Connect(&all.proxy.Events.Live, data.Runtime.Dispatcher.Post)

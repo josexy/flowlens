@@ -15,13 +15,6 @@ const (
 	UpstreamProxyModeCustom UpstreamProxyMode = "custom"
 )
 
-type WindowFrameMode string
-
-const (
-	WindowFrameModeCustom WindowFrameMode = "custom"
-	WindowFrameModeSystem WindowFrameMode = "system"
-)
-
 type MainWindowCloseBehavior string
 
 const (
@@ -108,7 +101,6 @@ type WindowConfig struct {
 	HasPosition             bool                    `json:"hasPosition"`
 	IsMaximized             bool                    `json:"isMaximized"`
 	IsFullScreen            bool                    `json:"isFullScreen"`
-	FrameMode               WindowFrameMode         `json:"frameMode"`
 	MainWindowCloseBehavior MainWindowCloseBehavior `json:"mainWindowCloseBehavior"`
 }
 

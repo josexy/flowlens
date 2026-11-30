@@ -1,9 +1,11 @@
 package app
 
 import (
+	"runtime"
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/josexy/flowlens/internal/desktop/settings"
 	appservice "github.com/josexy/flowlens/internal/services/app_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
@@ -141,5 +143,29 @@ func TestOpenDialogOptionsCarryMessageAndFilterName(t *testing.T) {
 	}
 	if plain := openDialogOptions(settings.FilePicker{Title: "Python"}, true); plain.Filters != nil || !plain.Multiple {
 		t.Fatalf("%+v", plain)
+	}
+}
+
+func TestCustomTitleBarOptionsAreUnconditional(t *testing.T) {
+	var nonMac mygo.WindowOptions
+	applyCustomTitleBar(&nonMac, false)
+	if nonMac.TitleBarStyle != mygo.TitleBarHidden || !nonMac.HideWindowButtons {
+		t.Fatalf("non-macOS custom title bar options = %+v", nonMac)
+	}
+
+	var mac mygo.WindowOptions
+	applyCustomTitleBar(&mac, true)
+	if mac.TitleBarStyle != mygo.TitleBarHidden || mac.HideWindowButtons {
+		t.Fatalf("macOS custom title bar options = %+v", mac)
+	}
+
+	var secondary mygo.WindowOptions
+	frame := secondaryFrame(&secondary, "Settings", func() *mygo.Window { return nil })
+	wantMacOS := runtime.GOOS == "darwin"
+	if secondary.TitleBarStyle != mygo.TitleBarHidden || secondary.HideWindowButtons != !wantMacOS {
+		t.Fatalf("secondary window options = %+v (macOS=%v)", secondary, wantMacOS)
+	}
+	if frame.Title != "Settings" || frame.IconOnly || frame.MacOS != wantMacOS {
+		t.Fatalf("secondary frame = %+v", frame)
 	}
 }

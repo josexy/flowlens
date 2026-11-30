@@ -232,8 +232,6 @@ func (w *Workspace) Content(c *ui.Context, theme nui.Theme) {
 	w.declareShortcuts()
 	w.pruneHistoryTab()
 	w.syncTabs()
-	// The proxy toolbar heads every tab, above the tab strip.
-	w.buildToolbar(c, theme)
 	if w.TabBar != nil {
 		w.TabBar(c, theme)
 	}
@@ -247,7 +245,12 @@ func (w *Workspace) Content(c *ui.Context, theme nui.Theme) {
 			w.historyPane(c, theme)
 			return
 		}
-		BuildFilterBar(c, theme, w.Data.Filter, &w.filterFocus)
+		BuildFilterBar(c, theme, w.Data.Filter, &w.filterFocus, func(c *ui.Context, theme nui.Theme) {
+			toolbarButton(c, theme, toolButton{
+				key: "clear", icon: lucide.Trash(), tooltip: locales.ToolbarClear(), color: nui.Error,
+				disabled: len(w.Data.Traffic.Entries) == 0, kbds: w.kbds(shortcuts.CaptureClearTraffic), run: w.clearTraffic,
+			})
+		})
 		area := ui.Box(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() { w.tableAndDetail(c, theme) })
 		w.dropTarget(c, theme, area)
 	})
@@ -385,11 +388,9 @@ func (w *Workspace) buildSplit(c *ui.Context, theme nui.Theme, prefix string, fi
 	}, first, second).Fill()
 }
 
-func (w *Workspace) declareShortcuts() {
-	w.Dispatcher.Handle(shortcuts.Handler{
-		CommandID: shortcuts.CaptureFocusFilter,
-		Run:       func() { w.filterFocus.Focus() },
-	})
+// DeclareProxyShortcuts registers proxy commands that stay active across every
+// workbench section.
+func (w *Workspace) DeclareProxyShortcuts() {
 	w.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.CaptureToggleProxy,
 		When:      func() bool { return !w.Data.Proxy.Toggling && !w.toolbar.applying },
@@ -408,9 +409,16 @@ func (w *Workspace) declareShortcuts() {
 		},
 		Run: w.toggleSystemProxy,
 	})
+}
+
+func (w *Workspace) declareShortcuts() {
+	w.Dispatcher.Handle(shortcuts.Handler{
+		CommandID: shortcuts.CaptureFocusFilter,
+		Run:       func() { w.filterFocus.Focus() },
+	})
 	w.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.CaptureClearTraffic,
-		When:      func() bool { return len(w.Data.Traffic.Entries) > 0 },
+		When:      func() bool { return w.captureTabActive() && len(w.Data.Traffic.Entries) > 0 },
 		Run:       w.clearTraffic,
 	})
 }

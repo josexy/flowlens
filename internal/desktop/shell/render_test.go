@@ -1,13 +1,20 @@
 package shell
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"testing"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/desktop/theme"
+	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
+	"github.com/josexy/flowlens/locales"
+	"github.com/josexy/nuxt-ui-go/icons/lucide"
+	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
 func setRenderTheme(t *testing.T, data *store.Store, dark bool) {
@@ -60,5 +67,92 @@ func TestMainWindowToastIsTopCenterWithoutProgress(t *testing.T) {
 	}
 	if _, ok := f.tester.AccessByRole(ui.RoleProgress, ""); ok {
 		t.Fatal("toast shows a progress bar")
+	}
+}
+
+func TestRenderUnifiedMainChrome(t *testing.T) {
+	for _, platform := range []struct {
+		name  string
+		macOS bool
+	}{
+		{name: "win-linux", macOS: false},
+		{name: "macos", macOS: true},
+	} {
+		for _, language := range []string{"en", "zh-Hans"} {
+			for _, dark := range []bool{false, true} {
+				for _, state := range []struct {
+					name    string
+					running bool
+					paused  bool
+				}{
+					{name: "stopped", running: false, paused: false},
+					{name: "recording", running: true, paused: false},
+					{name: "paused", running: true, paused: true},
+				} {
+					name := fmt.Sprintf("%s-%s-dark-%t-%s", platform.name, language, dark, state.name)
+					t.Run(name, func(t *testing.T) {
+						f := newFixture(t)
+						i18n.SetLocaleFunc(func() string { return language })
+						f.tester.SetLocale(language)
+						f.tester.SetSize(1024, 768)
+						setRenderTheme(t, f.data, dark)
+						f.app.MacOS = platform.macOS
+						if platform.macOS {
+							f.tester.SetTitleBar(ui.TitleBar{Height: 38, Left: 76})
+						}
+						f.data.Proxy = store.NewProxyStore(f.data.Runtime, nil)
+						f.data.Proxy.Status = proxyservice.ProxyStatus{
+							Running:         state.running,
+							RecordingPaused: state.paused,
+							Address:         "127.0.0.1:8080",
+						}
+						f.app.TitleBarTrailing = func(c *ui.Context, palette nui.Theme) {
+							ui.Row(c.Key("sample-proxy-controls")).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
+								ui.Row(c.Key("sample-quick")).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
+									for index, icon := range []*ui.SVG{
+										lucide.Network(), lucide.Router(), lucide.Hash(), lucide.MonitorUp(),
+										lucide.Plug(), lucide.Heading2(), lucide.Database(), lucide.Globe(),
+										lucide.FileArchive(), lucide.ShieldCheck(), lucide.ListFilter(),
+									} {
+										nui.Button(c.Key(fmt.Sprintf("q-%d", index)), palette, "", nui.ButtonOptions{
+											Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: icon,
+											AccessibleLabel: fmt.Sprintf("quick-%d", index),
+											UI:              nui.Styles{nui.Root: {PaddingX: nui.Set[float32](4), PaddingY: nui.Set[float32](4)}},
+										})
+									}
+								})
+								label, icon := locales.ToolbarStart(), lucide.Power()
+								if state.running {
+									label, icon = locales.ToolbarPauseRecording(), lucide.Pause()
+									if state.paused {
+										label, icon = locales.ToolbarResumeRecording(), lucide.Play()
+									}
+								}
+								nui.Button(c.Key("sample-split"), palette, "", nui.ButtonOptions{
+									Color: nui.Primary, Variant: nui.Solid, Size: nui.SM, Square: true, Leading: icon,
+									AccessibleLabel: label,
+								}).Width(55).Justify(ui.Center)
+							})
+						}
+						rendertest.SettleTheme(f.tester)
+						if f.tester.HasText(locales.AppTitle()) {
+							t.Fatalf("main title bar must omit app title text: %v", f.tester.Texts())
+						}
+						firstQuick, ok := f.tester.Find("quick-0")
+						if !ok {
+							t.Fatal("missing title bar quick settings")
+						}
+						leftEdge := float32(44)
+						if platform.macOS {
+							leftEdge = 76
+						}
+						if dragWidth := firstQuick.X - leftEdge; dragWidth < 200 {
+							t.Fatalf("draggable title bar space = %.1f px, want >= 200 px at 1024 px width", dragWidth)
+						}
+						rendertest.Shoot(t, f.tester, "shell-unified-"+name)
+					})
+				}
+			}
+		}
 	}
 }

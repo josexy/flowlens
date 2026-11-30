@@ -128,7 +128,7 @@ func (s *settingsWindowController) open() {
 		MinWidth: settingsWindowMinWidth, MinHeight: settingsWindowMinHeight,
 	}
 	host := s.host()
-	host.Frame = secondaryFrame(&options, s.data.Settings.UsesCustomFrame(), locales.MenuSettings(), func() *mygo.Window { return s.window })
+	host.Frame = secondaryFrame(&options, locales.MenuSettings(), func() *mygo.Window { return s.window })
 	s.view = settings.New(s.data, host, dispatcher, &widgets.Notifier{}, &widgets.ConfirmDialog{})
 	s.view.Begin()
 	options.Content = ui.View(s.view.Build)

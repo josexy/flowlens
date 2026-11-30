@@ -57,6 +57,12 @@ type App struct {
 	Notifier   widgets.Notifier
 	Confirm    widgets.ConfirmDialog
 	Surfaces   map[store.WorkspaceSection]Surface
+	// TitleBarTrailing, when set, builds right-aligned global controls inside
+	// the main window title bar across every workbench section.
+	TitleBarTrailing func(c *ui.Context, theme nui.Theme)
+	// GlobalShortcuts registers commands that stay active across every
+	// workbench section.
+	GlobalShortcuts []func()
 	// Overlays are built every frame, whichever section is on show.
 	Overlays []func(c *ui.Context, theme nui.Theme)
 	// SidePanel, when set, slides over the window while it is visible.
@@ -66,6 +72,7 @@ type App struct {
 	MacOS bool
 
 	environment   environmentDialog
+	clipboard     *string
 	shutdownUI    bool
 	sidebarShown  bool
 	sidebarOwner  store.WorkspaceSection
@@ -92,8 +99,17 @@ func New(data *store.Store, host Host) *App {
 // View builds the main window.
 func (a *App) View(c *ui.Context) {
 	theme := theme.Begin(c, a.Store.Settings.Theme().Config)
+	if a.clipboard != nil {
+		c.WriteClipboard(*a.clipboard)
+		a.clipboard = nil
+	}
 	a.Dispatcher.Begin()
 	a.declareShortcuts()
+	for _, declare := range a.GlobalShortcuts {
+		if declare != nil {
+			declare()
+		}
+	}
 	ui.Column(c).Fill().Background(theme.Background).Children(func() {
 		a.titleBar(c, theme)
 		ui.Row(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {

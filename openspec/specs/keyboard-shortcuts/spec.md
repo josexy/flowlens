@@ -88,11 +88,11 @@ A system-wide shortcut SHALL be registered with the operating system before it i
 - **THEN** the unsupported state is shown in Settings and the rest of FlowLens works normally
 
 ### Requirement: Independent recording command
-FlowLens SHALL expose a configurable in-application Toggle Recording command with no default binding. It SHALL pause or resume admission of captured exchanges only while the proxy is running and no conflicting proxy operation is pending. Existing application and global Toggle Proxy commands SHALL continue to start and stop the listener.
+FlowLens SHALL expose an in-application Toggle Recording command with no default binding. Toggle Proxy, Toggle Recording, and Toggle System Proxy SHALL work from any workbench section when no modal blocks input and no conflicting operation is pending. Toggle Recording SHALL pause or resume admission only while the proxy is running, while Toggle Proxy starts and stops the listener.
 
 #### Scenario: Recording shortcut
-- **WHEN** the user invokes Toggle Recording on a page exposing the proxy toolbar while the proxy is running
-- **THEN** it performs the same pause or resume action as the primary split button without stopping the proxy
+- **WHEN** the user invokes Toggle Recording from any workbench section while the proxy is running
+- **THEN** it performs the same pause or resume action as the title bar proxy control without stopping the proxy
 
 #### Scenario: Stopped proxy
 - **WHEN** Toggle Recording is invoked while the proxy is stopped

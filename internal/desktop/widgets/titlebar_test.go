@@ -14,7 +14,7 @@ import (
 
 func TestWindowControlHoverReachesTitleBarBottom(t *testing.T) {
 	closed := false
-	frame := WindowFrame{Custom: true, Title: "FlowLens", Close: func() { closed = true }}
+	frame := WindowFrame{Title: "FlowLens", Close: func() { closed = true }}
 	theme := nui.NewTheme(true, nui.DefaultPalettes())
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
@@ -87,7 +87,7 @@ func TestAppIconSharesBoundedPixelsAcrossWindows(t *testing.T) {
 	for range 3 {
 		tester := ui.NewTester(func(c *ui.Context) {
 			ui.Column(c).Fill().Children(func() {
-				WindowFrame{Custom: true, Title: "FlowLens"}.Build(c, nui.NewTheme(false, nui.DefaultPalettes()))
+				WindowFrame{Title: "FlowLens"}.Build(c, nui.NewTheme(false, nui.DefaultPalettes()))
 				ui.Image(c, AppIcon()).Size(48, 48)
 			})
 		}, 360, 100)
@@ -128,7 +128,7 @@ func TestWindowFrameRemainsUsableWithoutAppIcon(t *testing.T) {
 	t.Cleanup(func() { appIcon = load })
 	closed := false
 	tester := ui.NewTester(func(c *ui.Context) {
-		WindowFrame{Custom: true, Title: "FlowLens", Close: func() { closed = true }}.Build(c, nui.NewTheme(false, nui.DefaultPalettes()))
+		WindowFrame{Title: "FlowLens", Close: func() { closed = true }}.Build(c, nui.NewTheme(false, nui.DefaultPalettes()))
 	}, 360, 80)
 	tester.Frame()
 	if _, ok := tester.Find("FlowLens"); !ok {
@@ -153,7 +153,7 @@ func TestRenderAppIcon(t *testing.T) {
 			tester := ui.NewTester(func(c *ui.Context) {
 				ui.Column(c).Fill().Background(theme.Background).Children(func() {
 					for _, title := range titles {
-						WindowFrame{Custom: true, Title: title}.Build(c, theme)
+						WindowFrame{Title: title}.Build(c, theme)
 					}
 					ui.Image(c, AppIcon()).Size(48, 48).Margin(12)
 				})
@@ -164,4 +164,91 @@ func TestRenderAppIcon(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestWindowFrameIconOnlyAndTrailingSlot(t *testing.T) {
+	theme := nui.NewTheme(false, nui.DefaultPalettes())
+	t.Run("windows-linux", func(t *testing.T) {
+		trailingClicked := 0
+		minimizeClicked := 0
+		frame := WindowFrame{
+			Title:    "FlowLens",
+			IconOnly: true,
+			Height:   38,
+			Minimize: func() { minimizeClicked++ },
+			Trailing: func(c *ui.Context, theme nui.Theme) {
+				nui.Button(c.Key("action"), theme, "Start Proxy", nui.ButtonOptions{Size: nui.SM}).OnClick(func() {
+					trailingClicked++
+				})
+			},
+		}
+		tester := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Children(func() {
+				frame.Build(c, theme)
+				ui.Box(c).FillWidth().Grow(1).Label("content")
+			})
+		}, 640, 100)
+		tester.Frame()
+		if tester.HasText("FlowLens") {
+			t.Fatal("icon-only title bar must omit app title text")
+		}
+		content, ok := tester.Find("content")
+		if !ok || math.Abs(float64(content.Y-38)) > 0.5 {
+			t.Fatalf("expected 38 px title bar height, content Y = %v (ok=%v)", content.Y, ok)
+		}
+		action, ok := tester.Find("Start Proxy")
+		if !ok {
+			t.Fatal("trailing action missing")
+		}
+		minimize, ok := tester.Find("Minimize")
+		if !ok {
+			t.Fatal("minimize control missing")
+		}
+		if action.X+action.W+10 > minimize.X {
+			t.Fatalf("expected divider gap between trailing action (%+v) and minimize (%+v)", action, minimize)
+		}
+		if err := tester.Click("Start Proxy"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tester.Click("Minimize"); err != nil {
+			t.Fatal(err)
+		}
+		if trailingClicked != 1 || minimizeClicked != 1 {
+			t.Fatalf("clicks trailing=%d minimize=%d", trailingClicked, minimizeClicked)
+		}
+	})
+
+	t.Run("macos", func(t *testing.T) {
+		trailingClicked := 0
+		frame := WindowFrame{
+			MacOS:    true,
+			Title:    "FlowLens",
+			IconOnly: true,
+			Height:   38,
+			Trailing: func(c *ui.Context, theme nui.Theme) {
+				nui.Button(c.Key("action"), theme, "Start Proxy", nui.ButtonOptions{Size: nui.SM}).OnClick(func() {
+					trailingClicked++
+				})
+			},
+		}
+		tester := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Children(func() {
+				frame.Build(c, theme)
+				ui.Box(c).FillWidth().Grow(1).Label("content")
+			})
+		}, 640, 100)
+		tester.Frame()
+		if tester.HasText("FlowLens") {
+			t.Fatal("macOS icon-only title bar must omit app title text")
+		}
+		if _, ok := tester.Find("Minimize"); ok {
+			t.Fatal("macOS title bar must not draw custom window controls")
+		}
+		if err := tester.Click("Start Proxy"); err != nil {
+			t.Fatal(err)
+		}
+		if trailingClicked != 1 {
+			t.Fatalf("trailing click count = %d, want 1", trailingClicked)
+		}
+	})
 }

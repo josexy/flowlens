@@ -34,7 +34,7 @@ func (s *updateWindowController) open() {
 		Title: locales.UpdaterWindowTitle(), Width: updaterWindowDefaultWidth, Height: updaterWindowDefaultHeight,
 		MinWidth: updaterWindowMinWidth, MinHeight: updaterWindowMinHeight,
 	}
-	frame := secondaryFrame(&options, s.data.Settings.UsesCustomFrame(), locales.UpdaterWindowTitle(), func() *mygo.Window { return s.window })
+	frame := secondaryFrame(&options, locales.UpdaterWindowTitle(), func() *mygo.Window { return s.window })
 	s.view = update.New(s.data, update.Host{
 		OpenURL: mygo.Shell.OpenExternal,
 		Close: func() {

@@ -32,8 +32,8 @@ func TestSettingsSelectTextMatchesAcrossPages(t *testing.T) {
 		f.draft().CommonConfig.AppFontSize = size
 		f.settle()
 		want := textHeight(locales.SettingsFontDefault())
-		f.clickControl(locales.SettingsWindowFrameModeLabel())
-		wantOption := textHeight(locales.SettingsWindowFrameModeSystem())
+		f.clickControl(locales.SettingsMainWindowCloseBehaviorLabel())
+		wantOption := textHeight(locales.SettingsMainWindowCloseBehaviorQuit())
 		f.tester.Key(0, ui.KeyEscape)
 		f.settle()
 		for _, field := range []struct{ tab, value string }{
