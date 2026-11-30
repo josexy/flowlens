@@ -13,15 +13,15 @@ import (
 const defaultFontID = "__default_font__"
 
 type generalState struct {
-	fonts                                                  []settingservice.FontOption
-	fontsLoaded, fontsBusy                                 bool
-	appFont, codeFont                                      nui.SelectMenuState
+	fonts                                     []settingservice.FontOption
+	fontsLoaded, fontsBusy                    bool
+	appFont, codeFont                         nui.SelectMenuState
 	appValue, codeValue                       nui.SelectionState[string]
 	primaryChoice, neutralChoice, closeChoice widgets.SelectState[string]
-	fontLocale, appFamily, codeFamily                      string
-	fontRevision, seenFontRevision                         uint64
-	fontReady                                              bool
-	appSize, codeSize                                      integerField
+	fontLocale, appFamily, codeFamily         string
+	fontRevision, seenFontRevision            uint64
+	fontReady                                 bool
+	appSize, codeSize                         integerField
 }
 
 // integerField edits an integer with bounds.
