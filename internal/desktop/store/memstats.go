@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"sync"
 
 	"github.com/josexy/flowlens/internal/desktop/runtime"
 	memstatsservice "github.com/josexy/flowlens/internal/services/mem_stats_service"
@@ -21,6 +22,56 @@ type MemStatsBackend interface {
 	StopMonitoring()
 }
 
+// sampleRing buffers up to MaxMemStatsSamples incoming snapshots in arrival
+// order while reusing its backing array once full.
+type sampleRing struct {
+	items []memstatsservice.MemSnapshot
+	head  int
+	count int
+}
+
+func (r *sampleRing) push(sample memstatsservice.MemSnapshot) {
+	if len(r.items) < MaxMemStatsSamples {
+		if len(r.items) == cap(r.items) {
+			r.items = growSampleSlice(r.items, len(r.items)+1)
+		}
+		r.items = append(r.items, sample)
+		r.count = len(r.items)
+		return
+	}
+	r.items[r.head] = sample
+	r.head++
+	if r.head == MaxMemStatsSamples {
+		r.head = 0
+	}
+}
+
+func (r *sampleRing) clear() {
+	if cap(r.items) > 16 {
+		r.items = nil
+	} else {
+		r.items = r.items[:0]
+	}
+	r.head = 0
+	r.count = 0
+}
+
+// growSampleSlice returns a slice with samples' contents and capacity at least
+// minCap, capped at MaxMemStatsSamples.
+func growSampleSlice(samples []memstatsservice.MemSnapshot, minCap int) []memstatsservice.MemSnapshot {
+	target := min(minCap, MaxMemStatsSamples)
+	nextCap := max(cap(samples)*2, 16)
+	if nextCap < target {
+		nextCap = target
+	}
+	if nextCap > MaxMemStatsSamples {
+		nextCap = MaxMemStatsSamples
+	}
+	grown := make([]memstatsservice.MemSnapshot, len(samples), nextCap)
+	copy(grown, samples)
+	return grown
+}
+
 // MemStatsStore holds the samples of the Memory Statistics section.
 type MemStatsStore struct {
 	Samples    []memstatsservice.MemSnapshot
@@ -30,33 +81,144 @@ type MemStatsStore struct {
 	// Version changes whenever Samples does.
 	Version uint64
 
+	latest  memstatsservice.MemSnapshot
 	rt      Runtime
 	backend MemStatsBackend
 	off     func()
+
+	pendingMu   sync.Mutex
+	active      bool
+	flushPosted bool
+	post        func(func())
+	flushFn     func()
+	pending     sampleRing
 }
 
-// NewMemStatsStore returns an empty store.
+// NewMemStatsStore returns an empty store. It starts active so standalone views
+// and tests receive samples immediately until SetActive(false) is called.
 func NewMemStatsStore(rt Runtime, backend MemStatsBackend) *MemStatsStore {
-	return &MemStatsStore{rt: rt, backend: backend, IntervalMs: DefaultMemStatsInterval}
+	s := &MemStatsStore{
+		rt:         rt,
+		backend:    backend,
+		IntervalMs: DefaultMemStatsInterval,
+		active:     true,
+	}
+	s.flushFn = s.flush
+	return s
 }
 
-// Add records a sample, dropping the oldest beyond the limit.
-func (s *MemStatsStore) Add(sample memstatsservice.MemSnapshot) {
-	s.Latest = &sample
-	if len(s.Samples) >= MaxMemStatsSamples {
-		// A new slice lets the dropped samples go instead of growing the old
-		// array's unused prefix.
-		kept := make([]memstatsservice.MemSnapshot, MaxMemStatsSamples-1, MaxMemStatsSamples)
-		copy(kept, s.Samples[len(s.Samples)-MaxMemStatsSamples+1:])
-		s.Samples = kept
+// SetActive reports whether the Memory Statistics section is currently shown.
+// While inactive, incoming samples are buffered without posting UI redraws;
+// becoming active flushes any buffered samples synchronously on the main thread.
+func (s *MemStatsStore) SetActive(active bool) {
+	s.pendingMu.Lock()
+	s.active = active
+	if active {
+		s.drainPendingLocked()
 	}
-	s.Samples = append(s.Samples, sample)
+	s.pendingMu.Unlock()
+}
+
+// Add records a sample, dropping the oldest beyond the limit while reusing the
+// backing array in place once full.
+func (s *MemStatsStore) Add(sample memstatsservice.MemSnapshot) {
+	s.pendingMu.Lock()
+	s.drainPendingLocked()
+	s.pendingMu.Unlock()
+	buf := [1]memstatsservice.MemSnapshot{sample}
+	s.appendTwo(buf[:], nil)
+}
+
+func (s *MemStatsStore) appendTwo(first, second []memstatsservice.MemSnapshot) {
+	incoming := len(first) + len(second)
+	if incoming == 0 {
+		return
+	}
+	if incoming >= MaxMemStatsSamples {
+		if cap(s.Samples) != MaxMemStatsSamples {
+			s.Samples = make([]memstatsservice.MemSnapshot, MaxMemStatsSamples)
+		} else {
+			s.Samples = s.Samples[:MaxMemStatsSamples]
+		}
+		if incoming == MaxMemStatsSamples {
+			n := copy(s.Samples, first)
+			copy(s.Samples[n:], second)
+		} else {
+			skip := incoming - MaxMemStatsSamples
+			if skip >= len(first) {
+				copy(s.Samples, second[skip-len(first):])
+			} else {
+				n := copy(s.Samples, first[skip:])
+				copy(s.Samples[n:], second)
+			}
+		}
+	} else if len(s.Samples)+incoming <= MaxMemStatsSamples {
+		if cap(s.Samples) < len(s.Samples)+incoming || cap(s.Samples) > MaxMemStatsSamples {
+			s.Samples = growSampleSlice(s.Samples, len(s.Samples)+incoming)
+		}
+		s.Samples = append(s.Samples, first...)
+		s.Samples = append(s.Samples, second...)
+	} else {
+		keep := MaxMemStatsSamples - incoming
+		start := len(s.Samples) - keep
+		if cap(s.Samples) != MaxMemStatsSamples {
+			kept := make([]memstatsservice.MemSnapshot, MaxMemStatsSamples)
+			copy(kept, s.Samples[start:])
+			n := copy(kept[keep:], first)
+			copy(kept[keep+n:], second)
+			s.Samples = kept
+		} else {
+			s.Samples = s.Samples[:MaxMemStatsSamples]
+			copy(s.Samples[:keep], s.Samples[start:start+keep])
+			n := copy(s.Samples[keep:], first)
+			copy(s.Samples[keep+n:], second)
+		}
+	}
+	s.latest = s.Samples[len(s.Samples)-1]
+	s.Latest = &s.latest
 	s.Version++
 }
 
-// Clear empties the samples.
+func (s *MemStatsStore) drainPendingLocked() {
+	if s.pending.count == 0 {
+		return
+	}
+	if s.pending.head == 0 {
+		s.appendTwo(s.pending.items[:s.pending.count], nil)
+	} else {
+		s.appendTwo(s.pending.items[s.pending.head:], s.pending.items[:s.pending.head])
+	}
+	s.pending.clear()
+}
+
+func (s *MemStatsStore) onSample(sample memstatsservice.MemSnapshot) {
+	s.pendingMu.Lock()
+	s.pending.push(sample)
+	var post func(func())
+	if s.active && !s.flushPosted && s.post != nil {
+		s.flushPosted = true
+		post = s.post
+	}
+	s.pendingMu.Unlock()
+	if post != nil {
+		post(s.flushFn)
+	}
+}
+
+func (s *MemStatsStore) flush() {
+	s.pendingMu.Lock()
+	s.flushPosted = false
+	s.drainPendingLocked()
+	s.pendingMu.Unlock()
+}
+
+// Clear empties the samples and discards any buffered incoming samples.
 func (s *MemStatsStore) Clear() {
+	s.pendingMu.Lock()
+	s.pending.clear()
+	s.pendingMu.Unlock()
 	s.Samples, s.Latest = nil, nil
+	s.latest = memstatsservice.MemSnapshot{}
 	s.Version++
 }
 
@@ -65,9 +227,10 @@ func (s *MemStatsStore) Initialize(samples Topic[memstatsservice.MemSnapshot], p
 	if s.off != nil {
 		return
 	}
-	s.off = samples.Subscribe(func(sample memstatsservice.MemSnapshot) {
-		post(func() { s.Add(sample) })
-	})
+	s.pendingMu.Lock()
+	s.post = post
+	s.pendingMu.Unlock()
+	s.off = samples.Subscribe(s.onSample)
 	runtime.Run(s.rt.Jobs, "memstats:status", func(context.Context) (memstatsservice.MonitoringStatus, error) {
 		return s.backend.GetMonitoringStatus(), nil
 	}, func(status memstatsservice.MonitoringStatus, err error) {
@@ -87,6 +250,11 @@ func (s *MemStatsStore) Cleanup() {
 		s.off()
 		s.off = nil
 	}
+	s.pendingMu.Lock()
+	s.post = nil
+	s.flushPosted = false
+	s.pending.clear()
+	s.pendingMu.Unlock()
 }
 
 func (s *MemStatsStore) run(key string, work func()) {

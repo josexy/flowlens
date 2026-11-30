@@ -130,6 +130,9 @@ func (a *App) workspace(c *ui.Context, theme nui.Theme) {
 
 func (a *App) workspaceMain(c *ui.Context, theme nui.Theme) {
 	workbench := a.Store.Workbench
+	if a.Store.MemStats != nil {
+		a.Store.MemStats.SetActive(workbench.ActiveSection == store.WorkspaceMemStats)
+	}
 	surface := a.Surfaces[workbench.ActiveSection]
 	visible := workbench.SecondarySidebarVisible && surface.Sidebar != nil
 	if a.sidebarShown && (!visible || a.sidebarOwner != workbench.ActiveSection) {

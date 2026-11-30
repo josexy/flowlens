@@ -548,7 +548,8 @@ func openMainWindow(started *launched, shown func()) {
 	all.app.SetRestartRequester(func() { go restartForUpdate.request() })
 	mygo.App.OnQuit(func() { all.app.SetRestartRequester(nil) })
 	data.Updater.Initialize(&all.app.Events.UpdateState, data.Runtime.Dispatcher.Post)
-	data.MemStats.Initialize(&all.memStats.Events.Snapshot, data.Runtime.Dispatcher.Post)
+	data.MemStats.SetActive(data.Workbench.ActiveSection == store.WorkspaceMemStats)
+	data.MemStats.Initialize(&all.memStats.Events.Snapshot, data.Runtime.Dispatcher.PostMain)
 	app.Host.ShutdownUIReady = func() { lifecycle.coordinator.UIReady() }
 	rewriteGuard := &rewriteQuitGuard{view: rules, show: show}
 	lifecycle.guards = append(lifecycle.guards, settingsWindow.quitGuard, rewriteGuard.guard)

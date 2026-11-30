@@ -111,6 +111,106 @@ func TestMemStatsStoreFollowsSamples(t *testing.T) {
 	}
 }
 
+func TestMemStatsStoreBuffersWhileInactiveAndFlushesOnReturn(t *testing.T) {
+	rt := NewRuntime()
+	window := &runtimetest.Window{}
+	rt.Dispatcher.SetMain(window)
+	t.Cleanup(rt.Close)
+
+	store := NewMemStatsStore(rt, fakeMemStats{})
+	samples := &countingTopic[memstatsservice.MemSnapshot]{}
+	store.SetActive(false)
+	store.Initialize(samples, rt.Dispatcher.PostMain)
+	rt.Jobs.Wait()
+	window.Drain()
+
+	beforeUpdates := window.Updated()
+	// Publish more than MaxMemStatsSamples while inactive so the pending ring
+	// wraps around; none of them should schedule a UI redraw.
+	total := MaxMemStatsSamples + 25
+	for i := 1; i <= total; i++ {
+		samples.Publish(memstatsservice.MemSnapshot{Timestamp: int64(i) * 1000})
+	}
+	if window.Updated() != beforeUpdates {
+		t.Fatalf("inactive samples scheduled %d redraws, want 0", window.Updated()-beforeUpdates)
+	}
+	if len(store.Samples) != 0 || store.Latest != nil {
+		t.Fatalf("inactive samples applied before activation: len=%d latest=%v", len(store.Samples), store.Latest)
+	}
+
+	// Returning to the section flushes the newest MaxMemStatsSamples in order.
+	store.SetActive(true)
+	if len(store.Samples) != MaxMemStatsSamples || cap(store.Samples) > MaxMemStatsSamples {
+		t.Fatalf("flushed len=%d cap=%d, want %d", len(store.Samples), cap(store.Samples), MaxMemStatsSamples)
+	}
+	for idx, kept := range store.Samples {
+		want := int64(idx+26) * 1000
+		if kept.Timestamp != want {
+			t.Fatalf("sample %d timestamp = %d, want %d", idx, kept.Timestamp, want)
+		}
+	}
+	if store.Latest == nil || store.Latest.Timestamp != int64(total)*1000 {
+		t.Fatalf("latest = %+v", store.Latest)
+	}
+
+	// Multiple samples arriving while active coalesce into one redraw until drained.
+	samples.Publish(memstatsservice.MemSnapshot{Timestamp: int64(total+1) * 1000})
+	samples.Publish(memstatsservice.MemSnapshot{Timestamp: int64(total+2) * 1000})
+	if window.Updated() != beforeUpdates+1 {
+		t.Fatalf("coalesced updates = %d, want 1", window.Updated()-beforeUpdates)
+	}
+	window.Drain()
+	if store.Latest.Timestamp != int64(total+2)*1000 || store.Samples[0].Timestamp != 28*1000 {
+		t.Fatalf("after drain: first=%d latest=%d", store.Samples[0].Timestamp, store.Latest.Timestamp)
+	}
+
+	// Clearing while inactive drops buffered samples so returning stays empty.
+	store.SetActive(false)
+	samples.Publish(memstatsservice.MemSnapshot{Timestamp: int64(total+3) * 1000})
+	store.Clear()
+	store.SetActive(true)
+	if len(store.Samples) != 0 || store.Latest != nil {
+		t.Fatalf("cleared store resurrected samples: len=%d latest=%v", len(store.Samples), store.Latest)
+	}
+
+	store.Cleanup()
+}
+
+func TestMemStatsStoreAddReusesBackingArrayOnceFull(t *testing.T) {
+	rt := NewRuntime()
+	t.Cleanup(rt.Close)
+	store := NewMemStatsStore(rt, fakeMemStats{})
+
+	for i := 1; i <= MaxMemStatsSamples; i++ {
+		store.Add(memstatsservice.MemSnapshot{Timestamp: int64(i) * 1000})
+		if cap(store.Samples) > MaxMemStatsSamples {
+			t.Fatalf("at len %d: cap = %d exceeds %d", len(store.Samples), cap(store.Samples), MaxMemStatsSamples)
+		}
+	}
+	if len(store.Samples) != MaxMemStatsSamples || cap(store.Samples) != MaxMemStatsSamples {
+		t.Fatalf("full len=%d cap=%d", len(store.Samples), cap(store.Samples))
+	}
+
+	backing := &store.Samples[0]
+	nextTS := int64(MaxMemStatsSamples + 1)
+	allocs := testing.AllocsPerRun(50, func() {
+		store.Add(memstatsservice.MemSnapshot{Timestamp: nextTS * 1000})
+		nextTS++
+	})
+	if allocs != 0 {
+		t.Fatalf("Add allocated %.2f times per call when full, want 0", allocs)
+	}
+	if &store.Samples[0] != backing {
+		t.Fatal("Add reallocated backing array after reaching MaxMemStatsSamples")
+	}
+	if want := (nextTS - 1) * 1000; store.Latest == nil || store.Latest.Timestamp != want {
+		t.Fatalf("latest = %+v, want %d", store.Latest, want)
+	}
+	if wantFirst := (nextTS - int64(MaxMemStatsSamples)) * 1000; store.Samples[0].Timestamp != wantFirst {
+		t.Fatalf("first = %d, want %d", store.Samples[0].Timestamp, wantFirst)
+	}
+}
+
 func TestRewriteStorePostsChangesToTheMainThread(t *testing.T) {
 	h := newRewriteHarness(t)
 	h.store.Initialize()

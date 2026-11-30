@@ -33,6 +33,9 @@ type View struct {
 	intervalChoice widgets.SelectState[int64]
 	interval       int64
 	chart          nui.ChartState
+	chartTimes     []time.Time
+	chartProcess   []float64
+	chartHeap      []float64
 	charted        uint64
 	chartLocale    string
 	drawn          bool
@@ -150,9 +153,22 @@ func (v *View) summary(c *ui.Context, theme nui.Theme, sample *memstatsservice.M
 // the previous one in time are skipped, and a sample without process memory
 // leaves a gap (NaN) in Memory.
 func chartValues(samples []memstatsservice.MemSnapshot) (times []time.Time, process, heap []float64) {
-	times = make([]time.Time, 0, len(samples))
-	process = make([]float64, 0, len(samples))
-	heap = make([]float64, 0, len(samples))
+	return fillChartValues(nil, nil, nil, samples)
+}
+
+func fillChartValues(times []time.Time, process, heap []float64, samples []memstatsservice.MemSnapshot) ([]time.Time, []float64, []float64) {
+	times = times[:0]
+	process = process[:0]
+	heap = heap[:0]
+	if cap(times) < len(samples) {
+		times = make([]time.Time, 0, len(samples))
+	}
+	if cap(process) < len(samples) {
+		process = make([]float64, 0, len(samples))
+	}
+	if cap(heap) < len(samples) {
+		heap = make([]float64, 0, len(samples))
+	}
 	for index := range samples {
 		sample := &samples[index]
 		at := time.UnixMilli(sample.Timestamp)
@@ -179,13 +195,13 @@ func (v *View) syncChart() {
 		return
 	}
 	v.drawn, v.charted, v.chartLocale = true, v.Data.Version, locale
-	times, process, heap := chartValues(v.Data.Samples)
+	v.chartTimes, v.chartProcess, v.chartHeap = fillChartValues(v.chartTimes, v.chartProcess, v.chartHeap, v.Data.Samples)
 	// The process series is listed even when every value is a gap, so the
 	// legend does not change between samples.
-	_ = v.chart.SetTimeData(times, []nui.ChartSeries{
-		{ID: "process", Label: locales.MemstatsMemory(), Values: process, Color: nui.Primary},
+	_ = v.chart.SetTimeData(v.chartTimes, []nui.ChartSeries{
+		{ID: "process", Label: locales.MemstatsMemory(), Values: v.chartProcess, Color: nui.Primary},
 		// Neutral stays distinct from every primary color a user can choose.
-		{ID: "heap", Label: locales.MemstatsHeapInuse(), Values: heap, Color: nui.Neutral},
+		{ID: "heap", Label: locales.MemstatsHeapInuse(), Values: v.chartHeap, Color: nui.Neutral},
 	})
 }
 
@@ -193,6 +209,7 @@ func (v *View) chartCard(c *ui.Context, theme nui.Theme) {
 	panelCard(c, theme, "chart", 12, func() {
 		heading(c, theme, locales.MemstatsChartTitle())
 		if len(v.Data.Samples) == 0 {
+			v.chartTimes, v.chartProcess, v.chartHeap = nil, nil, nil
 			widgets.EmptyState(c.Key("empty"), theme, nui.EmptyOptions{Icon: lucide.ChartLine(), Title: locales.MemstatsNoData()}).MinHeight(120)
 			return
 		}

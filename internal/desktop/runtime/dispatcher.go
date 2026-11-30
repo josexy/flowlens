@@ -13,13 +13,18 @@ type Window interface {
 	Invalidate()
 }
 
+type queuedPost struct {
+	fn              func()
+	redrawSecondary bool
+}
+
 // Dispatcher runs functions on the main thread and redraws every open window
 // afterwards, because all windows show the same application state.
 type Dispatcher struct {
 	mu      sync.Mutex
 	main    Window
 	windows map[string]Window
-	queued  []func()
+	queued  []queuedPost
 	closed  bool
 }
 
@@ -41,14 +46,25 @@ func (d *Dispatcher) SetMain(window Window) {
 	if closed {
 		return
 	}
-	for _, fn := range queued {
-		d.deliver(window, fn)
+	for _, item := range queued {
+		d.deliver(window, item.fn, item.redrawSecondary)
 	}
 }
 
 // Post runs fn on the main thread and redraws every open window. It is safe
 // from any goroutine and returns without waiting. After Close it does nothing.
 func (d *Dispatcher) Post(fn func()) {
+	d.post(fn, true)
+}
+
+// PostMain runs fn on the main thread and redraws only the main window. It is
+// safe from any goroutine and returns without waiting. After Close it does
+// nothing.
+func (d *Dispatcher) PostMain(fn func()) {
+	d.post(fn, false)
+}
+
+func (d *Dispatcher) post(fn func(), redrawSecondary bool) {
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
@@ -56,21 +72,23 @@ func (d *Dispatcher) Post(fn func()) {
 	}
 	main := d.main
 	if main == nil {
-		d.queued = append(d.queued, fn)
+		d.queued = append(d.queued, queuedPost{fn: fn, redrawSecondary: redrawSecondary})
 		d.mu.Unlock()
 		return
 	}
 	d.mu.Unlock()
-	d.deliver(main, fn)
+	d.deliver(main, fn, redrawSecondary)
 }
 
-func (d *Dispatcher) deliver(main Window, fn func()) {
+func (d *Dispatcher) deliver(main Window, fn func(), redrawSecondary bool) {
 	main.Update(func() {
 		if d.isClosed() {
 			return
 		}
 		fn()
-		d.invalidateSecondary()
+		if redrawSecondary {
+			d.invalidateSecondary()
+		}
 	})
 }
 

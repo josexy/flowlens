@@ -66,6 +66,33 @@ func TestPostRedrawsSecondaryWindows(t *testing.T) {
 	}
 }
 
+func TestPostMainUpdatesOnlyMainWindow(t *testing.T) {
+	dispatcher := runtime.NewDispatcher()
+	settings := &runtimetest.Window{}
+	dispatcher.Register("settings", settings)
+	var got []int
+	dispatcher.PostMain(func() { got = append(got, 1) })
+	window := &runtimetest.Window{}
+	dispatcher.SetMain(window)
+	dispatcher.PostMain(func() { got = append(got, 2) })
+	window.Drain()
+	if want := []int{1, 2}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if window.Updated() != 2 {
+		t.Fatalf("main updated %d times, want 2", window.Updated())
+	}
+	if settings.Invalidated() != 0 {
+		t.Fatalf("settings invalidated %d times, want 0", settings.Invalidated())
+	}
+	dispatcher.Close()
+	dispatcher.PostMain(func() { got = append(got, 3) })
+	window.Drain()
+	if len(got) != 2 {
+		t.Fatalf("PostMain ran after Close: %v", got)
+	}
+}
+
 func TestWindowRegistry(t *testing.T) {
 	dispatcher, _, _ := setup()
 	if _, ok := dispatcher.Window("settings"); ok {

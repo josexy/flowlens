@@ -10,7 +10,9 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/pkg/database"
+	"github.com/josexy/flowlens/internal/serviceruntime"
 	appservice "github.com/josexy/flowlens/internal/services/app_service"
+	memstatsservice "github.com/josexy/flowlens/internal/services/mem_stats_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	"github.com/josexy/flowlens/locales"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -366,5 +368,77 @@ func TestHiddenSidebarCannotKeepKeyboardActivation(t *testing.T) {
 	f.tester.Key(0, ui.KeySpace)
 	if activated != 0 || f.tester.Focused("sidebar-entry") {
 		t.Fatal("inactive page kept keyboard activation")
+	}
+}
+
+type fakeMemStatsBackend struct{}
+
+func (fakeMemStatsBackend) GetMemStats() memstatsservice.MemSnapshot {
+	return memstatsservice.MemSnapshot{}
+}
+func (fakeMemStatsBackend) GetMonitoringStatus() memstatsservice.MonitoringStatus {
+	return memstatsservice.MonitoringStatus{Monitoring: true, IntervalMs: 2000}
+}
+func (fakeMemStatsBackend) StartMonitoring(int64) {}
+func (fakeMemStatsBackend) StopMonitoring()       {}
+
+func TestMemStatsSamplesOnlyRedrawWhenSectionIsActive(t *testing.T) {
+	f := newFixture(t)
+	settingsWin := &runtimetest.Window{}
+	f.data.Runtime.Dispatcher.Register("settings", settingsWin)
+
+	memStore := store.NewMemStatsStore(f.data.Runtime, fakeMemStatsBackend{})
+	f.data.MemStats = memStore
+	var samples serviceruntime.Topic[memstatsservice.MemSnapshot]
+	memStore.SetActive(f.data.Workbench.ActiveSection == store.WorkspaceMemStats)
+	memStore.Initialize(&samples, f.data.Runtime.Dispatcher.PostMain)
+	t.Cleanup(memStore.Cleanup)
+
+	f.app.Surfaces[store.WorkspaceMemStats] = Surface{
+		Sidebar: func(c *ui.Context, _ nui.Theme) { ui.Text(c, "memstats-sidebar") },
+		Content: func(c *ui.Context, _ nui.Theme) { ui.Text(c, "memstats-content") },
+	}
+	f.settle()
+
+	baseUpdates := f.window.Updated()
+	baseSettings := settingsWin.Invalidated()
+
+	// On the default Capture section, samples buffer without redrawing any window.
+	samples.Publish(memstatsservice.MemSnapshot{Timestamp: 1000})
+	samples.Publish(memstatsservice.MemSnapshot{Timestamp: 2000})
+	if f.window.Updated() != baseUpdates || settingsWin.Invalidated() != baseSettings {
+		t.Fatalf("inactive section redrew: main=%d settings=%d", f.window.Updated()-baseUpdates, settingsWin.Invalidated()-baseSettings)
+	}
+	if len(memStore.Samples) != 0 {
+		t.Fatalf("samples flushed while inactive: %d", len(memStore.Samples))
+	}
+
+	// Switching to Memory Statistics flushes buffered samples on that frame.
+	f.data.Workbench.ShowSection(store.WorkspaceMemStats)
+	f.tester.Frame()
+	if len(memStore.Samples) != 2 || memStore.Latest == nil || memStore.Latest.Timestamp != 2000 {
+		t.Fatalf("after switching to memstats: len=%d latest=%+v", len(memStore.Samples), memStore.Latest)
+	}
+
+	// While active, a new sample redraws the main window only (not secondary windows).
+	samples.Publish(memstatsservice.MemSnapshot{Timestamp: 3000})
+	if f.window.Updated() != baseUpdates+1 {
+		t.Fatalf("active section updates = %d, want 1", f.window.Updated()-baseUpdates)
+	}
+	f.settle()
+	if settingsWin.Invalidated() != baseSettings {
+		t.Fatalf("secondary window invalidated %d times for memstats", settingsWin.Invalidated()-baseSettings)
+	}
+	if len(memStore.Samples) != 3 || memStore.Latest.Timestamp != 3000 {
+		t.Fatalf("active sample not applied: len=%d latest=%+v", len(memStore.Samples), memStore.Latest)
+	}
+
+	// Switching back away stops redrawing again.
+	f.data.Workbench.ShowSection(store.WorkspaceCapture)
+	f.tester.Frame()
+	beforeLeave := f.window.Updated()
+	samples.Publish(memstatsservice.MemSnapshot{Timestamp: 4000})
+	if f.window.Updated() != beforeLeave {
+		t.Fatalf("leaving memstats still scheduled %d redraws", f.window.Updated()-beforeLeave)
 	}
 }
