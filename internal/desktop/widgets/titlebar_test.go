@@ -218,6 +218,39 @@ func TestWindowFrameIconOnlyAndTrailingSlot(t *testing.T) {
 		}
 	})
 
+	t.Run("narrow-window-keeps-controls", func(t *testing.T) {
+		closed := 0
+		frame := WindowFrame{
+			IconOnly: true,
+			Height:   38,
+			Close:    func() { closed++ },
+			Trailing: func(c *ui.Context, theme nui.Theme) {
+				ui.Row(c.Key("wide")).Gap(2).Shrink(0).Children(func() {
+					for index := range 12 {
+						ui.ButtonBase(c.Key(index)).Size(40, 24).Shrink(0).Label(fmt.Sprintf("quick-%d", index))
+					}
+				})
+			},
+		}
+		const width = 400
+		tester := ui.NewTester(func(c *ui.Context) {
+			ui.Column(c).Fill().Children(func() { frame.Build(c, theme) })
+		}, width, 80)
+		tester.Frame()
+		for _, label := range []string{"Minimize", "Maximize", "Close"} {
+			control, ok := tester.Find(label)
+			if !ok || control.W <= 0 || control.X < 0 || control.X+control.W > width {
+				t.Fatalf("%s pushed out of a %d px window: %+v (ok=%v)", label, width, control, ok)
+			}
+		}
+		if err := tester.Click("Close"); err != nil {
+			t.Fatal(err)
+		}
+		if closed != 1 {
+			t.Fatalf("close clicks = %d, want 1", closed)
+		}
+	})
+
 	t.Run("macos", func(t *testing.T) {
 		trailingClicked := 0
 		frame := WindowFrame{

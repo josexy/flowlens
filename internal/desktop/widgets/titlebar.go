@@ -80,7 +80,9 @@ func (f WindowFrame) Build(c *ui.Context, theme nui.Theme) {
 			})
 		}
 		if f.Trailing != nil {
-			trailing := ui.Row(c.Key("trailing")).Shrink(0).AlignItems(ui.Center)
+			// In a window too narrow for its content, the slot shrinks and clips
+			// rather than pushing the window controls out of the window.
+			trailing := ui.Row(c.Key("trailing")).Shrink(1).MinWidth(0).Clip().AlignItems(ui.Center)
 			if f.MacOS {
 				trailing.Padding(0, 10, 0, 0)
 			} else {

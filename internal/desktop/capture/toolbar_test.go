@@ -194,3 +194,53 @@ func TestWheelLeavesFittingFilterTabs(t *testing.T) {
 		t.Fatalf("the tabs moved %v and the table from row %d to %d", moved, before, after)
 	}
 }
+
+func TestNarrowTitleBarKeepsProxyControlsReachable(t *testing.T) {
+	const width = 460
+	f := newFixtureSized(t, nil, width, 400)
+	f.click(locales.ToolbarStart())
+	inWindow := func(label string, bounds ui.Rect) {
+		t.Helper()
+		if bounds.W <= 0 || bounds.X < 0 || bounds.X+bounds.W > width {
+			t.Fatalf("%s is outside a %d px window: %+v", label, width, bounds)
+		}
+	}
+	pause, ok := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarPauseRecording())
+	if !ok {
+		t.Fatal("missing Pause")
+	}
+	inWindow("Pause", pause.Bounds)
+	stop, ok := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarStop())
+	if !ok {
+		t.Fatal("missing Stop Proxy")
+	}
+	inWindow("Stop Proxy", stop.Bounds)
+	closeButton, ok := f.tester.Find("Close")
+	if !ok {
+		t.Fatal("missing Close")
+	}
+	inWindow("Close", closeButton)
+
+	// The quick settings that do not fit scroll into view with the wheel.
+	filterLabel := locales.ToolbarHostFilterTooltip("0")
+	filter, ok := f.tester.AccessByRole(ui.RoleButton, filterLabel)
+	if !ok || filter.Bounds.X+filter.Bounds.W <= pause.Bounds.X {
+		t.Fatalf("expected the domain filter to overflow the strip: %+v (ok=%v)", filter.Bounds, ok)
+	}
+	port, ok := f.tester.Find(locales.ToolbarQuickPort("8080"))
+	if !ok {
+		t.Fatal("missing port quick setting")
+	}
+	f.tester.Wheel(port.X+port.W/2, port.Y+port.H/2, 0, 240)
+	f.settle()
+	f.tester.Advance(time.Second)
+	f.settle()
+	filter, _ = f.tester.AccessByRole(ui.RoleButton, filterLabel)
+	if filter.Bounds.X+filter.Bounds.W > pause.Bounds.X {
+		t.Fatalf("wheel did not reveal the domain filter: filter=%+v pause=%+v", filter.Bounds, pause.Bounds)
+	}
+	f.click(filterLabel)
+	if !f.workspace.toolbar.hosts.open {
+		t.Fatal("domain filter dialog did not open after scrolling it into view")
+	}
+}

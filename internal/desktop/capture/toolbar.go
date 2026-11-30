@@ -226,13 +226,17 @@ func (w *Workspace) booleanButton(c *ui.Context, theme nui.Theme, key string, ic
 }
 
 // ProxyControls builds the global proxy quick settings and compact split proxy
-// control for the main window title bar.
+// control for the main window title bar. In a window too narrow for both, the
+// quick settings scroll sideways so the split control stays on show.
 func (w *Workspace) ProxyControls(c *ui.Context, theme nui.Theme) {
 	config := w.proxyConfig()
-	ui.Row(c.Key("proxy-controls")).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
+	ui.Row(c.Key("proxy-controls")).AlignItems(ui.Center).Gap(6).Shrink(1).MinWidth(0).Children(func() {
 		if config != nil {
-			ui.Row(c.Key("quick-settings")).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
-				w.quickSettings(c, theme, config)
+			strip := ui.ScrollHorizontal(c.Key("quick-settings")).Shrink(1).MinWidth(0).Scrollbars(false)
+			widgets.WheelScroll(c, strip).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
+					w.quickSettings(c, theme, config)
+				})
 			})
 		}
 		w.splitProxyControl(c, theme)
