@@ -33,6 +33,25 @@ type categoryViewport struct {
 	list                                          ui.ScrollState
 	offset, outerY, contentHeight, viewportHeight float32
 	bounds                                        ui.Rect
+
+	// Pure numeric geometry retained across hide/reopen so the first remount
+	// frame lays out at the committed size and offset without flashing.
+	savedOffsetY   float32
+	savedViewportH float32
+	savedWindowH   float32
+	hasSavedOffset bool
+	suppressReveal bool
+}
+
+// release drops handles and per-mount scroll state while preserving numeric
+// layout hints for the same source.
+func (v *categoryViewport) release() {
+	*v = categoryViewport{
+		savedOffsetY:   v.savedOffsetY,
+		savedViewportH: v.savedViewportH,
+		savedWindowH:   v.savedWindowH,
+		hasSavedOffset: v.hasSavedOffset,
+	}
 }
 
 func (v *categoryViewport) style(slot nui.Slot, element ui.Element) {
@@ -41,18 +60,43 @@ func (v *categoryViewport) style(slot nui.Slot, element ui.Element) {
 	}
 }
 
+func (v *categoryViewport) styleList(slot nui.Slot, element ui.Element, list *ui.ListState) {
+	if slot == nui.List {
+		if v.suppressReveal && list != nil {
+			// Cancel Listbox's initial data-bind ScrollIntoView so the first
+			// mount/remount frame honors the shared scroller's offset.
+			*list = ui.ListState{Handle: list.Handle, Key: list.Key}
+		}
+		element.TrackScroll(&v.list).Scrollbars(false)
+	}
+}
+
 func (v *categoryViewport) build(c *ui.Context, outer *ui.ScrollState, contentHeight float32, content func(float32)) {
 	bounds, viewport := v.anchor.Bounds(c), outer.Bounds(c)
-	height := min(contentHeight, max(float32(32), viewport.H))
+	_, windowH := c.Size()
+	viewportH := viewport.H
+	if viewportH > 0 {
+		v.savedViewportH, v.savedWindowH = viewportH, windowH
+	} else if v.savedViewportH > 0 && v.savedWindowH == windowH {
+		viewportH = v.savedViewportH
+	} else {
+		viewportH = windowH
+	}
+	height := min(contentHeight, max(float32(32), viewportH))
 	// Native keyboard navigation reveals rows in the list. Apply that movement
 	// to the shared scroller; resizing and changed data only recalculate layout.
 	if v.contentHeight == contentHeight && v.viewportHeight == height && v.list.FocusWithin(c) {
 		outer.Y = min(outer.MaxY, max(float32(0), outer.Y+v.list.Y-v.offset))
 	}
-	top := min(max(float32(0), viewport.Y-bounds.Y+outer.Y-v.outerY), max(float32(0), contentHeight-height))
-	if bounds.H == 0 {
-		top = 0
+	var top float32
+	if bounds.H > 0 && viewport.H > 0 {
+		v.savedOffsetY = bounds.Y - viewport.Y + v.outerY
+		v.hasSavedOffset = true
+		top = min(max(float32(0), viewport.Y-bounds.Y+outer.Y-v.outerY), max(float32(0), contentHeight-height))
+	} else if v.hasSavedOffset {
+		top = min(max(float32(0), outer.Y-v.savedOffsetY), max(float32(0), contentHeight-height))
 	}
+	v.suppressReveal = bounds.H == 0
 	if bounds != v.bounds || contentHeight != v.contentHeight || height != v.viewportHeight || outer.Y != v.outerY {
 		// Read the committed positions again after changed groups have laid out.
 		c.After(0)

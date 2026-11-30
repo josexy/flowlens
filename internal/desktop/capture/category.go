@@ -200,7 +200,9 @@ func (v *categoryView) releaseDerived() {
 	v.hostList = &nui.ListboxState{Active: hostActive}
 	v.processList = &nui.ListboxState{Active: processActive}
 	v.scroll = ui.ScrollState{Y: v.scroll.Y}
-	v.hostView, v.processView, v.structureView = categoryViewport{}, categoryViewport{}, categoryViewport{}
+	v.hostView.release()
+	v.processView.release()
+	v.structureView.release()
 	if v.tree != nil {
 		v.activeNode = v.tree.Active
 	}
@@ -215,6 +217,7 @@ func (v *categoryView) reset() {
 	v.context, v.version, v.computed, v.activeLeaf = "", 0, time.Time{}, ""
 	v.activeNode = ""
 	v.scroll = ui.ScrollState{}
+	v.hostView, v.processView, v.structureView = categoryViewport{}, categoryViewport{}, categoryViewport{}
 	v.hostList, v.processList = &nui.ListboxState{}, &nui.ListboxState{}
 	v.expanded = map[string]bool{}
 }
@@ -330,7 +333,7 @@ func (w *Workspace) categoryBody(c *ui.Context, theme nui.Theme, view *categoryV
 		nui.Accordion(c.Key("groups"), theme, &view.sections, []nui.AccordionItem{
 			{ID: sectionHost, Label: locales.CategoryHost(), Content: func(c *ui.Context, theme nui.Theme) {
 				view.hostView.build(c.Key("hosts"), &view.scroll, categoryContentHeight(theme, len(hosts), 8), func(height float32) {
-					options := categoryListOptions(theme, locales.CategoryHost(), height, &view.hostView)
+					options := categoryListOptions(theme, locales.CategoryHost(), height, &view.hostView, &view.hostList.List)
 					options.OnChange = func() { source.filter.SelectedHosts = view.hostSelection.Values() }
 					nui.Listbox(c, theme, &view.hostSelection, view.hostList, options).FillWidth()
 				})
@@ -351,11 +354,13 @@ func (w *Workspace) categoryBody(c *ui.Context, theme nui.Theme, view *categoryV
 	})
 }
 
-func categoryListOptions(theme nui.Theme, label string, height float32, viewport *categoryViewport) nui.ListboxOptions {
+func categoryListOptions(theme nui.Theme, label string, height float32, viewport *categoryViewport, list *ui.ListState) nui.ListboxOptions {
 	return nui.ListboxOptions{
 		Label: locales.CategoryTitle() + ": " + label, Multiple: true, SelectionBehavior: nui.SelectionToggle,
 		Height: height, Size: nui.MD, EmptyText: locales.CategoryEmptyFiltered(),
-		Style: viewport.style, UI: nui.Styles{
+		Style: func(slot nui.Slot, element ui.Element) {
+			viewport.styleList(slot, element, list)
+		}, UI: nui.Styles{
 			nui.Root:      {BorderWidth: nui.Set(float32(0)), Radius: nui.Set(float32(0))},
 			nui.Indicator: {Foreground: nui.Set(theme.Primary)},
 		},
@@ -366,7 +371,7 @@ func (w *Workspace) categoryProcesses(c *ui.Context, theme nui.Theme, source *ca
 	view := &w.category
 	byID := view.processByID
 	view.processView.build(c.Key("processes"), &view.scroll, categoryContentHeight(theme, len(processes), 8), func(height float32) {
-		options := categoryListOptions(theme, locales.CategoryProcess(), height, &view.processView)
+		options := categoryListOptions(theme, locales.CategoryProcess(), height, &view.processView, &view.processList.List)
 		options.Build = func(c *ui.Context, theme nui.Theme, item nui.ListboxItem) {
 			process := byID[item.ID]
 			ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {

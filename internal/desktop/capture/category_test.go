@@ -254,6 +254,94 @@ func TestCategoryKeyboardRevealsRowsInOuterScroll(t *testing.T) {
 	}
 }
 
+func TestCategoryReopenMatchesSettledOnFirstFrame(t *testing.T) {
+	entries := manyEntries(60)
+	for i := range 25 {
+		entries[i].Metadata = &proxyservice.Metadata{Process: &proxyservice.ProcessInfo{
+			Status: proxyservice.ProcessStatusResolved, AppID: fmt.Sprintf("app-%02d", i), DisplayName: fmt.Sprintf("App %02d", i),
+		}}
+	}
+	f := newFixture(t, entries...)
+	f.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	view := &f.workspace.category
+
+	// First open must not collapse the inner viewport to 32 DIPs on frame 1.
+	f.showCategories = true
+	f.tester.Frame()
+	if view.hostView.viewportHeight < 200 {
+		t.Fatalf("first open frame collapsed host viewport height to %v", view.hostView.viewportHeight)
+	}
+	f.settle()
+
+	sidebarPixels := func() []byte {
+		img := f.tester.Image()
+		b := img.Bounds()
+		w := min(240, b.Dx())
+		out := make([]byte, 0, w*b.Dy()*4)
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			row := img.Pix[(y-b.Min.Y)*img.Stride : (y-b.Min.Y)*img.Stride+w*4]
+			out = append(out, row...)
+		}
+		return out
+	}
+
+	assertReopenFirstFrame := func(name string, scrollY float32, selectedHost string) {
+		t.Helper()
+		if selectedHost != "" {
+			f.data.Filter.SelectedHosts = []string{selectedHost}
+		} else {
+			f.data.Filter.SelectedHosts = nil
+		}
+		view.scroll.Y = scrollY
+		f.settle()
+		want := sidebarPixels()
+
+		// Switch away to another sidebar so the category subtree unmounts.
+		f.showCategories = false
+		f.workspace.CategorySidebarHidden()
+		f.settle()
+
+		// Switch back and check the very first rendered frame (no settle).
+		f.showCategories = true
+		f.tester.Frame()
+		firstFrame := sidebarPixels()
+		f.settle()
+		settled := sidebarPixels()
+
+		if !slices.Equal(firstFrame, settled) {
+			t.Fatalf("%s: first frame after switching back differed from settled frame (viewportH=%v, scrollY=%v)", name, view.hostView.viewportHeight, view.scroll.Y)
+		}
+		if !slices.Equal(firstFrame, want) {
+			t.Fatalf("%s: first frame after switching back differed from pre-hide frame", name)
+		}
+	}
+
+	// 1) Top of sidebar with a far-down selected/active host (must not ScrollIntoView jump).
+	assertReopenFirstFrame("top-with-distant-selected", 0, entries[40].Host)
+	// 2) Scrolled into Hosts with host[0] selected (must not ScrollIntoView jump to top).
+	assertReopenFirstFrame("scrolled-hosts", 480, entries[0].Host)
+	// 3) Scrolled into Processes.
+	scroll, _ := f.tester.AccessByRole(ui.RoleScroll, locales.CategoryTitle())
+	processY := view.scroll.Y + view.processView.bounds.Y - scroll.Bounds.Y + 120
+	assertReopenFirstFrame("scrolled-processes", processY, "")
+	// 4) Scrolled into Structure.
+	scroll, _ = f.tester.AccessByRole(ui.RoleScroll, locales.CategoryTitle())
+	structureY := view.scroll.Y + view.structureView.bounds.Y - scroll.Bounds.Y + 240
+	assertReopenFirstFrame("scrolled-structure", structureY, "")
+
+	// 5) Growing the window while hidden must not clip frame 1 to the old smaller height.
+	f.showCategories = false
+	f.workspace.CategorySidebarHidden()
+	f.settle()
+	f.tester.SetSize(1400, 1000)
+	f.settle()
+	f.showCategories = true
+	f.tester.Frame()
+	if view.hostView.viewportHeight < 800 {
+		t.Fatalf("reopen after taller window resize clipped host viewport height to %v", view.hostView.viewportHeight)
+	}
+}
+
 func TestSelectingTwoHostsChecksBoth(t *testing.T) {
 	f := categoryFixture(t)
 	f.click("api.test")
