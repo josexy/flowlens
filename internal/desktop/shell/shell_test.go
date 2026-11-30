@@ -134,7 +134,7 @@ func TestWorkbenchShortcutsSwitchSections(t *testing.T) {
 
 func TestCustomTitleBarShowsControlsOnWindowsAndLinux(t *testing.T) {
 	f := newFixture(t)
-	if f.tester.HasText(locales.AppTitle()) {
+	if f.tester.HasText("FlowLens") {
 		t.Fatalf("main title bar should be icon-only, got %q", f.tester.Texts())
 	}
 	if err := f.tester.Click("Minimize"); err != nil {
@@ -153,7 +153,7 @@ func TestMacOSKeepsNativeWindowControls(t *testing.T) {
 	f := newFixture(t)
 	f.app.MacOS = true
 	f.tester.Frame()
-	if f.tester.HasText(locales.AppTitle()) {
+	if f.tester.HasText("FlowLens") {
 		t.Fatalf("macOS main title bar should omit title text, got %q", f.tester.Texts())
 	}
 	if _, found := f.tester.Find("Minimize"); found {

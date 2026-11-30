@@ -430,16 +430,6 @@ func (msgs Messages) AppShutdownTitle() string {
 	return Catalog.Format(msgs.locale, "appShutdownTitle", nil)
 }
 
-// AppTitle says "FlowLens"
-// in the language the app shows.
-func AppTitle() string { return In(i18n.Locale()).AppTitle() }
-
-// AppTitle says "FlowLens"
-// in the language of msgs.
-func (msgs Messages) AppTitle() string {
-	return Catalog.Format(msgs.locale, "appTitle", nil)
-}
-
 // CaptureAliasCleared says "Alias cleared"
 // in the language the app shows.
 func CaptureAliasCleared() string { return In(i18n.Locale()).CaptureAliasCleared() }
@@ -9232,16 +9222,6 @@ func (msgs Messages) ToolbarCopied() string {
 	return Catalog.Format(msgs.locale, "toolbarCopied", nil)
 }
 
-// ToolbarCopyAddress says "Copy address"
-// in the language the app shows.
-func ToolbarCopyAddress() string { return In(i18n.Locale()).ToolbarCopyAddress() }
-
-// ToolbarCopyAddress says "Copy address"
-// in the language of msgs.
-func (msgs Messages) ToolbarCopyAddress() string {
-	return Catalog.Format(msgs.locale, "toolbarCopyAddress", nil)
-}
-
 // ToolbarDisableHttp2 says "Disable HTTP/2"
 // in the language the app shows.
 func ToolbarDisableHttp2() string { return In(i18n.Locale()).ToolbarDisableHttp2() }
@@ -9464,18 +9444,6 @@ func ToolbarProxyNotRunning() string { return In(i18n.Locale()).ToolbarProxyNotR
 // in the language of msgs.
 func (msgs Messages) ToolbarProxyNotRunning() string {
 	return Catalog.Format(msgs.locale, "toolbarProxyNotRunning", nil)
-}
-
-// ToolbarProxyRunning says "Proxying on {address}"
-// in the language the app shows.
-func ToolbarProxyRunning(address string) string {
-	return In(i18n.Locale()).ToolbarProxyRunning(address)
-}
-
-// ToolbarProxyRunning says "Proxying on {address}"
-// in the language of msgs.
-func (msgs Messages) ToolbarProxyRunning(address string) string {
-	return Catalog.Format(msgs.locale, "toolbarProxyRunning", map[string]any{"address": address})
 }
 
 // ToolbarQuickHost says "Listening host IP: {host}"

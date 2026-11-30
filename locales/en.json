@@ -682,13 +682,6 @@
       }
     }
   },
-  "@toolbarProxyRunning": {
-    "placeholders": {
-      "address": {
-        "type": "String"
-      }
-    }
-  },
   "@toolbarQuickHost": {
     "placeholders": {
       "host": {
@@ -919,7 +912,6 @@
   "appLoading": "Loading",
   "appShutdownDescription": "Saving data, please wait…",
   "appShutdownTitle": "Closing FlowLens",
-  "appTitle": "FlowLens",
   "captureAliasCleared": "Alias cleared",
   "captureAliasPlaceholder": "Enter an alias for the current session",
   "captureAliasSaveFailed": "Failed to save alias: {error}",
@@ -1753,7 +1745,6 @@
   "toolbarClearFailed": "Clear failed: {error}",
   "toolbarCleared": "Traffic cleared",
   "toolbarCopied": "Address copied",
-  "toolbarCopyAddress": "Copy address",
   "toolbarDisableHttp2": "Disable HTTP/2",
   "toolbarDisableHttp2Off": "Disable HTTP/2: off",
   "toolbarDisableHttp2On": "Disable HTTP/2: on",
@@ -1776,7 +1767,6 @@
   "toolbarPauseRecording": "Pause",
   "toolbarPort": "Port",
   "toolbarProxyNotRunning": "Proxy not running",
-  "toolbarProxyRunning": "Proxying on {address}",
   "toolbarQuickHost": "Listening host IP: {host}",
   "toolbarQuickMode": "Proxy mode: {mode}",
   "toolbarQuickPort": "Proxy port: {port}",

@@ -135,7 +135,7 @@ func TestRenderUnifiedMainChrome(t *testing.T) {
 							})
 						}
 						rendertest.SettleTheme(f.tester)
-						if f.tester.HasText(locales.AppTitle()) {
+						if f.tester.HasText("FlowLens") {
 							t.Fatalf("main title bar must omit app title text: %v", f.tester.Texts())
 						}
 						firstQuick, ok := f.tester.Find("quick-0")
