@@ -1420,7 +1420,7 @@ func TestProcessColumnStates(t *testing.T) {
 
 func TestClearTraffic(t *testing.T) {
 	f := newFixture(t, entry(1, "a.test"))
-	f.click("Clear")
+	f.click(locales.ShortcutsCommandsCaptureClearTraffic())
 	if f.backend.cleared != 1 {
 		t.Fatal("not cleared")
 	}
@@ -1429,7 +1429,7 @@ func TestClearTraffic(t *testing.T) {
 
 func TestClearDisabledWhenEmpty(t *testing.T) {
 	f := newFixture(t)
-	_ = f.tester.Click("Clear")
+	_ = f.tester.Click(locales.ShortcutsCommandsCaptureClearTraffic())
 	f.settle()
 	if f.backend.cleared != 0 {
 		t.Fatal("cleared nothing")
@@ -1451,7 +1451,7 @@ func TestClearTrafficInLiveFilterBarAndOmittedInHistory(t *testing.T) {
 	if !ok {
 		t.Fatal("missing live search box")
 	}
-	clear, ok := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarClear())
+	clear, ok := f.tester.AccessByRole(ui.RoleButton, locales.ShortcutsCommandsCaptureClearTraffic())
 	if !ok || clear.Disabled {
 		t.Fatalf("missing or disabled live Clear Traffic button: %+v (ok=%v)", clear, ok)
 	}
@@ -1469,23 +1469,32 @@ func TestClearTrafficInLiveFilterBarAndOmittedInHistory(t *testing.T) {
 	// Open a saved history session: filter bar must omit Clear Traffic and shortcut must not clear live traffic.
 	f.click("session one")
 	f.requireText("saved.test")
-	if _, ok := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarClear()); ok {
+	if _, ok := f.tester.AccessByRole(ui.RoleButton, locales.ShortcutsCommandsCaptureClearTraffic()); ok {
 		t.Fatal("saved history filter bar must omit the live Clear Traffic button")
 	}
 	if f.dispatch.Invoke(shortcuts.CaptureClearTraffic) {
 		t.Fatal("CaptureClearTraffic shortcut must not run on a saved history tab")
 	}
 
-	// Return to live capture and clear via button; button becomes disabled when empty.
+	// Back on live capture with search text, the search box's own Clear
+	// button sits beside Clear Traffic and clears only the search.
 	f.click("Capture")
+	f.data.Filter.SearchText = "live"
+	f.settle()
 	f.click(locales.ToolbarClear())
+	if f.data.Filter.SearchText != "" || f.backend.cleared != 0 {
+		t.Fatalf("search Clear left search %q and cleared traffic %d times", f.data.Filter.SearchText, f.backend.cleared)
+	}
+
+	// Clear via button; button becomes disabled when empty.
+	f.click(locales.ShortcutsCommandsCaptureClearTraffic())
 	if f.backend.cleared != 1 {
 		t.Fatalf("cleared = %d, want 1", f.backend.cleared)
 	}
 	f.data.Traffic.Entries = nil
 	f.data.Traffic.Statistics.Total = 0
 	f.settle()
-	clearAfter, ok := f.tester.AccessByRole(ui.RoleButton, locales.ToolbarClear())
+	clearAfter, ok := f.tester.AccessByRole(ui.RoleButton, locales.ShortcutsCommandsCaptureClearTraffic())
 	if !ok || !clearAfter.Disabled {
 		t.Fatalf("expected Clear Traffic button disabled after clearing: %+v (ok=%v)", clearAfter, ok)
 	}

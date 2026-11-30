@@ -246,8 +246,9 @@ func (w *Workspace) Content(c *ui.Context, theme nui.Theme) {
 			return
 		}
 		BuildFilterBar(c, theme, w.Data.Filter, &w.filterFocus, func(c *ui.Context, theme nui.Theme) {
+			// Named for its command, apart from the search box's own Clear button beside it.
 			toolbarButton(c, theme, toolButton{
-				key: "clear", icon: lucide.Trash(), tooltip: locales.ToolbarClear(), color: nui.Error,
+				key: "clear", icon: lucide.Trash(), tooltip: locales.ToolbarClear(), label: locales.ShortcutsCommandsCaptureClearTraffic(), color: nui.Error,
 				disabled: len(w.Data.Traffic.Entries) == 0, kbds: w.kbds(shortcuts.CaptureClearTraffic), run: w.clearTraffic,
 			})
 		})
