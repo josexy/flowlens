@@ -291,8 +291,9 @@ func (w *Workspace) splitProxyControl(c *ui.Context, theme nui.Theme) {
 	if proxy.Status.Running {
 		items = append(items, nui.FieldGroupItem{ID: "stop", Build: func(c *ui.Context, palette nui.Theme) ui.Element {
 			stopAnchor = nui.Button(c, palette, "", nui.ButtonOptions{
-				Color: nui.Error, Variant: nui.Outline, Size: nui.SM, Leading: lucide.Power(), Square: true,
+				Color: nui.Neutral, Variant: nui.Outline, Size: nui.SM, Leading: lucide.Power(), Square: true,
 				AccessibleLabel: locales.ToolbarStop(), Disabled: busy,
+				UI: nui.Styles{nui.Leading: {Foreground: nui.Set(palette.Error)}},
 			}).DimDisabled(proxy.Toggling).Width(segmentWidth).Justify(ui.Center).Shrink(0)
 			if !busy {
 				stopAnchor.OnClick(func() {

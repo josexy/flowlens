@@ -205,7 +205,7 @@ func TestWindowFrameLeadingTitleAndTrailingSlot(t *testing.T) {
 			t.Fatal("minimize control missing")
 		}
 		if action.X+action.W+10 > minimize.X {
-			t.Fatalf("expected divider gap between trailing action (%+v) and minimize (%+v)", action, minimize)
+			t.Fatalf("expected spacing between trailing action (%+v) and minimize (%+v)", action, minimize)
 		}
 		if err := tester.Click("Start Proxy"); err != nil {
 			t.Fatal(err)

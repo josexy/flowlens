@@ -15,7 +15,6 @@ const (
 	titleBarBrandWidth    = 44
 	windowControlWidth    = 42
 	windowControlIcon     = 16
-	trailingDividerHeight = 16
 )
 
 // WindowFrame is the custom title bar a window draws.
@@ -29,8 +28,8 @@ type WindowFrame struct {
 	LeadingTitle bool
 	// Height overrides the default 32 px title bar height when positive.
 	Height float32
-	// Trailing builds right-aligned content inside the title bar, separated
-	// from Windows/Linux window controls by a vertical divider.
+	// Trailing builds right-aligned content inside the title bar, with spacing
+	// before the Windows/Linux window controls.
 	Trailing       func(c *ui.Context, theme nui.Theme)
 	Minimize       func()
 	ToggleMaximize func()
@@ -96,9 +95,7 @@ func (f WindowFrame) Build(c *ui.Context, theme nui.Theme) {
 				f.Trailing(c, theme)
 			})
 			if !f.MacOS {
-				ui.Box(c.Key("trailing-divider")).Shrink(0).FillHeight().Center().Padding(0, 4, 0, 0).Children(func() {
-					ui.Box(c).Size(1, trailingDividerHeight).Background(theme.Border)
-				})
+				ui.Box(c.Key("window-controls-gap")).Width(5).Shrink(0)
 			}
 		}
 		if !f.MacOS {
