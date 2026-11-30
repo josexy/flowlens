@@ -135,8 +135,9 @@ func TestRenderUnifiedMainChrome(t *testing.T) {
 							})
 						}
 						rendertest.SettleTheme(f.tester)
-						if f.tester.HasText("FlowLens") {
-							t.Fatalf("main title bar must omit app title text: %v", f.tester.Texts())
+						title, ok := f.tester.Find("FlowLens")
+						if !ok || title.W <= 0 {
+							t.Fatalf("main title bar must show the application name: %v", f.tester.Texts())
 						}
 						firstQuick, ok := f.tester.Find("quick-0")
 						if !ok {
@@ -146,7 +147,10 @@ func TestRenderUnifiedMainChrome(t *testing.T) {
 						if platform.macOS {
 							leftEdge = 76
 						}
-						if dragWidth := firstQuick.X - leftEdge; dragWidth < 200 {
+						if math.Abs(float64(title.X-leftEdge)) > 0.5 {
+							t.Fatalf("application name starts at %.1f, want %.1f", title.X, leftEdge)
+						}
+						if dragWidth := firstQuick.X - title.X - title.W; dragWidth < 200 {
 							t.Fatalf("draggable title bar space = %.1f px, want >= 200 px at 1024 px width", dragWidth)
 						}
 						rendertest.Shoot(t, f.tester, "shell-unified-"+name)

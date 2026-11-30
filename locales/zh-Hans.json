@@ -36,6 +36,7 @@
   "appLoading": "加载中",
   "appShutdownDescription": "正在保存数据，请稍候…",
   "appShutdownTitle": "正在安全退出",
+  "appTitle": "FlowLens",
   "captureAliasCleared": "别名已清空",
   "captureAliasPlaceholder": "输入当前会话别名",
   "captureAliasSaveFailed": "保存别名失败：{error}",

@@ -165,7 +165,7 @@ func TestCustomTitleBarOptionsAreUnconditional(t *testing.T) {
 	if secondary.TitleBarStyle != mygo.TitleBarHidden || secondary.HideWindowButtons != !wantMacOS {
 		t.Fatalf("secondary window options = %+v (macOS=%v)", secondary, wantMacOS)
 	}
-	if frame.Title != "Settings" || frame.IconOnly || frame.MacOS != wantMacOS {
+	if frame.Title != "Settings" || frame.LeadingTitle || frame.MacOS != wantMacOS {
 		t.Fatalf("secondary frame = %+v", frame)
 	}
 }

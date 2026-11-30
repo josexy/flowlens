@@ -166,16 +166,16 @@ func TestRenderAppIcon(t *testing.T) {
 	}
 }
 
-func TestWindowFrameIconOnlyAndTrailingSlot(t *testing.T) {
+func TestWindowFrameLeadingTitleAndTrailingSlot(t *testing.T) {
 	theme := nui.NewTheme(false, nui.DefaultPalettes())
 	t.Run("windows-linux", func(t *testing.T) {
 		trailingClicked := 0
 		minimizeClicked := 0
 		frame := WindowFrame{
-			Title:    "FlowLens",
-			IconOnly: true,
-			Height:   38,
-			Minimize: func() { minimizeClicked++ },
+			Title:        "FlowLens",
+			LeadingTitle: true,
+			Height:       38,
+			Minimize:     func() { minimizeClicked++ },
 			Trailing: func(c *ui.Context, theme nui.Theme) {
 				nui.Button(c.Key("action"), theme, "Start Proxy", nui.ButtonOptions{Size: nui.SM}).OnClick(func() {
 					trailingClicked++
@@ -189,8 +189,8 @@ func TestWindowFrameIconOnlyAndTrailingSlot(t *testing.T) {
 			})
 		}, 640, 100)
 		tester.Frame()
-		if tester.HasText("FlowLens") {
-			t.Fatal("icon-only title bar must omit app title text")
+		if title, ok := tester.Find("FlowLens"); !ok || title.X != titleBarBrandWidth || title.W <= 0 {
+			t.Fatalf("application name must follow the aligned icon box: %+v (found=%v)", title, ok)
 		}
 		content, ok := tester.Find("content")
 		if !ok || math.Abs(float64(content.Y-38)) > 0.5 {
@@ -221,9 +221,10 @@ func TestWindowFrameIconOnlyAndTrailingSlot(t *testing.T) {
 	t.Run("narrow-window-keeps-controls", func(t *testing.T) {
 		closed := 0
 		frame := WindowFrame{
-			IconOnly: true,
-			Height:   38,
-			Close:    func() { closed++ },
+			LeadingTitle: true,
+			Title:        "FlowLens",
+			Height:       38,
+			Close:        func() { closed++ },
 			Trailing: func(c *ui.Context, theme nui.Theme) {
 				ui.Row(c.Key("wide")).Gap(2).Shrink(0).Children(func() {
 					for index := range 12 {
@@ -254,10 +255,10 @@ func TestWindowFrameIconOnlyAndTrailingSlot(t *testing.T) {
 	t.Run("macos", func(t *testing.T) {
 		trailingClicked := 0
 		frame := WindowFrame{
-			MacOS:    true,
-			Title:    "FlowLens",
-			IconOnly: true,
-			Height:   38,
+			MacOS:        true,
+			Title:        "FlowLens",
+			LeadingTitle: true,
+			Height:       38,
 			Trailing: func(c *ui.Context, theme nui.Theme) {
 				nui.Button(c.Key("action"), theme, "Start Proxy", nui.ButtonOptions{Size: nui.SM}).OnClick(func() {
 					trailingClicked++
@@ -271,8 +272,8 @@ func TestWindowFrameIconOnlyAndTrailingSlot(t *testing.T) {
 			})
 		}, 640, 100)
 		tester.Frame()
-		if tester.HasText("FlowLens") {
-			t.Fatal("macOS icon-only title bar must omit app title text")
+		if !tester.HasText("FlowLens") {
+			t.Fatal("macOS title bar must show the application name")
 		}
 		if _, ok := tester.Find("Minimize"); ok {
 			t.Fatal("macOS title bar must not draw custom window controls")

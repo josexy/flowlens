@@ -912,6 +912,7 @@
   "appLoading": "Loading",
   "appShutdownDescription": "Saving data, please wait…",
   "appShutdownTitle": "Closing FlowLens",
+  "appTitle": "FlowLens",
   "captureAliasCleared": "Alias cleared",
   "captureAliasPlaceholder": "Enter an alias for the current session",
   "captureAliasSaveFailed": "Failed to save alias: {error}",

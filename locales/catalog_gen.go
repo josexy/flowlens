@@ -430,6 +430,16 @@ func (msgs Messages) AppShutdownTitle() string {
 	return Catalog.Format(msgs.locale, "appShutdownTitle", nil)
 }
 
+// AppTitle says "FlowLens"
+// in the language the app shows.
+func AppTitle() string { return In(i18n.Locale()).AppTitle() }
+
+// AppTitle says "FlowLens"
+// in the language of msgs.
+func (msgs Messages) AppTitle() string {
+	return Catalog.Format(msgs.locale, "appTitle", nil)
+}
+
 // CaptureAliasCleared says "Alias cleared"
 // in the language the app shows.
 func CaptureAliasCleared() string { return In(i18n.Locale()).CaptureAliasCleared() }

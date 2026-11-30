@@ -137,7 +137,7 @@ func TestRenderRecordingSplitButton(t *testing.T) {
 			f.tester = ui.NewTester(func(c *ui.Context) {
 				palette := apptheme.Begin(c, apptheme.Resolve(apptheme.Appearance{Mode: mode}).Config)
 				ui.Column(c).Fill().Background(palette.Background).Children(func() {
-					widgets.WindowFrame{IconOnly: true, Height: 38, Trailing: f.workspace.ProxyControls}.Build(c, palette)
+					widgets.WindowFrame{LeadingTitle: true, Title: locales.AppTitle(), Height: 38, Trailing: f.workspace.ProxyControls}.Build(c, palette)
 				})
 			}, 1200, 160)
 			f.tester.SetLocale(language)
@@ -219,7 +219,7 @@ func TestRecordingControlsDimOnceDuringOperations(t *testing.T) {
 			f.tester = ui.NewTester(func(c *ui.Context) {
 				palette := apptheme.Begin(c, apptheme.Resolve(apptheme.Appearance{Mode: mode, DisableAnimations: true}).Config)
 				ui.Column(c).Fill().Background(palette.Background).Children(func() {
-					widgets.WindowFrame{IconOnly: true, Height: 38, Trailing: f.workspace.ProxyControls}.Build(c, palette)
+					widgets.WindowFrame{LeadingTitle: true, Title: locales.AppTitle(), Height: 38, Trailing: f.workspace.ProxyControls}.Build(c, palette)
 					nui.Button(c, palette, "Reference", nui.ButtonOptions{Color: color, Variant: variant, Size: nui.SM, Disabled: true}).Width(160).Height(28)
 					nui.Button(c, palette, "StopReference", nui.ButtonOptions{Color: nui.Error, Variant: nui.Outline, Size: nui.SM, Disabled: true}).Width(160).Height(28)
 				})
@@ -305,7 +305,7 @@ func TestRecordingControlGeometryAcrossStates(t *testing.T) {
 						palette := apptheme.Begin(c, apptheme.Resolve(apptheme.Appearance{AppFontSize: size, DisableAnimations: true}).Config)
 						minIconWidth = apptheme.TextSize(c, 16) * zoom
 						ui.Column(c).Fill().Background(palette.Background).Children(func() {
-							widgets.WindowFrame{IconOnly: true, Height: 38, Trailing: f.workspace.ProxyControls}.Build(c, palette)
+							widgets.WindowFrame{LeadingTitle: true, Title: locales.AppTitle(), Height: 38, Trailing: f.workspace.ProxyControls}.Build(c, palette)
 						})
 					}, 1200, 180)
 					f.tester.SetLocale(language)

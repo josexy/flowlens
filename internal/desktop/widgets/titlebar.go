@@ -22,11 +22,11 @@ const (
 type WindowFrame struct {
 	// MacOS keeps the native window controls.
 	MacOS bool
-	// Title is shown on secondary windows. Ignored when IconOnly is true.
+	// Title is the window or application name.
 	Title string
-	// IconOnly omits title text, rendering only the app icon in a 44 px left
-	// brand box on Windows/Linux and leaving native traffic lights on macOS.
-	IconOnly bool
+	// LeadingTitle places the title after the 44 px app icon box on
+	// Windows/Linux or after native traffic lights on macOS.
+	LeadingTitle bool
 	// Height overrides the default 32 px title bar height when positive.
 	Height float32
 	// Trailing builds right-aligned content inside the title bar, separated
@@ -52,7 +52,7 @@ func (f WindowFrame) Build(c *ui.Context, theme nui.Theme) {
 		p.Fill(ui.Rect{X: bounds.X, Y: bounds.Y + bounds.H - pixel, W: bounds.W, H: pixel}, theme.Border, 0)
 	})
 	row.Children(func() {
-		if f.IconOnly {
+		if f.LeadingTitle {
 			if !f.MacOS {
 				ui.Box(c.Key("brand")).Width(titleBarBrandWidth).FillHeight().Center().Shrink(0).Children(func() {
 					if icon := AppIcon(); icon != nil {
@@ -60,7 +60,11 @@ func (f WindowFrame) Build(c *ui.Context, theme nui.Theme) {
 					}
 				})
 			}
-			ui.Box(c.Key("drag")).Grow(1).Basis(0).MinWidth(0).FillHeight()
+			ui.Row(c.Key("title")).Grow(1).Basis(0).MinWidth(0).FillHeight().AlignItems(ui.Center).Clip().Children(func() {
+				if f.Title != "" {
+					ui.Text(c, f.Title).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Text)
+				}
+			})
 		} else {
 			title := ui.Row(c.Key("title")).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(10)
 			if f.MacOS {

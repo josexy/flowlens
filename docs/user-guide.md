@@ -263,7 +263,7 @@ Open **Settings > Shortcuts** to search commands, record or clear bindings, and 
 - Only one instance runs per build mode; launching FlowLens again focuses the existing window.
 - Window size, position, and maximized state persist across launches when possible.
 - Settings open in a dedicated window and prompt before discarding unsaved edits.
-- Every window uses FlowLens's custom title bar (keeping native window controls on macOS). The main title bar right-aligns global proxy controls across every workbench section; switch between light, dark, and system appearance from the sidebar.
+- Every window uses FlowLens's custom title bar (keeping native window controls on macOS). The main title bar shows the FlowLens name on the left and right-aligns global proxy controls across every workbench section; switch between light, dark, and system appearance from the sidebar.
 
 ## Settings, Logs, and Storage
 

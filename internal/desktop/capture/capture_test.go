@@ -290,7 +290,7 @@ func newFixtureSized(t testing.TB, entries []*logic.TrafficEntry, width, height 
 		dispatch.Begin()
 		workspace.DeclareProxyShortcuts()
 		ui.Column(c).Fill().Children(func() {
-			widgets.WindowFrame{IconOnly: true, Height: 38, Trailing: workspace.ProxyControls}.Build(c, theme)
+			widgets.WindowFrame{LeadingTitle: true, Title: locales.AppTitle(), Height: 38, Trailing: workspace.ProxyControls}.Build(c, theme)
 			ui.Row(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
 				ui.Box(c).Width(240).FillHeight().Shrink(0).Children(func() {
 					if f.showCategories {
