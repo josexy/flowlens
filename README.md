@@ -57,7 +57,7 @@ Upgrading from 1.0.x requires one manual installation of 2.0.0 or later; existin
 
 ## Quick Start
 
-1. Start the proxy from the toolbar and point your client at `127.0.0.1:8080`.
+1. Start the proxy from the right side of the title bar and point your client at `127.0.0.1:8080`.
 2. For HTTPS, open **Settings > Proxy** and use the built-in CA or select your own certificate and private key.
 3. Trust that CA in your client. On Windows and macOS, the shield button installs it for the current user; clients with separate trust stores need manual setup.
 

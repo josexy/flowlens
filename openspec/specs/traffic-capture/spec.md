@@ -1,7 +1,7 @@
 # traffic-capture Specification
 
 ## Purpose
-Defines the capture workspace: controlling the proxy from the toolbar and viewing, filtering, and acting on live traffic in the traffic table.
+Defines the capture workspace: controlling the proxy from the main window title bar and viewing, filtering, and acting on live traffic in the traffic table.
 
 ## Requirements
 
