@@ -153,6 +153,19 @@ func newServices(db *sql.DB, invokeShortcut func(string), shortcutsChanged func(
 	if err := settingSvc.Load(); err != nil {
 		return nil, startupFailed(startupfailure.StageSettings, err)
 	}
+	updateConfig, err := settingservice.GetUpdateConfig(settingSvc)
+	if err != nil {
+		return nil, startupFailed(startupfailure.StageSettings, err)
+	}
+	var lastChecked time.Time
+	if updateConfig.LastCheckedAt != 0 {
+		lastChecked = time.Unix(updateConfig.LastCheckedAt, 0)
+	}
+	appSvc.SetAutoUpdateCheck(autoUpdateCheckConfig(updateConfig), lastChecked, func(at time.Time) {
+		if err := settingSvc.SaveUpdateLastCheckedAt(at.Unix()); err != nil {
+			logger.G().Warnf("Save successful update check time: %v", err)
+		}
+	})
 	defer func() {
 		if startErr != nil {
 			failure := startupFailed(startupfailure.StageServices, startErr)
@@ -262,6 +275,9 @@ func startServices(db *sql.DB) (_ *launched, startErr error) {
 		Settings: store.SettingsDependencies{
 			Backend: all.setting, Shortcuts: all.shortcut, Proxy: all.proxy, Python: all.python, ApplyLocale: locale.Apply,
 			ApplyThemeMode: applyNativeThemeMode,
+			Update: func(config settingservice.UpdateConfig) {
+				all.app.ConfigureAutoUpdateCheck(autoUpdateCheckConfig(config))
+			},
 		},
 		Storage:        all.proxy,
 		Traffic:        all.proxy,

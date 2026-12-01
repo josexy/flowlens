@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/josexy/flowlens/internal/pkg/logger"
 )
 
 type UpdatePhase string
@@ -101,6 +103,7 @@ const (
 )
 
 type updateOperation struct {
+	silent bool // guarded by the controller mutex; manual checks can promote it
 	id     uint64
 	kind   updateOperationKind
 	ctx    context.Context
@@ -109,7 +112,9 @@ type updateOperation struct {
 }
 
 type updateController struct {
-	mu sync.Mutex
+	mu        sync.Mutex
+	workers   sync.WaitGroup
+	onChecked func(time.Time)
 
 	engine UpdateEngine
 	// publish receives every new snapshot, outside the state lock.
@@ -156,6 +161,13 @@ func (c *updateController) Check() error {
 		return errors.New("update controller is shutting down")
 	}
 	if c.operation != nil {
+		if c.operation.kind == updateOperationCheck && c.operation.silent && c.operation.ctx.Err() == nil {
+			c.operation.silent = false
+			snapshot := c.checkingLocked()
+			c.mu.Unlock()
+			c.emitState(snapshot)
+			return nil
+		}
 		c.mu.Unlock()
 		return errUpdateBusy
 	}
@@ -165,12 +177,7 @@ func (c *updateController) Check() error {
 	}
 
 	op := c.newOperationLocked(updateOperationCheck)
-	c.snapshot.Phase = UpdatePhaseChecking
-	c.snapshot.Release = nil
-	c.snapshot.Progress = nil
-	c.snapshot.Failure = nil
-	c.snapshot.CanCancel = true
-	snapshot := c.reviseLocked()
+	snapshot := c.checkingLocked()
 	c.mu.Unlock()
 	c.emitState(snapshot)
 
@@ -178,77 +185,135 @@ func (c *updateController) Check() error {
 	return nil
 }
 
+func (c *updateController) checkingLocked() UpdateSnapshot {
+	c.snapshot.Phase = UpdatePhaseChecking
+	c.snapshot.Release = nil
+	c.snapshot.Progress = nil
+	c.snapshot.Failure = nil
+	c.snapshot.CanCancel = true
+	return c.reviseLocked()
+}
+
+// CheckBackground starts a silent check and returns its completion signal.
+// A nil signal means it was skipped; skipping never changes published state.
+func (c *updateController) CheckBackground() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.operation != nil || c.snapshot.Phase == UpdatePhaseInstalling || c.readyLocked() {
+		return nil
+	}
+	op := c.newOperationLocked(updateOperationCheck)
+	op.silent = true
+	go c.runCheck(op)
+	return op.done
+}
+
+// cancelBackground leaves a promoted explicit check running.
+func (c *updateController) cancelBackground() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if op := c.operation; op != nil && op.kind == updateOperationCheck && op.silent {
+		op.cancel()
+	}
+}
+
 func (c *updateController) runCheck(op *updateOperation) {
+	defer c.workers.Done()
 	defer close(op.done)
 	defer op.cancel()
 	release, err := c.engine.Check(op.ctx)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || op.ctx.Err() != nil {
-			c.finishOperation(op, func(snapshot *UpdateSnapshot) {
-				snapshot.Phase = UpdatePhaseIdle
-				snapshot.Release = nil
-				snapshot.Progress = nil
-				snapshot.Failure = nil
-			})
-			return
-		}
-		c.finishWithError(op, UpdatePhaseChecking, err)
+	c.mu.Lock()
+	if c.operation != op {
+		c.mu.Unlock()
 		return
 	}
-
-	if release == nil {
-		c.finishOperation(op, func(snapshot *UpdateSnapshot) {
-			snapshot.Phase = UpdatePhaseUpToDate
-			snapshot.Release = nil
-			snapshot.Progress = nil
-			snapshot.Failure = nil
-		})
-		return
+	silent := op.silent
+	canceled := c.closed || op.ctx.Err() != nil || errors.Is(err, context.Canceled)
+	success := err == nil && !canceled
+	changed := !silent
+	switch {
+	case silent && !success:
+		// Retain the entire snapshot, including an already available release.
+	case canceled:
+		c.snapshot.Phase = UpdatePhaseIdle
+		c.snapshot.Release, c.snapshot.Progress, c.snapshot.Failure = nil, nil, nil
+	case err != nil:
+		c.snapshot.Phase = UpdatePhaseError
+		c.snapshot.Failure = &UpdateFailure{Stage: UpdatePhaseChecking, Message: err.Error()}
+	case release != nil:
+		mapped := mapUpdateRelease(release)
+		c.snapshot.Phase, c.snapshot.Release = UpdatePhaseAvailable, &mapped
+		c.snapshot.Progress, c.snapshot.Failure = nil, nil
+		changed = true
+	case !silent || c.snapshot.Phase == UpdatePhaseAvailable:
+		c.snapshot.Phase = UpdatePhaseUpToDate
+		c.snapshot.Release, c.snapshot.Progress, c.snapshot.Failure = nil, nil, nil
+		changed = true
 	}
-
-	mapped := mapUpdateRelease(release)
-	c.finishOperation(op, func(snapshot *UpdateSnapshot) {
-		snapshot.Phase = UpdatePhaseAvailable
-		snapshot.Release = &mapped
-		snapshot.Progress = nil
-		snapshot.Failure = nil
-	})
+	c.operation = nil
+	var snapshot UpdateSnapshot
+	if changed {
+		c.snapshot.CanCancel = false
+		snapshot = c.reviseLocked()
+	}
+	checkedAt := time.Now()
+	onChecked := c.onChecked
+	c.mu.Unlock()
+	if silent && err != nil && !canceled {
+		logger.G().Warnf("Background update check: %v", err)
+	}
+	if success && onChecked != nil {
+		onChecked(checkedAt)
+	}
+	if changed {
+		c.emitState(snapshot)
+	}
 }
 
 func (c *updateController) Download(restartAfterInstall bool) error {
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return errors.New("update controller is shutting down")
-	}
-	if c.operation != nil {
-		c.mu.Unlock()
-		return errUpdateBusy
-	}
-	if c.snapshot.ApplyMode != UpdateApplyModeSelf {
-		c.mu.Unlock()
-		return errUpdateManualOnly
-	}
-	if c.readyLocked() || c.snapshot.Release == nil || (c.snapshot.Phase != UpdatePhaseAvailable && c.snapshot.Phase != UpdatePhaseError) {
-		c.mu.Unlock()
-		return errUpdateUnavailable
-	}
+	for {
+		c.mu.Lock()
+		if c.closed {
+			c.mu.Unlock()
+			return errors.New("update controller is shutting down")
+		}
+		if c.operation != nil {
+			if c.operation.kind == updateOperationCheck && c.operation.silent {
+				op := c.operation
+				op.cancel()
+				c.mu.Unlock()
+				<-op.done
+				continue
+			}
+			c.mu.Unlock()
+			return errUpdateBusy
+		}
+		if c.snapshot.ApplyMode != UpdateApplyModeSelf {
+			c.mu.Unlock()
+			return errUpdateManualOnly
+		}
+		if c.readyLocked() || c.snapshot.Release == nil || (c.snapshot.Phase != UpdatePhaseAvailable && c.snapshot.Phase != UpdatePhaseError) {
+			c.mu.Unlock()
+			return errUpdateUnavailable
+		}
 
-	op := c.newOperationLocked(updateOperationDownload)
-	c.snapshot.Phase = UpdatePhaseInstalling
-	c.snapshot.RestartAfterInstall = restartAfterInstall
-	c.snapshot.Progress = &UpdateProgress{Total: c.snapshot.Release.ArtifactSize}
-	c.snapshot.Failure = nil
-	c.snapshot.CanCancel = true
-	snapshot := c.reviseLocked()
-	c.mu.Unlock()
-	c.emitState(snapshot)
+		op := c.newOperationLocked(updateOperationDownload)
+		c.snapshot.Phase = UpdatePhaseInstalling
+		c.snapshot.RestartAfterInstall = restartAfterInstall
+		c.snapshot.Progress = &UpdateProgress{Total: c.snapshot.Release.ArtifactSize}
+		c.snapshot.Failure = nil
+		c.snapshot.CanCancel = true
+		snapshot := c.reviseLocked()
+		c.mu.Unlock()
+		c.emitState(snapshot)
 
-	go c.runDownload(op)
-	return nil
+		go c.runDownload(op)
+		return nil
+	}
 }
 
 func (c *updateController) runDownload(op *updateOperation) {
+	defer c.workers.Done()
 	defer close(op.done)
 	defer op.cancel()
 	err := c.engine.DownloadAndInstall(op.ctx)
@@ -327,14 +392,6 @@ func (c *updateController) Cancel() error {
 
 func (c *updateController) Shutdown() {
 	c.mu.Lock()
-	if c.closed {
-		op := c.operation
-		c.mu.Unlock()
-		if op != nil {
-			<-op.done
-		}
-		return
-	}
 	c.closed = true
 	op := c.operation
 	if op != nil {
@@ -342,9 +399,8 @@ func (c *updateController) Shutdown() {
 	}
 	c.mu.Unlock()
 
-	if op != nil {
-		<-op.done
-	}
+	// Include persistence callbacks and publishers after operation is cleared.
+	c.workers.Wait()
 }
 
 func (c *updateController) FrameworkProgress(progress Progress) {
@@ -383,6 +439,7 @@ func (c *updateController) RestartFailed(message string) {
 }
 
 func (c *updateController) newOperationLocked(kind updateOperationKind) *updateOperation {
+	c.workers.Add(1)
 	c.nextOperation++
 	ctx, cancel := context.WithCancel(context.Background())
 	op := &updateOperation{

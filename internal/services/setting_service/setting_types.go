@@ -1,5 +1,37 @@
 package settingservice
 
+import "time"
+
+type UpdateCheckInterval string
+
+const (
+	UpdateCheckInterval6Hours  UpdateCheckInterval = "6h"
+	UpdateCheckInterval12Hours UpdateCheckInterval = "12h"
+	UpdateCheckIntervalDaily   UpdateCheckInterval = "24h"
+	UpdateCheckIntervalWeekly  UpdateCheckInterval = "168h"
+)
+
+// Normalize returns a supported interval, defaulting to daily.
+func (i UpdateCheckInterval) Normalize() UpdateCheckInterval {
+	switch i {
+	case UpdateCheckInterval6Hours, UpdateCheckInterval12Hours, UpdateCheckIntervalDaily, UpdateCheckIntervalWeekly:
+		return i
+	default:
+		return UpdateCheckIntervalDaily
+	}
+}
+
+func (i UpdateCheckInterval) Duration() time.Duration {
+	duration, _ := time.ParseDuration(string(i.Normalize()))
+	return duration
+}
+
+type UpdateConfig struct {
+	AutoCheckEnabled bool                `json:"autoCheckEnabled"`
+	CheckInterval    UpdateCheckInterval `json:"checkInterval"`
+	LastCheckedAt    int64               `json:"lastCheckedAt,omitempty"`
+}
+
 type ProxyMode string
 
 const (
@@ -170,6 +202,7 @@ type ShortcutBinding struct {
 }
 
 type Settings struct {
+	UpdateConfig             *UpdateConfig             `json:"updateConfig"`
 	CommonConfig             *CommonConfig             `json:"commonConfig"`
 	ProxyConfig              *ProxyConfig              `json:"proxyConfig"`
 	WindowConfig             *WindowConfig             `json:"windowConfig"`

@@ -6,9 +6,57 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/desktop/theme"
+	appservice "github.com/josexy/flowlens/internal/services/app_service"
+	"github.com/josexy/flowlens/locales"
 )
+
+func TestRenderAvailableUpdateButton(t *testing.T) {
+	f := newFixture(t)
+	f.data.Updater = store.NewUpdaterStore(f.data.Runtime, nil)
+	f.data.Updater.Snapshot = appservice.UpdateSnapshot{Phase: appservice.UpdatePhaseAvailable, Release: &appservice.UpdateRelease{Version: "1.2.0"}}
+	f.app.Counts = func() (int, int) { return 128, 3 }
+	label := locales.StatusUpdateAvailableVersion("v1.2.0")
+	for _, dark := range []bool{false, true} {
+		setRenderTheme(t, f.data, dark)
+		rendertest.SettleTheme(f.tester)
+		button, ok := f.tester.AccessByRole(ui.RoleButton, label)
+		if !ok || button.Bounds.W != 24 || button.Bounds.H != 24 {
+			t.Fatalf("available update button bounds=%+v", button)
+		}
+		bounds := button.Bounds
+		palette := f.data.Settings.Theme().Config.Resolve(dark, ui.Preferences{})
+		frame := f.tester.Image()
+		dotX, dotY := int(bounds.X+bounds.W-4.5), int(bounds.Y+4.5)
+		wantDot := color.RGBA{R: palette.Success.R, G: palette.Success.G, B: palette.Success.B, A: palette.Success.A}
+		if pixel := frame.RGBAAt(dotX, dotY); !nearColor(pixel, wantDot, 10) {
+			t.Fatalf("dark=%v: top-right notification dot=%v, want near %v", dark, pixel, wantDot)
+		}
+		wantRing := color.RGBA{R: palette.Background.R, G: palette.Background.G, B: palette.Background.B, A: palette.Background.A}
+		if pixel := frame.RGBAAt(dotX, int(bounds.Y+1)); !nearColor(pixel, wantRing, 10) || nearColor(pixel, wantDot, 10) {
+			t.Fatalf("dark=%v: notification ring=%v, want distinct background near %v", dark, pixel, wantRing)
+		}
+		suffix := "light"
+		if dark {
+			suffix = "dark"
+		}
+		rendertest.Shoot(t, f.tester, "status-update-button-"+suffix)
+		rendertest.RequireTooltip(t, f.tester, label, label)
+	}
+}
+
+// nearColor allows slight renderer antialiasing along curved edges across platforms.
+func nearColor(a, b color.RGBA, tolerance int) bool {
+	diff := func(x, y uint8) int {
+		if x > y {
+			return int(x - y)
+		}
+		return int(y - x)
+	}
+	return diff(a.R, b.R) <= tolerance && diff(a.G, b.G) <= tolerance && diff(a.B, b.B) <= tolerance && diff(a.A, b.A) <= tolerance
+}
 
 func setRenderTheme(t *testing.T, data *store.Store, dark bool) {
 	t.Helper()

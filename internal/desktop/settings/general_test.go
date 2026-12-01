@@ -11,8 +11,73 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/desktop/theme"
+	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	"github.com/josexy/flowlens/locales"
 )
+
+func TestGeneralUpdatePreferences(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		f := newFixture(t)
+		setRenderTheme(t, f.data, dark)
+		f.settle()
+		label, interval := locales.SettingsUpdatesAutomatic(), locales.SettingsUpdatesInterval()
+		if sw, ok := f.tester.AccessByRole(ui.RoleSwitch, label); !ok || sw.Checked {
+			t.Fatalf("default switch=%+v", sw)
+		}
+		if select_, ok := f.tester.AccessByRole(ui.RolePopUpButton, interval); !ok || !select_.Disabled {
+			t.Fatalf("default interval=%+v", select_)
+		}
+		behavior, _ := f.tester.Find(locales.SettingsSectionBehavior())
+		updates, ok := f.tester.Find(locales.SettingsSectionUpdates())
+		if !ok || updates.Y <= behavior.Y {
+			t.Fatal("updates must follow behavior")
+		}
+		f.clickControl(label)
+		if !f.draft().UpdateConfig.AutoCheckEnabled {
+			t.Fatal("switch did not edit draft")
+		}
+		if got := f.data.Settings.DirtySections(); !slices.Equal(got, []store.SettingsSection{store.SectionUpdate}) {
+			t.Fatalf("dirty=%v", got)
+		}
+		for _, option := range []struct {
+			label string
+			value settingservice.UpdateCheckInterval
+		}{
+			{locales.SettingsUpdatesEvery6Hours(), settingservice.UpdateCheckInterval6Hours},
+			{locales.SettingsUpdatesEvery12Hours(), settingservice.UpdateCheckInterval12Hours},
+			{locales.SettingsUpdatesDaily(), settingservice.UpdateCheckIntervalDaily},
+			{locales.SettingsUpdatesWeekly(), settingservice.UpdateCheckIntervalWeekly},
+		} {
+			f.clickControl(interval)
+			f.click(option.label)
+			if got := f.draft().UpdateConfig.CheckInterval; got != option.value {
+				t.Fatalf("interval=%s want %s", got, option.value)
+			}
+		}
+		f.click(locales.SettingsSave())
+		got, err := settingservice.GetUpdateConfig(f.service)
+		if err != nil || !got.AutoCheckEnabled || got.CheckInterval != settingservice.UpdateCheckIntervalWeekly || f.view.Dirty() {
+			t.Fatalf("saved=%+v err=%v", got, err)
+		}
+		f.view.finish()
+		f.view.Begin()
+		f.settle()
+		keytest.TabTo(t, f.tester, label)
+		f.tester.Key(0, ui.KeySpace)
+		f.settle()
+		if f.draft().UpdateConfig.AutoCheckEnabled {
+			t.Fatal("keyboard toggle failed")
+		}
+		if select_, ok := f.tester.AccessByRole(ui.RolePopUpButton, interval); !ok || !select_.Disabled {
+			t.Fatal("interval not disabled")
+		}
+		f.click(locales.SettingsSave())
+		got, err = settingservice.GetUpdateConfig(f.service)
+		if err != nil || got.AutoCheckEnabled || got.CheckInterval != settingservice.UpdateCheckIntervalWeekly {
+			t.Fatalf("saved disabled=%+v, %v", got, err)
+		}
+	}
+}
 
 func TestAnimationRoundTripClearsUnsavedChanges(t *testing.T) {
 	for _, mode := range []string{theme.ModeLight, theme.ModeDark} {

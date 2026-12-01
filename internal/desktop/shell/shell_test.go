@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/keytest"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/pkg/database"
@@ -252,6 +253,52 @@ func TestStatusBarFollowsUpdateState(t *testing.T) {
 	}
 	if opened != len(cases) {
 		t.Fatal(opened)
+	}
+}
+
+func TestStatusBarUpdateButtonVersionAndFallback(t *testing.T) {
+	f := newFixture(t)
+	rt := store.NewRuntime()
+	t.Cleanup(rt.Close)
+	f.data.Updater = store.NewUpdaterStore(rt, nil)
+	opened := 0
+	f.app.Host.OpenUpdate = func() { opened++ }
+	f.app.Counts = func() (int, int) { return 1000000, 1000000 }
+	f.tester.SetSize(1024, 768)
+	for _, release := range []*appservice.UpdateRelease{nil, {}, {Version: "1.2.0"}, {Version: "2026.12.01-preview-with-a-very-long-version"}} {
+		f.tester.Move(1, 1)
+		f.data.Updater.Snapshot = appservice.UpdateSnapshot{Phase: appservice.UpdatePhaseAvailable, Release: release}
+		f.tester.Frame()
+		f.tester.Frame()
+		label := locales.StatusUpdateAvailable()
+		if release != nil && release.Version != "" {
+			label = locales.StatusUpdateAvailableVersion("v" + release.Version)
+			if _, found := f.tester.Find("v" + release.Version); found {
+				t.Fatal("version should appear only in the label and tooltip")
+			}
+		}
+		button, ok := f.tester.AccessByRole(ui.RoleButton, label)
+		if !ok || button.Bounds.W != 24 || button.Bounds.H != 24 {
+			t.Fatalf("update button bounds=%+v", button)
+		}
+		count, ok := f.tester.Find(locales.StatusTotal("1000000") + " " + locales.StatusSelected("1000000"))
+		if !ok || count.X+count.W > button.Bounds.X || count.Y < button.Bounds.Y-4 {
+			t.Fatalf("update button overlaps counter: %+v %+v", button.Bounds, count)
+		}
+		if center := count.X + count.W/2; center < 511 || center > 513 {
+			t.Fatalf("counter is not centered: %+v", count)
+		}
+		rendertest.RequireTooltip(t, f.tester, label, label)
+		if err := f.tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		f.tester.Frame()
+		// The decorative dot must pass clicks through to the update button.
+		f.tester.ClickAt(button.Bounds.X+button.Bounds.W-4.5, button.Bounds.Y+4.5)
+		f.tester.Frame()
+	}
+	if opened != 8 {
+		t.Fatalf("opened %d times", opened)
 	}
 }
 

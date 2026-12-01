@@ -73,6 +73,7 @@ type SettingService struct {
 	themeSavedColors        themeColors
 	dnsCacheSavedEnabled    bool
 	dnsCacheSavedTTLSeconds int
+	savedUpdateConfig       UpdateConfig
 
 	processAttributionEnabled atomic.Bool
 	processAttributionReady   atomic.Bool
@@ -418,11 +419,13 @@ func (s *SettingService) UpdatePreservingShortcuts(settings *Settings) error {
 	shortcuts := cloneAndSanitizeShortcutConfig(s.settings.Shortcuts)
 	pythonPlugins := cloneAndSanitizePythonPluginConfig(s.settings.PythonPluginConfig)
 	trafficDetail := cloneAndSanitizeTrafficDetailConfig(s.settings.TrafficDetailConfig)
+	lastCheckedAt := s.settings.UpdateConfig.LastCheckedAt
 	s.settings = settings
 	s.setupDefaultSettingsLocked()
 	s.settings.Shortcuts = shortcuts
 	s.settings.PythonPluginConfig = pythonPlugins
 	s.settings.TrafficDetailConfig = trafficDetail
+	s.settings.UpdateConfig.LastCheckedAt = lastCheckedAt
 	s.mu.Unlock()
 	return nil
 }
@@ -701,6 +704,10 @@ func (s *SettingService) Save() error {
 		if s.savedCAConfig != nil {
 			s.savedCAConfig.apply(s.settings.ProxyConfig)
 		}
+		if current := s.settings.UpdateConfig; current != nil && current.AutoCheckEnabled == snapshot.UpdateConfig.AutoCheckEnabled && current.CheckInterval == snapshot.UpdateConfig.CheckInterval {
+			current.AutoCheckEnabled = s.savedUpdateConfig.AutoCheckEnabled
+			current.CheckInterval = s.savedUpdateConfig.CheckInterval.Normalize()
+		}
 		// UpdatePreservingShortcuts stages the candidate before Save. A failed
 		// write must not let a later unrelated Save persist those colors.
 		if commonThemeColors(s.settings.CommonConfig) == colors {
@@ -719,6 +726,7 @@ func (s *SettingService) Save() error {
 		return err
 	}
 	s.themeSavedColors = colors
+	s.savedUpdateConfig = *snapshot.UpdateConfig
 	caConfig := caConfigurationFrom(snapshot.ProxyConfig)
 	s.savedCAConfig = &caConfig
 	s.dnsCacheSavedEnabled = snapshot.ProxyConfig.DNSCacheEnabled
@@ -751,6 +759,45 @@ func (s *SettingService) SaveTrafficTableConfig(config *TrafficTableConfig) erro
 
 	s.mu.Lock()
 	s.settings.TrafficTableConfig = cloneAndSanitizeTrafficTableConfig(normalized)
+	s.mu.Unlock()
+	return nil
+}
+
+// GetUpdateConfig returns an isolated update configuration.
+func GetUpdateConfig(service *SettingService) (UpdateConfig, error) {
+	if service == nil {
+		return UpdateConfig{}, errors.New("setting service is not available")
+	}
+	if err := service.ensureLoaded(); err != nil {
+		return UpdateConfig{}, err
+	}
+	service.mu.RLock()
+	defer service.mu.RUnlock()
+	return *service.settings.UpdateConfig, nil
+}
+
+// SaveUpdateLastCheckedAt persists the successful check time without saving
+// staged preferences. Full saves share persistMu; memory changes only on success.
+func (s *SettingService) SaveUpdateLastCheckedAt(unixSeconds int64) error {
+	if err := s.ensureLoaded(); err != nil {
+		return err
+	}
+	if s.repository == nil || s.repository.db == nil {
+		return errors.New("settings database is not available")
+	}
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	s.mu.RLock()
+	config := s.savedUpdateConfig
+	s.mu.RUnlock()
+	config.CheckInterval = config.CheckInterval.Normalize()
+	config.LastCheckedAt = unixSeconds
+	if err := s.repository.saveUpdateConfig(context.Background(), &config); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.savedUpdateConfig = config
+	s.settings.UpdateConfig.LastCheckedAt = unixSeconds
 	s.mu.Unlock()
 	return nil
 }
@@ -898,6 +945,7 @@ func (s *SettingService) loadLocked() error {
 	caConfig := caConfigurationFrom(s.settings.ProxyConfig)
 	s.savedCAConfig = &caConfig
 	s.themeSavedColors = commonThemeColors(s.settings.CommonConfig)
+	s.savedUpdateConfig = *s.settings.UpdateConfig
 	s.dnsCacheSavedEnabled = s.settings.ProxyConfig.DNSCacheEnabled
 	s.dnsCacheSavedTTLSeconds = s.settings.ProxyConfig.DNSCacheTTLSeconds
 	s.mu.Unlock()
@@ -905,6 +953,10 @@ func (s *SettingService) loadLocked() error {
 }
 
 func (s *SettingService) setupDefaultSettingsLocked() {
+	if s.settings.UpdateConfig == nil {
+		s.settings.UpdateConfig = &UpdateConfig{}
+	}
+	s.settings.UpdateConfig.CheckInterval = s.settings.UpdateConfig.CheckInterval.Normalize()
 	if s.settings.CommonConfig == nil {
 		s.settings.CommonConfig = &CommonConfig{}
 	}
