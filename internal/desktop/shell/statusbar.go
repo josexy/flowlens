@@ -48,8 +48,12 @@ func (a *App) statusBar(c *ui.Context, theme nui.Theme) {
 		ui.Row(c).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
 			a.statusButton(c, theme, "environment", locales.StatusActionEnvironment(), lucide.Info(), false, a.showEnvironment)
 			a.statusButton(c, theme, "github", locales.StatusActionGithub(), widgets.GitHubIcon(), false, a.openGithub)
-			updateLabel, updateIcon, updateColor := a.updateStatus()
-			a.colorStatusButton(c, theme, "update", updateLabel, updateIcon, updateColor, false, a.openUpdate)
+			if updater := a.Store.Updater; updater != nil && updater.Phase() == appservice.UpdatePhaseAvailable {
+				a.availableUpdateButton(c, theme)
+			} else {
+				updateLabel, updateIcon, updateColor := a.updateStatus()
+				a.colorStatusButton(c, theme, "update", updateLabel, updateIcon, updateColor, false, a.openUpdate)
+			}
 			if a.showLayoutToggle() {
 				settings := a.Store.Settings
 				layoutLabel, layoutIcon := locales.StatusSwitchHorizontalLayout(), lucide.Rows2()
@@ -60,6 +64,25 @@ func (a *App) statusBar(c *ui.Context, theme nui.Theme) {
 			}
 		})
 	})
+}
+
+func (a *App) availableUpdateButton(c *ui.Context, theme nui.Theme) {
+	label := locales.StatusUpdateAvailable()
+	if release := a.Store.Updater.Snapshot.Release; release != nil && release.Version != "" {
+		label = locales.StatusUpdateAvailableVersion("v" + release.Version)
+	}
+	button := ui.ButtonBase(c.Key("update")).Size(24, 24).Radius(6).Center().Label(label).OnClick(a.openUpdate)
+	if button.Pressed() {
+		button.Background(theme.Primary.Alpha(0.08))
+	} else if button.Hovered() {
+		button.Background(theme.Primary.Alpha(0.06))
+	}
+	button.Children(func() {
+		ui.Icon(c, lucide.Download()).Size(16, 16).TextColor(theme.Primary)
+		ui.Box(c.Key("notification")).Absolute().Top(1).Right(1).Size(7, 7).Radius(3.5).
+			Border(1, theme.Background).Background(theme.Success).IgnoreInput(true).AccessHidden(true)
+	})
+	nui.Tooltip(c, theme, button, label, nui.TooltipOptions{Placement: nui.Set(nui.TopCenter)})
 }
 
 // showLayoutToggle reports whether a traffic table, which the layout applies

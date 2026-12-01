@@ -3,10 +3,200 @@ package appservice
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestBackgroundCheckOutcomesAndPromotion(t *testing.T) {
+	for _, initial := range []UpdatePhase{UpdatePhaseIdle, UpdatePhaseAvailable} {
+		for _, result := range []string{"available", "up-to-date", "error", "cancel"} {
+			for _, promote := range []bool{false, true} {
+				t.Run(string(initial)+"/"+result+"/promote="+fmt.Sprint(promote), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						finish := make(chan struct{})
+						calls, checked := 0, 0
+						var events []UpdateSnapshot
+						c := newUpdateController(&fakeUpdateEngine{check: func(ctx context.Context) (*Release, error) {
+							calls++
+							select {
+							case <-finish:
+							case <-ctx.Done():
+								return nil, ctx.Err()
+							}
+							if result == "error" {
+								return nil, errors.New("rate limited")
+							}
+							if result == "available" {
+								return &Release{Version: "2.0.0"}, nil
+							}
+							return nil, nil
+						}}, "0.0.0-dev", UpdateApplyModeManual, func(s UpdateSnapshot) { events = append(events, s) }, nil)
+						defer c.Shutdown()
+						c.onChecked = func(at time.Time) {
+							if at.IsZero() {
+								t.Error("zero timestamp")
+							}
+							checked++
+						}
+						c.snapshot.Phase = initial
+						if initial == UpdatePhaseAvailable {
+							c.snapshot.Release = &UpdateRelease{Version: "1.5.0"}
+						}
+						before := c.Snapshot()
+						done := c.CheckBackground()
+						if done == nil {
+							t.Fatal("background check skipped")
+						}
+						synctest.Wait()
+						if !reflect.DeepEqual(c.Snapshot(), before) || len(events) != 0 {
+							t.Fatal("silent check changed state")
+						}
+						if c.CheckBackground() != nil {
+							t.Fatal("overlapping background check")
+						}
+						if promote {
+							if err := c.Check(); err != nil {
+								t.Fatal(err)
+							}
+							if got := c.Snapshot(); got.Phase != UpdatePhaseChecking || !got.CanCancel {
+								t.Fatalf("promotion = %+v", got)
+							}
+							if err := c.Check(); !errors.Is(err, errUpdateBusy) {
+								t.Fatal("second manual check started")
+							}
+						}
+						if result == "cancel" {
+							if promote {
+								if err := c.Cancel(); err != nil {
+									t.Fatal(err)
+								}
+							} else {
+								c.cancelBackground()
+							}
+						} else {
+							close(finish)
+						}
+						<-done
+						got := c.Snapshot()
+						want := initial
+						if result == "available" {
+							want = UpdatePhaseAvailable
+						}
+						if result == "up-to-date" && (promote || initial == UpdatePhaseAvailable) {
+							want = UpdatePhaseUpToDate
+						}
+						if promote && result == "error" {
+							want = UpdatePhaseError
+						}
+						if promote && result == "cancel" {
+							want = UpdatePhaseIdle
+						}
+						if got.Phase != want || got.CanCancel || calls != 1 {
+							t.Fatalf("outcome = %+v, calls %d", got, calls)
+						}
+						wantChecked := 0
+						if result == "available" || result == "up-to-date" {
+							wantChecked = 1
+						}
+						if checked != wantChecked {
+							t.Fatalf("checked %d times", checked)
+						}
+						if !promote && (result == "error" || result == "cancel") && !reflect.DeepEqual(before, got) {
+							t.Fatal("silent failure discarded state")
+						}
+						if result == "available" && (got.Release == nil || got.Release.Version != "2.0.0" || events[len(events)-1].Phase != UpdatePhaseAvailable) {
+							t.Fatal("release was not broadcast")
+						}
+						if result == "up-to-date" && got.Release != nil {
+							t.Fatal("outdated release retained")
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+func TestBackgroundCheckSkipsProtectedStates(t *testing.T) {
+	for _, phase := range []UpdatePhase{UpdatePhaseInstalling, UpdatePhaseReady, UpdatePhaseError} {
+		c := newUpdateController(&fakeUpdateEngine{check: func(context.Context) (*Release, error) { t.Error("check ran"); return nil, nil }}, "1.0.0", UpdateApplyModeSelf, nil, nil)
+		c.snapshot.Phase = phase
+		if phase == UpdatePhaseError {
+			c.snapshot.Failure = &UpdateFailure{Stage: UpdatePhaseReady, Message: "restart failed"}
+		}
+		before := c.Snapshot()
+		if c.CheckBackground() != nil || !reflect.DeepEqual(before, c.Snapshot()) {
+			t.Fatalf("changed protected phase %s", phase)
+		}
+		c.Shutdown()
+		if c.CheckBackground() != nil {
+			t.Fatal("started after shutdown")
+		}
+	}
+}
+
+func TestManualCheckRecordsSuccessAndShutdownWaitsForCallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		callback := make(chan struct{})
+		c := newUpdateController(&fakeUpdateEngine{check: func(context.Context) (*Release, error) { return nil, nil }}, "1.0.0", UpdateApplyModeSelf, nil, nil)
+		checked := 0
+		c.onChecked = func(time.Time) { checked++; <-callback }
+		if err := c.Check(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		stopped := make(chan struct{})
+		go func() { c.Shutdown(); close(stopped) }()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			t.Fatal("shutdown did not wait for persistence")
+		default:
+		}
+		close(callback)
+		<-stopped
+		if checked != 1 || c.Snapshot().Phase != UpdatePhaseUpToDate {
+			t.Fatal("manual success not recorded")
+		}
+	})
+}
+
+func TestDownloadCancelsSilentBackgroundCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		checkCanceled, installed := false, false
+		c := newUpdateController(&fakeUpdateEngine{
+			check: func(ctx context.Context) (*Release, error) {
+				<-ctx.Done()
+				checkCanceled = true
+				return nil, ctx.Err()
+			},
+			download: func(context.Context) error {
+				installed = true
+				return nil
+			},
+		}, "1.0.0", UpdateApplyModeSelf, nil, nil)
+		defer c.Shutdown()
+		c.snapshot.Phase = UpdatePhaseAvailable
+		c.snapshot.Release = &UpdateRelease{Version: "1.2.0"}
+
+		done := c.CheckBackground()
+		if done == nil {
+			t.Fatal("background check skipped")
+		}
+		synctest.Wait()
+		if err := c.Download(false); err != nil {
+			t.Fatalf("Download during silent check: %v", err)
+		}
+		synctest.Wait()
+		if !checkCanceled || !installed || c.Snapshot().Phase != UpdatePhaseReady {
+			t.Fatalf("canceled=%v installed=%v snapshot=%+v", checkCanceled, installed, c.Snapshot())
+		}
+	})
+}
 
 type fakeUpdateEngine struct {
 	check    func(context.Context) (*Release, error)

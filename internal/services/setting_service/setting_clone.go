@@ -13,6 +13,7 @@ func (s *Settings) Clone() *Settings {
 		return nil
 	}
 	return &Settings{
+		UpdateConfig:             s.UpdateConfig.Clone(),
 		CommonConfig:             s.CommonConfig.Clone(),
 		ProxyConfig:              s.ProxyConfig.Clone(),
 		WindowConfig:             s.WindowConfig.Clone(),
@@ -37,6 +38,9 @@ func clonePlain[T any](section *T) *T {
 
 // Clone returns a copy of the section.
 func (c *CommonConfig) Clone() *CommonConfig { return clonePlain(c) }
+
+// Clone returns a copy of the section.
+func (c *UpdateConfig) Clone() *UpdateConfig { return clonePlain(c) }
 
 // Clone returns a deep copy of the section.
 func (c *ProxyConfig) Clone() *ProxyConfig {

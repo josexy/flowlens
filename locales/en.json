@@ -1573,6 +1573,13 @@
   "settingsSavedPartialRestartNotice": "Settings saved and applied; restart the proxy for: {reasons}.",
   "settingsSectionAppearance": "Appearance",
   "settingsSectionBehavior": "Behavior",
+  "settingsSectionUpdates": "Software Updates",
+  "settingsUpdatesAutomatic": "Check for updates automatically",
+  "settingsUpdatesInterval": "Check interval",
+  "settingsUpdatesEvery6Hours": "Every 6 hours",
+  "settingsUpdatesEvery12Hours": "Every 12 hours",
+  "settingsUpdatesDaily": "Daily",
+  "settingsUpdatesWeekly": "Weekly",
   "settingsSectionCache": "Cache",
   "settingsSectionCertificate": "Capture Certificate (MITM CA)",
   "settingsSectionClientCerts": "Client Certificates",
@@ -1724,6 +1731,12 @@
   "statusSwitchVerticalLayout": "Vertical layout",
   "statusTotal": "Total {count} items",
   "statusUpdateAvailable": "Update available",
+  "statusUpdateAvailableVersion": "Update available: {version}",
+  "@statusUpdateAvailableVersion": {
+    "placeholders": {
+      "version": { "type": "String" }
+    }
+  },
   "statusUpdateError": "Update failed",
   "themeAuto": "Auto",
   "themeDark": "Dark",

@@ -118,6 +118,25 @@ func TestRenderStorageSection(t *testing.T) {
 	}
 }
 
+func TestRenderGeneralUpdates(t *testing.T) {
+	for _, language := range []string{"en", "zh-Hans"} {
+		t.Run(language, func(t *testing.T) {
+			f := newFixture(t)
+			i18n.SetLocaleFunc(func() string { return language })
+			f.tester.SetLocale(language)
+			for _, enabled := range []bool{false, true} {
+				f.draft().UpdateConfig.AutoCheckEnabled = enabled
+				f.settle()
+				name := "settings-updates-" + language + "-off"
+				if enabled {
+					name = "settings-updates-" + language + "-on"
+				}
+				rendertest.ShootThemes(t, f.tester, name, func(dark bool) { setRenderTheme(t, f.data, dark); f.settle() })
+			}
+		})
+	}
+}
+
 func TestRenderCertificateStates(t *testing.T) {
 	installed := &settingservice.CACertificateTrustStatus{Supported: true, Present: true, Installed: true, SHA256Fingerprint: "ab:cd"}
 	for _, state := range []struct {

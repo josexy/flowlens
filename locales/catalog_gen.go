@@ -7432,6 +7432,76 @@ func (msgs Messages) SettingsSectionBehavior() string {
 	return Catalog.Format(msgs.locale, "settingsSectionBehavior", nil)
 }
 
+// SettingsSectionUpdates says "Software Updates"
+// in the language the app shows.
+func SettingsSectionUpdates() string { return In(i18n.Locale()).SettingsSectionUpdates() }
+
+// SettingsSectionUpdates says "Software Updates"
+// in the language of msgs.
+func (msgs Messages) SettingsSectionUpdates() string {
+	return Catalog.Format(msgs.locale, "settingsSectionUpdates", nil)
+}
+
+// SettingsUpdatesAutomatic says "Check for updates automatically"
+// in the language the app shows.
+func SettingsUpdatesAutomatic() string { return In(i18n.Locale()).SettingsUpdatesAutomatic() }
+
+// SettingsUpdatesAutomatic says "Check for updates automatically"
+// in the language of msgs.
+func (msgs Messages) SettingsUpdatesAutomatic() string {
+	return Catalog.Format(msgs.locale, "settingsUpdatesAutomatic", nil)
+}
+
+// SettingsUpdatesInterval says "Check interval"
+// in the language the app shows.
+func SettingsUpdatesInterval() string { return In(i18n.Locale()).SettingsUpdatesInterval() }
+
+// SettingsUpdatesInterval says "Check interval"
+// in the language of msgs.
+func (msgs Messages) SettingsUpdatesInterval() string {
+	return Catalog.Format(msgs.locale, "settingsUpdatesInterval", nil)
+}
+
+// SettingsUpdatesEvery6Hours says "Every 6 hours"
+// in the language the app shows.
+func SettingsUpdatesEvery6Hours() string { return In(i18n.Locale()).SettingsUpdatesEvery6Hours() }
+
+// SettingsUpdatesEvery6Hours says "Every 6 hours"
+// in the language of msgs.
+func (msgs Messages) SettingsUpdatesEvery6Hours() string {
+	return Catalog.Format(msgs.locale, "settingsUpdatesEvery6Hours", nil)
+}
+
+// SettingsUpdatesEvery12Hours says "Every 12 hours"
+// in the language the app shows.
+func SettingsUpdatesEvery12Hours() string { return In(i18n.Locale()).SettingsUpdatesEvery12Hours() }
+
+// SettingsUpdatesEvery12Hours says "Every 12 hours"
+// in the language of msgs.
+func (msgs Messages) SettingsUpdatesEvery12Hours() string {
+	return Catalog.Format(msgs.locale, "settingsUpdatesEvery12Hours", nil)
+}
+
+// SettingsUpdatesDaily says "Daily"
+// in the language the app shows.
+func SettingsUpdatesDaily() string { return In(i18n.Locale()).SettingsUpdatesDaily() }
+
+// SettingsUpdatesDaily says "Daily"
+// in the language of msgs.
+func (msgs Messages) SettingsUpdatesDaily() string {
+	return Catalog.Format(msgs.locale, "settingsUpdatesDaily", nil)
+}
+
+// SettingsUpdatesWeekly says "Weekly"
+// in the language the app shows.
+func SettingsUpdatesWeekly() string { return In(i18n.Locale()).SettingsUpdatesWeekly() }
+
+// SettingsUpdatesWeekly says "Weekly"
+// in the language of msgs.
+func (msgs Messages) SettingsUpdatesWeekly() string {
+	return Catalog.Format(msgs.locale, "settingsUpdatesWeekly", nil)
+}
+
 // SettingsSectionCache says "Cache"
 // in the language the app shows.
 func SettingsSectionCache() string { return In(i18n.Locale()).SettingsSectionCache() }
@@ -9078,6 +9148,18 @@ func StatusUpdateAvailable() string { return In(i18n.Locale()).StatusUpdateAvail
 // in the language of msgs.
 func (msgs Messages) StatusUpdateAvailable() string {
 	return Catalog.Format(msgs.locale, "statusUpdateAvailable", nil)
+}
+
+// StatusUpdateAvailableVersion says "Update available: {version}"
+// in the language the app shows.
+func StatusUpdateAvailableVersion(version string) string {
+	return In(i18n.Locale()).StatusUpdateAvailableVersion(version)
+}
+
+// StatusUpdateAvailableVersion says "Update available: {version}"
+// in the language of msgs.
+func (msgs Messages) StatusUpdateAvailableVersion(version string) string {
+	return Catalog.Format(msgs.locale, "statusUpdateAvailableVersion", map[string]any{"version": version})
 }
 
 // StatusUpdateError says "Update failed"

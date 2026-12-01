@@ -26,6 +26,7 @@ type SettingsSection string
 // Settings sections.
 const (
 	SectionCommon             SettingsSection = "common"
+	SectionUpdate             SettingsSection = "update"
 	SectionProxy              SettingsSection = "proxy"
 	SectionProcessAttribution SettingsSection = "processAttribution"
 	SectionWindow             SettingsSection = "window"
@@ -38,7 +39,7 @@ const (
 
 // editableSections are the sections the Settings window edits.
 var editableSections = []SettingsSection{
-	SectionCommon, SectionProxy, SectionProcessAttribution, SectionWindow, SectionCache,
+	SectionCommon, SectionUpdate, SectionProxy, SectionProcessAttribution, SectionWindow, SectionCache,
 	SectionHistoryRetention, SectionTrafficTable, SectionPythonPlugins, SectionShortcuts,
 }
 
@@ -48,6 +49,8 @@ func sectionField(settings *settingservice.Settings, section SettingsSection) an
 	switch section {
 	case SectionCommon:
 		return &settings.CommonConfig
+	case SectionUpdate:
+		return &settings.UpdateConfig
 	case SectionProxy:
 		return &settings.ProxyConfig
 	case SectionProcessAttribution:
@@ -114,12 +117,16 @@ type PythonRuntimeConfigurer interface {
 	GetRuntimeStatus() (*pythonpluginservice.RuntimeStatus, error)
 }
 
+// UpdateConfigApplier applies persisted preferences on the settings save worker.
+type UpdateConfigApplier func(settingservice.UpdateConfig)
+
 // SettingsDependencies are the services the settings store uses.
 type SettingsDependencies struct {
 	Backend   SettingsBackend
 	Shortcuts ShortcutApplier
 	Proxy     ProxyConfigApplier
 	Python    PythonRuntimeConfigurer
+	Update    UpdateConfigApplier
 	// ApplyLocale shows the interface in a saved language.
 	ApplyLocale func(language string)
 	// ApplyThemeMode updates the native appearance to match the interface.
@@ -426,6 +433,9 @@ func (s *SettingsStore) persist(draft *settingservice.Settings, sections []Setti
 		}
 		NormalizeSettings(persisted)
 		outcome.draft = persisted
+		if slices.Contains(ordinary, SectionUpdate) && s.deps.Update != nil {
+			s.deps.Update(*persisted.UpdateConfig)
+		}
 	}
 
 	if pythonCandidate != nil {
@@ -794,6 +804,10 @@ func MergeSettingsForSave(draft, latest *settingservice.Settings, sections []Set
 	if has(SectionProxy) {
 		merged.ProxyConfig = copied.ProxyConfig
 	}
+	if has(SectionUpdate) {
+		merged.UpdateConfig = copied.UpdateConfig
+		merged.UpdateConfig.LastCheckedAt = latest.UpdateConfig.LastCheckedAt
+	}
 	if has(SectionCache) {
 		merged.CacheConfig = copied.CacheConfig
 	}
@@ -833,6 +847,10 @@ func normalizeDetailLayout(layout settingservice.TrafficDetailLayout) settingser
 // NormalizeSettings fills missing sections and replaces invalid values with
 // their defaults.
 func NormalizeSettings(s *settingservice.Settings) {
+	if s.UpdateConfig == nil {
+		s.UpdateConfig = &settingservice.UpdateConfig{}
+	}
+	s.UpdateConfig.CheckInterval = s.UpdateConfig.CheckInterval.Normalize()
 	if s.CommonConfig == nil {
 		s.CommonConfig = &settingservice.CommonConfig{
 			LogLevel: defaultLogLevel, ThemeMode: theme.ModeLight, Language: locale.Chinese,
@@ -953,6 +971,8 @@ func (s *SettingsStore) ResetDraftToDefaults(shortcutIDs []string) {
 	}
 	NormalizeSettings(draft)
 	common := draft.CommonConfig
+	draft.UpdateConfig.AutoCheckEnabled = false
+	draft.UpdateConfig.CheckInterval = settingservice.UpdateCheckIntervalDaily
 	common.DisableAnimations = false
 	common.LogLevel, common.LogDisabled, common.AppFontFamily, common.CodeFontFamily = defaultLogLevel, false, "", ""
 	common.AppFontSize, common.CodeFontSize = theme.DefaultAppFontSize, theme.DefaultCodeFontSize

@@ -588,8 +588,8 @@ func TestLoadEmptyDatabaseUsesDefaultsUntilSave(t *testing.T) {
 	if err := svc.repository.db.QueryRow(`SELECT COUNT(*) FROM app_settings`).Scan(&sectionCount); err != nil {
 		t.Fatalf("count saved settings sections: %v", err)
 	}
-	if sectionCount != 10 {
-		t.Fatalf("settings section count after Save = %d, want 10", sectionCount)
+	if sectionCount != 11 {
+		t.Fatalf("settings section count after Save = %d, want 11", sectionCount)
 	}
 	if _, err := os.Stat(settingPath); !os.IsNotExist(err) {
 		t.Fatalf("SQLite Save unexpectedly created legacy settings file: %v", err)
@@ -892,8 +892,8 @@ func TestShortcutSettingsRoundTripPreservesDisabledAndUnknownOverrides(t *testin
 	if err := svc.repository.db.QueryRow(`SELECT COUNT(*) FROM app_settings`).Scan(&sectionCount); err != nil {
 		t.Fatalf("count settings sections: %v", err)
 	}
-	if sectionCount != 10 {
-		t.Fatalf("settings section count = %d, want 10", sectionCount)
+	if sectionCount != 11 {
+		t.Fatalf("settings section count = %d, want 11", sectionCount)
 	}
 
 	reloaded := newPersistentTestSettingService(t)

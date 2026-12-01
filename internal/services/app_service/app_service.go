@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/josexy/flowlens/internal/serviceruntime"
@@ -53,10 +54,15 @@ type Events struct {
 
 type AppService struct {
 	// Events publishes update state changes.
-	Events          Events
-	updateEngine    UpdateEngine
-	updateApplyMode UpdateApplyMode
-	updates         *updateController
+	Events              Events
+	updateEngine        UpdateEngine
+	updateApplyMode     UpdateApplyMode
+	updates             *updateController
+	autoUpdateMu        sync.Mutex
+	autoUpdateConfig    AutoUpdateCheckConfig
+	updateLastCheckedAt time.Time
+	updateOnChecked     func(time.Time)
+	updateScheduler     *updateScheduler
 
 	restartMu        sync.Mutex
 	restartRequester func()
@@ -105,6 +111,11 @@ func (a *AppService) ServiceStartup(ctx context.Context) error {
 		return nil
 	}
 	a.updates = newUpdateController(a.updateEngine, Version(), a.updateApplyMode, a.Events.UpdateState.Publish, a.requestRestart)
+	a.autoUpdateMu.Lock()
+	a.updateScheduler = newUpdateScheduler(a.updates, a.autoUpdateConfig, a.updateLastCheckedAt, a.updateOnChecked)
+	a.updates.onChecked = a.updateScheduler.checked
+	a.updateScheduler.start(ctx)
+	a.autoUpdateMu.Unlock()
 	return nil
 }
 
@@ -124,6 +135,12 @@ func (a *AppService) ServiceShutdown() error {
 // idempotent because graceful shutdown and the service lifecycle may
 // both reach it.
 func (a *AppService) ShutdownUpdater() {
+	a.autoUpdateMu.Lock()
+	scheduler := a.updateScheduler
+	a.autoUpdateMu.Unlock()
+	if scheduler != nil {
+		scheduler.stop()
+	}
 	if a.updates != nil {
 		a.updates.Shutdown()
 	}

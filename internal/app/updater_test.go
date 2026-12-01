@@ -57,6 +57,33 @@ func TestMygoEngineMapsTheRelease(t *testing.T) {
 	}
 }
 
+func TestMygoEngineRetainsAvailableInstallAfterCheckFailure(t *testing.T) {
+	installed := 0
+	f := newEngineFixture(func(context.Context, func(int64, int64)) error { installed++; return nil })
+	if _, err := f.engine.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.check = func(context.Context) (*availableUpdate, error) { return nil, errors.New("offline") }
+	if _, err := f.engine.Check(context.Background()); err == nil {
+		t.Fatal("missing check error")
+	}
+	if err := f.engine.DownloadAndInstall(context.Background()); err != nil || installed != 1 {
+		t.Fatalf("install after error: %v, %d", err, installed)
+	}
+}
+
+func TestAutoUpdateCheckConfig(t *testing.T) {
+	for _, tc := range []struct {
+		value settingservice.UpdateCheckInterval
+		hours time.Duration
+	}{{"6h", 6}, {"12h", 12}, {"24h", 24}, {"168h", 168}, {"invalid", 24}} {
+		got := autoUpdateCheckConfig(settingservice.UpdateConfig{AutoCheckEnabled: true, CheckInterval: tc.value})
+		if !got.Enabled || got.Interval != tc.hours*time.Hour {
+			t.Fatalf("%s mapped to %+v", tc.value, got)
+		}
+	}
+}
+
 func TestMygoEngineMeasuresDownload(t *testing.T) {
 	var f *engineFixture
 	f = newEngineFixture(func(_ context.Context, progress func(int64, int64)) error {

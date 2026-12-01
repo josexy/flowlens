@@ -85,6 +85,87 @@ func TestDraftIsIndependentOfCurrent(t *testing.T) {
 	}
 }
 
+func TestUpdateSettingsSavePreservesTimestampAndAppliesConfiguration(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	var applied []settingservice.UpdateConfig
+	h.store.deps.Update = func(config settingservice.UpdateConfig) { applied = append(applied, config) }
+	h.store.BeginEdit()
+	h.store.Draft.UpdateConfig.AutoCheckEnabled = true
+	h.store.Draft.UpdateConfig.CheckInterval = settingservice.UpdateCheckIntervalWeekly
+	h.store.SyncDirty()
+	if !slices.Equal(h.store.DirtySections(), []SettingsSection{SectionUpdate}) {
+		t.Fatalf("dirty=%v", h.store.DirtySections())
+	}
+	if err := h.service.SaveUpdateLastCheckedAt(123); err != nil {
+		t.Fatal(err)
+	}
+	var saveErr error
+	if !h.store.Save(func(_ SaveResult, err error) { saveErr = err }) {
+		t.Fatal("save refused")
+	}
+	h.settle()
+	if saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	want := settingservice.UpdateConfig{AutoCheckEnabled: true, CheckInterval: settingservice.UpdateCheckIntervalWeekly, LastCheckedAt: 123}
+	if len(applied) != 1 || applied[0] != want || *h.store.Current.UpdateConfig != want || h.store.Dirty() {
+		t.Fatalf("saved=%+v applied=%+v", h.store.Current.UpdateConfig, applied)
+	}
+	h.store.Draft.CommonConfig.AppFontSize++
+	h.store.SyncDirty()
+	h.store.Save(nil)
+	h.settle()
+	if len(applied) != 1 {
+		t.Fatal("unrelated save reapplied update schedule")
+	}
+	h.store.ResetDraftToDefaults(nil)
+	if got := *h.store.Draft.UpdateConfig; got.AutoCheckEnabled || got.CheckInterval != settingservice.UpdateCheckIntervalDaily || got.LastCheckedAt != 123 {
+		t.Fatalf("reset=%+v", got)
+	}
+}
+
+func TestUpdateSettingsMergeAndNormalization(t *testing.T) {
+	draft, latest := &settingservice.Settings{}, &settingservice.Settings{}
+	NormalizeSettings(draft)
+	NormalizeSettings(latest)
+	draft.UpdateConfig.AutoCheckEnabled = true
+	draft.UpdateConfig.CheckInterval = settingservice.UpdateCheckInterval6Hours
+	draft.UpdateConfig.LastCheckedAt = 1
+	latest.UpdateConfig.LastCheckedAt = 2
+	merged := MergeSettingsForSave(draft, latest, []SettingsSection{SectionUpdate})
+	if !merged.UpdateConfig.AutoCheckEnabled || merged.UpdateConfig.CheckInterval != settingservice.UpdateCheckInterval6Hours || merged.UpdateConfig.LastCheckedAt != 2 {
+		t.Fatalf("merge=%+v", merged.UpdateConfig)
+	}
+	merged.UpdateConfig.LastCheckedAt = 3
+	if latest.UpdateConfig.LastCheckedAt != 2 || draft.UpdateConfig.LastCheckedAt != 1 {
+		t.Fatal("merge aliases input")
+	}
+	draft.UpdateConfig.CheckInterval = "invalid"
+	NormalizeSettings(draft)
+	if draft.UpdateConfig.CheckInterval != settingservice.UpdateCheckIntervalDaily {
+		t.Fatal("invalid interval survived")
+	}
+}
+
+func TestFailedUpdateSettingsSaveDoesNotApplySchedule(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.store.deps.Backend = failingSettingsBackend{SettingsBackend: h.service}
+	h.store.deps.Update = func(settingservice.UpdateConfig) { t.Error("failed save applied schedule") }
+	h.store.BeginEdit()
+	h.store.Draft.UpdateConfig.AutoCheckEnabled = true
+	h.store.SyncDirty()
+	var saveErr error
+	h.store.Save(func(_ SaveResult, err error) { saveErr = err })
+	h.settle()
+	if saveErr == nil || !h.store.Dirty() {
+		t.Fatal("save failure lost dirty state")
+	}
+}
+
+type failingSettingsBackend struct{ SettingsBackend }
+
+func (failingSettingsBackend) Save() error { return errors.New("test save failure") }
+
 func TestNewerPreferencesSurviveASettingsSave(t *testing.T) {
 	h := newHarness(t, nil, nil)
 	h.store.BeginEdit()

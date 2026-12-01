@@ -18,6 +18,7 @@ type generalState struct {
 	appFont, codeFont                                      nui.SelectMenuState
 	appValue, codeValue                                    nui.SelectionState[string]
 	primaryChoice, neutralChoice, frameChoice, closeChoice widgets.SelectState[string]
+	updateInterval                                         widgets.SelectState[settingservice.UpdateCheckInterval]
 	fontLocale, appFamily, codeFamily                      string
 	fontRevision, seenFontRevision                         uint64
 	fontReady                                              bool
@@ -229,5 +230,25 @@ func (v *View) generalPage(c *ui.Context, palette nui.Theme, draft *settingservi
 		if window.FrameMode != v.Data.Settings.ActiveFrameMode {
 			nui.Alert(c.Key("restart"), palette, nui.AlertOptions{Title: locales.SettingsWindowFrameModeRestartNotice(), Color: nui.Warning, Variant: nui.Soft})
 		}
+	})
+	v.section(c, palette, "updates", locales.SettingsSectionUpdates(), false, nil, func() {
+		config := draft.UpdateConfig
+		row(c, palette, "automatic", locales.SettingsUpdatesAutomatic(), "", func() {
+			nui.Switch(c.Key("switch"), palette, &config.AutoCheckEnabled, nui.SwitchOptions{Disabled: v.committing}).
+				DimDisabled(false).Label(locales.SettingsUpdatesAutomatic())
+		})
+		row(c, palette, "interval", locales.SettingsUpdatesInterval(), "", func() {
+			ui.Box(c.Key("menu")).Width(320).Children(func() {
+				nui.Select(c.Key("select"), palette, &config.CheckInterval, state.updateInterval.Prepare(c.Locale(), func() []nui.Option[settingservice.UpdateCheckInterval] {
+					return []nui.Option[settingservice.UpdateCheckInterval]{
+						{Value: settingservice.UpdateCheckInterval6Hours, Label: locales.SettingsUpdatesEvery6Hours()},
+						{Value: settingservice.UpdateCheckInterval12Hours, Label: locales.SettingsUpdatesEvery12Hours()},
+						{Value: settingservice.UpdateCheckIntervalDaily, Label: locales.SettingsUpdatesDaily()},
+						{Value: settingservice.UpdateCheckIntervalWeekly, Label: locales.SettingsUpdatesWeekly()},
+					}
+				}), nui.SelectOptions{Label: locales.SettingsUpdatesInterval(), Disabled: !config.AutoCheckEnabled}).
+					DimDisabled(!config.AutoCheckEnabled)
+			})
+		})
 	})
 }

@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	settingsSectionUpdate             = "update"
 	settingsSectionCommon             = "common"
 	settingsSectionProxy              = "proxy"
 	settingsSectionWindow             = "window"
@@ -167,11 +168,30 @@ func (r *settingRepository) savePythonPluginConfig(ctx context.Context, config *
 	return nil
 }
 
+func (r *settingRepository) saveUpdateConfig(ctx context.Context, config *UpdateConfig) error {
+	payload, err := json.Marshal(config)
+	if err != nil {
+		return fmt.Errorf("encode update settings: %w", err)
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO app_settings(section, payload_version, payload_json, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(section) DO UPDATE SET
+			payload_version = excluded.payload_version,
+			payload_json = excluded.payload_json,
+			updated_at = excluded.updated_at
+	`, settingsSectionUpdate, settingsPayloadVersion, payload, time.Now().UnixMilli()); err != nil {
+		return fmt.Errorf("save update settings: %w", err)
+	}
+	return nil
+}
+
 func saveSettingsTx(ctx context.Context, tx *sql.Tx, settings *Settings) error {
 	if settings == nil {
 		return fmt.Errorf("settings cannot be nil")
 	}
 	sections := []settingSection{
+		{name: settingsSectionUpdate, value: settings.UpdateConfig},
 		{name: settingsSectionCommon, value: settings.CommonConfig},
 		{name: settingsSectionProxy, value: settings.ProxyConfig},
 		{name: settingsSectionWindow, value: settings.WindowConfig},
@@ -208,6 +228,12 @@ func saveSettingsTx(ctx context.Context, tx *sql.Tx, settings *Settings) error {
 
 func decodeSettingSection(settings *Settings, section string, payload []byte) error {
 	switch section {
+	case settingsSectionUpdate:
+		var value *UpdateConfig
+		if err := json.Unmarshal(payload, &value); err != nil || value == nil {
+			return settingSectionDecodeError(section, err)
+		}
+		settings.UpdateConfig = value
 	case settingsSectionCommon:
 		var value *CommonConfig
 		if err := json.Unmarshal(payload, &value); err != nil || value == nil {
@@ -292,6 +318,7 @@ func settingSectionDecodeError(section string, err error) error {
 func isKnownSettingsSection(section string) bool {
 	switch section {
 	case settingsSectionCommon,
+		settingsSectionUpdate,
 		settingsSectionProxy,
 		settingsSectionWindow,
 		settingsSectionCache,

@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/netproxy"
 	appservice "github.com/josexy/flowlens/internal/services/app_service"
+	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 )
 
 const (
@@ -28,6 +29,10 @@ const (
 )
 
 var errManualInstall = errors.New("this installation must be updated manually")
+
+func autoUpdateCheckConfig(config settingservice.UpdateConfig) appservice.AutoUpdateCheckConfig {
+	return appservice.AutoUpdateCheckConfig{Enabled: config.AutoCheckEnabled, Interval: config.CheckInterval.Duration()}
+}
 
 // configureUpdates picks how this installation is updated: in place when MyGo
 // can replace it, otherwise from the release page.
@@ -79,6 +84,12 @@ func newMygoEngine(reporter updateReporter) *mygoEngine {
 // Check implements appservice.UpdateEngine.
 func (e *mygoEngine) Check(ctx context.Context) (*appservice.Release, error) {
 	found, err := e.check(ctx)
+	if err != nil || ctx.Err() != nil {
+		if err == nil {
+			err = ctx.Err()
+		}
+		return nil, err
+	}
 	e.mu.Lock()
 	e.latest = found
 	e.mu.Unlock()
