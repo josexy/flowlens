@@ -31,12 +31,12 @@ func TestRenderAvailableUpdateButton(t *testing.T) {
 		frame := f.tester.Image()
 		dotX, dotY := int(bounds.X+bounds.W-4.5), int(bounds.Y+4.5)
 		wantDot := color.RGBA{R: palette.Success.R, G: palette.Success.G, B: palette.Success.B, A: palette.Success.A}
-		if pixel := frame.RGBAAt(dotX, dotY); pixel != wantDot {
-			t.Fatalf("dark=%v: top-right notification dot=%v, want %v", dark, pixel, wantDot)
+		if pixel := frame.RGBAAt(dotX, dotY); !nearColor(pixel, wantDot, 10) {
+			t.Fatalf("dark=%v: top-right notification dot=%v, want near %v", dark, pixel, wantDot)
 		}
 		wantRing := color.RGBA{R: palette.Background.R, G: palette.Background.G, B: palette.Background.B, A: palette.Background.A}
-		if pixel := frame.RGBAAt(dotX, int(bounds.Y+1)); pixel != wantRing || pixel == wantDot {
-			t.Fatalf("dark=%v: notification ring=%v, want distinct background %v", dark, pixel, wantRing)
+		if pixel := frame.RGBAAt(dotX, int(bounds.Y+1)); !nearColor(pixel, wantRing, 10) || nearColor(pixel, wantDot, 10) {
+			t.Fatalf("dark=%v: notification ring=%v, want distinct background near %v", dark, pixel, wantRing)
 		}
 		suffix := "light"
 		if dark {
@@ -45,6 +45,17 @@ func TestRenderAvailableUpdateButton(t *testing.T) {
 		rendertest.Shoot(t, f.tester, "status-update-button-"+suffix)
 		rendertest.RequireTooltip(t, f.tester, label, label)
 	}
+}
+
+// nearColor allows slight renderer antialiasing along curved edges across platforms.
+func nearColor(a, b color.RGBA, tolerance int) bool {
+	diff := func(x, y uint8) int {
+		if x > y {
+			return int(x - y)
+		}
+		return int(y - x)
+	}
+	return diff(a.R, b.R) <= tolerance && diff(a.G, b.G) <= tolerance && diff(a.B, b.B) <= tolerance && diff(a.A, b.A) <= tolerance
 }
 
 func setRenderTheme(t *testing.T, data *store.Store, dark bool) {
