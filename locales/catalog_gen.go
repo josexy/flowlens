@@ -12823,3 +12823,429 @@ func WorkspaceWebsocketClientUrlPlaceholder() string {
 func (msgs Messages) WorkspaceWebsocketClientUrlPlaceholder() string {
 	return Catalog.Format(msgs.locale, "workspaceWebsocketClientUrlPlaceholder", nil)
 }
+
+// BreakpointRulesQuitTitle says "Unsaved breakpoint rules"
+// in the language the app shows.
+func BreakpointRulesQuitTitle() string { return In(i18n.Locale()).BreakpointRulesQuitTitle() }
+
+// BreakpointRulesQuitTitle says "Unsaved breakpoint rules"
+// in the language of msgs.
+func (msgs Messages) BreakpointRulesQuitTitle() string {
+	return Catalog.Format(msgs.locale, "breakpointRulesQuitTitle", nil)
+}
+
+// BreakpointRulesNoRules says "No breakpoint rules"
+// in the language the app shows.
+func BreakpointRulesNoRules() string { return In(i18n.Locale()).BreakpointRulesNoRules() }
+
+// BreakpointRulesNoRules says "No breakpoint rules"
+// in the language of msgs.
+func (msgs Messages) BreakpointRulesNoRules() string {
+	return Catalog.Format(msgs.locale, "breakpointRulesNoRules", nil)
+}
+
+// BreakpointRulesEnableAll says "Enable breakpoints"
+// in the language the app shows.
+func BreakpointRulesEnableAll() string { return In(i18n.Locale()).BreakpointRulesEnableAll() }
+
+// BreakpointRulesEnableAll says "Enable breakpoints"
+// in the language of msgs.
+func (msgs Messages) BreakpointRulesEnableAll() string {
+	return Catalog.Format(msgs.locale, "breakpointRulesEnableAll", nil)
+}
+
+// MenuBreakpoints says "Breakpoints"
+// in the language the app shows.
+func MenuBreakpoints() string { return In(i18n.Locale()).MenuBreakpoints() }
+
+// MenuBreakpoints says "Breakpoints"
+// in the language of msgs.
+func (msgs Messages) MenuBreakpoints() string {
+	return Catalog.Format(msgs.locale, "menuBreakpoints", nil)
+}
+
+// ShortcutsCommandsWorkbenchBreakpoints says "Open Breakpoints"
+// in the language the app shows.
+func ShortcutsCommandsWorkbenchBreakpoints() string {
+	return In(i18n.Locale()).ShortcutsCommandsWorkbenchBreakpoints()
+}
+
+// ShortcutsCommandsWorkbenchBreakpoints says "Open Breakpoints"
+// in the language of msgs.
+func (msgs Messages) ShortcutsCommandsWorkbenchBreakpoints() string {
+	return Catalog.Format(msgs.locale, "shortcutsCommandsWorkbenchBreakpoints", nil)
+}
+
+// BreakpointsDisableExecuteAll says "Disable & Execute All"
+// in the language the app shows.
+func BreakpointsDisableExecuteAll() string { return In(i18n.Locale()).BreakpointsDisableExecuteAll() }
+
+// BreakpointsDisableExecuteAll says "Disable & Execute All"
+// in the language of msgs.
+func (msgs Messages) BreakpointsDisableExecuteAll() string {
+	return Catalog.Format(msgs.locale, "breakpointsDisableExecuteAll", nil)
+}
+
+// BreakpointsPhaseRequired says "Select Request, Response, or both"
+// in the language the app shows.
+func BreakpointsPhaseRequired() string { return In(i18n.Locale()).BreakpointsPhaseRequired() }
+
+// BreakpointsPhaseRequired says "Select Request, Response, or both"
+// in the language of msgs.
+func (msgs Messages) BreakpointsPhaseRequired() string {
+	return Catalog.Format(msgs.locale, "breakpointsPhaseRequired", nil)
+}
+
+// BreakpointsPhases says "Pause at"
+// in the language the app shows.
+func BreakpointsPhases() string { return In(i18n.Locale()).BreakpointsPhases() }
+
+// BreakpointsPhases says "Pause at"
+// in the language of msgs.
+func (msgs Messages) BreakpointsPhases() string {
+	return Catalog.Format(msgs.locale, "breakpointsPhases", nil)
+}
+
+// BreakpointsBroadWarning says "Broad pattern may stall system-proxy traffic. Use Disable & Execute All to release."
+// in the language the app shows.
+func BreakpointsBroadWarning() string { return In(i18n.Locale()).BreakpointsBroadWarning() }
+
+// BreakpointsBroadWarning says "Broad pattern may stall system-proxy traffic. Use Disable & Execute All to release."
+// in the language of msgs.
+func (msgs Messages) BreakpointsBroadWarning() string {
+	return Catalog.Format(msgs.locale, "breakpointsBroadWarning", nil)
+}
+
+// BreakpointsExecutor says "Breakpoints Executor"
+// in the language the app shows.
+func BreakpointsExecutor() string { return In(i18n.Locale()).BreakpointsExecutor() }
+
+// BreakpointsExecutor says "Breakpoints Executor"
+// in the language of msgs.
+func (msgs Messages) BreakpointsExecutor() string {
+	return Catalog.Format(msgs.locale, "breakpointsExecutor", nil)
+}
+
+// BreakpointsWaiting says "{count} paused"
+// in the language the app shows.
+func BreakpointsWaiting(count string) string { return In(i18n.Locale()).BreakpointsWaiting(count) }
+
+// BreakpointsWaiting says "{count} paused"
+// in the language of msgs.
+func (msgs Messages) BreakpointsWaiting(count string) string {
+	return Catalog.Format(msgs.locale, "breakpointsWaiting", map[string]any{"count": count})
+}
+
+// BreakpointsPaused says "Paused"
+// in the language the app shows.
+func BreakpointsPaused() string { return In(i18n.Locale()).BreakpointsPaused() }
+
+// BreakpointsPaused says "Paused"
+// in the language of msgs.
+func (msgs Messages) BreakpointsPaused() string {
+	return Catalog.Format(msgs.locale, "breakpointsPaused", nil)
+}
+
+// BreakpointsOpenExecutor says "Open breakpoint"
+// in the language the app shows.
+func BreakpointsOpenExecutor() string { return In(i18n.Locale()).BreakpointsOpenExecutor() }
+
+// BreakpointsOpenExecutor says "Open breakpoint"
+// in the language of msgs.
+func (msgs Messages) BreakpointsOpenExecutor() string {
+	return Catalog.Format(msgs.locale, "breakpointsOpenExecutor", nil)
+}
+
+// BreakpointsQueueFull says "Breakpoint queue full (64)"
+// in the language the app shows.
+func BreakpointsQueueFull() string { return In(i18n.Locale()).BreakpointsQueueFull() }
+
+// BreakpointsQueueFull says "Breakpoint queue full (64)"
+// in the language of msgs.
+func (msgs Messages) BreakpointsQueueFull() string {
+	return Catalog.Format(msgs.locale, "breakpointsQueueFull", nil)
+}
+
+// BreakpointsSkipped says "{rule}: skipped ({reason})"
+// in the language the app shows.
+func BreakpointsSkipped(reason string, rule string) string {
+	return In(i18n.Locale()).BreakpointsSkipped(reason, rule)
+}
+
+// BreakpointsSkipped says "{rule}: skipped ({reason})"
+// in the language of msgs.
+func (msgs Messages) BreakpointsSkipped(reason string, rule string) string {
+	return Catalog.Format(msgs.locale, "breakpointsSkipped", map[string]any{"reason": reason, "rule": rule})
+}
+
+// BreakpointsExecute says "Execute"
+// in the language the app shows.
+func BreakpointsExecute() string { return In(i18n.Locale()).BreakpointsExecute() }
+
+// BreakpointsExecute says "Execute"
+// in the language of msgs.
+func (msgs Messages) BreakpointsExecute() string {
+	return Catalog.Format(msgs.locale, "breakpointsExecute", nil)
+}
+
+// BreakpointsExecuteSkip says "Skip Remaining"
+// in the language the app shows.
+func BreakpointsExecuteSkip() string { return In(i18n.Locale()).BreakpointsExecuteSkip() }
+
+// BreakpointsExecuteSkip says "Skip Remaining"
+// in the language of msgs.
+func (msgs Messages) BreakpointsExecuteSkip() string {
+	return Catalog.Format(msgs.locale, "breakpointsExecuteSkip", nil)
+}
+
+// BreakpointsAbort says "Abort"
+// in the language the app shows.
+func BreakpointsAbort() string { return In(i18n.Locale()).BreakpointsAbort() }
+
+// BreakpointsAbort says "Abort"
+// in the language of msgs.
+func (msgs Messages) BreakpointsAbort() string {
+	return Catalog.Format(msgs.locale, "breakpointsAbort", nil)
+}
+
+// BreakpointsExecuteAll says "Execute All"
+// in the language the app shows.
+func BreakpointsExecuteAll() string { return In(i18n.Locale()).BreakpointsExecuteAll() }
+
+// BreakpointsExecuteAll says "Execute All"
+// in the language of msgs.
+func (msgs Messages) BreakpointsExecuteAll() string {
+	return Catalog.Format(msgs.locale, "breakpointsExecuteAll", nil)
+}
+
+// BreakpointsAbortAll says "Abort All"
+// in the language the app shows.
+func BreakpointsAbortAll() string { return In(i18n.Locale()).BreakpointsAbortAll() }
+
+// BreakpointsAbortAll says "Abort All"
+// in the language of msgs.
+func (msgs Messages) BreakpointsAbortAll() string {
+	return Catalog.Format(msgs.locale, "breakpointsAbortAll", nil)
+}
+
+// BreakpointsHide says "Hide & Wait"
+// in the language the app shows.
+func BreakpointsHide() string { return In(i18n.Locale()).BreakpointsHide() }
+
+// BreakpointsHide says "Hide & Wait"
+// in the language of msgs.
+func (msgs Messages) BreakpointsHide() string {
+	return Catalog.Format(msgs.locale, "breakpointsHide", nil)
+}
+
+// BreakpointsClosePrompt says "Paused exchanges remain. Execute, abort, or hide and keep waiting."
+// in the language the app shows.
+func BreakpointsClosePrompt() string { return In(i18n.Locale()).BreakpointsClosePrompt() }
+
+// BreakpointsClosePrompt says "Paused exchanges remain. Execute, abort, or hide and keep waiting."
+// in the language of msgs.
+func (msgs Messages) BreakpointsClosePrompt() string {
+	return Catalog.Format(msgs.locale, "breakpointsClosePrompt", nil)
+}
+
+// BreakpointsQuitPrompt says "Resolve paused exchanges before quitting or restarting."
+// in the language the app shows.
+func BreakpointsQuitPrompt() string { return In(i18n.Locale()).BreakpointsQuitPrompt() }
+
+// BreakpointsQuitPrompt says "Resolve paused exchanges before quitting or restarting."
+// in the language of msgs.
+func (msgs Messages) BreakpointsQuitPrompt() string {
+	return Catalog.Format(msgs.locale, "breakpointsQuitPrompt", nil)
+}
+
+// BreakpointsEmptyQueue says "No paused exchanges"
+// in the language the app shows.
+func BreakpointsEmptyQueue() string { return In(i18n.Locale()).BreakpointsEmptyQueue() }
+
+// BreakpointsEmptyQueue says "No paused exchanges"
+// in the language of msgs.
+func (msgs Messages) BreakpointsEmptyQueue() string {
+	return Catalog.Format(msgs.locale, "breakpointsEmptyQueue", nil)
+}
+
+// BreakpointsHTTP1Note says "HTTP/1 Abort closes the connection and may affect pipelined requests; later requests can wait behind earlier pauses."
+// in the language the app shows.
+func BreakpointsHTTP1Note() string { return In(i18n.Locale()).BreakpointsHTTP1Note() }
+
+// BreakpointsHTTP1Note says "HTTP/1 Abort closes the connection and may affect pipelined requests; later requests can wait behind earlier pauses."
+// in the language of msgs.
+func (msgs Messages) BreakpointsHTTP1Note() string {
+	return Catalog.Format(msgs.locale, "breakpointsHTTP1Note", nil)
+}
+
+// BreakpointsBodyless says "No body for this method or status."
+// in the language the app shows.
+func BreakpointsBodyless() string { return In(i18n.Locale()).BreakpointsBodyless() }
+
+// BreakpointsBodyless says "No body for this method or status."
+// in the language of msgs.
+func (msgs Messages) BreakpointsBodyless() string {
+	return Catalog.Format(msgs.locale, "breakpointsBodyless", nil)
+}
+
+// BreakpointsReadOnlyBody says "Body is read-only: {reason}"
+// in the language the app shows.
+func BreakpointsReadOnlyBody(reason string) string {
+	return In(i18n.Locale()).BreakpointsReadOnlyBody(reason)
+}
+
+// BreakpointsReadOnlyBody says "Body is read-only: {reason}"
+// in the language of msgs.
+func (msgs Messages) BreakpointsReadOnlyBody(reason string) string {
+	return Catalog.Format(msgs.locale, "breakpointsReadOnlyBody", map[string]any{"reason": reason})
+}
+
+// BreakpointsExecutions says "Breakpoints (live only)"
+// in the language the app shows.
+func BreakpointsExecutions() string { return In(i18n.Locale()).BreakpointsExecutions() }
+
+// BreakpointsExecutions says "Breakpoints (live only)"
+// in the language of msgs.
+func (msgs Messages) BreakpointsExecutions() string {
+	return Catalog.Format(msgs.locale, "breakpointsExecutions", nil)
+}
+
+// BreakpointsOriginalRequest says "Original request"
+// in the language the app shows.
+func BreakpointsOriginalRequest() string { return In(i18n.Locale()).BreakpointsOriginalRequest() }
+
+// BreakpointsOriginalRequest says "Original request"
+// in the language of msgs.
+func (msgs Messages) BreakpointsOriginalRequest() string {
+	return Catalog.Format(msgs.locale, "breakpointsOriginalRequest", nil)
+}
+
+// BreakpointsExecuted says "Executed"
+// in the language the app shows.
+func BreakpointsExecuted() string { return In(i18n.Locale()).BreakpointsExecuted() }
+
+// BreakpointsExecuted says "Executed"
+// in the language of msgs.
+func (msgs Messages) BreakpointsExecuted() string {
+	return Catalog.Format(msgs.locale, "breakpointsExecuted", nil)
+}
+
+// BreakpointsAborted says "Aborted"
+// in the language the app shows.
+func BreakpointsAborted() string { return In(i18n.Locale()).BreakpointsAborted() }
+
+// BreakpointsAborted says "Aborted"
+// in the language of msgs.
+func (msgs Messages) BreakpointsAborted() string {
+	return Catalog.Format(msgs.locale, "breakpointsAborted", nil)
+}
+
+// BreakpointsSkippedOutcome says "Skipped"
+// in the language the app shows.
+func BreakpointsSkippedOutcome() string { return In(i18n.Locale()).BreakpointsSkippedOutcome() }
+
+// BreakpointsSkippedOutcome says "Skipped"
+// in the language of msgs.
+func (msgs Messages) BreakpointsSkippedOutcome() string {
+	return Catalog.Format(msgs.locale, "breakpointsSkippedOutcome", nil)
+}
+
+// BreakpointsWait says "Wait: {duration}"
+// in the language the app shows.
+func BreakpointsWait(duration string) string { return In(i18n.Locale()).BreakpointsWait(duration) }
+
+// BreakpointsWait says "Wait: {duration}"
+// in the language of msgs.
+func (msgs Messages) BreakpointsWait(duration string) string {
+	return Catalog.Format(msgs.locale, "breakpointsWait", map[string]any{"duration": duration})
+}
+
+// BreakpointsExecuteSkipHint says "Execute and skip remaining rules in this phase"
+// in the language the app shows.
+func BreakpointsExecuteSkipHint() string { return In(i18n.Locale()).BreakpointsExecuteSkipHint() }
+
+// BreakpointsExecuteSkipHint says "Execute and skip remaining rules in this phase"
+// in the language of msgs.
+func (msgs Messages) BreakpointsExecuteSkipHint() string {
+	return Catalog.Format(msgs.locale, "breakpointsExecuteSkipHint", nil)
+}
+
+// BreakpointsRewritten says "Rewritten"
+// in the language the app shows.
+func BreakpointsRewritten() string { return In(i18n.Locale()).BreakpointsRewritten() }
+
+// BreakpointsRewritten says "Rewritten"
+// in the language of msgs.
+func (msgs Messages) BreakpointsRewritten() string {
+	return Catalog.Format(msgs.locale, "breakpointsRewritten", nil)
+}
+
+// BreakpointsRequestBody says "Request body"
+// in the language the app shows.
+func BreakpointsRequestBody() string { return In(i18n.Locale()).BreakpointsRequestBody() }
+
+// BreakpointsRequestBody says "Request body"
+// in the language of msgs.
+func (msgs Messages) BreakpointsRequestBody() string {
+	return Catalog.Format(msgs.locale, "breakpointsRequestBody", nil)
+}
+
+// BreakpointsResponseBody says "Response body"
+// in the language the app shows.
+func BreakpointsResponseBody() string { return In(i18n.Locale()).BreakpointsResponseBody() }
+
+// BreakpointsResponseBody says "Response body"
+// in the language of msgs.
+func (msgs Messages) BreakpointsResponseBody() string {
+	return Catalog.Format(msgs.locale, "breakpointsResponseBody", nil)
+}
+
+// BreakpointsRestore says "Revert changes"
+// in the language the app shows.
+func BreakpointsRestore() string { return In(i18n.Locale()).BreakpointsRestore() }
+
+// BreakpointsRestore says "Revert changes"
+// in the language of msgs.
+func (msgs Messages) BreakpointsRestore() string {
+	return Catalog.Format(msgs.locale, "breakpointsRestore", nil)
+}
+
+// BreakpointsRestoreTab says "Revert tab"
+// in the language the app shows.
+func BreakpointsRestoreTab() string { return In(i18n.Locale()).BreakpointsRestoreTab() }
+
+// BreakpointsRestoreTab says "Revert tab"
+// in the language of msgs.
+func (msgs Messages) BreakpointsRestoreTab() string {
+	return Catalog.Format(msgs.locale, "breakpointsRestoreTab", nil)
+}
+
+// BreakpointsOriginalURL says "Original URL"
+// in the language the app shows.
+func BreakpointsOriginalURL() string { return In(i18n.Locale()).BreakpointsOriginalURL() }
+
+// BreakpointsOriginalURL says "Original URL"
+// in the language of msgs.
+func (msgs Messages) BreakpointsOriginalURL() string {
+	return Catalog.Format(msgs.locale, "breakpointsOriginalURL", nil)
+}
+
+// BreakpointsFinalURL says "Final URL"
+// in the language the app shows.
+func BreakpointsFinalURL() string { return In(i18n.Locale()).BreakpointsFinalURL() }
+
+// BreakpointsFinalURL says "Final URL"
+// in the language of msgs.
+func (msgs Messages) BreakpointsFinalURL() string {
+	return Catalog.Format(msgs.locale, "breakpointsFinalURL", nil)
+}
+
+// BreakpointsRule says "Rule"
+// in the language the app shows.
+func BreakpointsRule() string { return In(i18n.Locale()).BreakpointsRule() }
+
+// BreakpointsRule says "Rule"
+// in the language of msgs.
+func (msgs Messages) BreakpointsRule() string {
+	return Catalog.Format(msgs.locale, "breakpointsRule", nil)
+}

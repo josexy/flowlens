@@ -30,6 +30,7 @@ const (
 
 // Host is what the workspace needs from the rest of the application.
 type Host struct {
+	OpenBreakpoint func(entry *logic.TrafficEntry)
 	// ListLocalIPs lists the addresses the proxy can listen on. It runs in a background job.
 	ListLocalIPs func() []settingservice.LocalIPAddress
 	// Resend sends a captured request again.
@@ -104,7 +105,8 @@ func New(data *store.Store, host Host, dispatcher *shortcuts.Dispatcher, notifie
 		w.exporter = &Exporter{Host: *host.Export, Runtime: data.Runtime, Notifier: notifier}
 	}
 	deps := TableDependencies{
-		Settings: data.Settings, Notifier: notifier, Confirm: confirm, Icons: icons,
+		OpenBreakpoint: host.OpenBreakpoint,
+		Settings:       data.Settings, Notifier: notifier, Confirm: confirm, Icons: icons,
 		Resend: host.Resend, OpenEditor: host.OpenEditor, Exporter: w.exporter,
 		Runtime: data.Runtime, MacOS: shortcuts.IsMacOS(),
 	}

@@ -145,6 +145,9 @@ func (t *Table) entryMenuItems(entries []*logic.TrafficEntry) []nui.MenuItem {
 		items = append(items, t.exportMenuItem(entries))
 	}
 	canCurl := func(entry *logic.TrafficEntry) bool { return logic.CapabilitiesOf(entry).CanCopyCurl }
+	if !multiple && first.BreakpointState != "" && t.historyKey() == "" && t.deps.OpenBreakpoint != nil {
+		items = append(items, nui.MenuItem{ID: "breakpoint", Label: locales.BreakpointsOpenExecutor(), OnSelect: func() { t.deps.OpenBreakpoint(first) }})
+	}
 	if anyOf(entries, canCurl) {
 		items = append(items, widgets.MenuSeparator("d1"),
 			nui.MenuItem{ID: "copy-curl", Label: locales.ContextMenuTrafficTableCopyCurl(), OnSelect: func() { t.copyCurl(entries) }})

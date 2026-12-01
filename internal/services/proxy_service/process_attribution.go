@@ -801,6 +801,7 @@ func processEqual(left, right *ProcessInfo) bool {
 func cloneTrafficEntryForEvent(entry *TrafficEntry) *TrafficEntry {
 	clone := *entry
 	clone.RewriteExecutions = append([]RewriteExecution(nil), entry.RewriteExecutions...)
+	clone.BreakpointExecutions = append([]BreakpointExecution(nil), entry.BreakpointExecutions...)
 	clone.Metadata = cloneTrafficMetadata(entry.Metadata)
 	clone.Request = cloneTrafficHTTPMessage(entry.Request)
 	clone.Response = cloneTrafficHTTPMessage(entry.Response)

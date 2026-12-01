@@ -10,6 +10,14 @@ import (
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 )
 
+func TestBreakpointPatchClearsPausedState(t *testing.T) {
+	entry := &TrafficEntry{ID: 1, Revision: 1, BreakpointState: "request"}
+	next := ApplyTrafficPatch(entry, &TrafficPatch{TrafficID: 1, Revision: 2, BreakpointState: new("")})
+	if next.BreakpointState != "" || entry.BreakpointState != "request" {
+		t.Fatal("pause clearing mutated old state or was ignored")
+	}
+}
+
 func rawTCPEntry() *TrafficEntry {
 	return &TrafficEntry{
 		Type: "tcp", Host: "[2001:db8::1]:8443", URL: "tcp://[2001:db8::1]:8443",

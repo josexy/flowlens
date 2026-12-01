@@ -172,7 +172,10 @@ type PkixName struct {
 }
 
 type TrafficEntry struct {
-	ID uint64 `json:"id"`
+	// Breakpoint metadata is retained only in live memory, never HBIN/HAR.
+	BreakpointState      string                `json:"breakpointState,omitempty"`
+	BreakpointExecutions []BreakpointExecution `json:"breakpointExecutions,omitempty"`
+	ID                   uint64                `json:"id"`
 	// Revision orders the initial live snapshot and its later patch events. It
 	// is runtime-only and intentionally omitted from HBIN encoding.
 	RewriteExecutions     []RewriteExecution `json:"rewriteExecutions,omitempty"`
@@ -243,6 +246,10 @@ type TrafficError struct {
 	Error     string    `json:"error"`
 }
 
+// CaptureGeneration identifies the live session for cross-window navigation.
+// It remains absent from persisted traffic formats.
+func (e *TrafficEntry) CaptureGeneration() uint64 { return e.captureGeneration }
+
 type HTTPHeaderField struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
@@ -273,6 +280,8 @@ type HTTPMessageMetrics struct {
 // section atomically, for example response headers together with the timing
 // values known at that transport milestone.
 type TrafficEntryPatch struct {
+	BreakpointState       *string                       `json:"breakpointState,omitempty"`
+	BreakpointExecutions  []BreakpointExecution         `json:"breakpointExecutions,omitempty"`
 	RewriteExecutions     []RewriteExecution            `json:"rewriteExecutions,omitempty"`
 	ResponseMetricsSource string                        `json:"responseMetricsSource,omitempty"`
 	TrafficID             uint64                        `json:"trafficId"`

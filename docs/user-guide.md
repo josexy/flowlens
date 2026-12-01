@@ -14,6 +14,7 @@ Switching workspace tabs or closing a history tab keeps the current sidebar sect
 - [Request Editor and WebSocket Client](#request-editor-and-websocket-client)
 - [API Collections](#api-collections)
 - [Rewrite Rules](#rewrite-rules)
+- [Breakpoints](#breakpoints)
 - [Python Plugins](#python-plugins)
 - [Keyboard Shortcuts](#keyboard-shortcuts)
 - [Windows and Tray](#windows-and-tray)
@@ -224,6 +225,31 @@ Use a request tab’s menu to save it into an API Collection folder. The dialog 
 
 Capture, history, and exports record rewritten traffic. See [HTTP Rewrite Rules](technical/http-rewrite-rules.md) for exact matching, preview, and processing limits.
 
+## Breakpoints
+
+Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS proxy traffic**, inspect or edit it, and then forward or abort it. The Request Editor, resend, WebSocket traffic, `CONNECT` tunnels, raw TCP, and passthrough hosts bypass breakpoints.
+
+### Create and Run a Breakpoint
+
+1. Create a rule, name it, enter a URL pattern such as `*://api.example.com/*`, and choose **Request**, **Response**, or both.
+2. Save (`Primary+S`), enable the rule, and turn on **Enable breakpoints** (new rules start disabled).
+3. Clear the search filter and drag rules to change execution order; matching rules run top to bottom after rewrite rules and pass edits forward.
+4. When matching traffic arrives, **Breakpoints Executor** opens for the first waiting item. Edit request query parameters, headers, or eligible UTF-8 bodies—or response status code, headers, or bodies—then choose **Execute**, **Skip Remaining** (executes your edits and skips later rules in the current phase), or **Abort**.
+
+### Inspect and Restore a Paused Exchange
+
+- Drag the divider to resize the waiting queue. Select a request or response on the left; its method/status, highlighted URL, and Execute / Skip Remaining / Abort actions appear together on the right.
+- For requests, use **Query parameters**, **Request headers**, and **Request body**. For responses, use **Response headers**, **Response body**, and **Original request** to compare the original and final URL. Counts show the query/header rows; a dot marks nonempty bodies.
+- Use the pane toolbar to add, clear, or restore query/header rows. A new blank query row does not alter the URL. **Restore changes** in the bottom bar restores all edits for the selected pause and clears its validation error.
+- Changing a non-HEAD response from **204/304 to 200** immediately enables an empty body editor; choose a compatible Content-Type for new text. Changing to **204/304** disables the body editor and removes the body and framing when executed.
+- The bottom bar shows the active rule and protocol. Hover the HTTP/1 Info icon for pipeline waiting and Abort connection details.
+
+### Queue Controls and Limits
+
+- **Navigation and status:** Pausing recording still triggers breakpoints. Click the status-bar waiting badge to open the executor, right-click a `Paused` traffic row and choose **Open breakpoint** to jump to it, or inspect live outcomes and wait times in **Overview**.
+- **Bulk and safety controls:** **Execute All** and **Abort All** apply unmodified decisions to waiting items. Avoid broad patterns such as `*`, `http://*`, or `https://*` with the system proxy enabled; **Disable & Execute All** stops new pauses and releases current items. Closing the executor with waiting items lets you execute, abort, hide while keeping items waiting, or cancel; quit and update prompts protect both unsaved rule drafts and waiting items.
+- **Limits:** The queue holds up to 64 items. Requests over 8 MiB skip the request breakpoint with a notification; oversized, streaming, binary, or unsupported-encoding bodies stay read-only (with Hex available for buffered bytes). HTTP/1 Abort closes the connection and can affect pipelined requests, while HTTP/2 Abort resets only that stream. See [Live HTTP Breakpoints](technical/http-breakpoints.md) for status-code rules, encoding behavior, timing, and cleanup details.
+
 ## Python Plugins
 
 The HTTP Request Editor can run global Python plugins and a per-request script. Configure a Python 3 interpreter under **Settings > Python**, then see the [Python Plugin Guide](technical/python-plugins.md) for setup, the Hook/Body API, limits, and examples.
@@ -241,9 +267,10 @@ Open **Settings > Shortcuts** to search commands, record or clear bindings, and 
 
 | Command | Default Binding |
 | --- | --- |
-| Save active request, settings, Python file/params, or rewrite rule | `Primary+S` |
+| Save active request, settings, Python file/params, rewrite rule, or breakpoint rule | `Primary+S` |
 | Open Settings | `Primary+,` |
 | Switch workbench: Capture / Categories / API Collections / Rewrite Rules / Python Plugins / Memory | `Primary+1` – `Primary+6` |
+| Open Breakpoints | `Primary+7` |
 | New HTTP / WebSocket request | `Primary+N` / `Primary+Shift+N` |
 | Close active tab | `Primary+W` |
 | Next / previous tab | `Control+Tab` / `Control+Shift+Tab` |
@@ -290,7 +317,7 @@ Logs can contain hostnames, paths, API Collection names, and local file paths—
 
 FlowLens stores all data in the operating system's user configuration directory:
 
-- `flowlens.db`: Settings, rewrite rules, API Collection metadata, and plugin registry.
+- `flowlens.db`: Settings, rewrite and breakpoint rules, API Collection metadata, and plugin registry.
 - History file pairs (`.hidx` index and `.hbin` data) and `api_collections/files`: Saved histories and managed request-body files.
 - `logs/` and `cache/` (including `cache/process-icons`): Application logs, session body caches, and process icons.
 

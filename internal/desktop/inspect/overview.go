@@ -142,6 +142,7 @@ func (p *Panel) overviewPane(c *ui.Context, theme nui.Theme, entry *logic.Traffi
 			ui.Scroll(c).Fill().Children(func() {
 				ui.Column(c).FillWidth().Gap(2).Children(func() {
 					p.basicRows(c, theme, entry)
+					breakpointRows(c, theme, entry)
 					p.processSection(c, theme, entry)
 					p.tlsSection(c, theme, entry)
 					p.certificateSection(c, theme, entry)
@@ -157,6 +158,36 @@ func proto(message *proxyservice.HTTPMessage) string {
 		return "-"
 	}
 	return message.Proto
+}
+
+func breakpointRows(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
+	if len(entry.BreakpointExecutions) == 0 {
+		return
+	}
+	ui.Column(c.Key("breakpoint-executions")).FillWidth().Gap(6).Padding(8).Border(1, theme.Border).Radius(theme.Radius).Children(func() {
+		ui.Text(c, locales.BreakpointsExecutions()).FontSize(desktoptheme.TextSize(c, 14)).Bold().TextColor(theme.Text)
+		for i, record := range entry.BreakpointExecutions {
+			phase := locales.DetailRequestSize()
+			if record.Phase == "response" {
+				phase = locales.DetailResponseSize()
+			}
+			outcome := locales.BreakpointsExecuted()
+			switch record.Outcome {
+			case "aborted":
+				outcome = locales.BreakpointsAborted()
+			case "skipped":
+				outcome = locales.BreakpointsSkippedOutcome()
+			}
+			text := record.RuleName + " · " + phase + " · " + outcome
+			if record.Reason != "" {
+				text += " · " + record.Reason
+			}
+			if record.WaitDurationMicros > 0 {
+				text += " · " + locales.BreakpointsWait(logic.FormatDurationMicros(0, record.WaitDurationMicros))
+			}
+			ui.Text(c.Key(i), text).FillWidth().Selectable().FontSize(desktoptheme.TextSize(c, 12)).TextColor(theme.Text)
+		}
+	})
 }
 
 func (p *Panel) basicRows(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {

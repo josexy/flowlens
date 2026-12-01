@@ -14,6 +14,7 @@ func TestOpenAtCreatesCurrentSchema(t *testing.T) {
 	for _, table := range []string{
 		"api_nodes", "api_request_payloads", "app_settings",
 		"python_plugins", "python_plugin_rules",
+		"breakpoint_state", "breakpoint_rules",
 	} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
@@ -43,6 +44,47 @@ func TestOpenAtCreatesCurrentSchema(t *testing.T) {
 		if count != 0 {
 			t.Fatalf("removed table %q still exists", table)
 		}
+	}
+}
+
+func TestBreakpointSchemaDefaultsConstraintsAndReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), databaseFileName)
+	db, err := OpenAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { db.Close() }()
+	var enabled bool
+	var revision int64
+	if err := db.QueryRow(`SELECT enabled,revision FROM breakpoint_state WHERE id=1`).Scan(&enabled, &revision); err != nil || enabled || revision != 0 {
+		t.Fatalf("new state: %v %d %v", enabled, revision, err)
+	}
+	for _, statement := range []string{
+		`INSERT INTO breakpoint_state(id) VALUES(2)`,
+		`UPDATE breakpoint_state SET enabled=2`,
+		`INSERT INTO breakpoint_rules VALUES('bad','name',0,-1,'*',1,0,1,1)`,
+		`INSERT INTO breakpoint_rules VALUES('bad','name',0,0,'*',2,0,1,1)`,
+	} {
+		if _, err := db.Exec(statement); err == nil {
+			t.Fatalf("accepted %s", statement)
+		}
+	}
+	if _, err := db.Exec(`UPDATE breakpoint_state SET enabled=1,revision=7; INSERT INTO breakpoint_rules VALUES('rule','name',1,0,'*',1,1,12,34)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = OpenAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT enabled,revision FROM breakpoint_state WHERE id=1`).Scan(&enabled, &revision); err != nil || !enabled || revision != 7 {
+		t.Fatalf("reopened state: %v %d %v", enabled, revision, err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM breakpoint_rules WHERE id='rule' AND break_request=1 AND break_response=1 AND created_at=12 AND updated_at=34`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("rule lost on reopen: %d %v", count, err)
 	}
 }
 

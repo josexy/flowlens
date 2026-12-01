@@ -23,6 +23,7 @@ type Host struct {
 	OpenURL              func(url string) error
 	OpenSettings         func()
 	OpenUpdate           func()
+	OpenBreakpoints      func()
 	Environment          func() appservice.EnvironmentInfo
 	// ShutdownUIReady reports that the shutdown indicator has been drawn.
 	ShutdownUIReady func()
@@ -204,6 +205,7 @@ func (a *App) declareShortcuts() {
 		shortcuts.WorkbenchCategory:      store.WorkspaceCategory,
 		shortcuts.WorkbenchAPICollection: store.WorkspaceAPICollection,
 		shortcuts.WorkbenchRewriteRules:  store.WorkspaceRewriteRules,
+		shortcuts.WorkbenchBreakpoints:   store.WorkspaceBreakpoints,
 		shortcuts.WorkbenchPythonPlugins: store.WorkspacePythonPlugins,
 		shortcuts.WorkbenchMemStats:      store.WorkspaceMemStats,
 	} {

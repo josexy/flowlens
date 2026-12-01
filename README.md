@@ -33,6 +33,7 @@ FlowLens captures proxy traffic and lets you inspect, edit, replay, and organize
 - **Inspect:** Ordered headers and trailers, transport timings, transfer sizes, and text, image, and hex viewers.
 - **Send and replay:** HTTP Request Editor and WebSocket Client with proxy selection, TLS profiles, HTTP/2 fingerprints, and shared DNS caching.
 - **Rewrite:** Redirect URLs and edit headers, queries, and UTF-8 bodies on live HTTP/HTTPS traffic, with regex previews.
+- **Breakpoints:** Pause matching live requests and responses, edit them in a dedicated queue window, then execute or abort them.
 - **Organize and script:** API Collections, local history, traffic categories, and optional Python 3 hooks with a per-tab console.
 - **Import and export:** Import HAR files; export capture or history as CSV/HAR, or save individual requests, responses, headers, and bodies.
 - **Desktop integration:** Local process attribution, signed updates, shortcuts, themes, and English/Chinese localization. Windows and macOS also offer system-proxy and current-user CA trust controls.
@@ -79,9 +80,10 @@ See [Contributing](CONTRIBUTING.md) for development commands and [Building and P
 
 | Document | Contents |
 | --- | --- |
-| [User Guide](docs/user-guide.md) | Capture setup, certificates, inspection, history and HAR, Request Editor, API Collections, rewrite rules, shortcuts, settings, and storage |
+| [User Guide](docs/user-guide.md) | Capture setup, certificates, inspection, history and HAR, Request Editor, API Collections, rewrite rules, breakpoints, shortcuts, settings, and storage |
 | [Python Plugin Guide](docs/technical/python-plugins.md) · [简体中文](docs/technical/python-plugins.zh-CN.md) | Python setup, hook API, limits, troubleshooting, and [tested examples](docs/examples/python-plugins) |
 | [HTTP Rewrite Rules](docs/technical/http-rewrite-rules.md) | Matching semantics, body processing, limits, and lifecycle |
+| [Live HTTP Breakpoints](docs/technical/http-breakpoints.md) | Interactive pauses, editing, queue and body limits, timing, and cleanup |
 | [Traffic Metrics and HAR](docs/technical/traffic-metrics-and-har.md) | Timing and size definitions, HAR mapping, HBIN history, recording admission, and capture memory |
 | [Building and Packaging](docs/technical/building.md) | Cgo policy, platform packages, signed updates, releases, and [macOS native verification](docs/technical/macos-native-verification.md) |
 | [Memory Diagnostics](docs/technical/memory-diagnostics.md) | Idle memory behavior, intentionally retained state, and profiling a running instance |

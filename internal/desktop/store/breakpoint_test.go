@@ -1,0 +1,237 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
+	"github.com/josexy/flowlens/internal/pkg/database"
+	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
+)
+
+func breakpointRuntime(t *testing.T) (Runtime, func(func() bool)) {
+	t.Helper()
+	rt := NewRuntime()
+	window := &runtimetest.Window{}
+	rt.Dispatcher.SetMain(window)
+	t.Cleanup(rt.Close)
+	await := func(ready func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for !ready() {
+			window.Drain()
+			if time.Now().After(deadline) {
+				t.Fatal("breakpoint store timed out")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		window.Drain()
+	}
+	return rt, await
+}
+func TestBreakpointDraftSelectionAndExternalConflict(t *testing.T) {
+	db, err := database.OpenAt(filepath.Join(t.TempDir(), "rules.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	backend := breakpointservice.New(db)
+	defer backend.Shutdown()
+	if err := backend.Load(); err != nil {
+		t.Fatal(err)
+	}
+	rt, await := breakpointRuntime(t)
+	s := NewBreakpointStore(rt, backend, &backend.Events.Changed)
+	defer s.Cleanup()
+	s.Initialize()
+	await(s.Ready)
+	s.Create("first")
+	first := s.SelectedID
+	s.SelectedRule().BreakRequest = false
+	if s.Validate(first) {
+		t.Fatal("saved rule without a phase")
+	}
+	s.SelectedRule().BreakRequest = true
+	s.Create("second")
+	second := s.SelectedID
+	s.Select(first)
+	if s.SelectedRule().Name != "first" || !s.HasDirtyDrafts() {
+		t.Fatal("draft lost")
+	}
+	s.Select(second)
+	complete := false
+	s.SaveAll(func(ok bool) { complete = ok })
+	await(func() bool { return complete })
+	if s.HasDirtyDrafts() || len(s.State.Rules) != 2 {
+		t.Fatal(s.State)
+	}
+	id := s.State.Rules[0].ID
+	s.Select(id)
+	s.SelectedRule().Name = "my edit"
+	st, _ := backend.GetState(t.Context())
+	rule := st.Rules[0]
+	rule.Name = "external edit"
+	if _, err := backend.SaveRule(rule, st.Revision); err != nil {
+		t.Fatal(err)
+	}
+	await(func() bool { return s.Draft(id).Conflict })
+	if s.Draft(id).Rule.Name != "my edit" {
+		t.Fatal("external update replaced draft")
+	}
+	s.Revert(id)
+	if s.SelectedRule().Name != "external edit" {
+		t.Fatal("revert did not use current revision")
+	}
+}
+
+type breakpointQueueFake struct {
+	read func(context.Context, uint64) ([]byte, error)
+}
+
+func (*breakpointQueueFake) List() (uint64, []breakpointservice.Pending) { return 0, nil }
+func (f *breakpointQueueFake) ReadBody(ctx context.Context, id uint64) ([]byte, error) {
+	return f.read(ctx, id)
+}
+func (*breakpointQueueFake) Resolve(uint64, breakpointservice.Decision) error {
+	return errors.New("invalid header")
+}
+func (*breakpointQueueFake) ResolveAll(breakpointservice.Action) error { return nil }
+
+func TestBreakpointQueueRevisionsBodyReleaseAndQueryIdentity(t *testing.T) {
+	rt, await := breakpointRuntime(t)
+	backend := &breakpointQueueFake{read: func(ctx context.Context, id uint64) ([]byte, error) { return []byte("body"), ctx.Err() }}
+	s := NewBreakpointQueueStore(rt, backend, nil, nil)
+	defer s.Cleanup()
+	items := []breakpointservice.Pending{
+		{PauseID: 1, Phase: breakpointservice.Request, Body: breakpointservice.BodyInfo{Editable: true, Availability: "available"}, Query: []breakpointservice.QueryParam{{RowID: 1, Key: "a", Value: "/", RawSegment: "a=%2f", HasEquals: true}}},
+		{PauseID: 2, Phase: breakpointservice.Response, StatusCode: 200, Body: breakpointservice.BodyInfo{Editable: true, Availability: "available"}},
+	}
+	s.apply(2, items)
+	await(func() bool { return s.Selected().BodyLoaded })
+	d := s.Selected()
+	d.AddQuery()
+	d.QueryRows[1].Key = "b"
+	d.QueryRows[1].Value = "new"
+	s.Select(2)
+	if d.BodyText != "" || d.BodyLoaded {
+		t.Fatal("unmodified body retained on deselect")
+	}
+	s.apply(1, nil)
+	if len(s.Items) != 2 {
+		t.Fatal("stale revision removed queue")
+	}
+	await(func() bool { return s.Selected().BodyLoaded })
+	s.Selected().BodyText = "edited"
+	s.Selected().BodyEdited = true
+	s.Select(1)
+	if s.Drafts[2].BodyText != "edited" {
+		t.Fatal("edited body discarded")
+	}
+	decision := d.Decision(breakpointservice.Execute)
+	if decision.Query == nil || (*decision.Query)[0].RawSegment != "a=%2f" || (*decision.Query)[1].RowID <= 1 {
+		t.Fatal("query identity lost", decision)
+	}
+	s.apply(3, items[1:])
+	if s.Drafts[1] != nil || s.SelectedID != 2 {
+		t.Fatal("resolved item retained")
+	}
+}
+
+func TestBreakpointQueueCancelsObsoleteBodyRead(t *testing.T) {
+	rt, await := breakpointRuntime(t)
+	canceled := make(chan struct{})
+	backend := &breakpointQueueFake{read: func(ctx context.Context, id uint64) ([]byte, error) {
+		if id == 1 {
+			<-ctx.Done()
+			close(canceled)
+			return nil, ctx.Err()
+		}
+		return []byte("second"), nil
+	}}
+	s := NewBreakpointQueueStore(rt, backend, nil, nil)
+	defer s.Cleanup()
+	s.apply(1, []breakpointservice.Pending{{PauseID: 1, Body: breakpointservice.BodyInfo{Editable: true}}, {PauseID: 2, Body: breakpointservice.BodyInfo{Editable: true}}})
+	s.Select(2)
+	await(func() bool { return s.Selected().BodyLoaded })
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("old body read not canceled")
+	}
+	if s.Selected().BodyText != "second" || s.Drafts[1].BodyText != "" {
+		t.Fatal("old read repopulated state")
+	}
+}
+
+func TestBreakpointBlankAddedQueryPreservesOriginalSegments(t *testing.T) {
+	original := []breakpointservice.QueryParam{
+		{RowID: 1, Key: "a", Value: "1", RawSegment: "a=1", HasEquals: true},
+		{RowID: 2},
+		{RowID: 3, Key: "b", Value: "2", RawSegment: "b=2", HasEquals: true},
+		{RowID: 4, Key: "flag", RawSegment: "flag"},
+		{RowID: 5, Value: "v", RawSegment: "=v", HasEquals: true},
+	}
+	d := &BreakpointMessageDraft{Original: breakpointservice.Pending{Phase: breakpointservice.Request, Query: original}}
+	d.Restore()
+	d.AddQuery()
+	if decision := d.Decision(breakpointservice.Execute); decision.Query != nil {
+		t.Fatalf("blank added row altered query: %+v", *decision.Query)
+	}
+	d.QueryRows[0].Value = "edited"
+	decision := d.Decision(breakpointservice.Execute)
+	if decision.Query == nil || len(*decision.Query) != len(original) || !slices.Equal((*decision.Query)[1:], original[1:]) {
+		t.Fatalf("untouched empty segments and bare flags lost: %+v", decision.Query)
+	}
+	d.QueryRows[len(d.QueryRows)-1].Value = "new"
+	decision = d.Decision(breakpointservice.Execute)
+	if len(*decision.Query) != len(original)+1 || (*decision.Query)[len(original)].RowID <= 5 {
+		t.Fatal("nonempty added row was discarded or reused an original ID")
+	}
+}
+
+func TestBreakpointRestoreSnapshotAndBodyEligibility(t *testing.T) {
+	rt, await := breakpointRuntime(t)
+	backend := &breakpointQueueFake{read: func(ctx context.Context, id uint64) ([]byte, error) { return []byte("original body"), ctx.Err() }}
+	s := NewBreakpointQueueStore(rt, backend, nil, nil)
+	defer s.Cleanup()
+	s.apply(1, []breakpointservice.Pending{{PauseID: 1, Phase: breakpointservice.Response, StatusCode: 200, Body: breakpointservice.BodyInfo{Editable: true}, Query: []breakpointservice.QueryParam{{RowID: 1, Key: "flag", RawSegment: "flag"}}, Headers: []breakpointservice.HeaderField{{Name: "X-Test", Value: "original"}}}})
+	await(func() bool { return s.Selected().BodyLoaded })
+	d := s.Selected()
+	if d.HasChanges() {
+		t.Fatal("fresh snapshot is dirty")
+	}
+	d.QueryRows[0].Enabled = false
+	d.AddQuery()
+	d.HeaderRows[0].Value = "edited"
+	d.StatusCode, d.BodyText, d.BodyEdited, d.Error = 204, "edited body", true, "validation error"
+	if !d.HasChanges() || d.BodyEditable() || d.Decision(breakpointservice.Execute).BodyText != nil {
+		t.Fatal("bodyless draft eligibility is incorrect")
+	}
+	revision := d.BodyRevision
+	d.Restore()
+	if d.HasChanges() || d.BodyEdited || d.Error != "" || d.StatusCode != 200 || d.BodyText != "original body" || d.BodyRevision <= revision || !d.BodyEditable() {
+		t.Fatalf("restore lost original snapshot: %+v", d)
+	}
+	if !d.BodyLoaded || len(d.QueryRows) != 1 || d.HeaderRows[0].Value != "original" {
+		t.Fatal("restore failed to restore rows or retained body")
+	}
+	for _, code := range []int{204, 304} {
+		d.Original.StatusCode, d.Original.Body.Editable, d.StatusCode = code, false, code
+		if d.BodyEditable() {
+			t.Fatal("original bodyless response editable")
+		}
+		d.StatusCode = 200
+		if !d.BodyEditable() {
+			t.Fatal("new body is not editable")
+		}
+		d.Original.Method = "HEAD"
+		if d.BodyEditable() {
+			t.Fatal("HEAD body became editable")
+		}
+		d.Original.Method = "GET"
+	}
+}

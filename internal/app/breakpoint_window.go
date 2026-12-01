@@ -1,0 +1,118 @@
+package app
+
+import (
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/breakpointwindow"
+	"github.com/josexy/flowlens/internal/desktop/logic"
+	"github.com/josexy/flowlens/internal/desktop/store"
+	"github.com/josexy/flowlens/locales"
+)
+
+const breakpointWindowName = "breakpointExecutor"
+
+type breakpointWindowController struct {
+	all               *services
+	data              *store.Store
+	window            *mygo.Window
+	view              *breakpointwindow.View
+	blocked, canClose func() bool
+	asking            bool
+}
+
+func (s *breakpointWindowController) open(id uint64) {
+	if s.blocked != nil && s.blocked() {
+		return
+	}
+	if id != 0 {
+		s.data.BreakpointQueue.Select(id)
+	}
+	if s.window != nil {
+		s.window.Show()
+		s.window.Focus()
+		s.updateTicker()
+		return
+	}
+	options := mygo.WindowOptions{Title: locales.BreakpointsExecutor(), Width: 1180, Height: 780, MinWidth: 960, MinHeight: 600}
+	s.view = breakpointwindow.New(s.data)
+	s.view.Frame = secondaryFrame(&options, s.data.Settings.UsesCustomFrame(), locales.BreakpointsExecutor(), func() *mygo.Window { return s.window })
+	s.view.Close = func() {
+		if s.window != nil {
+			s.window.Destroy()
+		}
+	}
+	s.view.Hide = func() {
+		if s.window != nil {
+			s.window.Hide()
+		}
+		s.updateTicker()
+	}
+	s.view.Inspect.SaveBody = s.all.proxy.SaveBodyToFile
+	s.view.Inspect.PickSavePath = func(filename string) (string, error) {
+		return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: s.window, DefaultPath: filename})
+	}
+	options.Content = ui.View(s.view.Build)
+	window := mygo.NewWindow(options)
+	s.window = window
+	s.data.Runtime.Dispatcher.Register(breakpointWindowName, window)
+	window.OnClose(func(event *mygo.CloseEvent) {
+		if s.canClose != nil && s.canClose() {
+			return
+		}
+		if len(s.data.BreakpointQueue.Items) > 0 {
+			event.PreventDefault()
+			s.view.AskClose()
+		}
+	})
+	window.OnClosed(func() {
+		s.view.Cleanup()
+		s.data.Runtime.Dispatcher.Unregister(breakpointWindowName)
+		s.window = nil
+		s.view = nil
+		s.asking = false
+	})
+	window.OnShow(s.updateTicker)
+	window.OnHide(s.updateTicker)
+	window.Show()
+	window.Focus()
+	s.updateTicker()
+}
+func (s *breakpointWindowController) updateTicker() {
+	if s.view != nil {
+		s.view.SetActive(s.window != nil && s.window.IsVisible() && len(s.data.BreakpointQueue.Items) > 0)
+	}
+}
+func (s *breakpointWindowController) countChanged(previous, current int) {
+	if current == 0 && s.view != nil {
+		s.view.ResetBody()
+	}
+	if previous == 0 && current > 0 {
+		s.open(0)
+	}
+	s.updateTicker()
+}
+func (s *breakpointWindowController) openTraffic(entry *logic.TrafficEntry) {
+	if s.data.BreakpointQueue.SelectTraffic(entry.CaptureGeneration(), entry.ID) {
+		s.open(s.data.BreakpointQueue.SelectedID)
+	}
+}
+func (s *breakpointWindowController) quitGuard(_ string, proceed func()) bool {
+	if len(s.data.BreakpointQueue.Items) == 0 {
+		return false
+	}
+	if s.asking {
+		return true
+	}
+	s.open(0)
+	if s.view == nil {
+		return false
+	}
+	s.asking = true
+	s.view.AskQuit(func(ok bool) {
+		s.asking = false
+		if ok {
+			proceed()
+		}
+	})
+	return true
+}

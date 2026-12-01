@@ -1734,7 +1734,9 @@
   "statusUpdateAvailableVersion": "Update available: {version}",
   "@statusUpdateAvailableVersion": {
     "placeholders": {
-      "version": { "type": "String" }
+      "version": {
+        "type": "String"
+      }
     }
   },
   "statusUpdateError": "Update failed",
@@ -2063,5 +2065,78 @@
   "workspaceWebsocketClientSendMessage": "Send Message",
   "workspaceWebsocketClientSettings": "Settings",
   "workspaceWebsocketClientStopConnecting": "Stop connection attempt",
-  "workspaceWebsocketClientUrlPlaceholder": "Enter WebSocket URL"
+  "workspaceWebsocketClientUrlPlaceholder": "Enter WebSocket URL",
+  "breakpointRulesQuitTitle": "Unsaved breakpoint rules",
+  "breakpointRulesNoRules": "No breakpoint rules",
+  "breakpointRulesEnableAll": "Enable breakpoints",
+  "menuBreakpoints": "Breakpoints",
+  "shortcutsCommandsWorkbenchBreakpoints": "Open Breakpoints",
+  "breakpointsDisableExecuteAll": "Disable & Execute All",
+  "breakpointsPhaseRequired": "Select Request, Response, or both",
+  "breakpointsPhases": "Pause at",
+  "breakpointsBroadWarning": "Broad pattern may stall system-proxy traffic. Use Disable & Execute All to release.",
+  "breakpointsExecutor": "Breakpoints Executor",
+  "breakpointsWaiting": "{count} paused",
+  "@breakpointsWaiting": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "breakpointsPaused": "Paused",
+  "breakpointsOpenExecutor": "Open breakpoint",
+  "breakpointsQueueFull": "Breakpoint queue full (64)",
+  "breakpointsSkipped": "{rule}: skipped ({reason})",
+  "@breakpointsSkipped": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "rule": {
+        "type": "String"
+      }
+    }
+  },
+  "breakpointsExecute": "Execute",
+  "breakpointsExecuteSkip": "Skip Remaining",
+  "breakpointsAbort": "Abort",
+  "breakpointsExecuteAll": "Execute All",
+  "breakpointsAbortAll": "Abort All",
+  "breakpointsHide": "Hide & Wait",
+  "breakpointsClosePrompt": "Paused exchanges remain. Execute, abort, or hide and keep waiting.",
+  "breakpointsQuitPrompt": "Resolve paused exchanges before quitting or restarting.",
+  "breakpointsEmptyQueue": "No paused exchanges",
+  "breakpointsHTTP1Note": "HTTP/1 Abort closes the connection and may affect pipelined requests; later requests can wait behind earlier pauses.",
+  "breakpointsBodyless": "No body for this method or status.",
+  "breakpointsReadOnlyBody": "Body is read-only: {reason}",
+  "@breakpointsReadOnlyBody": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "breakpointsExecutions": "Breakpoints (live only)",
+  "breakpointsOriginalRequest": "Original request",
+  "breakpointsExecuted": "Executed",
+  "breakpointsAborted": "Aborted",
+  "breakpointsSkippedOutcome": "Skipped",
+  "breakpointsWait": "Wait: {duration}",
+  "@breakpointsWait": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "breakpointsExecuteSkipHint": "Execute and skip remaining rules in this phase",
+  "breakpointsRewritten": "Rewritten",
+  "breakpointsRequestBody": "Request body",
+  "breakpointsResponseBody": "Response body",
+  "breakpointsRestore": "Revert changes",
+  "breakpointsRestoreTab": "Revert tab",
+  "breakpointsOriginalURL": "Original URL",
+  "breakpointsFinalURL": "Final URL",
+  "breakpointsRule": "Rule"
 }

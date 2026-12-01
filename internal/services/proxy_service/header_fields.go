@@ -272,6 +272,7 @@ type preparedLiveRequest struct {
 	headersTruncated bool
 	orderUnavailable bool
 	optionsApplied   bool
+	headerLayout     []http.HeaderField
 }
 
 func (s *ProxyService) prepareLiveRequest(req *http.Request) preparedLiveRequest {
@@ -287,6 +288,7 @@ func (s *ProxyService) prepareLiveRequest(req *http.Request) preparedLiveRequest
 	prepared.optionsApplied = true
 
 	blocks := mitmproxy.RequestWireHeaderBlocks(req)
+	prepared.headerLayout = initialTransformLayout(blocks)
 	initialFields, truncated := initialHeaderFields(blocks)
 	prepared.headersTruncated = truncated
 

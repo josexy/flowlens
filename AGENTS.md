@@ -23,6 +23,8 @@ Stack: Go (version in `go.mod`), MyGo native UI, `nuxt-ui-go` (`nui`), Task, SQL
 | `internal/services/python_plugin_service` | Plugin registry/revisions/rules, Workers, protocol, SDK, hooks, execution output |
 | `internal/services/api_collection_service` | SQLite repository, tree transactions, managed request-body files |
 | `internal/services/rewrite_service` | Rewrite-rule persistence, validation, compiled matchers, published snapshots |
+| `internal/services/breakpoint_service` | Breakpoint rules, revisioned snapshots, pause reservations/decisions, body-reader leases, and shutdown draining |
+| `internal/pkg/urlpattern` | Shared anchored URL wildcard matching and exact captures for rewrites and breakpoints |
 | `internal/services/{setting,logging,shortcut,mem_stats}_service` | Settings and CA trust, logging, system shortcuts, and memory sampling, respectively |
 | `internal/pkg/` | `process_attribution`, `systemproxy`, `body_cache`, `body_spool` (Python body temp files), `database`, `logger` |
 | `internal/desktop/store` | Shared interface state on the main thread |
@@ -108,6 +110,7 @@ Run the smallest checks that match the risk; `task verify` is the full check and
 | Updates/windows/shutdown | `./internal/app ./internal/services/app_service ./internal/desktop/update ./internal/desktop/shell` |
 | Request editor | `./internal/desktop/editor ./internal/desktop/store` |
 | Rewrite rules | `./internal/services/rewrite_service ./internal/desktop/rewrite ./internal/desktop/store` |
+| HTTP breakpoints | `./internal/pkg/urlpattern ./internal/services/breakpoint_service ./internal/services/proxy_service ./internal/desktop/breakpoint ./internal/desktop/breakpointwindow ./internal/desktop/store ./internal/app` |
 
 - Add tests to the existing file for the same feature; create a test file only for a distinct feature, shared fixture or benchmark set, or platform build constraint.
 - Worker/SDK/interpreter changes run the Python 3 integration tests without skips.

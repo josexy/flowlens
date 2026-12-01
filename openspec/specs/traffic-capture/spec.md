@@ -385,7 +385,7 @@ Pausing recording SHALL stop admission of new captured exchanges without stoppin
 
 #### Scenario: HTTP and HTTPS during a pause
 - **WHEN** new HTTP or HTTPS requests use the paused proxy, including requests on an existing keep-alive connection
-- **THEN** requests and responses are forwarded using the existing TLS, upstream, rewrite, and live-option settings without creating traffic records, captured bodies, capture metrics, or record attribution
+- **THEN** requests and responses are forwarded using the existing TLS, upstream, rewrite, breakpoint, and live-option settings without creating traffic records, captured bodies, capture metrics, or record attribution
 
 #### Scenario: New WebSocket or TCP connection during a pause
 - **WHEN** a new WebSocket or raw TCP tunnel is admitted while paused
@@ -417,3 +417,18 @@ Recording pause SHALL be transient. Explicitly starting a stopped proxy SHALL en
 #### Scenario: Application restart
 - **WHEN** FlowLens starts again after a previous run was paused
 - **THEN** the pause is not restored from settings or history
+
+### Requirement: Paused breakpoint traffic state
+Live captured exchanges paused at a breakpoint SHALL display a paused status in the traffic table, clear that state when resumed or terminated, remain isolated by capture generation, and offer a row action to focus the corresponding item in the Breakpoints Executor window.
+
+#### Scenario: Live row shows and clears paused state
+- **WHEN** a recorded exchange pauses at a request or response breakpoint and is later executed
+- **THEN** the traffic table row shows a Paused indicator while waiting, clears it upon resume, and keeps its hold until final transfer completion or failure
+
+#### Scenario: Focusing a paused row opens the executor
+- **WHEN** the user activates the jump-to-breakpoint action on a paused traffic row
+- **THEN** the Breakpoints Executor window is shown, focused, and selects that exchange's waiting item
+
+#### Scenario: Capture clear or restart isolates entry IDs
+- **WHEN** the user clears traffic or restarts capture while an exchange from the previous generation is paused
+- **THEN** the paused exchange remains actionable in the Breakpoints Executor without mutating or matching any reused traffic ID in the new capture generation

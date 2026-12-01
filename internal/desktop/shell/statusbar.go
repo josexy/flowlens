@@ -34,6 +34,19 @@ func (a *App) statusBar(c *ui.Context, theme nui.Theme) {
 		p.Fill(ui.Rect{X: bounds.X, Y: bounds.Y, W: bounds.W, H: 1 / p.Scale()}, theme.Border, 0)
 	})
 	row.Children(func() {
+		if queue := a.Store.BreakpointQueue; queue != nil && (len(queue.Items) > 0 || queue.CapacityWarning) {
+			label := locales.BreakpointsWaiting(strconv.Itoa(len(queue.Items)))
+			if queue.CapacityWarning {
+				label = locales.BreakpointsQueueFull()
+			}
+			ui.Box(c.Key("breakpoints")).Absolute().Left(16).Top(0).Bottom(0).Center().Children(func() {
+				nui.Button(c, theme, label, nui.ButtonOptions{Leading: lucide.CirclePause(), Color: nui.Warning, Variant: nui.Soft, Size: nui.XS}).OnClick(func() {
+					if a.Host.OpenBreakpoints != nil {
+						a.Host.OpenBreakpoints()
+					}
+				})
+			})
+		}
 		total, selected := 0, 0
 		if a.Counts != nil {
 			total, selected = a.Counts()
