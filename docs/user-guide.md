@@ -247,7 +247,7 @@ Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS prox
 
 ### Queue Controls and Limits
 
-- **Navigation and status:** Pausing recording still triggers breakpoints. Click the status-bar waiting badge to open the executor, right-click a `Paused` traffic row and choose **Open breakpoint** to jump to it, or inspect live outcomes and wait times in **Overview**.
+- **Navigation and status:** Pausing recording still triggers breakpoints. Click the status-bar waiting badge to open the executor, or right-click a `Paused` traffic row and choose **Open breakpoint** to jump to it.
 - **Bulk and safety controls:** **Execute All** and **Abort All** apply unmodified decisions to waiting items. Avoid broad patterns such as `*`, `http://*`, or `https://*` with the system proxy enabled; **Disable & Execute All** stops new pauses and releases current items. Closing the executor with waiting items lets you execute, abort, hide while keeping items waiting, or cancel; quit and update prompts protect both unsaved rule drafts and waiting items.
 - **Limits:** The queue holds up to 64 items. Requests over 8 MiB skip the request breakpoint with a notification; oversized, streaming, binary, or unsupported-encoding bodies stay read-only (with Hex available for buffered bytes). HTTP/1 Abort closes the connection and can affect pipelined requests, while HTTP/2 Abort resets only that stream. See [Live HTTP Breakpoints](technical/http-breakpoints.md) for status-code rules, encoding behavior, timing, and cleanup details.
 

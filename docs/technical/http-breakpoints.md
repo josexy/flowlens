@@ -67,7 +67,7 @@ The proxy carries an effective ordered message through anti-cache/compression op
 ## Timing, Inspection, and Desktop Behavior
 
 - **Timing:** Request timestamps remain actual upstream transport timestamps after release; pause duration is recorded on live execution entries. Any paused response—even when executed unchanged—uses downstream send timing so completion is never fabricated while paused and wait time appears in total duration and HAR `wait`. See [Traffic Metrics and HAR](traffic-metrics-and-har.md).
-- **Retention:** `Paused` row state and Overview execution records are memory-only; spilled entries and HBIN histories omit them, and HBIN v3/HAR formats are unchanged.
+- **Retention:** `Paused` row state and internal execution records are memory-only; spilled entries and HBIN histories omit them, and HBIN v3/HAR formats are unchanged. Overview does not display execution records or their wait times.
 - **Desktop:** Breakpoints appears after Rewrite Rules in the sidebar (`Primary+7`, preserving `Primary+1`–`Primary+6`). The executor window registers no application shortcuts, opens and focuses only when the queue goes `0 → 1`, runs its 1-second elapsed timer only while visible with waiting items, prompts on close (Execute All / Abort All / Hide / Cancel), and participates with rule drafts in quit/update guards.
 
 ## Executor Layout and Drafts

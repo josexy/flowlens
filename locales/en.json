@@ -2118,19 +2118,7 @@
       }
     }
   },
-  "breakpointsExecutions": "Breakpoints (live only)",
   "breakpointsOriginalRequest": "Original request",
-  "breakpointsExecuted": "Executed",
-  "breakpointsAborted": "Aborted",
-  "breakpointsSkippedOutcome": "Skipped",
-  "breakpointsWait": "Wait: {duration}",
-  "@breakpointsWait": {
-    "placeholders": {
-      "duration": {
-        "type": "String"
-      }
-    }
-  },
   "breakpointsExecuteSkipHint": "Execute and skip remaining rules in this phase",
   "breakpointsRewritten": "Rewritten",
   "breakpointsRequestBody": "Request body",

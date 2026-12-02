@@ -13110,16 +13110,6 @@ func (msgs Messages) BreakpointsStreamingBody() string {
 	return Catalog.Format(msgs.locale, "breakpointsStreamingBody", nil)
 }
 
-// BreakpointsExecutions says "Breakpoints (live only)"
-// in the language the app shows.
-func BreakpointsExecutions() string { return In(i18n.Locale()).BreakpointsExecutions() }
-
-// BreakpointsExecutions says "Breakpoints (live only)"
-// in the language of msgs.
-func (msgs Messages) BreakpointsExecutions() string {
-	return Catalog.Format(msgs.locale, "breakpointsExecutions", nil)
-}
-
 // BreakpointsOriginalRequest says "Original request"
 // in the language the app shows.
 func BreakpointsOriginalRequest() string { return In(i18n.Locale()).BreakpointsOriginalRequest() }
@@ -13128,46 +13118,6 @@ func BreakpointsOriginalRequest() string { return In(i18n.Locale()).BreakpointsO
 // in the language of msgs.
 func (msgs Messages) BreakpointsOriginalRequest() string {
 	return Catalog.Format(msgs.locale, "breakpointsOriginalRequest", nil)
-}
-
-// BreakpointsExecuted says "Executed"
-// in the language the app shows.
-func BreakpointsExecuted() string { return In(i18n.Locale()).BreakpointsExecuted() }
-
-// BreakpointsExecuted says "Executed"
-// in the language of msgs.
-func (msgs Messages) BreakpointsExecuted() string {
-	return Catalog.Format(msgs.locale, "breakpointsExecuted", nil)
-}
-
-// BreakpointsAborted says "Aborted"
-// in the language the app shows.
-func BreakpointsAborted() string { return In(i18n.Locale()).BreakpointsAborted() }
-
-// BreakpointsAborted says "Aborted"
-// in the language of msgs.
-func (msgs Messages) BreakpointsAborted() string {
-	return Catalog.Format(msgs.locale, "breakpointsAborted", nil)
-}
-
-// BreakpointsSkippedOutcome says "Skipped"
-// in the language the app shows.
-func BreakpointsSkippedOutcome() string { return In(i18n.Locale()).BreakpointsSkippedOutcome() }
-
-// BreakpointsSkippedOutcome says "Skipped"
-// in the language of msgs.
-func (msgs Messages) BreakpointsSkippedOutcome() string {
-	return Catalog.Format(msgs.locale, "breakpointsSkippedOutcome", nil)
-}
-
-// BreakpointsWait says "Wait: {duration}"
-// in the language the app shows.
-func BreakpointsWait(duration string) string { return In(i18n.Locale()).BreakpointsWait(duration) }
-
-// BreakpointsWait says "Wait: {duration}"
-// in the language of msgs.
-func (msgs Messages) BreakpointsWait(duration string) string {
-	return Catalog.Format(msgs.locale, "breakpointsWait", map[string]any{"duration": duration})
 }
 
 // BreakpointsExecuteSkipHint says "Execute and skip remaining rules in this phase"
