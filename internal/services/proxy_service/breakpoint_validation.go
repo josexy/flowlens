@@ -195,7 +195,9 @@ func (m effectiveHTTPMessage) validate(ctx context.Context, d breakpointservice.
 	if bodyless && d.BodyText != nil && *d.BodyText != "" {
 		return fail(errors.New("this response status/method does not allow an entity body"))
 	}
-	if d.BodyText != nil || encodingChanged {
+	// A bodyless response has nothing to re-encode, so Content-Encoding is an
+	// ordinary header there.
+	if d.BodyText != nil || encodingChanged && !bodyless {
 		if bodyless {
 			return fail(errors.New("this response body is read-only"))
 		}

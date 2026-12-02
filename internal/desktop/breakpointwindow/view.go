@@ -129,8 +129,8 @@ func (v *View) waiting(c *ui.Context, theme nui.Theme) {
 			})
 			ui.Row(c.Key("rule")).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Text(c, fmt.Sprintf("%s · %d/%d", item.RuleName, item.RuleIndex, item.RuleCount)).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 11)).TextColor(theme.Muted)
-				elapsed := max(time.Duration(0), v.Now.Sub(time.UnixMicro(item.StartedAtMicros)))
-				ui.Text(c, elapsed.Truncate(time.Second).String()).Shrink(0).FontSize(apptheme.TextSize(c, 11)).TextColor(theme.Muted)
+				elapsed := logic.FormatElapsedMicros(v.Now.UnixMicro() - item.StartedAtMicros)
+				ui.Text(c, elapsed).Shrink(0).FontSize(apptheme.TextSize(c, 11)).TextColor(theme.Muted)
 			})
 		})
 	})

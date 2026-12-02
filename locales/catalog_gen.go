@@ -12978,6 +12978,40 @@ func (msgs Messages) BreakpointsSkipped(reason string, rule string) string {
 	return Catalog.Format(msgs.locale, "breakpointsSkipped", map[string]any{"reason": reason, "rule": rule})
 }
 
+// BreakpointsReasonQueueFull says "queue full"
+// in the language the app shows.
+func BreakpointsReasonQueueFull() string { return In(i18n.Locale()).BreakpointsReasonQueueFull() }
+
+// BreakpointsReasonQueueFull says "queue full"
+// in the language of msgs.
+func (msgs Messages) BreakpointsReasonQueueFull() string {
+	return Catalog.Format(msgs.locale, "breakpointsReasonQueueFull", nil)
+}
+
+// BreakpointsReasonRequestTooLarge says "request body too large"
+// in the language the app shows.
+func BreakpointsReasonRequestTooLarge() string {
+	return In(i18n.Locale()).BreakpointsReasonRequestTooLarge()
+}
+
+// BreakpointsReasonRequestTooLarge says "request body too large"
+// in the language of msgs.
+func (msgs Messages) BreakpointsReasonRequestTooLarge() string {
+	return Catalog.Format(msgs.locale, "breakpointsReasonRequestTooLarge", nil)
+}
+
+// BreakpointsReasonRequestTimedOut says "request body timed out"
+// in the language the app shows.
+func BreakpointsReasonRequestTimedOut() string {
+	return In(i18n.Locale()).BreakpointsReasonRequestTimedOut()
+}
+
+// BreakpointsReasonRequestTimedOut says "request body timed out"
+// in the language of msgs.
+func (msgs Messages) BreakpointsReasonRequestTimedOut() string {
+	return Catalog.Format(msgs.locale, "breakpointsReasonRequestTimedOut", nil)
+}
+
 // BreakpointsExecute says "Execute"
 // in the language the app shows.
 func BreakpointsExecute() string { return In(i18n.Locale()).BreakpointsExecute() }

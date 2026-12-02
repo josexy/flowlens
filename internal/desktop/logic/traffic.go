@@ -5,11 +5,27 @@ import (
 	"strconv"
 	"strings"
 
+	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
+	"github.com/josexy/flowlens/locales"
 )
 
 // TrafficEntry is one captured exchange.
 type TrafficEntry = proxyservice.TrafficEntry
+
+// BreakpointReason localizes a known skip reason. Other reasons are recorded
+// errors and stay as they are.
+func BreakpointReason(reason string) string {
+	switch reason {
+	case breakpointservice.SkipQueueFull:
+		return locales.BreakpointsReasonQueueFull()
+	case breakpointservice.SkipRequestTooLarge:
+		return locales.BreakpointsReasonRequestTooLarge()
+	case breakpointservice.SkipRequestTimedOut:
+		return locales.BreakpointsReasonRequestTimedOut()
+	}
+	return reason
+}
 
 // ProcessCategoryUnavailableKey groups traffic with no identified process.
 const ProcessCategoryUnavailableKey = "process:unavailable"

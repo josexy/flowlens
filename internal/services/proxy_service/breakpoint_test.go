@@ -1,6 +1,7 @@
 package proxyservice
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -506,6 +507,45 @@ func TestBreakpointResponseBodyStatusAndHeaderEdits(t *testing.T) {
 	}
 }
 
+func TestBreakpointBodylessResponseEditsContentEncoding(t *testing.T) {
+	encoded, err := encodeDecodedBodyForContentEncoding([]byte("body"), "gzip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		method         string
+		original, next int
+	}{{"HEAD", 200, 200}, {"GET", 304, 304}, {"GET", 200, 204}} {
+		t.Run(fmt.Sprintf("%s/%d/%d", tt.method, tt.original, tt.next), func(t *testing.T) {
+			req, _ := http.NewRequest(tt.method, "http://example.com/", nil)
+			fields := []HTTPHeaderField{{"Content-Type", "text/plain"}, {"Content-Encoding", "gzip"}}
+			resp := &http.Response{StatusCode: tt.original, Body: http.NoBody, Header: rewriteHeaderMap(fields)}
+			if tt.method == "GET" && tt.original == 200 {
+				resp.Body, resp.ContentLength = io.NopCloser(bytes.NewReader(encoded)), int64(len(encoded))
+			}
+			owner, _, err := prepareBreakpointBody(t.Context(), req, resp.Body, resp.ContentLength, fields, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer owner.Close()
+			m := effectiveHTTPMessage{req: req, resp: resp, result: rewriteResult{fields: fields}, body: owner}
+			headers := []breakpointservice.HeaderField{{Name: "Content-Type", Value: "text/plain"}}
+			p, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &tt.next, Headers: &headers})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			if err := m.apply(p.(*preparedBreakpointDecision)); err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != tt.next || resp.Header.Get("Content-Encoding") != "" {
+				t.Fatal(resp.StatusCode, resp.Header)
+			}
+		})
+	}
+}
+
 type breakpointDrainReader struct {
 	io.Reader
 	drain func()
@@ -940,15 +980,108 @@ func TestBreakpointHTTP1AbortClosesPipeline(t *testing.T) {
 	t.Fatal("sibling pipeline pause survived connection abort")
 }
 
-func TestBreakpointHTTP1PreReadTimeoutReleasesResources(t *testing.T) {
+func shortenBreakpointBodyTimeout(t *testing.T) {
+	t.Helper()
+	previous := breakpointBodyTimeout
+	breakpointBodyTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { breakpointBodyTimeout = previous })
+}
+
+func TestBreakpointPreReadTimeoutDegrades(t *testing.T) {
+	shortenBreakpointBodyTimeout(t)
 	root := t.TempDir()
 	t.Setenv("TMP", root)
 	t.Setenv("TEMP", root)
 	t.Setenv("TMPDIR", root)
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("timed out request reached origin") }))
+	fields := []HTTPHeaderField{{"Content-Type", "text/plain"}}
+	for _, request := range []bool{true, false} {
+		t.Run(fmt.Sprint("read/", request), func(t *testing.T) {
+			req, _ := http.NewRequest("POST", "http://example.com", nil)
+			reader, writer := io.Pipe()
+			go writer.Write([]byte("head"))
+			owner, skip, err := prepareBreakpointBody(t.Context(), req, reader, -1, fields, request)
+			if err != nil || skip != request || owner.buffered || owner.info.Editable || !owner.info.Truncated || owner.info.Availability != breakpointBodyTimedOut {
+				t.Fatal(owner.info, skip, err)
+			}
+			// The read in flight at expiry belongs to forwarding.
+			go func() {
+				writer.Write([]byte("tail"))
+				writer.Close()
+			}()
+			forwarded, err := io.ReadAll(owner.forward)
+			if err != nil || string(forwarded) != "headtail" {
+				t.Fatal("stitched body lost bytes", string(forwarded), err)
+			}
+			if err := owner.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if files, _ := os.ReadDir(root); len(files) != 0 {
+				t.Fatal("spool leaked", files)
+			}
+		})
+	}
+	t.Run("slot", func(t *testing.T) {
+		for range cap(breakpointBodySlots) {
+			breakpointBodySlots <- struct{}{}
+		}
+		req, _ := http.NewRequest("POST", "http://example.com", nil)
+		owner, skip, err := prepareBreakpointBody(t.Context(), req, io.NopCloser(strings.NewReader("body")), 4, fields, true)
+		for range cap(breakpointBodySlots) {
+			<-breakpointBodySlots
+		}
+		if err != nil || !skip || owner.info.Availability != breakpointBodyTimedOut {
+			t.Fatal(owner.info, skip, err)
+		}
+		if forwarded, err := io.ReadAll(owner.forward); err != nil || string(forwarded) != "body" {
+			t.Fatal("slot timeout consumed the body", string(forwarded), err)
+		}
+		owner.Close()
+	})
+	t.Run("cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		req, _ := http.NewRequest("GET", "http://example.com", nil)
+		reader, writer := io.Pipe()
+		time.AfterFunc(20*time.Millisecond, cancel)
+		owner, _, err := prepareBreakpointBody(ctx, req, reader, -1, fields, false)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal("cancellation did not fail the pre-read", err)
+		}
+		owner.Close()
+		if _, err := writer.Write([]byte("x")); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal("cancellation did not close the network body", err)
+		}
+		if files, _ := os.ReadDir(root); len(files) != 0 {
+			t.Fatal("spool leaked", files)
+		}
+	})
+}
+
+func TestBreakpointHTTP1PreReadTimeoutSkipsAndForwards(t *testing.T) {
+	shortenBreakpointBodyTimeout(t)
+	root := t.TempDir()
+	t.Setenv("TMP", root)
+	t.Setenv("TEMP", root)
+	t.Setenv("TMPDIR", root)
+	received := make(chan string, 1)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		received <- string(data)
+		io.WriteString(w, "ok")
+	}))
 	defer origin.Close()
 	s := newTestProxyService(t, nil)
 	b := attachBreakpointRules(t, s, breakpointservice.Rule{Name: "slow upload", URLPattern: "*", BreakRequest: true})
+	skips := make(chan breakpointservice.Skipped, 1)
+	off := b.Events.Skipped.Subscribe(func(e breakpointservice.Skipped) {
+		select {
+		case skips <- e:
+		default:
+		}
+	})
+	defer off()
 	client := startRewriteCaptureProxy(t, s)
 	t.Cleanup(func() { b.Broker.ResolveAll(breakpointservice.Abort) })
 	req, _ := http.NewRequest("POST", origin.URL, nil)
@@ -958,16 +1091,33 @@ func TestBreakpointHTTP1PreReadTimeoutReleasesResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(breakpointBodyTimeout + 3*time.Second))
-	if _, err := fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: 100\r\n\r\nx", origin.URL, req.URL.Host); err != nil {
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	body := strings.Repeat("x", 100)
+	if _, err := fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: 100\r\n\r\n%s", origin.URL, req.URL.Host, body[:1]); err != nil {
 		t.Fatal(err)
 	}
-	data, err := io.ReadAll(conn)
-	if len(data) != 0 {
-		t.Fatalf("timeout emitted response: %q", data)
+	select {
+	case skipped := <-skips:
+		if skipped.Execution.Reason != breakpointservice.SkipRequestTimedOut {
+			t.Fatal(skipped)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("pre-read timeout did not skip the breakpoint")
 	}
-	if e, ok := err.(net.Error); ok && e.Timeout() {
-		t.Fatal("pre-read deadline did not interrupt network read")
+	if _, err := io.WriteString(conn, body[1:]); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK || string(data) != "ok" {
+		t.Fatal(resp.StatusCode, string(data), err)
+	}
+	if got := <-received; got != body {
+		t.Fatalf("origin received %d of %d bytes", len(got), len(body))
 	}
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {

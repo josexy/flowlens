@@ -10,6 +10,7 @@ import (
 
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
 	"github.com/josexy/flowlens/internal/pkg/database"
+	"github.com/josexy/flowlens/internal/serviceruntime"
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 )
 
@@ -138,6 +139,38 @@ func TestBreakpointQueueRevisionsBodyReleaseAndQueryIdentity(t *testing.T) {
 	s.apply(3, items[1:])
 	if s.Drafts[1] != nil || s.SelectedID != 2 {
 		t.Fatal("resolved item retained")
+	}
+}
+
+func TestBreakpointQueueWarnsOncePerFullQueue(t *testing.T) {
+	rt, await := breakpointRuntime(t)
+	skips := &serviceruntime.Topic[breakpointservice.Skipped]{}
+	s := NewBreakpointQueueStore(rt, &breakpointQueueFake{}, nil, skips)
+	var warned []string
+	s.OnSkipped = func(event breakpointservice.Skipped) { warned = append(warned, event.Execution.Reason) }
+	s.Initialize()
+	defer s.Cleanup()
+	full := make([]breakpointservice.Pending, breakpointservice.MaxPausedExchanges)
+	for i := range full {
+		full[i].PauseID = uint64(i + 1)
+	}
+	s.apply(1, full)
+	skip := func(reason string) {
+		skips.Publish(breakpointservice.Skipped{Execution: breakpointservice.BreakpointExecution{Outcome: "skipped", Reason: reason}})
+	}
+	for range 3 {
+		skip(breakpointservice.SkipQueueFull)
+	}
+	skip(breakpointservice.SkipRequestTooLarge)
+	await(func() bool { return len(warned) == 2 })
+	if !s.CapacityWarning || !slices.Equal(warned, []string{breakpointservice.SkipQueueFull, breakpointservice.SkipRequestTooLarge}) {
+		t.Fatal("full queue warned per skip", warned)
+	}
+	s.apply(2, full[1:])
+	skip(breakpointservice.SkipQueueFull)
+	await(func() bool { return len(warned) == 3 })
+	if !s.CapacityWarning {
+		t.Fatal("refilled queue did not warn again")
 	}
 }
 

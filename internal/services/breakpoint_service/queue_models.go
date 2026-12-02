@@ -93,6 +93,14 @@ type BreakpointExecution struct {
 	RuleID, RuleName, Outcome, Reason string
 	WaitDurationMicros                int64
 }
+
+// Reasons recorded on a skipped BreakpointExecution.
+const (
+	SkipQueueFull       = "queue full"
+	SkipRequestTooLarge = "request body too large"
+	SkipRequestTimedOut = "request body timed out"
+)
+
 type Skipped struct {
 	Traffic   *TrafficRef
 	Execution BreakpointExecution

@@ -178,7 +178,11 @@ func (s *BreakpointQueueStore) Initialize() {
 				if !s.initialized {
 					return
 				}
-				if event.Execution.Reason == "queue full" {
+				// A full queue skips every new match: warn once until it drains.
+				if event.Execution.Reason == breakpointservice.SkipQueueFull {
+					if s.CapacityWarning {
+						return
+					}
 					s.CapacityWarning = true
 				}
 				if s.OnSkipped != nil {

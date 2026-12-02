@@ -2098,6 +2098,9 @@
       }
     }
   },
+  "breakpointsReasonQueueFull": "queue full",
+  "breakpointsReasonRequestTooLarge": "request body too large",
+  "breakpointsReasonRequestTimedOut": "request body timed out",
   "breakpointsExecute": "Execute",
   "breakpointsExecuteSkip": "Skip Remaining",
   "breakpointsAbort": "Abort",

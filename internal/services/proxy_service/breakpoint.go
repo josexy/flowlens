@@ -193,7 +193,7 @@ func (s *ProxyService) runBreakpoints(ctx context.Context, m *effectiveHTTPMessa
 				break
 			}
 			if errors.Is(reserveErr, breakpointservice.ErrQueueFull) {
-				summary.Outcome, summary.Reason = "skipped", "queue full"
+				summary.Outcome, summary.Reason = "skipped", breakpointservice.SkipQueueFull
 				x.publishBreakpoint("", &summary)
 				s.breakpointService.Events.Skipped.Publish(breakpointservice.Skipped{Traffic: x.breakpointTrafficRef(), Execution: summary})
 				break
@@ -226,7 +226,10 @@ func (s *ProxyService) runBreakpoints(ctx context.Context, m *effectiveHTTPMessa
 				return prepareErr
 			}
 			if skip {
-				summary.Outcome, summary.Reason = "skipped", "request body too large"
+				summary.Outcome, summary.Reason = "skipped", breakpointservice.SkipRequestTooLarge
+				if owner.info.Availability == breakpointBodyTimedOut {
+					summary.Reason = breakpointservice.SkipRequestTimedOut
+				}
 				x.publishBreakpoint("", &summary)
 				s.breakpointService.Events.Skipped.Publish(breakpointservice.Skipped{Traffic: x.breakpointTrafficRef(), Execution: summary})
 				skipRemaining = true

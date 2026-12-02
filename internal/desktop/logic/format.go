@@ -68,6 +68,17 @@ func FormatDurationMicros(startedAt, endedAt int64) string {
 	return strconv.FormatInt(int64(math.Round(float64(duration)/1000)), 10) + " ms"
 }
 
+// FormatElapsedMicros formats a running duration in whole seconds as m:ss, or
+// h:mm:ss from one hour.
+func FormatElapsedMicros(micros int64) string {
+	seconds := max(micros, 0) / int64(time.Second/time.Microsecond)
+	hours, minutes := seconds/3600, seconds/60%60
+	if hours > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", hours, minutes, seconds%60)
+	}
+	return fmt.Sprintf("%d:%02d", minutes, seconds%60)
+}
+
 // HTTPMessageSizeSummary holds a message's sizes; unknown ones are UnknownSize.
 type HTTPMessageSizeSummary struct {
 	Header, Body, Total int64

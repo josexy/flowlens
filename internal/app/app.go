@@ -521,7 +521,7 @@ func openMainWindow(started *launched, shown func()) {
 	data.Runtime.Dispatcher.SetMain(window)
 	data.BreakpointQueue.OnCountChanged = breakpointWindow.countChanged
 	data.BreakpointQueue.OnSkipped = func(event breakpointservice.Skipped) {
-		app.Notifier.Warning(locales.BreakpointsSkipped(event.Execution.Reason, event.Execution.RuleName))
+		app.Notifier.Warning(locales.BreakpointsSkipped(logic.BreakpointReason(event.Execution.Reason), event.Execution.RuleName))
 	}
 	data.BreakpointQueue.Initialize()
 	mygo.App.OnQuit(func() {

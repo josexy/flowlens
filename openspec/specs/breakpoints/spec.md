@@ -64,7 +64,7 @@ FlowLens SHALL hold at most 64 concurrently paused exchanges in the breakpoint q
 
 #### Scenario: Queue capacity exceeded
 - **WHEN** a matching exchange arrives while 64 exchanges are already paused or reserving a slot
-- **THEN** the new exchange forwards without buffering for breakpoints, records a `skipped` execution with reason `queue full`, and surfaces a warning in the main window
+- **THEN** the new exchange forwards without buffering for breakpoints, records a `skipped` execution with reason `queue full`, and surfaces one warning in the main window until the queue drains below capacity
 
 #### Scenario: Client disconnect cancels a paused exchange
 - **WHEN** the client disconnects while an exchange is waiting in the breakpoint queue
@@ -180,10 +180,14 @@ Body buffering for breakpoints SHALL enforce an 8 MiB bound on both encoded and 
 
 #### Scenario: Content-Encoding consistency and multi-encoding chains
 - **WHEN** a message carries one or more supported encodings (`gzip`, `deflate`, `br`, `zstd`, `snappy`) and the user edits the body or changes `Content-Encoding`
-- **THEN** FlowLens decodes in reverse header order and re-encodes in forward order under the final `Content-Encoding` (enforcing the 8 MiB cap before and after encoding), and rejects unsupported `Content-Encoding` changes or encoding changes on read-only bodies
+- **THEN** FlowLens decodes in reverse header order and re-encodes in forward order under the final `Content-Encoding` (enforcing the 8 MiB cap before and after encoding), and rejects unsupported `Content-Encoding` changes or encoding changes on read-only bodies, while a bodyless response (`HEAD`, `204`, `304`) treats `Content-Encoding` as an ordinary header
 
-#### Scenario: Pre-read timeout and spool cleanup
-- **WHEN** body pre-reading exceeds its 10-second deadline or a paused exchange is aborted, canceled, or shut down while a body read is in progress
+#### Scenario: Pre-read timeout degrades the breakpoint
+- **WHEN** waiting for a pre-read slot or reading a matching body exceeds its 10-second deadline
+- **THEN** the exchange is not dropped: the read prefix is stitched back onto the live stream, a request forwards without pausing and records `skipped` with reason `request body timed out` with a non-blocking toast, and a response pauses headers-only with its body read-only
+
+#### Scenario: Interrupted pre-read and spool cleanup
+- **WHEN** a preparing or paused exchange is aborted, canceled, or shut down while a body read is in progress
 - **THEN** network reads are interrupted cleanly without deadlocking spool locks, HTTP/1 aborted request reads terminate with `ErrDropHTTP`, and temporary spool files are deleted once active readers release
 
 ### Requirement: Abort behavior and protocol semantics
@@ -216,7 +220,7 @@ The executor SHALL display status choices as numeric codes only and center body-
 - **THEN** the selected value and choices contain numeric codes without reason phrases, preserving the existing 200–599 edit range and original non-standard code
 
 #### Scenario: Streaming or oversized body has no preview
-- **WHEN** the selected body's bytes are unavailable because it is streaming or exceeds the buffering limit
+- **WHEN** the selected body's bytes are unavailable because it is streaming, exceeds the buffering limit, or its pre-read timed out
 - **THEN** a centered explanation replaces the body preview without disabling otherwise permitted status or header edits
 
 #### Scenario: Loading and bodyless messages
