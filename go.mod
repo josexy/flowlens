@@ -16,7 +16,7 @@ require (
 	github.com/josexy/mitmproxy-go/v2 v2.0.5-0.20261202020202-e7d7dd63ed76
 	github.com/josexy/nuxt-ui-go v0.2.0
 	github.com/josexy/websocket v0.0.0-20260820071228-412d0f6b5891
-	github.com/josexy/xhttp v0.0.0-20261112014454-6087dd9bc960
+	github.com/josexy/xhttp v0.0.0-20261202023549-467c290aa8a7
 	github.com/klauspost/compress v1.20.5
 	github.com/refraction-networking/utls v1.8.2
 	github.com/sergeymakinen/go-ico v1.0.0
