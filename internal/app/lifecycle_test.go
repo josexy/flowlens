@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/josexy/flowlens/internal/desktop/rewrite"
+	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/pkg/database"
+	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 )
 
@@ -212,48 +214,48 @@ func TestWindowClosesOnceShutdownHasFinished(t *testing.T) {
 	}
 }
 
-// fakeRewriteView holds one quit prompt, as the rewrite view does: a reply
-// clears the prompt before the decision is delivered.
+// fakeRuleView holds one quit prompt, as the rewrite and breakpoint rule views
+// do: a reply clears the prompt before the decision is delivered.
 // Its lock lets tests poll it while a restart continues on a goroutine.
-type fakeRewriteView struct {
+type fakeRuleView struct {
 	mu     sync.Mutex
 	dirty  bool
 	prompt *rewrite.QuitPrompt
 	asked  []string
 }
 
-func (v *fakeRewriteView) Dirty() bool {
+func (v *fakeRuleView) Dirty() bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.dirty
 }
 
-func (v *fakeRewriteView) QuitPending() bool {
+func (v *fakeRuleView) QuitPending() bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.prompt != nil
 }
 
-func (v *fakeRewriteView) AskQuit(prompt rewrite.QuitPrompt) {
+func (v *fakeRuleView) AskQuit(prompt rewrite.QuitPrompt) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.prompt = &prompt
 	v.asked = append(v.asked, prompt.Reason)
 }
 
-func (v *fakeRewriteView) askedReasons() []string {
+func (v *fakeRuleView) askedReasons() []string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return slices.Clone(v.asked)
 }
 
-func (v *fakeRewriteView) currentPrompt() *rewrite.QuitPrompt {
+func (v *fakeRuleView) currentPrompt() *rewrite.QuitPrompt {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.prompt
 }
 
-func (v *fakeRewriteView) reply(decision rewrite.QuitDecision) {
+func (v *fakeRuleView) reply(decision rewrite.QuitDecision) {
 	v.mu.Lock()
 	prompt := v.prompt
 	v.prompt = nil
@@ -264,19 +266,19 @@ func (v *fakeRewriteView) reply(decision rewrite.QuitDecision) {
 	prompt.Respond(decision)
 }
 
-func TestRewriteQuitGuardPassesWithoutUnsavedRules(t *testing.T) {
-	view := &fakeRewriteView{}
-	guard := &rewriteQuitGuard{view: view}
+func TestRuleQuitGuardPassesWithoutUnsavedRules(t *testing.T) {
+	view := &fakeRuleView{}
+	guard := &ruleQuitGuard{view: view}
 	if guard.guard(quitReasonQuit, func() { t.Fatal("proceeded") }) || len(view.askedReasons()) != 0 {
 		t.Fatal("clean rules blocked the quit")
 	}
 }
 
-func TestRewriteQuitGuardProceedsOnlyAfterSaveOrDiscard(t *testing.T) {
+func TestRuleQuitGuardProceedsOnlyAfterSaveOrDiscard(t *testing.T) {
 	for _, decision := range []rewrite.QuitDecision{rewrite.DecisionSave, rewrite.DecisionDiscard} {
-		view := &fakeRewriteView{dirty: true}
+		view := &fakeRuleView{dirty: true}
 		shown := 0
-		guard := &rewriteQuitGuard{view: view, show: func() { shown++ }}
+		guard := &ruleQuitGuard{view: view, show: func() { shown++ }}
 		proceeded := 0
 		if !guard.guard(quitReasonUpdate, func() { proceeded++ }) {
 			t.Fatal("unsaved rules did not block")
@@ -294,9 +296,9 @@ func TestRewriteQuitGuardProceedsOnlyAfterSaveOrDiscard(t *testing.T) {
 	}
 }
 
-func TestRewriteQuitGuardIgnoresStaleDecisionsAfterACancel(t *testing.T) {
-	view := &fakeRewriteView{dirty: true}
-	guard := &rewriteQuitGuard{view: view}
+func TestRuleQuitGuardIgnoresStaleDecisionsAfterACancel(t *testing.T) {
+	view := &fakeRuleView{dirty: true}
+	guard := &ruleQuitGuard{view: view}
 	var quits, updates int
 	guard.guard(quitReasonQuit, func() { quits++ })
 	cancelled := view.currentPrompt()
@@ -318,9 +320,9 @@ func TestRewriteQuitGuardIgnoresStaleDecisionsAfterACancel(t *testing.T) {
 	}
 }
 
-func TestRewriteQuitGuardBlocksASecondQuitWhileAsking(t *testing.T) {
-	view := &fakeRewriteView{dirty: true}
-	guard := &rewriteQuitGuard{view: view}
+func TestRuleQuitGuardBlocksASecondQuitWhileAsking(t *testing.T) {
+	view := &fakeRuleView{dirty: true}
+	guard := &ruleQuitGuard{view: view}
 	var first, second int
 	guard.guard(quitReasonQuit, func() { first++ })
 	if !guard.guard(quitReasonUpdate, func() { second++ }) || len(view.askedReasons()) != 1 {
@@ -329,6 +331,16 @@ func TestRewriteQuitGuardBlocksASecondQuitWhileAsking(t *testing.T) {
 	view.reply(rewrite.DecisionDiscard)
 	if first != 1 || second != 0 {
 		t.Fatalf("first %d, second %d", first, second)
+	}
+}
+
+func TestBreakpointWindowQuitGuardWhenOpeningIsBlocked(t *testing.T) {
+	controller := &breakpointWindowController{
+		data:    &store.Store{BreakpointQueue: &store.BreakpointQueueStore{Items: []breakpointservice.Pending{{PauseID: 1}}}},
+		blocked: func() bool { return true },
+	}
+	if controller.quitGuard("quit", func() { t.Fatal("unexpected proceed") }) || controller.asking {
+		t.Fatal("blocked window left a pending quit prompt")
 	}
 }
 

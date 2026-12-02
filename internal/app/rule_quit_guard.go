@@ -2,18 +2,18 @@ package app
 
 import "github.com/josexy/flowlens/internal/desktop/rewrite"
 
-// rewriteQuitView is the rewrite rules view as its quit guard uses it. Every
-// method runs on the main thread.
-type rewriteQuitView interface {
+// ruleQuitView is a rule view (rewrite or breakpoint rules) as its quit guard
+// uses it. Every method runs on the main thread.
+type ruleQuitView interface {
 	Dirty() bool
 	QuitPending() bool
 	AskQuit(prompt rewrite.QuitPrompt)
 }
 
-// rewriteQuitGuard asks what to do with unsaved rewrite rules before quitting
-// or updating. It runs on the main thread, like the view it asks.
-type rewriteQuitGuard struct {
-	view rewriteQuitView
+// ruleQuitGuard asks what to do with unsaved rules before quitting or
+// updating. It runs on the main thread, like the view it asks.
+type ruleQuitGuard struct {
+	view ruleQuitView
 	// show brings the main window forward before asking.
 	show func()
 	// asking is the prompt whose decision is awaited. A decision of any other
@@ -21,7 +21,7 @@ type rewriteQuitGuard struct {
 	asking *rewrite.QuitPrompt
 }
 
-func (g *rewriteQuitGuard) guard(reason string, proceed func()) (blocked bool) {
+func (g *ruleQuitGuard) guard(reason string, proceed func()) (blocked bool) {
 	if g.asking != nil || g.view.QuitPending() {
 		return true
 	}

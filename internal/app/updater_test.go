@@ -362,8 +362,8 @@ func TestDirtyWorkBlocksUpdateRestartUntilResolved(t *testing.T) {
 }
 
 func TestRewriteDraftsBlockUpdateRestart(t *testing.T) {
-	view := &fakeRewriteView{dirty: true}
-	guard := &rewriteQuitGuard{view: view}
+	view := &fakeRuleView{dirty: true}
+	guard := &ruleQuitGuard{view: view}
 	f := newLifecycleFixture(t, settingservice.MainWindowCloseBehaviorQuit, guard.guard)
 	var failed []error
 	handler := restartHandler(f, &failed)
@@ -490,8 +490,8 @@ func TestRestartRefusedDuringShutdown(t *testing.T) {
 
 func TestUpdateRestartWaitsForBothPrompts(t *testing.T) {
 	var controller *settingsWindowController
-	view := &fakeRewriteView{dirty: true}
-	rewriteGuard := &rewriteQuitGuard{view: view}
+	view := &fakeRuleView{dirty: true}
+	rewriteGuard := &ruleQuitGuard{view: view}
 	f := newLifecycleFixture(t, settingservice.MainWindowCloseBehaviorQuit, func(reason string, next func()) bool {
 		return controller.quitGuard(reason, next)
 	}, rewriteGuard.guard)

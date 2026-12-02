@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/rewrite"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
@@ -462,42 +463,24 @@ func (d *deleteDialog) build(c *ui.Context, theme nui.Theme, v *View) {
 	})
 }
 
-// QuitPrompt asks what to do with unsaved rules before quitting or updating.
-// Respond hears the decision once, on the main thread.
-type QuitPrompt struct {
-	Reason  string
-	Respond func(decision QuitDecision)
-}
-
-// QuitDecision is the answer to a quit prompt.
-type QuitDecision uint8
-
-// Decisions a quit prompt can get.
-const (
-	DecisionSave QuitDecision = iota + 1
-	DecisionDiscard
-	DecisionCancel
-)
-
-// ReasonUpdate is the reason of a prompt before an update restart.
-const ReasonUpdate = "update"
-
+// quitDialog holds the open quit prompt. The prompt protocol is the rewrite
+// rules view's, so one application quit guard serves both rule views.
 type quitDialog struct {
-	prompt *QuitPrompt
+	prompt *rewrite.QuitPrompt
 }
 
 // AskQuit shows the prompt, or answers it when nothing is unsaved.
-func (v *View) AskQuit(prompt QuitPrompt) {
+func (v *View) AskQuit(prompt rewrite.QuitPrompt) {
 	v.guard.prompt = &prompt
 	if !v.Data.Breakpoint.HasDirtyDrafts() {
-		v.reply(DecisionSave)
+		v.reply(rewrite.DecisionSave)
 	}
 }
 
 // QuitPending reports whether a prompt is open.
 func (v *View) QuitPending() bool { return v.guard.prompt != nil }
 
-func (v *View) reply(decision QuitDecision) {
+func (v *View) reply(decision rewrite.QuitDecision) {
 	breakpoint := v.Data.Breakpoint
 	prompt := v.guard.prompt
 	if prompt == nil || breakpoint.Busy() {
@@ -508,7 +491,7 @@ func (v *View) reply(decision QuitDecision) {
 		prompt.Respond(decision)
 	}
 	switch decision {
-	case DecisionSave:
+	case rewrite.DecisionSave:
 		breakpoint.SaveAll(func(saved bool) {
 			if !saved {
 				if v.Host.Select != nil {
@@ -518,7 +501,7 @@ func (v *View) reply(decision QuitDecision) {
 			}
 			finish()
 		})
-	case DecisionDiscard:
+	case rewrite.DecisionDiscard:
 		breakpoint.DiscardAll()
 		finish()
 	default:
@@ -542,14 +525,14 @@ func (v *View) Overlay(c *ui.Context, theme nui.Theme) {
 	v.Dispatcher.NoteModal()
 	nui.ModalWithOptions(c.Key("breakpoint-quit"), theme, &open, nui.ModalOptions{Title: locales.BreakpointRulesQuitTitle(), Width: nui.Set[float32](480), Dismissible: nui.Set(false), CloseButton: nui.Set(false), Footer: func(c *ui.Context, palette nui.Theme) {
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).DimDisabled(false).OnClick(func() { v.reply(DecisionCancel) })
-			nui.Button(c.Key("discard"), palette, locales.RewriteRulesDiscardContinue(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Error, Disabled: busy}).DimDisabled(false).OnClick(func() { v.reply(DecisionDiscard) })
-			nui.Button(c.Key("save"), palette, locales.RewriteRulesSaveContinue(), nui.ButtonOptions{Leading: lucide.Save(), Loading: busy}).DimDisabled(false).OnClick(func() { v.reply(DecisionSave) })
+			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).DimDisabled(false).OnClick(func() { v.reply(rewrite.DecisionCancel) })
+			nui.Button(c.Key("discard"), palette, locales.RewriteRulesDiscardContinue(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Error, Disabled: busy}).DimDisabled(false).OnClick(func() { v.reply(rewrite.DecisionDiscard) })
+			nui.Button(c.Key("save"), palette, locales.RewriteRulesSaveContinue(), nui.ButtonOptions{Leading: lucide.Save(), Loading: busy}).DimDisabled(false).OnClick(func() { v.reply(rewrite.DecisionSave) })
 		})
 	}}, func(palette nui.Theme) {
 		ui.Column(c).FillWidth().Gap(10).Children(func() {
 			message := locales.RewriteRulesQuitDirty(count)
-			if prompt.Reason == ReasonUpdate {
+			if prompt.Reason == rewrite.ReasonUpdate {
 				message = locales.RewriteRulesUpdateDirty(count)
 			}
 			ui.Text(c, message).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Text).FillWidth()

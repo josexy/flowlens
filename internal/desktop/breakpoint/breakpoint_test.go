@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+	"github.com/josexy/flowlens/internal/desktop/rewrite"
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -107,11 +108,11 @@ func TestRuleSaveDeleteAndQuitGuard(t *testing.T) {
 	}
 	s.SelectedRule().Name = "Unsaved"
 	f.tester.Frame()
-	var decision QuitDecision
-	f.view.AskQuit(QuitPrompt{Respond: func(d QuitDecision) { decision = d }})
+	var decision rewrite.QuitDecision
+	f.view.AskQuit(rewrite.QuitPrompt{Respond: func(d rewrite.QuitDecision) { decision = d }})
 	f.tester.Frame()
-	f.view.reply(DecisionCancel)
-	if decision != DecisionCancel || !s.HasDirtyDrafts() {
+	f.view.reply(rewrite.DecisionCancel)
+	if decision != rewrite.DecisionCancel || !s.HasDirtyDrafts() {
 		t.Fatal("cancel lost draft")
 	}
 	f.view.remove.show(f.view)

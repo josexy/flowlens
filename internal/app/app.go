@@ -594,10 +594,9 @@ func openMainWindow(started *launched, shown func()) {
 	data.MemStats.SetActive(data.Workbench.ActiveSection == store.WorkspaceMemStats)
 	data.MemStats.Initialize(&all.memStats.Events.Snapshot, data.Runtime.Dispatcher.PostMain)
 	app.Host.ShutdownUIReady = func() { lifecycle.coordinator.UIReady() }
-	rewriteGuard := &rewriteQuitGuard{view: rules, show: show}
-	lifecycle.guards = append(lifecycle.guards, settingsWindow.quitGuard, rewriteGuard.guard)
-	breakpointGuard := &breakpointQuitGuard{view: breakpoints, show: show}
-	lifecycle.guards = append(lifecycle.guards, breakpointGuard.guard, breakpointWindow.quitGuard)
+	rewriteGuard := &ruleQuitGuard{view: rules, show: show}
+	breakpointGuard := &ruleQuitGuard{view: breakpoints, show: show}
+	lifecycle.guards = append(lifecycle.guards, settingsWindow.quitGuard, rewriteGuard.guard, breakpointGuard.guard, breakpointWindow.quitGuard)
 
 	mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
 		if lifecycle.BeforeQuit() {
