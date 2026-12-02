@@ -15,7 +15,7 @@ func (v *View) form(c *ui.Context, theme nui.Theme, draft *store.BreakpointDraft
 	s := v.Data.Breakpoint
 	fields := s.FieldErrors(s.SelectedID)
 	disabled := rule.UnavailableReason != ""
-	ui.Column(c.Key("form")).FillWidth().MaxWidth(896).Gap(14).Padding(16).AlignSelf(ui.Center).Children(func() {
+	ui.Column(c.Key("form")).FillWidth().MaxWidth(896).Gap(12).Padding(12).AlignSelf(ui.Center).Children(func() {
 		nui.FormField(c.Key("name"), theme, nui.FormFieldOptions{Label: locales.CommonName(), Required: true, Error: fieldErrorMessage(fields.Name)}, func(palette nui.Theme) {
 			nui.Input(c.Key("input"), palette, &rule.Name, nui.InputOptions{Label: locales.CommonName(), Disabled: disabled}).FillWidth()
 		})
