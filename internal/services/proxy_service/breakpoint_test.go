@@ -145,6 +145,84 @@ func TestBreakpointHTTP2AbortIsolatesSiblingStream(t *testing.T) {
 	resp.Body.Close()
 }
 
+func TestBreakpointRequestEditorExecuteCompletesCapture(t *testing.T) {
+	for _, protocol := range []SendRequestProtocol{SendRequestProtocolHTTP1, SendRequestProtocolHTTP2} {
+		for _, phase := range []string{"request", "response", "both"} {
+			t.Run(string(protocol)+"/"+phase, func(t *testing.T) {
+				setTestConfigDir(t)
+				origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "text/plain")
+					io.WriteString(w, "ok")
+				}))
+				origin.EnableHTTP2 = true
+				origin.StartTLS()
+				defer origin.Close()
+				s := newTestProxyService(t, nil)
+				b := attachBreakpointRules(t, s, breakpointservice.Rule{
+					Name: "pause", URLPattern: origin.URL + "/*",
+					BreakRequest: phase != "response", BreakResponse: phase != "request",
+				})
+				client := startRecordingTestProxy(t, s)
+				t.Cleanup(func() { b.Broker.ResolveAll(breakpointservice.Abort) })
+				proxyURL, err := client.Transport.(*http.Transport).Proxy(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan error, 1)
+				go func() {
+					response, err := s.SendHTTPRequest(t.Context(), SendRequestConfig{
+						Protocol: protocol, ProxyMode: SendRequestProxyModeCustom,
+						CustomProxy: proxyURL.String(), TimeoutMs: 5000, SkipVerifyTLS: true,
+					}, http.MethodGet, origin.URL+"/pause", []HTTPHeaderField{{Name: "accept-encoding", Value: "identity"}}, SendRequestBody{BodyType: SendRequestBodyTypeNone}, nil)
+					if err == nil && (response.StatusCode != 200 || response.Body != "ok") {
+						err = fmt.Errorf("unexpected response: %+v", response)
+					}
+					done <- err
+				}()
+				count := 1
+				if phase == "both" {
+					count = 2
+				}
+				var after uint64
+				for range count {
+					item := waitBreakpoint(t, b.Broker, after)
+					after = item.PauseID
+					if err := b.Broker.Resolve(item.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(6 * time.Second):
+					t.Fatal("request editor send did not finish")
+				}
+				deadline := time.Now().Add(time.Second)
+				for {
+					var live *TrafficEntry
+					for _, entry := range s.GetTraffic() {
+						if len(entry.BreakpointExecutions) == count {
+							live = entry
+						}
+					}
+					if live != nil && live.lifecycle.settled() {
+						if live.Error != nil || live.Response.Metrics.State != HTTPMessageStateCompleted {
+							t.Fatalf("executed capture: error=%+v response=%+v", live.Error, live.Response.Metrics)
+						}
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("executed capture did not settle")
+					}
+					time.Sleep(time.Millisecond)
+				}
+			})
+		}
+	}
+}
+
 func TestBreakpointResponseStatusValidation(t *testing.T) {
 	for _, tt := range []struct {
 		method         string
