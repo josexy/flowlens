@@ -7,7 +7,7 @@ Defines live HTTP and HTTPS breakpoint rule management, ordered wildcard matchin
 ## ADDED Requirements
 
 ### Requirement: Breakpoint rule management
-The Breakpoints section SHALL list saved rules in execution order with a master switch and per-rule switches, and SHALL let the user create, name, delete, and reorder rules by dragging. Rule rows SHALL NOT include up/down arrow controls.
+The Breakpoints section SHALL list saved rules in execution order with a master switch and per-rule switches, and SHALL let the user create, name, delete, and reorder rules by dragging.
 
 #### Scenario: New breakpoint rule defaults
 - **WHEN** the user creates a new breakpoint rule
@@ -26,7 +26,7 @@ The Breakpoints section SHALL list saved rules in execution order with a master 
 - **THEN** it remains visible with its unavailable reason, cannot execute, and is not silently deleted when other rules change
 
 ### Requirement: Breakpoint rule editing and drafts
-Breakpoint rule edits SHALL remain drafts until saved, support reverting to saved values, retain drafts when switching rules, and detect external revision conflicts. The editor SHALL contain the name, URL pattern, and Request/Response phase controls without a URL match tester.
+Breakpoint rule edits SHALL remain drafts until saved, support reverting to saved values, retain drafts when switching rules, and detect external revision conflicts. The editor SHALL contain the name, URL pattern, and Request/Response phase controls.
 
 #### Scenario: Switching rules preserves drafts
 - **WHEN** the user edits one rule and selects another rule

@@ -1,84 +1,89 @@
 # Live HTTP Breakpoints
 
-This document specifies matching semantics, queue and editing contracts, body limits, timing attribution, and lifecycle behavior for live HTTP breakpoints. For step-by-step usage, see [Breakpoints in the User Guide](../user-guide.md#breakpoints).
+This document specifies matching, the pause queue, editing contracts, body limits, timing, and lifecycle for live HTTP breakpoints. For step-by-step usage, see [Breakpoints in the User Guide](../user-guide.md#breakpoints).
 
-## Scope and Matching
+## Scope and Ownership
 
-Breakpoints apply **only to decrypted live HTTP/HTTPS proxy traffic**. Request Editor sends, resends, WebSocket upgrades and frames, `CONNECT` tunnels, raw TCP tunnels, and passthrough hosts bypass breakpoints. Pausing capture recording does not disable breakpoints; unrecorded pauses operate without a traffic-table entry.
+Breakpoints apply **only to decrypted live HTTP/HTTPS proxy traffic**. Request Editor sends, resends, WebSocket upgrades and frames, `CONNECT` tunnels, raw TCP tunnels, and passthrough hosts bypass them. Breakpoints still run while capture recording is paused; those pauses have no traffic-table entry.
 
 | Owner | Responsibility |
 | --- | --- |
-| `internal/pkg/urlpattern` | Shared anchored URL wildcard matcher used by rewrite and breakpoint rules |
+| `internal/pkg/urlpattern` | Anchored URL wildcard matcher shared with rewrite rules |
 | `internal/services/breakpoint_service` | Rule persistence, validation, immutable snapshots, and the pause broker |
-| `internal/services/proxy_service` | Effective message handoff, validation/normalization, body buffering, and metrics |
-| `internal/app` | Startup ordering, executor window controller, quit guards, and shutdown order |
+| `internal/services/proxy_service` | Message handoff, validation and normalization, body buffering, and metrics |
+| `internal/app` | Startup order, executor window, quit guards, and shutdown |
 | `internal/desktop/{breakpoint,breakpointwindow,store}` | Rule drafts, queue state, rule editor, and executor window |
 
-- **Single upfront match:** Each exchange snapshots enabled rules once against the original client URL using the shared anchored wildcard matcher (`*` matches any text, `\*` matches literal `*`, `?` is literal; scheme/authority ignore case, path/query preserve case and raw encoding; 1–16,384 UTF-8 bytes). Rewritten or edited URLs never trigger rematching.
-- **Execution order:** Request rewrites run before request breakpoints; response rewrites run before response breakpoints. Within each phase, matching rules run top to bottom and pass committed edits to the next rule.
-- **Master switch stop:** Disabling the master switch prevents later pauses, including later rules or phases of exchanges already in flight. **Disable & Execute All** persists the disabled state and atomically drains admitted reservations with unmodified `Execute` decisions.
+## Matching and Order
+
+- **Single upfront match:** Enabled rules are matched once against the original client URL; rewritten or edited URLs are never rematched. The pattern syntax is the rewrite rules' syntax: `*` matches any text, `\*` matches a literal `*`, and `?` is literal. Scheme and authority ignore case; path and query keep case and raw encoding. Patterns are 1–16,384 UTF-8 bytes.
+- **Order:** Request rewrites run before request breakpoints, and response rewrites before response breakpoints. Within a phase, matching rules run top to bottom, and each receives the previous rule's committed edits.
+- **Master switch:** Turning it off stops later pauses, including later rules and phases of exchanges already in flight. **Disable & Execute All** saves the off state and releases every admitted item unchanged in one step.
 
 ## Persistence and Startup
 
-SQLite stores the master switch and revision counter in `breakpoint_state` and ordered rules in `breakpoint_rules`. New databases and newly created rules start disabled. Rules require a nonblank name (up to 256 UTF-8 bytes), a valid pattern, and at least one enabled phase (`Request` or `Response`).
+SQLite stores the master switch and revision in `breakpoint_state` and ordered rules in `breakpoint_rules`. New databases and new rules start disabled. A rule needs a nonblank name of at most 256 UTF-8 bytes, a valid pattern, and at least one phase (`Request` or `Response`).
 
-- Mutations validate, compile, commit under an expected revision, publish an immutable snapshot, and emit a change event.
-- Unsupported persisted rules stay visible with their reason and cannot execute.
-- Startup loads rules once in the background after synchronous database consumers. Proxy startup waits for readiness; a load failure blocks editing and prevents capture from starting.
+- Mutations validate, compile, commit against the expected revision, publish an immutable snapshot, and emit a change event.
+- A saved rule that cannot be decoded or compiled stays visible with its reason and never executes.
+- Rules load once in the background after the synchronous database consumers. Proxy start waits for the load; a load failure blocks rule editing and proxy start.
 
 ## Pause Queue and Lifecycle
 
-- **Capacity:** The broker reserves a slot before body buffering and allows at most **64** active items (preparing, waiting, or validating). When full, new matching exchanges forward without buffering, record `skipped: queue full`, and notify the main window.
-- **No auto-forward timeout:** Waiting items stay paused until the user acts, the client disconnects, the proxy stops, or FlowLens shuts down.
-- **HTTP/2 connection setup:** The proxy completes the upstream HTTP/2 connection preface before entering a request interceptor, so a paused first request does not leave a TLS-only connection waiting for its preface. This sends no request headers or body before Execute. If the initialized connection becomes idle and closes during the pause, the transport opens a fresh connection when needed.
-- **Validation and retry:** Decisions validate synchronously against detached message state before modifying the live message. Invalid edits keep the item paused with the error shown; cancellation or bulk actions override an in-flight validator and dispose of its temporary resources.
-- **Bulk actions:** **Execute All** and **Abort All** apply unmodified decisions to currently admitted items.
-- **Preparing versus waiting:** A reservation drained or canceled during body preparation never publishes a paused traffic state or counts as a paused response. Only a transition into Waiting starts pause timing and publishes the live state.
-- **Cancellation and shutdown:** Client disconnect and proxy stop cancel waiting items and release temporary files. Application shutdown aborts active breakpoints **before** proxy shutdown and waits for readers, validators, and owners to drain without forwarding unapproved requests.
-- **Session isolation:** Pause IDs are independent of traffic IDs. Clearing traffic or restarting capture leaves waiting items actionable while ignoring stale-generation traffic updates.
+- **Capacity:** A slot is reserved before any body is buffered, and at most **64** items can be preparing, waiting, or validating. When the queue is full, new matches forward unbuffered, record `skipped: queue full`, and warn the main window once until the queue drains below capacity.
+- **No timeout:** Waiting items stay paused until the user acts, the client disconnects, the proxy stops, or FlowLens quits.
+- **Validation:** A decision is validated against a detached copy before the live message changes. Invalid edits keep the item paused and show the error. Cancellation and bulk actions win over a validation in progress and dispose of its temporary resources.
+- **Bulk actions:** **Execute All** and **Abort All** apply unmodified decisions to the items admitted at that moment.
+- **Preparing and waiting:** An item drained or canceled while its body is still being read never shows as Paused and does not count as a paused response. Pause timing starts only when the item enters Waiting.
+- **Cancellation and shutdown:** Client disconnect and proxy stop cancel waiting items and delete their temporary files. Quitting aborts breakpoints **before** the proxy shuts down and waits for body readers, validators, and owners, so no unapproved request is forwarded.
+- **Session isolation:** Pause IDs are independent of traffic IDs. Clearing traffic or restarting capture keeps waiting items actionable and ignores updates for the previous capture generation.
+- **HTTP/2 setup:** The proxy completes the upstream HTTP/2 connection preface before the request interceptor runs, so a long request pause does not leave the origin waiting for a preface. No request headers or body are sent before Execute; a connection that closes while idle is replaced when needed.
 
-## Editing and Transport Normalization
+## Editing and Normalization
 
-The proxy carries an effective ordered message through anti-cache/compression options, rewrite rules, and sequential breakpoints—preserving duplicates, casing, empty values, order/truncation flags, internal pseudo-header layout, and HPACK sensitivity rather than re-reading initial wire blocks. Rewrite routing targets survive query edits.
+Each breakpoint edits the effective message left by the anti-cache and anti-compression options, rewrite rules, and earlier breakpoints. Field order, duplicates, casing, empty values, truncation flags, the internal pseudo-header layout, and HPACK sensitivity carry through, and rewrite routing targets survive query edits.
 
-- **Hidden pseudo-headers:** The executor hides `:` pseudo-headers and has no controls for method, scheme, routing authority, or path.
-- **Query parameters:** Each row has a stable ID. Unchanged rows retain exact original raw segments (percent-encoding, duplicates, bare flags, empty segments); edited rows encode individually. Newly added rows with both key and value blank are omitted; original empty segments and empty keys remain byte-for-byte unchanged.
-- **Header validation:** Backend validation enforces valid ordinary header names and values, rejects user-supplied pseudo-headers and HTTP/2 connection-specific headers, validates `Host` as a single request authority, keeps framing transport-owned unless the body changes or a status transition drops it, and bounds HTTP/1 heads to `64 KiB`.
-- **Response status codes:** New status codes must be `200–599` (interim `1xx` is rejected). Unchanged original codes—including unlisted three-digit codes—and unchanged `HEAD`/`304` representational headers are preserved. Switching to `204` or `304` drops the body and framing, and permits removing or changing `Content-Length`, `Transfer-Encoding`, or `Trailer` in the same decision. Switching from `204`/`304` to a body-bearing status on a non-`HEAD` request enables a new body starting empty, validated against the final `Content-Type`; the old bodyless response's type does not restrict new text. Editing a `206` body requires switching status to `200` (removing `Content-Range`).
-- **Abort semantics:** Abort returns `mitmproxy.ErrDropHTTP` with no substitute response. HTTP/1 closes the connection (which can affect pipelined siblings, and later pipelined requests may wait behind an earlier pause); HTTP/2 resets only the selected stream.
+- **Pseudo-headers:** Hidden in the executor. Method, scheme, routing authority, and path cannot be edited.
+- **Query:** Rows have stable IDs. Unchanged rows keep their exact raw segment (encoding, duplicates, bare flags, empty segments); edited rows are re-encoded individually. A newly added row with a blank key and value is dropped.
+- **Headers:** The backend validates names and values, rejects pseudo-headers and HTTP/2 connection-specific headers, requires `Host` to be one request authority, and limits HTTP/1 heads to `64 KiB`. `Content-Length`, `Transfer-Encoding`, and `Trailer` stay transport-owned unless the body changes or the status becomes bodyless.
+- **Status codes:** A new code must be `200–599`. An unchanged original code, including an unlisted three-digit one, and the representation headers of an unchanged `HEAD` or `304` response are kept as is. Switching to `204` or `304` drops the body and framing headers. Switching from `204`/`304` to a body-bearing status on a non-`HEAD` request starts an empty body that is validated against the final `Content-Type`. Editing a `206` body requires changing the status to `200`, which removes `Content-Range`.
+- **Abort:** Returns `mitmproxy.ErrDropHTTP` without a substitute response. HTTP/1 closes the connection, which can affect pipelined requests; later pipelined requests also wait behind an earlier pause. HTTP/2 resets only that stream.
 
 ## Body Limits and Encodings
 
 | Resource | Limit |
 | --- | --- |
-| Encoded input and decoded payload | `8 MiB` each |
-| Edited UTF-8 text and re-encoded output | `8 MiB` each |
+| Encoded and decoded body | `8 MiB` each |
+| Edited text and re-encoded output | `8 MiB` each |
 | Concurrent pre-reads | `4` |
-| Pre-read deadline (including slot wait) | `10` seconds |
-| Disk spooling threshold | Above `4 MiB` (`body_spool`) |
-| Live execution records per exchange | Latest `64` (reasons truncated to `512` runes) |
+| Wait for a pre-read slot | `10` seconds |
+| Pre-read | `10` seconds |
+| Disk spooling | Above `4 MiB` (`body_spool`) |
+| Execution records per exchange | Latest `64`; reasons cut at `512` runes |
 
-- **Oversized requests:** Requests exceeding `8 MiB` (known or discovered during reading) skip the request breakpoint; any consumed prefix is stitched back onto the live stream so all bytes forward, recording `skipped: request body too large` and showing a notification.
-- **Oversized and streaming responses:** Known oversized responses and `text/event-stream`, `ndjson`, or `json-seq` responses pause headers-only. Unknown-length responses buffer up to `8 MiB + 1`; if exceeded, a stitched prefix retains the upstream stream and pauses headers-only.
-- **Stopping a released stream:** Client cancellation after Execute preserves captured status, headers and available body bytes, using a canceled downstream metric without an error-only view. Explicit Abort while paused, deadline errors, and upstream truncation still report failures. EOF before complete upstream response headers reports that stage and follows the proxy's normal 502 path; it does not create a response pause or record 502 as an origin response.
-- **Encodings and text eligibility:** Supported encodings are `gzip`, `deflate`, `br`, `zstd`, and `snappy`. Multiple `Content-Encoding` values decode in reverse order and re-encode in field order. Changing `Content-Encoding` without a text edit re-encodes the decoded body, or fails validation if the body is read-only/unavailable or the encoding is unsupported. Body edits require finite UTF-8 text without NUL bytes and compatible original/final `Content-Type` charsets (only the final type is checked for a new body after a bodyless status); read-only buffered bytes remain viewable in Hex. Changing or re-encoding a body clears `req.GetBody`, trailers, validators, digests, and range headers and writes the new `Content-Length`.
-- **Cleanup:** Pre-read interruption stops network reads and joins the cancellation callback before closing spool stores (aborted HTTP/1 request reads terminate the exchange). Spool cleanup waits for active body-reader leases before deleting files on all platforms, including Windows.
+- **Oversized requests:** A request over `8 MiB`, whether declared or found while reading, skips the request breakpoint. The bytes already read are stitched back onto the live stream so the whole body forwards. FlowLens records `skipped: request body too large` and shows a notification.
+- **Pre-read timeouts:** If the slot wait or the read times out, reading stops without closing the body, and the bytes already read, including a read still in progress, are stitched back. A request skips with `skipped: request body timed out` and a notification; a response pauses headers-only. A timeout never drops the exchange.
+- **Oversized and streaming responses:** Responses over `8 MiB` and `text/event-stream`, `ndjson`, or `json-seq` responses pause headers-only. Unknown-length bodies are read up to `8 MiB + 1` bytes; beyond that, the read prefix is stitched back and the response pauses headers-only.
+- **Encodings:** Supported encodings are `gzip`, `deflate`, `br`, `zstd`, and `snappy`. Multiple `Content-Encoding` values decode in reverse order and re-encode in field order. Changing `Content-Encoding` without editing the text re-encodes the body, and fails if the body is read-only or the encoding is unsupported. On a bodyless response (`HEAD`, `204`, `304`), `Content-Encoding` is an ordinary header.
+- **Text eligibility:** Edits need valid UTF-8 without NUL bytes and compatible original and final `Content-Type` charsets; a new body after a bodyless status checks only the final type. Other buffered bodies are read-only and viewable in Hex. A changed or re-encoded body clears `req.GetBody`, trailers, validators, digests, and range headers, and sets a new `Content-Length`.
+- **Cleanup:** Abort, client disconnect, proxy stop, or quitting during a pre-read interrupts the network read and joins its callback before spool stores close; an aborted HTTP/1 request read ends the exchange. Spool files are deleted once active body readers close, on every platform including Windows.
 
-## Timing, Inspection, and Desktop Behavior
+## Timing and Retention
 
-- **Timing:** Request timestamps remain actual upstream transport timestamps after release; pause duration is recorded on live execution entries. Any paused response—even when executed unchanged—uses downstream send timing so completion is never fabricated while paused and wait time appears in total duration and HAR `wait`. See [Traffic Metrics and HAR](traffic-metrics-and-har.md).
-- **Retention:** `Paused` row state and internal execution records are memory-only; spilled entries and HBIN histories omit them, and HBIN v3/HAR formats are unchanged. Overview does not display execution records or their wait times.
-- **Desktop:** Breakpoints appears after Rewrite Rules in the sidebar (`Primary+7`, preserving `Primary+1`–`Primary+6`). The executor window registers no application shortcuts, opens and focuses only when the queue goes `0 → 1`, runs its 1-second elapsed timer only while visible with waiting items, prompts on close (Execute All / Abort All / Hide / Cancel), and participates with rule drafts in quit/update guards.
+- **Timing:** Paused requests keep their real upstream transport timestamps. A paused response, executed with or without edits, uses downstream send timing: it never shows completion while paused, and its wait counts toward total duration and HAR `wait`. See [Traffic Metrics and HAR](traffic-metrics-and-har.md).
+- **Released streams:** If the client stops a streaming response after Execute, the captured status, headers, and received bytes are kept with a canceled downstream state and no error. Abort while paused, deadlines, and upstream truncation still report errors. EOF before complete upstream response headers is reported with that stage and gets the proxy's `502`; it creates no response pause and is not recorded as an origin status.
+- **Retention:** The `Paused` row state and execution records (rule, outcome, reason, wait time) are memory-only; spilled entries and HBIN histories omit them, and the HBIN v3 and HAR formats are unchanged.
 
-## Executor Layout and Drafts
+## Desktop
 
-- **Resizable panes:** The queue starts at 290 DIP and can be dragged between 220 and 420 DIP. Left-aligned rows show an upward request arrow or downward response arrow, URL, rule position, and elapsed wait. A selected row has a tinted background and left accent; the fixed footer shows the paused count, capacity warning, and Execute All / Abort All controls.
-- **Request/response line:** A tinted method badge (request) or numeric-only Status Code selector (response) precedes a selectable, highlighted URL. A compact Rewritten badge identifies URL changes. Execute, Skip Remaining, and Abort sit beside the URL; Skip Remaining executes the current draft and skips later matching rules in this phase. Only current validation/queue errors add an alert below this line.
-- **Body-only states:** Bodyless, loading, and unbuffered read-only explanations are centered in the body pane. Streaming copy follows the UI language. Buffered read-only bodies retain Text/Hex previews with a padded warning above them.
-- **Stage-specific tabs:** Requests have Query parameters (count), Request headers (count), and Request body; responses have Response headers (count), Response body, and a read-only Original request summary (method, original/final URLs, protocol, rule position). Nonempty bodies have a dot marker; Text and Hex remain available. Query/header pane toolbars offer Add row, Clear rows, and Restore this tab.
-- **Status footer and restore:** The footer identifies the paused rule and protocol. On HTTP/1, an Info tooltip explains pipeline waiting and Abort connection impact. Restore changes restores the selected pause's original query rows, ordered headers, status, and body, clears body-edited/error state, and recreates the code editor without its previous undo history; it is disabled for a clean draft. Restoring a tab affects only that tab. Status changes that alter body eligibility also recreate the editor immediately, including a previously read-only 204/304 becoming an editable 200.
-- **Rule management:** Pause icons identify breakpoint controls. Clear the search filter and drag saved rules to change execution order. The editor contains the name, URL pattern, and request/response phases; broad patterns such as `http://*`, `https://*`, `http://*/*`, `https://*/*`, and `*://*` show the system-proxy warning.
+- **Rules:** Breakpoints follows Rewrite Rules in the sidebar (`Primary+7`). With the search filter cleared, saved rules reorder by drag. Broad patterns (`*`, `*://*`, `*://*/*`, `http://*`, `https://*`, `http://*/*`, `https://*/*`) show a system-proxy warning.
+- **Executor window:** Opens and takes focus only when the queue goes from 0 to 1. It registers no application shortcuts, runs its 1-second elapsed timer only while visible with waiting items, and asks on close (Execute All / Abort All / Hide / Cancel). Waiting items and unsaved rule drafts both take part in quit and update prompts.
+- **Layout:** The queue starts at 290 DIP and resizes between 220 and 420 DIP. Each row shows the direction, URL, rule position, and elapsed wait; the count and bulk actions sit in a fixed footer. The editor's top line holds the method badge or a numeric status selector, the highlighted URL, a Rewritten badge when a rewrite changed the URL, and Execute / Skip Remaining / Abort. Skip Remaining executes the draft and skips later rules in this phase.
+- **Tabs:** Requests have Query parameters, Request headers, and Request body. Responses have Response headers, Response body, and Original request (method, original and final URL, protocol, rule position). Counts and a dot mark nonempty content, and the query and header toolbars add, clear, or restore rows.
+- **Body pane:** Bodyless, loading, and unavailable bodies show a centered message; the streaming message follows the interface language. Buffered read-only bodies keep their Text and Hex views under a warning.
+- **Restore:** **Restore changes** returns query rows, headers, status, and body to the paused snapshot, clears the error, and recreates the editor without undo history; it is disabled for a clean draft. Restoring a tab affects only that tab. A status change that alters body eligibility also recreates the editor.
+- **Footer:** Shows the paused rule and protocol; on HTTP/1, an info tooltip explains pipeline waiting and the effect of Abort.
 
 ## Verification
 
-Run the breakpoint checks in [AGENTS.md](../../AGENTS.md#verification), `task vet:ui`, bilingual light/dark render tests, and `task verify` (`CGO_ENABLED=0`). Native window focus, system-proxy capture, and quit/update flows require manual verification on Windows, macOS, and Linux.
+Run the HTTP breakpoints checks in [AGENTS.md](../../AGENTS.md#verification), `task vet:ui`, the executor and rule render tests, and `task verify`. Native window focus, system-proxy capture, and quit/update flows need manual checks on Windows, macOS, and Linux.

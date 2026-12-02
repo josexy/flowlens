@@ -2,58 +2,49 @@
 
 ## Why
 
-During live MITM traffic capture, users currently have no interactive way to pause matching HTTP/HTTPS requests or responses on the wire, inspect or edit their parameters, headers, status code, or body, and decide whether to forward or abort each exchange. Live rewrite rules handle static transformations, but debugging dynamic payloads, auth flows, and error-handling paths requires an interactive breakpoint workflow with ordered rule matching and a dedicated queue-driven executor window.
+Live rewrite rules apply fixed transformations, but debugging dynamic payloads, authentication flows, and error paths needs an interactive step: pause a matching live request or response, inspect or edit it, and then forward or abort it.
 
 ## What Changes
 
-- **Shared URL wildcard matcher (`internal/pkg/urlpattern`)**: Extract the anchored `*` / `\*` wildcard matcher from `internal/services/rewrite_service` (preserving case-insensitive scheme/authority matching, case-sensitive path/query matching, and exact wildcard capture slices) so `rewrite_service` and `breakpoint_service` share one implementation with zero behavior change to rewrite rules.
-- **Breakpoint rules & pause broker (`internal/services/breakpoint_service`)**: Add SQLite-backed ordered breakpoint rules (name, URL pattern, Request/Response phase checkboxes, master and per-rule switches, revisioned mutations, background startup readiness) and an in-memory pause queue broker with a linearized item state machine, bounded capacity (64 paused exchanges), synchronous lock-free validation before release, atomic disable-and-drain, and clean shutdown.
-- **Proxy interceptor integration (`internal/services/proxy_service`)**: Integrate request- and response-phase breakpoints into `httpInterceptor` after live rewrite rules on each side, unifying exchange cancellation, effective ordered header/body/URL state propagation across anti-cache/anti-compression → rewrite → sequential breakpoints, backend-owned pseudo-header normalization, response status code editing (`200–599` with `HEAD`/`204`/`304`/`206` safety rules), bounded `body_spool` buffering with clear ownership, timing attribution (allowing breakpoint wait duration in downstream/HAR metrics), and live `TrafficEntry` pause state and execution records.
-- **Breakpoints management UI (`internal/desktop/breakpoint`, `internal/desktop/store`, `internal/desktop/shell`, `internal/desktop/shortcuts`)**: Add the Breakpoints section to the primary sidebar (after Rewrite Rules, shortcut `Primary+7`), a rule list with drag reordering, draft editor for name, URL pattern, and request/response phases, unsaved-draft quit guard, status bar paused-count badge, traffic table paused state and jump-to-executor action, and Overview display of live breakpoint execution records (plus non-blocking skip toast).
-- **Breakpoints Executor window (`internal/desktop/breakpointwindow`, `internal/app`)**: Add a single dedicated secondary window (modeled after `settingsWindowController` for close interception, `Runtime.Dispatcher` registration, and quit/update guards, without registering application shortcuts) that auto-opens on queue `0 → 1`, lists concurrent paused exchanges in a resizable left queue with a fixed bulk footer, edits Query/Headers/Body (request) or Status Code/Headers/Body (response) on the right with stage-specific counted tabs, an Original request response tab, compact top-line actions, one-click draft restoration, and HTTP/2 pseudo-headers stripped from the UI, and supports `Execute`, `Skip Remaining`, `Abort`, `Execute All`, and `Abort All`.
-- **Shared editable key-value grid (`internal/desktop/widgets`)**: Extract the editable rows presentation from `internal/desktop/editor` so Request Editor and Breakpoints Executor reuse one grid component while preserving raw query segment fidelity via a breakpoint-specific row model.
-- **Documentation and localization**: Add bilingual copy (`locales/en.json`, `locales/zh-Hans.json` + `task i18n:generate`), add `docs/technical/http-breakpoints.md`, update `docs/technical/traffic-metrics-and-har.md`, `docs/user-guide.md`, `README.md`, and `AGENTS.md`.
-- **Executor inspection and stream reliability follow-up (2026-12-02)**: Show numeric-only response status choices, center body-only states with localized streaming copy, preserve captured responses on normal stream cancellation, and retain stage-specific diagnostics for real upstream EOF failures. Initialize upstream HTTP/2 connection setup before paused interceptors in `mitmproxy-go`, without forwarding request content early, and pin the merged dependency revision after standalone verification. Keep these refinements and their evidence in this existing change.
+- **Shared URL matcher (`internal/pkg/urlpattern`):** Move the anchored `*` / `\*` wildcard matcher out of `rewrite_service` so rewrite and breakpoint rules share it, with no change to rewrite behavior or captures.
+- **Rules and pause broker (`internal/services/breakpoint_service`):** SQLite-backed ordered rules (name, URL pattern, Request/Response phases, master and per-rule switches, revisioned mutations, background loading) and an in-memory broker with a 64-item queue, validation before release, atomic disable-and-drain, and clean shutdown.
+- **Proxy integration (`internal/services/proxy_service`):** Request and response breakpoints run after rewrite rules in `httpInterceptor`. They share one effective ordered message, normalize pseudo-headers and framing in the backend, edit status codes within `200–599` with `HEAD`/`204`/`304`/`206` rules, buffer bodies within bounds through `body_spool`, attribute pause time to downstream timing, and keep pause state and execution records on live entries.
+- **Rule management (`internal/desktop/breakpoint`, `store`, `shell`, `shortcuts`):** A Breakpoints section after Rewrite Rules (`Primary+7`) with drag reordering, a draft editor, a quit guard for unsaved rules, a status-bar badge, `Paused` traffic rows with a jump-to-executor action, and skip notifications.
+- **Executor window (`internal/desktop/breakpointwindow`, `internal/app`):** One secondary window without application shortcuts. It opens on queue `0 → 1`, lists waiting items in a resizable queue, edits query/headers/body for requests and status/headers/body for responses, and offers Execute, Skip Remaining, Abort, Execute All, and Abort All.
+- **Shared editable grid (`internal/desktop/widgets`):** The Request Editor and the executor share one key-value grid.
+- **Docs and copy:** Bilingual copy, a new `docs/technical/http-breakpoints.md`, and updates to the metrics guide, user guide, README, and AGENTS.md.
+- **Follow-ups (2026-12-02):** Numeric status choices and centered body states; captured responses kept when a released stream is stopped; stage-specific errors for EOF before response headers; upstream HTTP/2 setup completed before paused interceptors (`mitmproxy-go` PR #25); pre-read timeouts that degrade instead of dropping the exchange; removal of the Overview execution summary; one quit guard shared with rewrite rules.
 
-### Non-Goals (V1)
+## Non-Goals (V1)
 
-- Breakpoints apply **only** to decrypted live MITM HTTP/HTTPS proxy exchanges. Request Editor sends, Resend, WebSocket upgrades/frames, `CONNECT` tunnels, raw TCP tunnels, and passthrough (non-decrypted) hosts are out of scope.
-- Request breakpoints do not support editing the HTTP method, scheme, host/authority, or URL path (only query parameters, ordinary headers, and body).
-- URL patterns do not introduce a `?` single-character wildcard; they reuse rewrite's `*` / `\*` wildcard syntax.
-- The Breakpoints Executor window registers no keyboard shortcuts (avoiding conflicts with `requestEditor.send` on `Primary+Enter`).
-- Breakpoint execution records are memory-only (like `RewriteExecutions`); HBIN v3 and HAR formats are unchanged, and spilled entries do not persist breakpoint summaries.
-- Queue capacity (64) and body buffering limits (8 MiB) are fixed constants in V1 rather than user settings. Requests whose body exceeds 8 MiB are skipped rather than held indefinitely (avoiding HTTP/1 unconsumed-body disconnect blindness).
+- Traffic other than decrypted live MITM HTTP/HTTPS: Request Editor sends, resends, WebSocket, `CONNECT` and raw TCP tunnels, and passthrough hosts.
+- Editing the request method, scheme, authority, or path.
+- A `?` single-character wildcard.
+- Keyboard shortcuts in the executor window, which would conflict with `requestEditor.send`.
+- Persisting execution records: they are memory-only, and the HBIN v3 and HAR formats are unchanged.
+- Configurable limits: the 64-item queue and 8 MiB body bound are constants. Requests over 8 MiB skip rather than wait with an unread body, which HTTP/1 cannot watch for disconnects.
 
-### Completion Criteria
+## Completion Criteria
 
-- All OpenSpec delta specs validate strictly (`openspec validate add-http-breakpoints --strict --no-interactive`).
-- Unit, integration, transport (HTTP/1, HTTP/1 pipelining, HTTP/2), concurrency/race-free state machine, UI, `task vet:ui`, render (`FLOWLENS_RENDER_DIR`), i18n generation, and full `task verify` checks pass under `CGO_ENABLED=0`.
-- Native manual acceptance on Windows, macOS, and Linux verifies window focus/activation on auto-pop, light/dark themes, both UI languages, HTTP/1.1 & HTTP/2 `curl` and browser flows, and graceful quit/update guards.
+- Strict OpenSpec validation passes.
+- Unit, integration (HTTP/1, pipelining, HTTP/2), race, UI, render, i18n, and `task verify` checks pass under `CGO_ENABLED=0`.
+- Native acceptance on Windows, macOS, and Linux covers window activation, themes, both languages, HTTP/1.1 and HTTP/2 flows, and quit/update guards.
 
 ## Capabilities
 
 ### New Capabilities
-- `breakpoints`: Live HTTP/HTTPS breakpoint rule management, ordered top-to-bottom URL matching, bounded pause queue broker, interactive Breakpoints Executor window, request/response editing (query, ordinary headers, status code, text body) with backend normalization, body/encoding limits, and lifecycle/shutdown behavior.
+
+- `breakpoints`: Rule management, ordered matching, the pause queue, the executor window, request and response editing with backend normalization, body and encoding limits, and lifecycle.
 
 ### Modified Capabilities
-- `desktop-shell`: Add Breakpoints to the primary workbench sidebar, add the paused-breakpoint status bar control, add the single Breakpoints Executor secondary window, extend graceful shutdown to release/abort paused exchanges before proxy shutdown, and extend quit/update guards to protect both unsaved breakpoint-rule drafts and waiting paused exchanges.
-- `traffic-capture`: Show live paused state on traffic rows with jump-to-executor action, preserve capture-generation isolation across clear/delete/restart, and ensure breakpoints continue running when capture recording is paused.
-- `traffic-inspection`: Display live in-memory breakpoint execution records (executed, aborted, skipped with reason) in the Overview panel while keeping spilled and saved-history entries clear about memory-only retention.
-- `keyboard-shortcuts`: Add `workbench.breakpoints` (`Primary+7`) to the default workbench section bindings while preserving `Primary+1` through `Primary+6` and keeping the Breakpoints Executor window free of application shortcuts.
+
+- `desktop-shell`: Sidebar section, status-bar control, executor window, shutdown that aborts pauses before the proxy stops, and quit/update guards for rule drafts and waiting items.
+- `traffic-capture`: Paused row state with a jump action, capture-generation isolation, and breakpoints that run while recording is paused.
+- `keyboard-shortcuts`: `workbench.breakpoints` (`Primary+7`), keeping `Primary+1`–`Primary+6`.
 
 ## Impact
 
-- **Affected owners**:
-  - `internal/pkg/urlpattern` (new shared matcher) and `internal/pkg/database` (new `breakpoint_state` and `breakpoint_rules` tables via `CREATE TABLE IF NOT EXISTS`, backward-compatible with older builds).
-  - `internal/services/rewrite_service` (delegates URL pattern matching to `internal/pkg/urlpattern`, zero behavior change).
-  - `internal/services/breakpoint_service` (new service owning rule persistence, immutable snapshots, and pause broker).
-  - `internal/services/proxy_service` (unified `httpInterceptor` lifecycle across rewrite + breakpoints, effective message handoff, body buffering/spool ownership, metrics/capture patches).
-  - `internal/app` (service wiring, startup registration order after synchronous DB consumers, `breakpointWindowController`, dual quit guards, shutdown order).
-  - `internal/desktop/{store,breakpoint,breakpointwindow,shell,capture,inspect,logic,widgets,editor,shortcuts}` and `locales/{en,zh-Hans}.json`.
-  - `docs/technical/http-breakpoints.md` (new), `docs/technical/traffic-metrics-and-har.md`, `docs/user-guide.md`, `README.md`, `AGENTS.md`.
-- **Protocols & transport**: Uses existing `github.com/josexy/xhttp` and `github.com/josexy/mitmproxy-go/v2` APIs (`WithRequestHeaderBlock`, `SetResponseHeaderBlock`, `WithHTTPUpstreamTarget`, `WithHTTPRequestSendHeaderObserver`, `SetHTTPResponseSendObserver`, `AbortHTTPRequestRead`, `ErrDropHTTP`) without adding external dependencies or changing HBIN/HAR codecs.
-- **Platform behavior (Windows / macOS / Linux)**:
-  - Auto-opening and focusing the Breakpoints Executor window from background traffic varies by OS window activation policies and requires native verification on all three platforms.
-  - Temporary `body_spool` reads on Windows must avoid deleting open files before active `ReadBody` readers close (enforced via reader lease tracking before `Store.Close()`).
-  - Custom title bar vs. system title bar and Windows DPI text scaling (`theme.Begin`) apply identically to the Breakpoints Executor secondary window.
-- **Unaffected areas**: `api_collection_service`, `python_plugin_service`, `history_service` (HBIN/HAR codecs unchanged), `setting_service` (no new persisted settings schema), `shortcut_service` (no new global/system shortcuts), `mem_stats_service`, `logging_service`, `process_attribution`, `systemproxy`, WebSocket Client, and `_website/`.
+- **Code:** `internal/pkg/{urlpattern,database}`, `internal/services/{rewrite_service,breakpoint_service,proxy_service}`, `internal/app`, `internal/desktop/{store,breakpoint,breakpointwindow,shell,capture,logic,widgets,editor,shortcuts}`, and `locales/`.
+- **Transport:** Existing `xhttp` and `mitmproxy-go` APIs (`WithRequestHeaderBlock`, `SetResponseHeaderBlock`, `WithHTTPUpstreamTarget`, `SetHTTPResponseSendObserver`, `AbortHTTPRequestRead`, `ErrDropHTTP`), plus two `mitmproxy-go` fixes recorded in `verification.md`. No HBIN/HAR codec change.
+- **Platforms:** Window activation from background traffic needs native checks on each OS. On Windows, spool files are deleted only after active body readers close. The executor uses the shared title-bar and DPI handling.
+- **Unaffected:** API Collections, Python plugins, history codecs, settings schema, system shortcuts, memory stats, logging, process attribution, the system proxy, the WebSocket Client, and `_website/`.

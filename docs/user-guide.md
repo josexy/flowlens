@@ -227,31 +227,33 @@ Capture, history, and exports record rewritten traffic. See [HTTP Rewrite Rules]
 
 ## Breakpoints
 
-Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS proxy traffic**, inspect or edit it, and then forward or abort it. The Request Editor, resend, WebSocket traffic, `CONNECT` tunnels, raw TCP, and passthrough hosts bypass breakpoints.
+Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS proxy traffic**, inspect or edit it, and then forward or abort it. Request Editor sends, resends, WebSocket traffic, `CONNECT` and raw TCP tunnels, and passthrough hosts are never paused.
 
 ### Create and Run a Breakpoint
 
 1. Create a rule, name it, enter a URL pattern such as `*://api.example.com/*`, and choose **Request**, **Response**, or both.
-2. Save (`Primary+S`), enable the rule, and turn on **Enable breakpoints** (new rules start disabled).
-3. Clear the search filter and drag rules to change execution order; matching rules run top to bottom after rewrite rules and pass edits forward.
-4. When matching traffic arrives, **Breakpoints Executor** opens for the first waiting item. Edit request query parameters, headers, or eligible UTF-8 bodies—or response status code, headers, or bodies—then choose **Execute**, **Skip Remaining** (executes your edits and skips later rules in the current phase), or **Abort**.
+2. Save (`Primary+S`), enable the rule, and turn on **Enable breakpoints**. New rules start disabled.
+3. To change the order, clear the search filter and drag rules. Matching rules run top to bottom after rewrite rules, and each passes its edits to the next.
+4. When matching traffic arrives, **Breakpoints Executor** opens. Edit the request's query parameters, headers, or text body, or the response's status code, headers, or text body. Then choose **Execute**, **Skip Remaining** (execute and skip later rules in this phase), or **Abort**.
 
-### Inspect and Restore a Paused Exchange
+### Inspect and Edit a Paused Exchange
 
-- Drag the divider to resize the waiting queue. Select a request or response on the left; its method/status, highlighted URL, and Execute / Skip Remaining / Abort actions appear together on the right.
-- The response status selector shows numeric codes. Streaming and oversized bodies show a centered explanation; bodyless and loading states are centered too. Buffered read-only bodies still offer Text and Hex views.
-- For requests, use **Query parameters**, **Request headers**, and **Request body**. For responses, use **Response headers**, **Response body**, and **Original request** to compare the original and final URL. Counts show the query/header rows; a dot marks nonempty bodies.
-- Use the pane toolbar to add, clear, or restore query/header rows. A new blank query row does not alter the URL. **Restore changes** in the bottom bar restores all edits for the selected pause and clears its validation error.
-- Changing a non-HEAD response from **204/304 to 200** immediately enables an empty body editor; choose a compatible Content-Type for new text. Changing to **204/304** disables the body editor and removes the body and framing when executed.
-- The bottom bar shows the active rule and protocol. Hover the HTTP/1 Info icon for pipeline waiting and Abort connection details.
+- Select an item in the queue on the left; drag the divider to resize the queue. The right side shows the method or status, the URL, and the actions.
+- Requests have **Query parameters**, **Request headers**, and **Request body** tabs. Responses have **Response headers**, **Response body**, and **Original request**, which compares the original and final URL.
+- Use the pane toolbar to add, clear, or restore query and header rows. An added blank query row leaves the URL unchanged. **Restore changes** in the bottom bar undoes every edit to the selected item.
+- Changing a non-HEAD response from **204/304 to 200** opens an empty body editor; set a matching `Content-Type` for the new text. Changing to **204/304** removes the body when you execute.
+- Streaming, oversized, slow, and binary bodies are read-only. Buffered ones can still be viewed as Text or Hex.
+- The bottom bar shows the rule and protocol. On HTTP/1, Abort closes the connection and can affect other requests on it, and later requests can wait behind a paused one; hover the info icon for details. On HTTP/2, Abort affects only that request.
 
-### Queue Controls and Limits
+### Queue and Limits
 
-- **Navigation and status:** Pausing recording still triggers breakpoints. Click the status-bar waiting badge to open the executor, or right-click a `Paused` traffic row and choose **Open breakpoint** to jump to it.
-- **Bulk and safety controls:** **Execute All** and **Abort All** apply unmodified decisions to waiting items. Avoid broad patterns such as `*`, `http://*`, or `https://*` with the system proxy enabled; **Disable & Execute All** stops new pauses and releases current items. Closing the executor with waiting items lets you execute, abort, hide while keeping items waiting, or cancel; quit and update prompts protect both unsaved rule drafts and waiting items.
-- **Limits:** The queue holds up to 64 items. Requests over 8 MiB skip the request breakpoint with a notification; oversized, streaming, binary, or unsupported-encoding bodies stay read-only (with Hex available for buffered bytes). HTTP/1 Abort closes the connection and can affect pipelined requests, while HTTP/2 Abort resets only that stream. See [Live HTTP Breakpoints](technical/http-breakpoints.md) for status-code rules, encoding behavior, timing, and cleanup details.
+- Breakpoints work while recording is paused. Click the status-bar badge to open the executor, or right-click a `Paused` row and choose **Open breakpoint**.
+- **Execute All** and **Abort All** release every waiting item unchanged. With the system proxy on, avoid broad patterns such as `*` or `https://*`; **Disable & Execute All** turns breakpoints off and releases everything at once.
+- Closing the executor while items wait lets you execute them, abort them, hide the window and keep them waiting, or cancel. Quit and update prompts protect waiting items and unsaved rules.
+- The queue holds 64 items. When it is full, new matches pass through and you get one warning until it drains. Requests over 8 MiB, or whose body takes longer than 10 seconds to arrive, pass through with a notification.
+- Stopping a streamed (SSE) response in the client after Execute keeps what was received; it is recorded as canceled, not failed. A `502` with the error "upstream connection closed before response headers" means the proxy got no usable response from the server, not that the server sent `502`.
 
-After executing an SSE response breakpoint, stopping the stream in the client keeps its captured status, headers, and received events available. This is a canceled stream; using **Abort** while paused still records a breakpoint error. If the capture instead reports an upstream connection closing before response headers with `unexpected EOF`, the proxy could not obtain a usable upstream response and returns **502 Bad Gateway** to the client. Check the capture error and logs for the failing stage; 502 in the Request Editor alone does not establish that the origin server returned that status.
+See [Live HTTP Breakpoints](technical/http-breakpoints.md) for status-code rules, encodings, timing, and cleanup.
 
 ## Python Plugins
 

@@ -1,59 +1,59 @@
 # Tasks
 
-## 1. Shared URL Wildcard Matcher (`internal/pkg/urlpattern`)
+Commands and results are recorded in `verification.md`.
 
-- [x] 1.1 Extract `compilePattern` and `urlMatcher` (preserving `FindStringSubmatch` capture slices, empty captures, `\*` literal escape, literal `?`, case-insensitive scheme/authority via `foldEnd`, and case-sensitive path/query) from `internal/services/rewrite_service/matcher.go` into `internal/pkg/urlpattern` and update `rewrite_service` to delegate to it; verify with `CGO_ENABLED=0 go test ./internal/pkg/urlpattern ./internal/services/rewrite_service -count=1`.
+## 1. Shared URL Matcher
 
-## 2. Database Schema & Breakpoint Service (`internal/pkg/database`, `internal/services/breakpoint_service`)
+- [x] 1.1 Move the rewrite wildcard matcher, with its exact capture behavior, to `internal/pkg/urlpattern` and have `rewrite_service` delegate to it.
 
-- [x] 2.1 Add `breakpoint_state` (`id=1`, `enabled`, `revision`) and `breakpoint_rules` (`id`, `name`, `enabled`, `sort_order`, `url_pattern`, `break_request`, `break_response`, `created_at`, `updated_at`) tables via `CREATE TABLE IF NOT EXISTS` in `internal/pkg/database/schema.go` and add schema tests; verify with `CGO_ENABLED=0 go test ./internal/pkg/database -count=1`.
-- [x] 2.2 Implement rule persistence, validation (non-empty name, valid pattern, at least one of Request/Response enabled, unsupported-rule preservation), immutable compiled `Snapshot`, revisioned mutations (`SaveRule`, `DeleteRule`, `SetRuleEnabled`, `SetEnabled`, `ReorderRules`), background startup loading (`ServiceStartup` / `WaitReady`), `Events.Changed`, and clean `Shutdown` in `internal/services/breakpoint_service`; verify with unit tests covering startup readiness, load failure, revision conflicts, ordering, and shutdown via `CGO_ENABLED=0 go test ./internal/services/breakpoint_service -count=1`.
-- [x] 2.3 Implement the pause queue Broker in `internal/services/breakpoint_service` with explicit item state machine (`preparing`/`pending`/`validating`/`resolved`/`canceled`/`aborted`), pre-buffering capacity reservation (`MaxPausedExchanges = 64`), lock-free synchronous `ValidateFunc` producing immutable `PreparedDecision` (retryable on error), atomic `DisableAndResolveAll`, monotonic `QueueRevision` on `List`/`Events.Pending` published outside locks, reader-lease-tracked `ReadBody(ctx, pauseID)`, and `Shutdown()` without relying on `proxy.Stop()`; verify concurrency, race-free transitions, stale-resolve rejection, queue cap, and shutdown draining with `CGO_ENABLED=0 go test ./internal/services/breakpoint_service -count=1`.
+## 2. Schema and Breakpoint Service
 
-## 3. Proxy Interceptor Integration (`internal/services/proxy_service`)
+- [x] 2.1 Add the `breakpoint_state` and `breakpoint_rules` tables with schema tests.
+- [x] 2.2 Implement rule persistence and validation, unsupported-rule preservation, immutable snapshots, revisioned mutations, background loading with `WaitReady`, change events, and shutdown.
+- [x] 2.3 Implement the pause broker: item states, capacity reserved before buffering, validation outside the lock with retry, atomic disable-and-drain, queue revisions published outside the lock, leased body reads, and shutdown that does not depend on proxy stop.
 
-- [x] 3.0 Fix HTTP/1 `Connection: close` disconnect cancellation in the sibling `mitmproxy-go` repository, verify request/response pauses, FIN/RST, normal delivery, pipelining and cleanup, update FlowLens to the verified published dependency revision, and rerun the previously failing breakpoint regression. This scope expansion was approved on 2026-12-01; temporary workspace verification alone does not complete the dependency pin.
+## 3. Proxy Integration
 
-- [x] 3.1 Wire `SetBreakpointService` into `ProxyService`, wait on `breakpointService.WaitReady` in `ProxyService.Start()` alongside `rewriteService.WaitReady`, and add memory-only `BreakpointState` / `BreakpointExecutions` fields, `*string` `TrafficEntryPatch.BreakpointState`, `live_events.go` byte accounting, and `process_attribution.go` deep cloning (leaving HBIN v3 and HAR codecs unchanged); verify with `CGO_ENABLED=0 go test ./internal/services/proxy_service ./internal/services/history_service ./internal/desktop/logic -count=1`.
-- [x] 3.2 Refactor `ProxyService.httpInterceptor` (`breakpoint.go`, `breakpoint_body.go`) to unify Rewrite + Breakpoint lifecycle: carry an exchange-scoped effective ordered message state (preserving internal pseudo-header layout, `WithHTTPUpstreamTarget`, and truncated/orderUnavailable flags across `anti-cache`/`anti-comp` → rewrite → sequential breakpoints), unify `abortCancel` / `deferResponseTiming` / `awaitDownstreamSend` / single `SetHTTPResponseSendObserver` / `WithHTTPRequestSendHeaderObserver`, and keep entry holds active until terminal transfer completion or failure; verify rewrite + breakpoint coexistence, recording-paused forwarding, and capture-generation isolation with `CGO_ENABLED=0 go test ./internal/services/proxy_service -count=1`.
-- [x] 3.3 Implement request and response breakpoint normalization, validation, and body ownership in `internal/services/proxy_service`: strip pseudo-headers for UI, validate ordinary headers/`Host`/HTTP/2 connection headers/HTTP/1 64 KiB head limit in `proxy_service`, preserve untouched raw query segments via stable `RowID` snapshot diffing, enforce response status code transitions (`200–599`, reject `1xx`, no-op preserve `HEAD`/`304`/non-standard codes, `200↔204/304` body toggling, `206` body consistency), enforce 10s pre-read deadline + 4-slot concurrency + 8 MiB encoded/decoded limits (skipping >8 MiB request bodies with `stitchedBody` + `skipped: request body too large`, pausing >8 MiB/chunked/SSE responses headers-only), handle multi-value `Content-Encoding` chains and charset checks, and guarantee spool cleanup and reader-lease draining; verify with HTTP/1, HTTP/1 pipelining, and HTTP/2 integration tests (including real client FIN/RST, Abort connection vs stream isolation, proxy Stop, and spool deletion) via `CGO_ENABLED=0 go test ./internal/services/proxy_service -count=1`.
-- [x] 3.4 Document breakpoint transport, limits, status-code/encoding contracts, and timing attribution in new `docs/technical/http-breakpoints.md` and update `docs/technical/traffic-metrics-and-har.md` (explicitly noting downstream timing and breakpoint wait duration semantics); verify links and consistency against implemented constants and behavior.
+- [x] 3.0 Fix HTTP/1 `Connection: close` disconnect cancellation in `mitmproxy-go` (PR #23) and pin the published revision.
+- [x] 3.1 Wire the service into the proxy, wait for readiness at start, and add memory-only breakpoint state and execution records with patch, size-accounting, and clone support; leave the HBIN and HAR codecs unchanged.
+- [x] 3.2 Run rewrite rules and breakpoints through one exchange-scoped effective message with unified cancellation, timing deferral, and send observers; keep entry holds until the transfer ends.
+- [x] 3.3 Implement validation and normalization (headers, `Host`, HTTP/2 connection headers, HTTP/1 head limit, raw query preservation, status transitions), bounded pre-reads with skip and headers-only policies, encoding chains, and spool cleanup; cover HTTP/1, pipelining, and HTTP/2.
+- [x] 3.4 Document the contracts in `docs/technical/http-breakpoints.md` and the metrics guide.
 
-## 4. Shared Desktop Widgets, Stores, Shortcuts, Capture/Overview Integration, and Localization
+## 4. Desktop Stores, Shell, and Copy
 
-- [x] 4.1 Extract the editable key-value grid presentation from `internal/desktop/editor/rows.go` into `internal/desktop/widgets` with pluggable row adapters and header-name validation callbacks, and refactor `internal/desktop/editor` to use it without regressions; verify with `CGO_ENABLED=0 go test ./internal/desktop/widgets ./internal/desktop/editor -count=1` and `task vet:ui`.
-- [x] 4.2 Add `BreakpointStore` (rules/drafts/revision reconciliation) and `BreakpointQueueStore` (queue revision sync, per-item drafts with stable query `RowID`, async `runtime.Run` `ReadBody` on selection, unedited body release on deselect, skip-notification handling) in `internal/desktop/store/breakpoint.go`, plus `TrafficPatch` clearing for `*string` `BreakpointState` in `internal/desktop/logic/traffic_patch.go`; verify with `CGO_ENABLED=0 go test ./internal/desktop/store ./internal/desktop/logic -count=1`.
-- [x] 4.3 Add `WorkspaceBreakpoints` to the primary sidebar (after Rewrite Rules), register `shortcuts.WorkbenchBreakpoints` (`Primary+7`, keeping `Primary+1`–`Primary+6` intact), add the status bar paused-breakpoint count/warning badge, show `Paused` status and jump-to-executor action in `internal/desktop/capture`, render memory-only `BreakpointExecutions` in `internal/desktop/inspect/overview.go`, and show non-blocking skip toasts; add complete English and Simplified Chinese copy to `locales/en.json` and `locales/zh-Hans.json` and run `task i18n:generate`; verify with `CGO_ENABLED=0 go test ./internal/desktop/shortcuts ./internal/desktop/shell ./internal/desktop/capture ./internal/desktop/inspect -count=1` and `task vet:ui`.
-- [x] 4.4 Implement the Breakpoints rule management view (`internal/desktop/breakpoint`) with master switch, "Disable & Execute All" escape action, per-rule switches, `REQ`/`RES` tags, `widgets.ReorderList`, draft form with broad-pattern warning, and unsaved-draft quit guard; verify with `CGO_ENABLED=0 go test ./internal/desktop/breakpoint -count=1` and `task vet:ui`.
+- [x] 4.1 Extract the editable key-value grid into `internal/desktop/widgets` and use it in the Request Editor.
+- [x] 4.2 Add the rule and queue stores, including stable query row IDs, selected-body loading, body release on deselect, and skip notifications.
+- [x] 4.3 Add the sidebar section and `Primary+7`, the status-bar badge, `Paused` rows with a jump action, skip toasts, and bilingual copy. (Task 7.7 later removed the Overview summary added here.)
+- [x] 4.4 Implement the rule management view with the master switch, **Disable & Execute All**, drag reordering, the broad-pattern warning, and the unsaved-rule quit guard.
 
-## 5. Breakpoints Executor Window & Application Wiring (`internal/desktop/breakpointwindow`, `internal/app`)
+## 5. Executor Window and App Wiring
 
-- [x] 5.1 Implement the Breakpoints Executor view (`internal/desktop/breakpointwindow`) with left waiting queue (showing phase, method, URL, elapsed wait time via an active-only 1s ticker, HTTP/1 connection-impact note) and right editor (request Query/Headers/Body without pseudo-headers; response Status Code `nui.Select` preserving original non-standard codes + `204`/`304` body toggle, ordinary Headers, Body via recreated `widgets.CodeView` with large-text highlight cap and `inspect.HexView`, read-only request summary, rewrite-URL badge, validation errors, `Execute`, `Skip Remaining`, `Abort`, `Execute All`, `Abort All`, and no keyboard shortcut dispatcher); verify with unit and light/dark render tests via `CGO_ENABLED=0 go test ./internal/desktop/breakpointwindow -count=1` and `task vet:ui`.
-- [x] 5.2 Wire `breakpoint_service` (registered after synchronous DB consumers), `breakpointWindowController` (modeled after `settingsWindowController` with `Runtime.Dispatcher.Register`, `theme.Begin`, `secondaryFrame`, `OnClose` close prompt honoring `lifecycle.coordinator.CanQuit`, `0 → 1` auto-open/focus without stealing focus on later arrivals), both quit guards (dirty rule drafts + waiting paused exchanges), and `prepareShutdown` ordering (`breakpoint.Shutdown()` before `proxy.Shutdown()`) in `internal/app`; verify with `CGO_ENABLED=0 go test ./internal/app -count=1`.
-- [x] 5.3 Update user-facing and engineering documentation (`docs/user-guide.md`, `README.md`, and the `AGENTS.md` module ownership and verification tables); inspect rendered light/dark snapshots with `FLOWLENS_RENDER_DIR=/tmp/flowlens-renders CGO_ENABLED=0 go test ./internal/desktop/... -run TestRender -count=1`.
+- [x] 5.1 Implement the executor view: queue with elapsed time, request and response editors, recreated code view, Hex view, and no shortcut dispatcher.
+- [x] 5.2 Wire the service, the executor window controller (`0 → 1` auto-open, close prompt, `CanQuit`), both quit guards, and shutdown order (breakpoints before proxy).
+- [x] 5.3 Update the user guide, README, and AGENTS.md, and inspect light and dark renders.
+- [x] 5.4 Refine the executor layout: resizable queue, compact action line, phase tabs with counts, row toolbars, Original request tab, HTTP/1 tooltip, and Restore changes.
+- [x] 5.5 Fix review issues: new bodies after `204`/`304`, bodyless framing edits, the Waiting signal, blank added query rows, the blocked-window quit guard, patch fields, and HTTP/2 header validation.
+- [x] 5.6 Render both languages and themes and inspect them.
+- [x] 5.7 Remove the rule row arrows and the URL match tester; keep drag reordering, validation, and the broad-pattern warning.
 
-- [x] 5.4 Refine executor with a resizable queue, compact method/status/URL action line, phase-specific tabs and counts, PaneTitle add/clear/restore controls, Original request summary, HTTP/1 tooltip, and whole-draft restore; fix CirclePause icons and broad-pattern warnings.
-- [x] 5.5 Fix reviewed implementation issues: 204/304 new-body validation and editor eligibility, bodyless framing edits, actual Waiting signal, ignored new blank query rows, blocked-window quit guard, breakpoint patch fields, and HTTP/2 inline header validation; add targeted store/broker/proxy/UI/app regression tests and synchronized bilingual copy/docs.
-- [x] 5.6 Render request/response tabs and rule management in English/Chinese and light/dark themes; inspect generated PNGs and run the requested focused checks, recording the separate Task 3.0 disconnect failures without changing the sibling transport repository.
-- [x] 5.7 Simplify rule management by removing up/down arrow controls and the URL match tester, its form state/jobs, host callback, service preview API, and unused bilingual arrow labels. Preserve drag reordering, save validation, and broad-pattern warnings; update matching tests, docs, and delta specs. Verify with `CGO_ENABLED=0 go test ./internal/desktop/breakpoint ./internal/desktop/breakpointwindow ./internal/desktop/store ./internal/desktop/widgets ./internal/services/breakpoint_service ./internal/pkg/urlpattern ./internal/app ./internal/desktop/rewrite -count=1 -timeout=120s`, `task vet:ui i18n:check`, and strict OpenSpec validation; inspect English/Chinese light/dark rule renders.
+## 6. Final Verification
 
-## 6. Final Verification & Runtime Acceptance
+- [x] 6.1 Pass strict OpenSpec validation, `task vet:ui`, the i18n check, and `task verify`.
+- [ ] 6.2 Native acceptance on Windows, macOS, and Linux: HTTP/1.1 and HTTP/2 edits, `HEAD`/`204`/`304`/`206`, encodings, request skips, headers-only responses, Abort, browser capture through the system proxy, window focus, themes, languages, and quit/update guards.
 
-- [x] 6.1 Run strict OpenSpec validation (`openspec validate add-http-breakpoints --strict --no-interactive`), UI vet (`task vet:ui`), i18n check, and the full verification suite (`task verify` under `CGO_ENABLED=0`), and confirm clean `git status` of only intended files.
-- [ ] 6.2 Perform native runtime acceptance (distinct from headless compilation/tests) on Windows, macOS, and Linux: verify `curl -x ... --http1.1` and `--http2` (query/header/status/body edits, `HEAD`/`204`/`304`/`206`, gzip/br, >8 MiB request skip toast + Overview record, >8 MiB/SSE response headers-only pause, HTTP/1 vs HTTP/2 Abort), browser capture through managed system proxy, `0 → 1` auto-open window focus behavior across OSes, light/dark themes, English/Chinese UI, and quit/update guards; record platform, commands, results, and any remaining risks, and compare final implementation against all specs in `openspec/changes/add-http-breakpoints/specs/`.
+Task 6.2 is partially verified on Windows only. The user approved archiving with this limitation on 2026-12-01; see `verification.md`.
 
-Task 6.2 remains partially verified: Windows request/response edits, HTTP/1 Abort, hide/reopen/cancel, themes, and locales were checked natively. Browser acceptance was stopped by Computer Use URL safety validation; the remaining native matrix (including macOS/Linux) was not completed. The user explicitly authorized archiving with recorded limitations on 2026-12-01, then requested proceeding directly to the PR. See `verification.md`.
+## 7. Follow-ups (2026-12-02)
 
-## 7. Executor Inspection and Stream Reliability Follow-up (2026-12-02)
+- [x] 7.1 Show numeric status choices and center body-only states, keeping Text/Hex for buffered read-only bodies.
+- [x] 7.2 Keep captured responses when a released stream is stopped, over HTTP/1.1 and HTTP/2, while deadlines, truncation, unsent responses, and Abort stay errors.
+- [x] 7.3 Report EOF before response headers with its stage and the proxy's `502`, without inventing an origin status or a response pause.
+- [x] 7.4 Complete upstream HTTP/2 setup before paused interceptors in `mitmproxy-go` (PR #25).
+- [x] 7.5 Pin `mitmproxy-go/v2 v2.0.5-0.20261202112248-ca39bd20eb2a` without workspace overrides.
+- [x] 7.6 Fold the follow-up proposal, design, requirements, and evidence into this change.
+- [x] 7.7 Remove the Overview execution summary and its copy, and drop the `traffic-inspection` requirement and delta so the specs match.
+- [x] 7.8 Review fixes: pre-read timeouts degrade instead of dropping, one warning per full queue, localized skip reasons, `Content-Encoding` as an ordinary header on bodyless responses, and elapsed time formatted through `internal/desktop/logic`.
+- [x] 7.9 Share one quit guard between the rewrite and breakpoint rule views, merge duplicated test files, and condense the breakpoint docs and these records.
 
-- [x] 7.1 Keep response status choices numeric in nui.Select and center body-only states while preserving buffered Text/Hex previews; generate bilingual streaming copy with `task i18n:generate`, pass executor interaction tests and `task vet:ui`, and inspect English/Chinese light/dark renders.
-- [x] 7.2 Preserve captured streaming responses on normal client cancellation after response breakpoint release; verify HTTP/1.1 and HTTP/2 request/response/both/no-breakpoint cases, received SSE bytes, and error retention for deadlines, truncation, unsent responses and explicit Abort.
-- [x] 7.3 Diagnose EOF before upstream response headers without inventing an origin status; verify the local truncated-header regression returns proxy-generated 502 without creating a response pause, and update the user guide and technical contracts.
-- [x] 7.4 Fix upstream TLS HTTP/2 preface initialization before paused interceptors in the approved sibling repository; verify no request arrives before Execute, final query/header edits, cleanup and live pauses, pass library/race checks, merge mitmproxy-go PR #25 after CI, and clean the repair branch.
-- [x] 7.5 Pin `mitmproxy-go/v2 v2.0.5-0.20261202112248-ca39bd20eb2a`, remove temporary workspace overrides, and pass `GOWORK=off task verify`, module verification/tidy checks and the final delayed SSE probe using the downloaded dependency.
-- [x] 7.6 Consolidate the refinement proposal/design, two delta requirements and verification evidence into this existing change, remove the duplicate change, and verify strict main-spec validation, artifact consistency and `git diff --check` without changing application code.
-
-## Workflow follow-up
-
-- Archive the change with the user-approved Task 6.2 limitation, synchronize all five delta specs, then run `openspec validate --specs --strict --no-interactive`.
-- The 2026-12-02 refinements reuse this archived change at the user's request; retain the original Task 6.2 acceptance limitation.
+The 2026-12-02 follow-ups reuse this archived change at the user's request. Four delta specs remain after Task 7.7.
