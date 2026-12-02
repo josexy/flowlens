@@ -9,10 +9,11 @@ Breakpoints apply **only to decrypted live HTTP/HTTPS proxy traffic**. Request E
 | Owner | Responsibility |
 | --- | --- |
 | `internal/pkg/urlpattern` | Anchored URL wildcard matcher shared with rewrite rules |
-| `internal/services/breakpoint_service` | Rule persistence, validation, immutable snapshots, and the pause broker |
+| `internal/services/breakpoint_service` | Rule fields, validation, and the pause broker |
+| `internal/pkg/ruleset` | Persistence, background loading, and immutable rule snapshots, shared with rewrite rules |
 | `internal/services/proxy_service` | Message handoff, validation and normalization, body buffering, and metrics |
 | `internal/app` | Startup order, executor window, quit guards, and shutdown |
-| `internal/desktop/{breakpoint,breakpointwindow,store}` | Rule drafts, queue state, rule editor, and executor window |
+| `internal/desktop/{breakpoint,breakpointwindow,ruleview,store}` | Rule form, queue state, and executor window; the rule list, drafts, and quit prompt shared with rewrite rules |
 
 ## Matching and Order
 

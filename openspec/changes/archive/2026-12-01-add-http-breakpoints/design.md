@@ -28,7 +28,7 @@ Move the rewrite matcher, including its exact capture API, to `internal/pkg/urlp
 
 `internal/services/breakpoint_service` imports neither the proxy, `mitmproxy-go`, nor desktop packages, and defines its own detached DTOs.
 
-- **Rules:** `breakpoint_state` (`id=1`, `enabled`, `revision`) and `breakpoint_rules` are created with `CREATE TABLE IF NOT EXISTS`. Mutations validate and compile, commit against the expected revision, publish an immutable snapshot, and emit `Changed`. Rules load in the background after synchronous database consumers; `ProxyService.Start` waits on `WaitReady`.
+- **Rules:** `breakpoint_state` (`id=1`, `enabled`, `revision`) and `breakpoint_rules` are created with `CREATE TABLE IF NOT EXISTS`. `internal/pkg/ruleset`, shared with rewrite rules, owns loading, readiness, and revisioned mutations: they validate and compile, commit against the expected revision, publish an immutable snapshot, and emit `Changed`. The breakpoint kind adds its columns, comparison, compile step, and a publish hook that sets the broker's admission gate. Rules load in the background after synchronous database consumers; `ProxyService.Start` waits on `WaitReady`.
 - **Broker:** Items move `preparing → pending → validating → resolved | canceled | aborted`. `Reserve` checks shutdown, the master switch, and capacity before any body is read. `Resolve` validates outside the lock against a detached copy; a failed validation returns the item to `pending`, and a stale one disposes of its prepared result. Every change bumps a queue revision that is published outside the lock, and UI stores ignore older revisions. `DisableAndResolveAll` flips admission and drains every item, including preparing ones, at one linearization point. `Shutdown` runs before proxy shutdown, aborts every item, and waits for body readers and validators, never forwarding unapproved requests.
 
 ### 3. Bodies and contexts
@@ -51,9 +51,9 @@ Move the rewrite matcher, including its exact capture API, to `internal/pkg/urlp
 
 ### 5. Desktop
 
-- **Stores:** `BreakpointStore` follows `RewriteStore` for drafts, revisions, and reordering. `BreakpointQueueStore` reconciles by queue revision and keeps per-item drafts, with stable query row IDs, and loads only the selected body.
+- **Stores:** Rewrite and breakpoint rules share the generic `store.RuleStore` for drafts, revisions, and reordering; `BreakpointStore` adds only **Disable & Execute All**. `BreakpointQueueStore` reconciles by queue revision and keeps per-item drafts, with stable query row IDs, and loads only the selected body.
 - **Memory:** Deselecting an unedited item drops its body. The code view is recreated on selection, restore, or body-eligibility changes so undo history does not leak, and highlighting is off for large bodies.
-- **Rule view:** Sidebar section after Rewrite Rules (`Primary+7`), master switch with **Disable & Execute All**, drag reordering, and a broad-pattern warning. Its quit prompt uses the rewrite view's prompt type, so one application guard serves both rule views.
+- **Rule view:** Sidebar section after Rewrite Rules (`Primary+7`), master switch with **Disable & Execute All**, drag reordering, and a broad-pattern warning. The rule list, page frame, delete dialog, and quit prompt come from `internal/desktop/ruleview`, shared with rewrite rules, so one application guard type serves both rule views.
 - **Executor window:** Modeled on the settings window. It has no shortcut dispatcher, opens and focuses on `0 → 1` only, runs its timer only while visible with items, prompts on close, and adds a quit guard for waiting items. Its status selector is numeric, and body-only states are centered.
 - **Main window:** `Paused` row badges, an Open breakpoint action, a status-bar badge, and skip toasts. Overview does not show execution records.
 

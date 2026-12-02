@@ -55,5 +55,6 @@ Task 6.2 is partially verified on Windows only. The user approved archiving with
 - [x] 7.7 Remove the Overview execution summary and its copy, and drop the `traffic-inspection` requirement and delta so the specs match.
 - [x] 7.8 Review fixes: pre-read timeouts degrade instead of dropping, one warning per full queue, localized skip reasons, `Content-Encoding` as an ordinary header on bodyless responses, and elapsed time formatted through `internal/desktop/logic`.
 - [x] 7.9 Share one quit guard between the rewrite and breakpoint rule views, merge duplicated test files, and condense the breakpoint docs and these records.
+- [x] 7.10 Share rule persistence (`internal/pkg/ruleset`), the draft store (`store.RuleStore`), and the rule list, page, and quit prompt (`internal/desktop/ruleview`) between rewrite and breakpoint rules, and move the duplicated loading and persistence tests to `ruleset`.
 
 The 2026-12-02 follow-ups reuse this archived change at the user's request. Four delta specs remain after Task 7.7.

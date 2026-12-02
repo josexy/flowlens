@@ -4,7 +4,7 @@ Ordinary checks use `CGO_ENABLED=0`; race checks use `CGO_ENABLED=1`. Go 1.27.4.
 
 ## Status
 
-30 of 31 tasks are complete. Task 6.2 (native acceptance) is partially verified on Windows only and stays open. The user approved archiving with this limitation on 2026-12-01 and asked to proceed to the PR. The 2026-12-02 follow-ups were added to this change at the user's request. The four remaining delta specs match the main specs.
+31 of 32 tasks are complete. Task 6.2 (native acceptance) is partially verified on Windows only and stays open. The user approved archiving with this limitation on 2026-12-01 and asked to proceed to the PR. The 2026-12-02 follow-ups were added to this change at the user's request. The four remaining delta specs match the main specs.
 
 ## Dependencies
 
@@ -33,11 +33,11 @@ Browser acceptance stopped when Computer Use could not verify the browser URL. T
 - **EOF before headers:** A reported `502` was the proxy's response to an upstream HTTP/2 connection that closed before response headers. `TestBreakpointUpstreamTruncatedHeadersReturnBadGateway` checks the stage-specific error, the proxy `502`, no origin status, and no response pause. Delayed request pauses of 7 seconds or more reproduced the failure, which the PR #25 fix resolves. No retry, protocol downgrade, or blanket EOF suppression was added.
 - **Pre-read timeouts:** These used to drop the exchange, and the slot wait counted against the read deadline. Each now has its own 10-second limit, and expiry stitches the read prefix back. `TestBreakpointPreReadTimeoutDegrades` and `TestBreakpointHTTP1PreReadTimeoutSkipsAndForwards` cover requests, responses, the slot wait, cancellation, and complete forwarding.
 - **Bodyless `Content-Encoding`:** Editing it on `HEAD`/`204`/`304` failed as a read-only body. `TestBreakpointBodylessResponseEditsContentEncoding` failed before the fix.
-- **Specs and duplication:** Overview's execution summary was removed while the `traffic-inspection` spec still required it; that requirement and its delta are gone. The breakpoint quit guard copied the rewrite guard and its tests; one shared guard replaces both.
+- **Specs and duplication:** Overview's execution summary was removed while the `traffic-inspection` spec still required it; that requirement and its delta are gone. The breakpoint quit guard, rule service loading and persistence, draft store, and rule view were near-copies of the rewrite code. One shared guard, `internal/pkg/ruleset`, `store.RuleStore`, and `internal/desktop/ruleview` replace them. All 18 rewrite and breakpoint renders (both languages and themes, delete dialogs, drag) are byte-identical before and after.
 
 ## Checks (2026-12-02, Linux/arm64)
 
-- `go test ./internal/pkg/urlpattern ./internal/services/breakpoint_service ./internal/services/proxy_service ./internal/desktop/breakpoint ./internal/desktop/breakpointwindow ./internal/desktop/store ./internal/app -count=1`
+- `go test ./internal/pkg/urlpattern ./internal/pkg/ruleset ./internal/services/rewrite_service ./internal/desktop/rewrite ./internal/services/breakpoint_service ./internal/services/proxy_service ./internal/desktop/breakpoint ./internal/desktop/breakpointwindow ./internal/desktop/store ./internal/app -count=1`
 - `go test -race ./internal/services/proxy_service -run 'Breakpoint|RewrittenStream' -count=2` and `go test -race ./internal/desktop/store -run Breakpoint -count=2`
 - `task verify`: formatting, lint, `task vet:ui`, the i18n check, and every Go package
 - `openspec validate --specs --strict --no-interactive` (19 specifications) and `git diff --check`

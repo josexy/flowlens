@@ -22,9 +22,10 @@ Stack: Go (version in `go.mod`), MyGo native UI, `nuxt-ui-go` (`nui`), Task, SQL
 | `internal/services/history_service` | History reads/deletion/resend and import/export entry points, reusing proxy codecs and writers |
 | `internal/services/python_plugin_service` | Plugin registry/revisions/rules, Workers, protocol, SDK, hooks, execution output |
 | `internal/services/api_collection_service` | SQLite repository, tree transactions, managed request-body files |
-| `internal/services/rewrite_service` | Rewrite-rule persistence, validation, compiled matchers, published snapshots |
-| `internal/services/breakpoint_service` | Breakpoint rules, revisioned snapshots, pause reservations/decisions, body-reader leases, and shutdown draining |
+| `internal/services/rewrite_service` | Rewrite-rule fields and actions, validation, compiled matchers |
+| `internal/services/breakpoint_service` | Breakpoint rules, pause reservations/decisions, body-reader leases, and shutdown draining |
 | `internal/pkg/urlpattern` | Shared anchored URL wildcard matching and exact captures for rewrites and breakpoints |
+| `internal/pkg/ruleset` | Shared ordered-rule persistence for rewrites and breakpoints: background loading, revisioned SQLite mutations, published snapshots |
 | `internal/services/{setting,logging,shortcut,mem_stats}_service` | Settings and CA trust, logging, system shortcuts, and memory sampling, respectively |
 | `internal/pkg/` | `process_attribution`, `systemproxy`, `body_cache`, `body_spool` (Python body temp files), `database`, `logger` |
 | `internal/desktop/store` | Shared interface state on the main thread |
@@ -34,7 +35,7 @@ Stack: Go (version in `go.mod`), MyGo native UI, `nuxt-ui-go` (`nui`), Task, SQL
 | `internal/desktop/shortcuts` | Command catalog, bindings/conflicts, recording, per-window dispatch |
 | `internal/desktop/pythonapi` | Python API help, its copy, and copied system prompts |
 | `internal/desktop/theme`, `internal/desktop/locale`, `locales/` | Appearance, language, message catalogs |
-| Other `internal/desktop/*` | `shell` (main window frame) and one package per surface or window |
+| Other `internal/desktop/*` | `shell` (main window frame), `ruleview` (rule list, page, and quit prompt shared by rewrite and breakpoint rules), and one package per surface or window |
 | `_website/` | Optional Astro/TypeScript homepage and download navigation; the leading underscore keeps it out of Go's `./...`, and it is outside `task verify` |
 
 ## High-Risk Contracts
@@ -109,8 +110,9 @@ Run the smallest checks that match the risk; `task verify` is the full check and
 | CA trust/appearance/layout | `./internal/services/setting_service ./internal/desktop/settings ./internal/desktop/theme` |
 | Updates/windows/shutdown | `./internal/app ./internal/services/app_service ./internal/desktop/update ./internal/desktop/shell` |
 | Request editor | `./internal/desktop/editor ./internal/desktop/store` |
-| Rewrite rules | `./internal/services/rewrite_service ./internal/desktop/rewrite ./internal/desktop/store` |
-| HTTP breakpoints | `./internal/pkg/urlpattern ./internal/services/breakpoint_service ./internal/services/proxy_service ./internal/desktop/breakpoint ./internal/desktop/breakpointwindow ./internal/desktop/store ./internal/app` |
+| Rewrite rules | `./internal/pkg/ruleset ./internal/services/rewrite_service ./internal/desktop/rewrite ./internal/desktop/store` |
+| HTTP breakpoints | `./internal/pkg/urlpattern ./internal/pkg/ruleset ./internal/services/breakpoint_service ./internal/services/proxy_service ./internal/desktop/breakpoint ./internal/desktop/breakpointwindow ./internal/desktop/store ./internal/app` |
+| Shared rule code (`ruleset`, `store.RuleStore`, `ruleview`) | Both rows above |
 
 - Add tests to the existing file for the same feature; create a test file only for a distinct feature, shared fixture or benchmark set, or platform build constraint.
 - Worker/SDK/interpreter changes run the Python 3 integration tests without skips.

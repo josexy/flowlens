@@ -13,7 +13,7 @@ Live rewrite rules apply fixed transformations, but debugging dynamic payloads, 
 - **Executor window (`internal/desktop/breakpointwindow`, `internal/app`):** One secondary window without application shortcuts. It opens on queue `0 → 1`, lists waiting items in a resizable queue, edits query/headers/body for requests and status/headers/body for responses, and offers Execute, Skip Remaining, Abort, Execute All, and Abort All.
 - **Shared editable grid (`internal/desktop/widgets`):** The Request Editor and the executor share one key-value grid.
 - **Docs and copy:** Bilingual copy, a new `docs/technical/http-breakpoints.md`, and updates to the metrics guide, user guide, README, and AGENTS.md.
-- **Follow-ups (2026-12-02):** Numeric status choices and centered body states; captured responses kept when a released stream is stopped; stage-specific errors for EOF before response headers; upstream HTTP/2 setup completed before paused interceptors (`mitmproxy-go` PR #25); pre-read timeouts that degrade instead of dropping the exchange; removal of the Overview execution summary; one quit guard shared with rewrite rules.
+- **Follow-ups (2026-12-02):** Numeric status choices and centered body states; captured responses kept when a released stream is stopped; stage-specific errors for EOF before response headers; upstream HTTP/2 setup completed before paused interceptors (`mitmproxy-go` PR #25); pre-read timeouts that degrade instead of dropping the exchange; removal of the Overview execution summary; rule persistence, drafts, list, and quit prompt shared with rewrite rules.
 
 ## Non-Goals (V1)
 
@@ -44,7 +44,7 @@ Live rewrite rules apply fixed transformations, but debugging dynamic payloads, 
 
 ## Impact
 
-- **Code:** `internal/pkg/{urlpattern,database}`, `internal/services/{rewrite_service,breakpoint_service,proxy_service}`, `internal/app`, `internal/desktop/{store,breakpoint,breakpointwindow,shell,capture,logic,widgets,editor,shortcuts}`, and `locales/`.
+- **Code:** `internal/pkg/{urlpattern,ruleset,database}`, `internal/services/{rewrite_service,breakpoint_service,proxy_service}`, `internal/app`, `internal/desktop/{store,rewrite,ruleview,breakpoint,breakpointwindow,shell,capture,logic,widgets,editor,shortcuts}`, and `locales/`.
 - **Transport:** Existing `xhttp` and `mitmproxy-go` APIs (`WithRequestHeaderBlock`, `SetResponseHeaderBlock`, `WithHTTPUpstreamTarget`, `SetHTTPResponseSendObserver`, `AbortHTTPRequestRead`, `ErrDropHTTP`), plus two `mitmproxy-go` fixes recorded in `verification.md`. No HBIN/HAR codec change.
 - **Platforms:** Window activation from background traffic needs native checks on each OS. On Windows, spool files are deleted only after active body readers close. The executor uses the shared title-bar and DPI handling.
 - **Unaffected:** API Collections, Python plugins, history codecs, settings schema, system shortcuts, memory stats, logging, process attribution, the system proxy, the WebSocket Client, and `_website/`.
