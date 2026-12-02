@@ -153,6 +153,7 @@ type BreakpointQueueStore struct {
 	OnCountChanged            func(previous, current int)
 	OnSkipped                 func(breakpointservice.Skipped)
 	initialized               bool
+	capacity                  breakpointservice.QueueChanged
 }
 
 func NewBreakpointQueueStore(rt Runtime, backend BreakpointQueueBackend, changes Topic[breakpointservice.QueueChanged], skips Topic[breakpointservice.Skipped]) *BreakpointQueueStore {
@@ -166,7 +167,16 @@ func (s *BreakpointQueueStore) Initialize() {
 	if s.changes != nil {
 		s.off = append(s.off, s.changes.Subscribe(func(event breakpointservice.QueueChanged) {
 			s.rt.Dispatcher.Post(func() {
-				if s.initialized && event.QueueRevision > s.Revision {
+				if !s.initialized {
+					return
+				}
+				if event.QueueRevision >= s.capacity.QueueRevision {
+					s.capacity = event
+					if event.Occupied < breakpointservice.MaxPausedExchanges {
+						s.CapacityWarning = false
+					}
+				}
+				if event.QueueRevision > s.Revision {
 					s.Refresh()
 				}
 			})
@@ -178,12 +188,13 @@ func (s *BreakpointQueueStore) Initialize() {
 				if !s.initialized {
 					return
 				}
-				// A full queue skips every new match: warn once until it drains.
+				// The broker deduplicates full-queue warnings. A late warning must
+				// not restore the capacity indicator after a newer drain event.
 				if event.Execution.Reason == breakpointservice.SkipQueueFull {
-					if s.CapacityWarning {
-						return
+					if event.QueueRevision >= s.capacity.QueueRevision {
+						s.capacity = breakpointservice.QueueChanged{QueueRevision: event.QueueRevision, Occupied: breakpointservice.MaxPausedExchanges}
 					}
-					s.CapacityWarning = true
+					s.CapacityWarning = s.capacity.Occupied >= breakpointservice.MaxPausedExchanges
 				}
 				if s.OnSkipped != nil {
 					s.OnSkipped(event)
@@ -236,9 +247,6 @@ func (s *BreakpointQueueStore) apply(revision uint64, items []breakpointservice.
 		if len(items) > 0 {
 			s.Select(items[0].PauseID)
 		}
-	}
-	if len(items) < breakpointservice.MaxPausedExchanges {
-		s.CapacityWarning = false
 	}
 	if s.OnCountChanged != nil && previous != len(items) {
 		s.OnCountChanged(previous, len(items))

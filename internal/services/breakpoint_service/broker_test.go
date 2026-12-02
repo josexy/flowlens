@@ -104,6 +104,70 @@ func TestBrokerCapacityCancellationAndDetachedList(t *testing.T) {
 	}
 }
 
+func TestBrokerCapacityWarningsFollowReservedSlots(t *testing.T) {
+	b := enabledBroker(t)
+	var reservations []*Reservation
+	for range MaxPausedExchanges {
+		reservations = append(reservations, reserve(t, b))
+	}
+	var warnings atomic.Int32
+	var rejections sync.WaitGroup
+	for range 16 {
+		rejections.Go(func() {
+			_, err := b.Reserve(t.Context(), Request)
+			var full *QueueFullError
+			if !errors.Is(err, ErrQueueFull) || !errors.As(err, &full) {
+				t.Errorf("unexpected rejection: %v", err)
+				return
+			}
+			if full.Notify {
+				warnings.Add(1)
+			}
+		})
+	}
+	rejections.Wait()
+	if got := warnings.Load(); got != 1 {
+		t.Fatalf("concurrent capacity rejections produced %d warnings", got)
+	}
+	check := func(wantNotify bool) {
+		t.Helper()
+		_, err := b.Reserve(t.Context(), Request)
+		var full *QueueFullError
+		if !errors.As(err, &full) || full.Notify != wantNotify {
+			t.Fatalf("rejection %v, want Notify=%t", err, wantNotify)
+		}
+		if revision, _ := b.List(); full.QueueRevision != revision {
+			t.Fatal("warning did not retain the rejected reservation's revision")
+		}
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	first := reservations[0]
+	done := pause(t, first, nil, func(context.Context, Decision) (PreparedDecision, error) {
+		close(entered)
+		<-release
+		return nil, errors.New("retry validation")
+	})
+	defer func() { unblock(); _ = b.ResolveAll(Abort); receive(t, done) }()
+	check(false)
+	resolved := make(chan error, 1)
+	go func() { resolved <- b.Resolve(first.ID(), Decision{Action: Execute}) }()
+	<-entered
+	check(false)
+	unblock()
+	if err := <-resolved; err == nil || err.Error() != "retry validation" {
+		t.Fatal(err)
+	}
+	check(false)
+	// Releasing a preparation also re-arms warnings, even though List never showed it.
+	reservations[1].Release()
+	reserve(t, b)
+	check(true)
+	check(false)
+}
+
 func TestBrokerValidationRetryAndConcurrentResolve(t *testing.T) {
 	b := enabledBroker(t)
 	// Both publication and validation can query the broker without deadlock.

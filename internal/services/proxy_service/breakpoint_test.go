@@ -1130,6 +1130,81 @@ func TestBreakpointHTTP1PreReadTimeoutSkipsAndForwards(t *testing.T) {
 	t.Fatal("timed out pre-read retained spool or concurrency slot")
 }
 
+func TestBreakpointFullQueueWarnsOnceAndRecordsEverySkip(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "ok")
+	}))
+	defer origin.Close()
+	s := newTestProxyService(t, nil)
+	b := attachBreakpointRules(t, s, breakpointservice.Rule{Name: "full", URLPattern: "*", BreakRequest: true})
+	client := startRewriteCaptureProxy(t, s)
+	var reservations []*breakpointservice.Reservation
+	defer func() {
+		for _, r := range reservations {
+			r.Release()
+		}
+	}()
+	reserve := func() {
+		t.Helper()
+		r, err := b.Broker.Reserve(t.Context(), breakpointservice.Request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reservations = append(reservations, r)
+	}
+	for range breakpointservice.MaxPausedExchanges {
+		reserve()
+	}
+	skips := make(chan breakpointservice.Skipped, 8)
+	off := b.Events.Skipped.Subscribe(func(event breakpointservice.Skipped) {
+		select {
+		case skips <- event:
+		default:
+		}
+	})
+	defer off()
+	send := func() {
+		t.Helper()
+		resp, err := client.Get(origin.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || string(body) != "ok" {
+			t.Fatalf("skipped request did not forward: %d %q %v", resp.StatusCode, body, err)
+		}
+	}
+	for range 3 {
+		send()
+	}
+	if len(skips) != 1 {
+		t.Fatalf("full queue emitted %d notifications, want 1", len(skips))
+	}
+	first := <-skips
+	reservations[0].Release()
+	reserve()
+	for range 2 {
+		send()
+	}
+	if len(skips) != 1 {
+		t.Fatalf("refilled queue emitted %d notifications, want 1", len(skips))
+	}
+	second := <-skips
+	if first.QueueRevision == 0 || second.QueueRevision <= first.QueueRevision {
+		t.Fatal("full queue notification lost its revision")
+	}
+	entries := s.GetTraffic()
+	if len(entries) != 5 {
+		t.Fatalf("captured %d requests, want 5", len(entries))
+	}
+	for _, entry := range entries {
+		if len(entry.BreakpointExecutions) != 1 || entry.BreakpointExecutions[0].Outcome != "skipped" || entry.BreakpointExecutions[0].Reason != breakpointservice.SkipQueueFull {
+			t.Fatal("notification suppression lost a traffic execution record", entry.BreakpointExecutions)
+		}
+	}
+}
+
 func TestBreakpointOversizedRequestSkipsAndStreamingResponsePauses(t *testing.T) {
 	for _, streaming := range []bool{false, true} {
 		t.Run(fmt.Sprint(streaming), func(t *testing.T) {

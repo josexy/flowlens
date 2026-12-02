@@ -87,7 +87,11 @@ type Resolution struct {
 	Action   Action
 	Prepared PreparedDecision
 }
-type QueueChanged struct{ QueueRevision uint64 }
+type QueueChanged struct {
+	QueueRevision uint64
+	// Occupied counts all reserved slots, including preparations hidden from List.
+	Occupied int
+}
 type BreakpointExecution struct {
 	Phase                             Phase
 	RuleID, RuleName, Outcome, Reason string
@@ -104,6 +108,8 @@ const (
 type Skipped struct {
 	Traffic   *TrafficRef
 	Execution BreakpointExecution
+	// QueueRevision is the rejected reservation's revision for a queue-full warning.
+	QueueRevision uint64
 }
 
 func clonePending(p Pending) Pending {

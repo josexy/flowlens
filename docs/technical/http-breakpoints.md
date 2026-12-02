@@ -31,7 +31,7 @@ SQLite stores the master switch and revision in `breakpoint_state` and ordered r
 
 ## Pause Queue and Lifecycle
 
-- **Capacity:** A slot is reserved before any body is buffered, and at most **64** items can be preparing, waiting, or validating. When the queue is full, new matches forward unbuffered, record `skipped: queue full`, and warn the main window once until the queue drains below capacity.
+- **Capacity:** A slot is reserved before any body is buffered, and at most **64** items can be preparing, waiting, or validating. When the queue is full, new matches forward unbuffered and each records `skipped: queue full`. The broker allows one warning per full queue; only releasing a reserved slot resets it. Preparing-to-waiting and validation transitions do not reset the warning, and the interface uses the broker's occupied-slot count rather than the visible waiting list.
 - **No timeout:** Waiting items stay paused until the user acts, the client disconnects, the proxy stops, or FlowLens quits.
 - **Validation:** A decision is validated against a detached copy before the live message changes. Invalid edits keep the item paused and show the error. Cancellation and bulk actions win over a validation in progress and dispose of its temporary resources.
 - **Bulk actions:** **Execute All** and **Abort All** apply unmodified decisions to the items admitted at that moment.

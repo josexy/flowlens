@@ -192,10 +192,13 @@ func (s *ProxyService) runBreakpoints(ctx context.Context, m *effectiveHTTPMessa
 			if errors.Is(reserveErr, breakpointservice.ErrDisabled) {
 				break
 			}
-			if errors.Is(reserveErr, breakpointservice.ErrQueueFull) {
+			var full *breakpointservice.QueueFullError
+			if errors.As(reserveErr, &full) {
 				summary.Outcome, summary.Reason = "skipped", breakpointservice.SkipQueueFull
 				x.publishBreakpoint("", &summary)
-				s.breakpointService.Events.Skipped.Publish(breakpointservice.Skipped{Traffic: x.breakpointTrafficRef(), Execution: summary})
+				if full.Notify {
+					s.breakpointService.Events.Skipped.Publish(breakpointservice.Skipped{Traffic: x.breakpointTrafficRef(), Execution: summary, QueueRevision: full.QueueRevision})
+				}
 				break
 			}
 			return paused, fmt.Errorf("breakpoint %q: %v: %w", rule.Name, reserveErr, mitmproxy.ErrDropHTTP)

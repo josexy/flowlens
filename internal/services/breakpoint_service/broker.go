@@ -16,6 +16,16 @@ var (
 	ErrShutdown  = errors.New("breakpoint broker shut down")
 )
 
+// QueueFullError identifies a rejected reservation. Notify is true only for
+// the first rejection since the queue reached capacity, including preparations.
+type QueueFullError struct {
+	QueueRevision uint64
+	Notify        bool
+}
+
+func (*QueueFullError) Error() string { return ErrQueueFull.Error() }
+func (*QueueFullError) Unwrap() error { return ErrQueueFull }
+
 // Broker serializes admission and terminal decisions. Callbacks and events are
 // always invoked outside mu. Each reservation must be released by its owner,
 // including if preparation fails before Pause is entered.
@@ -24,6 +34,7 @@ type Broker struct {
 	events           *Events
 	enabled, stopped bool
 	nextID, revision uint64
+	capacityWarned   bool
 	items            map[uint64]*Reservation
 	owners           sync.WaitGroup
 	work             sync.WaitGroup
@@ -54,7 +65,7 @@ func newBroker(events *Events) *Broker {
 
 func (b *Broker) changedLocked() QueueChanged {
 	b.revision++
-	return QueueChanged{b.revision}
+	return QueueChanged{QueueRevision: b.revision, Occupied: len(b.items)}
 }
 func (b *Broker) publish(event QueueChanged) {
 	if event.QueueRevision != 0 {
@@ -81,8 +92,10 @@ func (b *Broker) Reserve(ctx context.Context, phase Phase) (*Reservation, error)
 		return nil, errors.New("invalid breakpoint phase")
 	}
 	if len(b.items) >= MaxPausedExchanges {
+		err := &QueueFullError{QueueRevision: b.revision, Notify: !b.capacityWarned}
+		b.capacityWarned = true
 		b.mu.Unlock()
-		return nil, ErrQueueFull
+		return nil, err
 	}
 	b.nextID++
 	child, cancel := context.WithCancel(ctx)
@@ -147,6 +160,7 @@ func (b *Broker) finishLocked(r *Reservation, state ItemState, result resolution
 	}
 	r.state = state
 	delete(b.items, r.id)
+	b.capacityWarned = false
 	r.done <- result
 	r.cancel()
 	return b.changedLocked()

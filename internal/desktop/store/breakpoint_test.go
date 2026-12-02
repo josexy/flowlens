@@ -145,35 +145,127 @@ func TestBreakpointQueueRevisionsBodyReleaseAndQueryIdentity(t *testing.T) {
 	}
 }
 
-func TestBreakpointQueueWarnsOncePerFullQueue(t *testing.T) {
+func TestBreakpointQueueCapacityIncludesPreparing(t *testing.T) {
+	db, err := database.OpenAt(filepath.Join(t.TempDir(), "rules.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	backend := breakpointservice.New(db)
+	defer backend.Shutdown()
+	if err := backend.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.SetEnabled(true, 0); err != nil {
+		t.Fatal(err)
+	}
+	var reservations []*breakpointservice.Reservation
+	defer func() {
+		for _, r := range reservations {
+			r.Release()
+		}
+	}()
+	reserve := func() {
+		t.Helper()
+		r, err := backend.Broker.Reserve(t.Context(), breakpointservice.Response)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reservations = append(reservations, r)
+	}
+	for range breakpointservice.MaxPausedExchanges {
+		reserve()
+	}
 	rt, await := breakpointRuntime(t)
-	skips := &serviceruntime.Topic[breakpointservice.Skipped]{}
-	s := NewBreakpointQueueStore(rt, &breakpointQueueFake{}, nil, skips)
+	s := NewBreakpointQueueStore(rt, backend.Broker, &backend.Events.Pending, &backend.Events.Skipped)
 	var warned []string
 	s.OnSkipped = func(event breakpointservice.Skipped) { warned = append(warned, event.Execution.Reason) }
 	s.Initialize()
 	defer s.Cleanup()
-	full := make([]breakpointservice.Pending, breakpointservice.MaxPausedExchanges)
-	for i := range full {
-		full[i].PauseID = uint64(i + 1)
+	await(func() bool { return !rt.Jobs.Active("breakpoint-queue:list") })
+	skip := func() {
+		t.Helper()
+		_, err := backend.Broker.Reserve(t.Context(), breakpointservice.Response)
+		var full *breakpointservice.QueueFullError
+		if !errors.As(err, &full) {
+			t.Fatalf("queue must still be full: %v", err)
+		}
+		if full.Notify {
+			backend.Events.Skipped.Publish(breakpointservice.Skipped{Execution: breakpointservice.BreakpointExecution{Outcome: "skipped", Reason: breakpointservice.SkipQueueFull}, QueueRevision: full.QueueRevision})
+		}
+		processed := false
+		rt.Dispatcher.Post(func() { processed = true })
+		await(func() bool { return processed })
 	}
-	s.apply(1, full)
-	skip := func(reason string) {
-		skips.Publish(breakpointservice.Skipped{Execution: breakpointservice.BreakpointExecution{Outcome: "skipped", Reason: reason}})
+	skip()
+	// A refresh sees no waiting items, but all 64 slots remain occupied.
+	s.Refresh()
+	await(func() bool { return !rt.Jobs.Active("breakpoint-queue:list") })
+	if !s.CapacityWarning || len(s.Items) != 0 {
+		t.Fatal("refresh ignored preparing reservations")
 	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reservations[0].Pause(breakpointservice.Pending{Body: breakpointservice.BodyInfo{Truncated: true}}, nil, nil, nil)
+	}()
+	defer func() { _ = backend.Broker.ResolveAll(breakpointservice.Abort); <-done }()
+	await(func() bool { return len(s.Items) == 1 })
 	for range 3 {
-		skip(breakpointservice.SkipQueueFull)
+		skip()
 	}
-	skip(breakpointservice.SkipRequestTooLarge)
+	if !s.CapacityWarning || !slices.Equal(warned, []string{breakpointservice.SkipQueueFull}) {
+		t.Fatal("preparing-to-waiting reset the full queue warning", warned)
+	}
+	backend.Events.Skipped.Publish(breakpointservice.Skipped{Execution: breakpointservice.BreakpointExecution{Reason: breakpointservice.SkipRequestTooLarge}})
 	await(func() bool { return len(warned) == 2 })
-	if !s.CapacityWarning || !slices.Equal(warned, []string{breakpointservice.SkipQueueFull, breakpointservice.SkipRequestTooLarge}) {
-		t.Fatal("full queue warned per skip", warned)
+	if err := backend.Broker.Resolve(reservations[0].ID(), breakpointservice.Decision{Action: breakpointservice.Abort}); err != nil {
+		t.Fatal(err)
 	}
-	s.apply(2, full[1:])
-	skip(breakpointservice.SkipQueueFull)
-	await(func() bool { return len(warned) == 3 })
+	<-done
+	reservations[0].Release()
+	await(func() bool { return !s.CapacityWarning })
+	reserve()
+	skip()
+	if !s.CapacityWarning || !slices.Equal(warned, []string{breakpointservice.SkipQueueFull, breakpointservice.SkipRequestTooLarge, breakpointservice.SkipQueueFull}) {
+		t.Fatal("refilled queue did not warn again", warned)
+	}
+}
+
+func TestBreakpointQueueCapacityIgnoresStaleEvents(t *testing.T) {
+	rt, await := breakpointRuntime(t)
+	changes := &serviceruntime.Topic[breakpointservice.QueueChanged]{}
+	skips := &serviceruntime.Topic[breakpointservice.Skipped]{}
+	s := NewBreakpointQueueStore(rt, &breakpointQueueFake{}, changes, skips)
+	s.Initialize()
+	defer s.Cleanup()
+	drain := func() {
+		processed := false
+		rt.Dispatcher.Post(func() { processed = true })
+		await(func() bool { return processed })
+	}
+	warn := func(revision uint64) {
+		skips.Publish(breakpointservice.Skipped{Execution: breakpointservice.BreakpointExecution{Reason: breakpointservice.SkipQueueFull}, QueueRevision: revision})
+		drain()
+	}
+	warn(64)
+	changes.Publish(breakpointservice.QueueChanged{QueueRevision: 63, Occupied: 63})
+	drain()
 	if !s.CapacityWarning {
-		t.Fatal("refilled queue did not warn again")
+		t.Fatal("old admission event cleared a newer full queue warning")
+	}
+	changes.Publish(breakpointservice.QueueChanged{QueueRevision: 66, Occupied: 63})
+	drain()
+	warn(65)
+	if s.CapacityWarning {
+		t.Fatal("late warning restored a drained queue's capacity indicator")
+	}
+	// The first warning can arrive after a preparation finishes in a full queue.
+	changes.Publish(breakpointservice.QueueChanged{QueueRevision: 68, Occupied: 64})
+	drain()
+	warn(67)
+	if !s.CapacityWarning {
+		t.Fatal("newer full queue state hid its delayed warning")
 	}
 }
 
