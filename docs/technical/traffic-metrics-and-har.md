@@ -7,6 +7,7 @@ This reference specifies how FlowLens measures timings and sizes, maps traffic t
 FlowLens captures request-attempt start, request-write end, response first-byte, and response body-end timestamps at the upstream transport boundary. Responses modified by live rewrite rules—or paused at a live breakpoint, even without edits—record downstream send events instead. Live traffic and HBIN histories store all timestamps as Unix microseconds together with each exchange's terminal state.
 
 - **Breakpoint pauses:** A paused response stays incomplete until release, after which downstream send timestamps include the pause in total duration and HAR `wait`. Request pauses keep actual upstream transport timestamps after release (with wait duration tracked on live execution records). Breakpoint state and execution records are memory-only and omitted from spilled entries and HBIN/HAR; see [Live HTTP Breakpoints](http-breakpoints.md).
+- **Released streams:** A confirmed client cancellation after streaming has started retains the captured response and a canceled downstream state without adding a traffic error. Terminal timestamps remain observed send events and unavailable body size remains `-1`; no completion is fabricated. Timeout, EOF/truncation, and explicit breakpoint Abort keep their error diagnostics.
 
 - **Retries:** A retry replaces the timestamps of the stale attempt.
 - **Unknown values:** Failed, canceled, pending, and incomplete exchanges keep `-1` rather than fabricating completion timings.

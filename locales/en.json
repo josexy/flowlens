@@ -2110,6 +2110,7 @@
   "breakpointsHTTP1Note": "HTTP/1 Abort closes the connection and may affect pipelined requests; later requests can wait behind earlier pauses.",
   "breakpointsBodyless": "No body for this method or status.",
   "breakpointsReadOnlyBody": "Body is read-only: {reason}",
+  "breakpointsStreamingBody": "Streaming body cannot be previewed or edited while paused.",
   "@breakpointsReadOnlyBody": {
     "placeholders": {
       "reason": {

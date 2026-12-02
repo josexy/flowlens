@@ -907,6 +907,9 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 		}
 		resp, err := invoker.Invoke(req)
 		if err != nil {
+			if resp == nil && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
+				err = fmt.Errorf("upstream connection closed before response headers were received: %w", err)
+			}
 			logger.G().Error("error invoking request", logx.String("host", req.Host), logx.String("error", err.Error()))
 			if exchange != nil {
 				exchange.fail(err)

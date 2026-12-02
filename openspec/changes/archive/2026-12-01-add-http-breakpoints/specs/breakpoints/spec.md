@@ -207,3 +207,37 @@ Breakpoint wait duration SHALL be allowed to appear in downstream response timin
 #### Scenario: Paused request keeps upstream transport timestamps
 - **WHEN** a request pauses at a breakpoint before upstream invocation
 - **THEN** request send timestamps reflect the actual upstream transport attempt after release rather than fabricated timestamps during the pause
+
+### Requirement: Compact status and centered body states
+The executor SHALL display status choices as numeric codes only and center body-only unavailable, bodyless, and loading messages in the body pane. Streaming-body explanations SHALL use the current interface language. Buffered read-only bodies SHALL retain their Text and Hex views.
+
+#### Scenario: Numeric response status choices
+- **WHEN** the user opens the response status selector
+- **THEN** the selected value and choices contain numeric codes without reason phrases, preserving the existing 200–599 edit range and original non-standard code
+
+#### Scenario: Streaming or oversized body has no preview
+- **WHEN** the selected body's bytes are unavailable because it is streaming or exceeds the buffering limit
+- **THEN** a centered explanation replaces the body preview without disabling otherwise permitted status or header edits
+
+#### Scenario: Loading and bodyless messages
+- **WHEN** a selected body is loading or its method/status disallows a body
+- **THEN** its explanation is centered in the body pane
+
+#### Scenario: Buffered read-only body remains inspectable
+- **WHEN** the selected body is buffered but not eligible for editing
+- **THEN** the read-only explanation accompanies the existing Text and Hex views
+
+### Requirement: Cancellation after streaming response release
+Stopping a streamed response after executing a breakpoint SHALL preserve its captured status, headers, and available bytes without replacing the response with a capture error. Downstream timing SHALL remain canceled and preserve unknown values. Explicit breakpoint Abort, timeouts, and upstream truncation SHALL retain error reporting.
+
+#### Scenario: Stop released SSE over either protocol
+- **WHEN** an HTTP/1.1 or HTTP/2 SSE response is released from a response breakpoint and the client subsequently disconnects
+- **THEN** the captured response remains inspectable and the downstream send records cancellation without an error-only view
+
+#### Scenario: Upstream closes before complete response headers
+- **WHEN** an executed request encounters EOF before a usable upstream response
+- **THEN** the capture retains the transport failure with its upstream response-header stage, the proxy returns 502, and no response breakpoint is published
+
+#### Scenario: Truncation or timeout is not a normal stop
+- **WHEN** a released streaming response ends with unexpected EOF or a deadline error
+- **THEN** the capture reports the error even if cancellation also occurs, and never fabricates successful completion

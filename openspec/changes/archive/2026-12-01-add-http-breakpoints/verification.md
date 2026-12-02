@@ -5,7 +5,7 @@ Ordinary checks use `CGO_ENABLED=0`; race checks explicitly use `CGO_ENABLED=1`.
 
 ## Final status and archive decision
 
-21/22 tasks are complete. Task 6.2 remains partially verified, not checked off.
+At the original archive, 21/22 tasks were complete. With the six completed 2026-12-02 follow-up tasks, 27/28 tasks are complete. Task 6.2 remains partially verified, not checked off. The follow-up tasks and evidence are retained in this same change at the user's request.
 The user authorized archiving with documented native-platform limitations and
 subsequently asked to skip the remaining Computer Use work and submit the PR.
 All five delta specs have been compared and synchronized with the main specs;
@@ -16,8 +16,7 @@ unrelated requirements and scenarios were preserved. Archive destination:
 
 The HTTP/1 disconnect fix is commit `d009ce529f6f` in
 [mitmproxy-go PR #23](https://github.com/josexy/mitmproxy-go/pull/23). Its Test CI
-passed. FlowLens pins `v2.0.5-0.20261201125442-d009ce529f6f` in `go.mod`/`go.sum`;
-there is no repository workspace or local replace directive required.
+passed. The initial standalone validation pinned `v2.0.5-0.20261201125442-d009ce529f6f` in `go.mod`/`go.sum`, with no repository workspace or local replace directive required. The 2026-12-02 merged-dependency evidence below records the subsequent HTTP/2 fix and current pin.
 
 With `GOWORK=off`, the final FlowLens checks passed:
 
@@ -222,3 +221,66 @@ The original FlowLens FIN/RST regression passed three consecutive runs against
 this fix, and is included in the subsequent full and race checks above. Publishing
 and pinning were initially deferred; the final follow-up above supersedes that
 limitation with the published dependency commit and standalone verification.
+
+## Executor inspection and stream reliability follow-up (2026-12-02)
+
+Platform: Windows, 2026-12-02. Ordinary checks used `CGO_ENABLED=0`.
+
+### Findings
+
+- Before the fix, `TestBreakpointRequestEditorSSEDisconnectPreservesResponse` reproduced an error-only capture on response/both breakpoint paths for HTTP/1.1 and HTTP/2. The ordinary/request-only paths retained their responses. After the fix all eight cases pass, including edited query/headers and preservation of received SSE bytes after disconnect.
+- The downstream observer was assigning TrafficError to normal client cancellation. Its canceled metrics now publish without replacing a started stream with an error-only view. Deadline, truncation, unsent response and ordinary response cases retain errors; existing explicit Abort tests remain passing.
+- Logs matching the reported 18:31:48 failure show upstream HTTP/2 closing before response headers, followed by a proxy-generated 502. A local truncated status-line test verifies this failure path, its stage-specific diagnostic, and the absence of an invented origin status or response pause.
+- A temporary diagnostic test sent six requests to the reported echo endpoint via the same local upstream proxy: direct/captured/breakpoint-edited traffic, each with HTTP/1.1 and HTTP/2. All returned 200 SSE. The diagnostic test was removed; CI has no public-network dependency. This does not establish why the earlier upstream connection closed, and no retry/downgrade or blanket EOF suppression was added.
+
+### Checks
+
+- `task i18n:generate` — passed; bilingual accessor generated.
+- `go test ./internal/services/proxy_service -run 'TestBreakpoint(RequestEditorSSE|Upstream)|TestRewrittenStreamCancellation' -count=1` — passed after the final received-body assertion.
+- `go test ./internal/desktop/breakpointwindow -count=1` — passed.
+- `FLOWLENS_RENDER_DIR=<temporary directory> go test ./internal/desktop/breakpointwindow -run TestRenderBreakpointExecutor -count=1` — passed; inspected numeric dropdown, streaming/bodyless/loading/oversized states and buffered Hex warning in English/Chinese and light/dark themes. Existing rule-management loading/empty states were already centered.
+- `task verify` — passed: formatting, lint (0 issues), `task vet:ui`, i18n check, and all Go packages, including proxy/breakpoint/history/capture/editor/store/app tests.
+- `openspec validate --specs --strict --no-interactive` — all 19 capabilities passed after syncing the two added breakpoint requirements; existing specification text was verified unchanged.
+
+### Remaining limitations
+
+The initial immediate-release probes did not reproduce the upstream failure. The follow-up below reproduces it with a delayed request breakpoint and identifies the connection-setup gap. Existing saved error records are unchanged. macOS/Linux native windows were not exercised; this change contains no platform-specific UI code or window-lifecycle changes.
+
+### Follow-up: delayed request breakpoint
+
+On the same day, paused requests were tested before and after editing Query (`aaa=bbb`) and an ordinary header (`vvv: vvvv`). Independent processes used temporary databases, certificates, listeners, and the same local upstream proxy. The production application settings were not modified.
+
+| Protocol | Request pause | Edit | Original dependency | Patched dependency |
+| --- | --- | --- | --- | --- |
+| HTTP/1.1 | 10 s | Query + header | 200 SSE | Not needed for the HTTP/2-specific change |
+| HTTP/2 | 3 s | Query + header | 200 SSE | Covered by longer pauses |
+| HTTP/2 | 7 s | Query + header | 502 immediately after Execute | Covered by longer pauses |
+| HTTP/2 | 10 s | Query + header | 502 immediately after Execute | 200 SSE |
+| HTTP/2 | 10 s | None | 502 immediately after Execute | 200 SSE |
+| HTTP/2 | 30 s | Query + header | 502 immediately after Execute | 200 SSE |
+| HTTP/2 | 65 s | Query + header | Not repeated | 200 SSE, including idle-connection replacement |
+| HTTP/2, local origin | 11 s | Query + header | 502 after the local server's preface timeout | 200 SSE |
+
+The root cause is in `mitmproxy-go`: the upstream TLS connection is established to mirror the downstream ClientHello/ALPN, but its HTTP/2 client connection was created only at `Invoke`. During a request breakpoint, the origin therefore waits for the HTTP/2 preface and may close the connection. Executing later consumes that dead initial TLS connection. Depending on how closure is surfaced, this appears as `unexpected EOF`, a Windows connection-aborted error, or `http2: client conn could not be established`, followed by the proxy's 502. Editing the query/headers is not necessary to trigger it. The observed 3/7-second boundary belongs to this endpoint and is not a universal timeout.
+
+After explicit cross-repository authorization, the fix was applied to `E:/Codes/Golang/src/mitmproxy-go`. It initializes TLS HTTP/2 connection setup before the interceptor without sending request HEADERS/DATA. `TestTLSHTTP2PrefaceBeforePausedInterceptor` uses a local server with a one-second preface deadline: it fails against the original implementation, passes after the fix, verifies no request arrives before Execute, and verifies final query/header edits at the origin.
+
+Initial integration used an ignored local `go.work` selecting the sibling checkout. The subsequent requested PR/merge workflow replaced that temporary setup with the merged dependency revision, as recorded below.
+
+Dependency checks in standalone mode (`GOWORK=off`): `CGO_ENABLED=0 go test ./...` and `go vet ./...` passed. Targeted `CGO_ENABLED=1 go test -race . -run 'TestTLSHTTP2PrefaceBeforePausedInterceptor|TestSingleConnTransport.*HTTP2|TestTLSHTTP2Fingerprint' -count=1` passed. FlowLens proxy/breakpoint/rewrite/recording/request-editor integration tests passed against the patched dependency. The public-endpoint probe remains outside the repository and is loaded only with a temporary Go overlay, so normal tests have no public-network dependency.
+
+After applying the fix to the sibling checkout, FlowLens's complete `task verify` passed again with that local workspace selected (lint: 0 issues; UI vet, catalog check and all Go packages passed). Actual-checkout live probes at 10 and 65 seconds both returned 200 SSE with final query/header edits. The dependency's `go mod verify`, `go mod tidy -diff`, targeted regression/race rerun, and both repositories' `git diff --check` also passed.
+
+### Merged dependency integration
+
+- [mitmproxy-go PR #25](https://github.com/josexy/mitmproxy-go/pull/25) was squash-merged as `ca39bd20eb2ae8c0cd490e860062bc638c5f7825` on 2026-12-02 after its Linux CI passed. The merged main commit's CI also passed.
+- Before publication, standalone `CGO_ENABLED=1 go test -race ./...`, `CGO_ENABLED=0 go vet ./...`, module verification/tidy checks, and formatting/diff checks passed.
+- The PR's local and remote `codex/fix-http2-preface-before-interceptor` branches were deleted after verifying the merged tree matched the reviewed branch. The dependency checkout is clean on `main`.
+- FlowLens now requires `github.com/josexy/mitmproxy-go/v2 v2.0.5-0.20261202112248-ca39bd20eb2a` in `go.mod`, with matching `go.sum` entries. The temporary `go.work` and `go.work.sum` were removed; module resolution uses the downloaded, checksum-verified dependency with no local replacement.
+- With `GOWORK=off`, full `task verify`, `go mod verify`, `go mod tidy -diff`, and `git diff --check` passed against that downloaded dependency. No other module versions changed.
+- A final public-endpoint HTTP/2 SSE probe against the downloaded dependency paused for 10 seconds, edited query/header fields, and returned 200 SSE about 315 ms after Execute with no capture error. The probe used only a temporary test overlay, not a dependency-source override.
+- Before updating FlowLens PR #39, `GOWORK=off CGO_ENABLED=1 go test -race ./internal/services/proxy_service -run 'TestBreakpointRequestEditorSSEDisconnectPreservesResponse|TestBreakpointUpstreamTruncatedHeadersReturnBadGateway|TestRewrittenStreamCancellationKeepsResponseButRetainsFailures' -count=1` passed against the downloaded merged dependency. Module integrity/tidy, strict main-spec validation and diff checks passed again.
+
+### OpenSpec consolidation
+
+At the user's request, the executor/stream refinements were incorporated into this existing change's proposal, design, tasks, breakpoint delta and verification record, and the duplicate change directory was removed. Both added requirement blocks match the main breakpoint specification exactly; the merged delta has 12 unique requirements. `openspec validate --specs --strict --no-interactive` passed all 19 specifications, and artifact consistency plus `git diff --check` passed. Original Task 6.2 remains unchecked. This consolidation changes documentation only; the application fixes, merged dependency and prior verification evidence are retained.

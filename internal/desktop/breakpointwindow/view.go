@@ -20,7 +20,6 @@ import (
 	"github.com/josexy/flowlens/locales"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
-	http "github.com/josexy/xhttp"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -175,7 +174,7 @@ func (v *View) editor(c *ui.Context, theme nui.Theme) {
 				})
 			} else {
 				options := v.status.Prepare(strconv.Itoa(d.Original.StatusCode), func() []nui.Option[int] { return statusOptions(d.Original.StatusCode) })
-				nui.Select(c.Key("status"), theme, &d.StatusCode, options, nui.SelectOptions{Label: locales.DetailStatusCode(), Size: nui.SM, Variant: nui.None, Disabled: busy}).Width(156).Shrink(0)
+				nui.Select(c.Key("status"), theme, &d.StatusCode, options, nui.SelectOptions{Label: locales.DetailStatusCode(), Size: nui.SM, Variant: nui.None, Disabled: busy}).Width(80).Shrink(0)
 			}
 			ui.Box(c.Key("url")).Grow(1).Basis(0).MinWidth(0).PaddingX(8).Children(func() { highlightedURL(c, theme, d.Original.URL) })
 			if d.Original.OriginalURL != d.Original.URL {
@@ -292,11 +291,7 @@ func (v *View) originalRequest(c *ui.Context, theme nui.Theme, d *store.Breakpoi
 func statusOptions(original int) []nui.Option[int] {
 	var options []nui.Option[int]
 	for code := 200; code <= 599; code++ {
-		label := strconv.Itoa(code)
-		if text := http.StatusText(code); text != "" {
-			label += " " + text
-		}
-		options = append(options, nui.Option[int]{Value: code, Label: label})
+		options = append(options, nui.Option[int]{Value: code, Label: strconv.Itoa(code)})
 	}
 	if !slices.ContainsFunc(options, func(o nui.Option[int]) bool { return o.Value == original }) {
 		options = append(options, nui.Option[int]{Value: original, Label: strconv.Itoa(original)})
@@ -335,16 +330,32 @@ func validHeaderName(name, protocol string) bool {
 
 func (v *View) body(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft) {
 	if d.Bodyless() {
-		nui.Alert(c, theme, nui.AlertOptions{Description: locales.BreakpointsBodyless(), Variant: nui.Subtle})
+		ui.Column(c.Key("bodyless")).Fill().Center().Children(func() {
+			widgets.EmptyState(c, theme, nui.EmptyOptions{Icon: lucide.File(), Title: locales.BreakpointsBodyless()})
+		})
 		return
 	}
 	if d.BodyLoading {
-		ui.Text(c, locales.RewriteRulesLoading()).TextColor(theme.Muted)
+		ui.Column(c.Key("loading")).Fill().Center().Children(func() {
+			ui.Text(c, locales.RewriteRulesLoading()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
+		})
 		return
 	}
 	editable := d.BodyEditable()
+	if !d.BodyLoaded && !editable {
+		message := locales.BreakpointsReadOnlyBody(d.Original.Body.Reason)
+		if d.Original.Body.Availability == "streaming" {
+			message = locales.BreakpointsStreamingBody()
+		}
+		ui.Column(c.Key("unavailable")).Fill().Center().Children(func() {
+			widgets.EmptyState(c, theme, nui.EmptyOptions{Icon: lucide.Lock(), Title: message})
+		})
+		return
+	}
 	if !editable {
-		nui.Alert(c, theme, nui.AlertOptions{Description: locales.BreakpointsReadOnlyBody(d.Original.Body.Reason), Color: nui.Warning, Variant: nui.Subtle})
+		ui.Column(c.Key("read-only")).FillWidth().Shrink(0).Padding(8).Children(func() {
+			nui.Alert(c, theme, nui.AlertOptions{Description: locales.BreakpointsReadOnlyBody(d.Original.Body.Reason), Color: nui.Warning, Variant: nui.Subtle})
+		})
 	}
 	if !d.BodyLoaded {
 		return

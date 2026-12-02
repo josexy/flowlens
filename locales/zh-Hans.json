@@ -1217,6 +1217,7 @@
   "breakpointsHTTP1Note": "HTTP/1 中止会关闭连接，可能影响同连接流水线请求；后续请求也会等待前序断点。",
   "breakpointsBodyless": "此方法或状态码不支持正文。",
   "breakpointsReadOnlyBody": "正文只读：{reason}",
+  "breakpointsStreamingBody": "暂停时无法预览或编辑流式正文。",
   "breakpointsExecutions": "断点记录（仅实时）",
   "breakpointsOriginalRequest": "原始请求",
   "breakpointsExecuted": "已执行",

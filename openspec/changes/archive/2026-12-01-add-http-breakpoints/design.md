@@ -2,7 +2,7 @@
 
 ## Context
 
-See `proposal.md` for motivation and scope. FlowLens routes live MITM HTTP/HTTPS exchanges through `ProxyService.httpInterceptor` (`internal/services/proxy_service/proxy_service.go`) using `github.com/josexy/xhttp` and `github.com/josexy/mitmproxy-go/v2` (pinned v2.0.4). Live rewrite rules (`internal/services/rewrite_service`, `internal/services/proxy_service/rewrite*.go`) already implement SQLite-backed revisioned rule storage, background readiness (`WaitReady`), `body_spool`-backed 8 MiB text buffering, ordered header-block overrides (`WithRequestHeaderBlock` / `SetResponseHeaderBlock`), downstream response-send observation (`SetHTTPResponseSendObserver`), and `ErrDropHTTP` exchange aborting.
+See `proposal.md` for motivation and scope. FlowLens routes live MITM HTTP/HTTPS exchanges through `ProxyService.httpInterceptor` (`internal/services/proxy_service/proxy_service.go`) using `github.com/josexy/xhttp` and `github.com/josexy/mitmproxy-go/v2` (originally v2.0.4; the current transport pin is recorded in `verification.md`). Live rewrite rules (`internal/services/rewrite_service`, `internal/services/proxy_service/rewrite*.go`) already implement SQLite-backed revisioned rule storage, background readiness (`WaitReady`), `body_spool`-backed 8 MiB text buffering, ordered header-block overrides (`WithRequestHeaderBlock` / `SetResponseHeaderBlock`), downstream response-send observation (`SetHTTPResponseSendObserver`), and `ErrDropHTTP` exchange aborting.
 
 Several verified transport and runtime constraints shape the breakpoint design:
 
@@ -23,7 +23,7 @@ Several verified transport and runtime constraints shape the breakpoint design:
 
 **Non-Goals:**
 - Introducing a `?` wildcard, keyboard shortcuts inside the Breakpoints Executor window, request method/host/path editing, or HBIN/HAR persistence of breakpoint execution summaries (see `proposal.md`).
-- Altering `xhttp` dependencies. A focused `mitmproxy-go` disconnect fix and dependency update are in scope following the user's approval on 2026-12-01.
+- Altering `xhttp` dependencies. Focused `mitmproxy-go` disconnect and HTTP/2 connection-setup fixes with dependency updates are in scope following the user's approvals on 2026-12-01 and 2026-12-02.
 
 ## Decisions
 
@@ -99,6 +99,8 @@ Several verified transport and runtime constraints shape the breakpoint design:
   - Defer upstream response timing whenever `hasResponseRewrite || hasResponseBreakpoint`. Resolve timing **once**, after the entire response transform chain finishes: if `responseChanged || responseActuallyPaused`, use `downstream` response timing via the single `SetHTTPResponseSendObserver` (recording breakpoint wait time in total duration / HAR `wait`); otherwise replay deferred upstream timing.
   - Request pauses happen before `invoker.Invoke(req)`: `Request.Metrics.StartedAtMicros` continues to come from the actual upstream transport attempt (never fabricated); HAR `blocked` / UI pause metadata reflect pre-send waiting without falsifying transport timestamps.
   - Entry holds (`entry.lifecycle.hold()`) remain active across pausing until terminal failure, bodyless completion, body EOF, or downstream send completion — never released early at `Resolve`.
+  - A confirmed client cancellation after a released streaming response starts publishes canceled downstream metrics while retaining its captured status, headers and available body bytes. Keep unknown values and transport-observed timestamps; explicit breakpoint Abort, unsent failures, deadline errors and EOF/truncation retain their diagnostics even when cancellation also occurs. Existing synchronization and capture-generation guards remain authoritative.
+  - EOF before a usable upstream response is annotated with the response-header stage while preserving `errors.Is` identity. The proxy's 502 handling remains authoritative; do not record a generated 502 as an origin response, add blanket retries, or downgrade protocols.
 - **Capture-generation association & live patches**:
   - `Pending` carries an independent monotonic `PauseID` plus optional `TrafficRef{CaptureGeneration uint64, TrafficID uint64}` (`nil` when recording was paused).
   - Clearing/deleting/restarting capture increments `captureGeneration` and resets `nextID`: in-flight paused exchanges keep running in the executor (unbound from the cleared table) and their late patches are rejected by generation checks rather than mutating a reused ID in the new session.
@@ -127,11 +129,14 @@ Several verified transport and runtime constraints shape the breakpoint design:
   - **Auto-open & focus**: Opens and focuses when queue count transitions `0 → 1`; later arrivals append silently without stealing focus. Reopening from the status bar badge or a paused traffic row brings the window forward and selects the requested `PauseID`.
   - **Elapsed timer**: Starts a 1-second ticker only while the executor window is visible and the queue is non-empty; stops immediately when the queue empties or the window closes/hides.
   - **Close & quit prompts**: Closing the executor window with waiting items prompts with **Execute All**, **Abort All**, **Hide (Keep Waiting)**, or **Cancel** (exact behavior covered in `breakpoints` spec). Application quit/update prompts warn whenever waiting paused exchanges or dirty rule drafts exist. Both executor prompts right-align their footer button group, matching other application dialogs.
-  - **Response Status Code control**: `nui.Select` offering all `200–599` status codes plus the original status code (if non-standard or unlisted) as a preserved no-op option; switching to `204`/`304` disables the body editor with an inline explanation.
+  - **Response Status Code control**: Compact `nui.Select` with numeric-only labels for all `200–599` status codes plus the original status code (if non-standard or unlisted) as a preserved no-op option; switching to `204`/`304` disables the body editor with a centered explanation.
+  - **Body-only states**: Center bodyless, loading, and unavailable streaming/oversized-body messages in the body pane. Use the shared nui-based `widgets.EmptyState` and localized streaming copy; buffered read-only bodies retain Text/Hex views with a padded warning. Main-thread state, focus, shortcuts, and window lifecycle are unchanged.
   - **Overview & toast**: `internal/desktop/inspect/overview.go` renders in-memory `BreakpointExecutions` (phase, rule name, outcome, reason); `internal/desktop/capture` shows a `Paused` status badge on waiting rows and offers a context-menu action to focus the executor item; skipped breakpoints emit a non-blocking main-window toast.
   - **Themes & locales**: Uses `nui.Theme.Border` for layout/pane borders and semantic colors for badges/errors; verified in light and dark themes and both `locales/en.json` and `locales/zh-Hans.json` (`task i18n:generate`).
 
 ## Risks / Trade-offs
+
+- **Approved HTTP/2 transport follow-up (2026-12-02)**: The initial upstream TLS connection can expire while an interceptor pauses before `Invoke` because the origin is still waiting for the HTTP/2 preface. Initialize the TLS HTTP/2 connection using the captured connection fingerprint before entering the interceptor, send no request HEADERS/DATA until `Invoke`, and use the existing connection lifecycle to replace connections that become idle and close. Preserve final query/header edits and current retry rules. This is implemented in `mitmproxy-go` PR #25 and pinned as `v2.0.5-0.20261202112248-ca39bd20eb2a`; temporary workspace replacement is removed. Regression evidence includes a local preface deadline, cancellation/error boundaries, and live pauses up to 65 seconds. No schema, HBIN/HAR, or body ownership migration is needed.
 
 - **Approved transport prerequisite (2026-12-01)**: The default HTTP/1 pipeline in `mitmproxy-go v2.0.4` waits for its writer after a fully consumed `Connection: close` request without monitoring downstream disconnects. Add a connection-close watcher on that terminal read path, cancel the session on FIN/RST, and join the watcher before releasing reader ownership. Verify request and response interception, pipelining, normal response delivery, and cleanup in the transport repository, then pin the verified revision in FlowLens. Local workspace verification may precede publication; it does not replace a reproducible dependency pin.
 

@@ -223,6 +223,190 @@ func TestBreakpointRequestEditorExecuteCompletesCapture(t *testing.T) {
 	}
 }
 
+func TestBreakpointRequestEditorSSEDisconnectPreservesResponse(t *testing.T) {
+	for _, protocol := range []SendRequestProtocol{SendRequestProtocolHTTP1, SendRequestProtocolHTTP2} {
+		for _, phase := range []string{"none", "request", "response", "both"} {
+			t.Run(string(protocol)+"/"+phase, func(t *testing.T) {
+				setTestConfigDir(t)
+				const event = "data: first\n\n"
+				origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if phase == "request" || phase == "both" {
+						if r.URL.RawQuery != "aaa=bbb" || r.Header.Get("Vvv") != "vvvv" {
+							t.Errorf("request edits lost: query=%q headers=%v", r.URL.RawQuery, r.Header)
+						}
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, event)
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+				}))
+				origin.EnableHTTP2 = true
+				origin.StartTLS()
+				t.Cleanup(origin.Close)
+				s := newTestProxyService(t, nil)
+				var b *breakpointservice.BreakpointService
+				if phase != "none" {
+					b = attachBreakpointRules(t, s, breakpointservice.Rule{
+						Name: "pause SSE", URLPattern: origin.URL + "/*",
+						BreakRequest: phase != "response", BreakResponse: phase != "request",
+					})
+				}
+				client := startRecordingTestProxy(t, s)
+				if b != nil {
+					t.Cleanup(func() { b.Broker.ResolveAll(breakpointservice.Abort) })
+				}
+				proxyURL, err := client.Transport.(*http.Transport).Proxy(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				chunks := make(chan string, 8)
+				s.emitHTTPRequestEventHook = func(event HTTPRequestStreamEvent) {
+					if event.EventType == "chunk" {
+						chunks <- string(event.Chunk)
+					}
+				}
+				type sendResult struct {
+					response SendRequestResponse
+					err      error
+				}
+				done := make(chan sendResult, 1)
+				go func() {
+					response, err := s.SendHTTPRequest(t.Context(), SendRequestConfig{
+						Protocol: protocol, ProxyMode: SendRequestProxyModeCustom,
+						CustomProxy: proxyURL.String(), TimeoutMs: 5000, SkipVerifyTLS: true,
+					}, http.MethodGet, origin.URL+"/sse", []HTTPHeaderField{{Name: "accept-encoding", Value: "identity"}}, SendRequestBody{BodyType: SendRequestBodyTypeNone}, nil)
+					done <- sendResult{response, err}
+				}()
+				count := 0
+				if phase != "none" {
+					count = 1
+					if phase == "both" {
+						count = 2
+					}
+				}
+				var after uint64
+				for range count {
+					item := waitBreakpoint(t, b.Broker, after)
+					after = item.PauseID
+					decision := breakpointservice.Decision{Action: breakpointservice.Execute}
+					if item.Phase == breakpointservice.Request {
+						query := []breakpointservice.QueryParam{{RowID: 1, Key: "aaa", Value: "bbb", HasEquals: true}}
+						headers := append(item.Headers, breakpointservice.HeaderField{Name: "vvv", Value: "vvvv"})
+						decision.Query, decision.Headers = &query, &headers
+					} else if item.Body.Availability != "streaming" || item.Body.Editable {
+						t.Fatalf("SSE was buffered: %+v", item.Body)
+					}
+					if err := b.Broker.Resolve(item.PauseID, decision); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var sent sendResult
+				select {
+				case sent = <-done:
+				case <-time.After(6 * time.Second):
+					t.Fatal("SSE did not open after release")
+				}
+				if sent.err != nil || !sent.response.Streaming || sent.response.StatusCode != 200 {
+					t.Fatalf("SSE response=%+v error=%v", sent.response, sent.err)
+				}
+				t.Cleanup(func() { _ = s.DisconnectHTTPRequestStream(sent.response.StreamSessionID) })
+				select {
+				case chunk := <-chunks:
+					if chunk != event {
+						t.Fatalf("SSE chunk = %q", chunk)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("SSE event did not reach request editor")
+				}
+				if err := s.DisconnectHTTPRequestStream(sent.response.StreamSessionID); err != nil {
+					t.Fatal(err)
+				}
+				deadline := time.Now().Add(2 * time.Second)
+				for {
+					entries := s.GetTraffic()
+					if len(entries) == 1 && entries[0].lifecycle.settled() {
+						entry := entries[0]
+						if entry.Error != nil || entry.StatusCode != 200 {
+							t.Fatalf("disconnect lost SSE response: status=%d error=%+v metrics=%+v", entry.StatusCode, entry.Error, entry.Response.Metrics)
+						}
+						if (phase == "response" || phase == "both") && entry.Response.Metrics.State != HTTPMessageStateCanceled {
+							t.Fatalf("stopped downstream stream was not canceled: %+v", entry.Response.Metrics)
+						}
+						body, err := s.GetTrafficBodyView(entry.ID)
+						if err != nil || body.ResponseBodyUnavailable || body.ResponseBody != event {
+							t.Fatalf("received SSE bytes lost after disconnect: body=%+v error=%v", body, err)
+						}
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("SSE capture did not settle")
+					}
+					time.Sleep(time.Millisecond)
+				}
+			})
+		}
+	}
+}
+
+func TestBreakpointUpstreamTruncatedHeadersReturnBadGateway(t *testing.T) {
+	setTestConfigDir(t)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		// An incomplete status line reproduces EOF before a usable response.
+		_, _ = rw.WriteString("HTTP/1.1 200")
+		_ = rw.Flush()
+	}))
+	t.Cleanup(origin.Close)
+	s := newTestProxyService(t, nil)
+	b := attachBreakpointRules(t, s, breakpointservice.Rule{Name: "inspect", URLPattern: origin.URL + "/*", BreakRequest: true, BreakResponse: true})
+	client := startRecordingTestProxy(t, s)
+	t.Cleanup(func() { b.Broker.ResolveAll(breakpointservice.Abort) })
+	done := make(chan error, 1)
+	go func() {
+		resp, err := client.Get(origin.URL + "/sse")
+		if err == nil {
+			defer resp.Body.Close()
+			body, readErr := io.ReadAll(resp.Body)
+			if readErr != nil || resp.StatusCode != http.StatusBadGateway {
+				err = fmt.Errorf("status=%d body=%q error=%v", resp.StatusCode, body, readErr)
+			}
+		}
+		done <- err
+	}()
+	item := waitBreakpoint(t, b.Broker, 0)
+	if err := b.Broker.Resolve(item.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("truncated response did not fail")
+	}
+	entries := s.GetTraffic()
+	if len(entries) != 1 || entries[0].Error == nil {
+		t.Fatalf("missing upstream failure: %+v", entries)
+	}
+	entry := entries[0]
+	if !strings.Contains(entry.Error.Error, "upstream connection closed before response headers") || !strings.Contains(entry.Error.Error, "unexpected EOF") || entry.Response.Metrics.State != HTTPMessageStateFailed {
+		t.Fatalf("missing EOF stage: error=%+v metrics=%+v", entry.Error, entry.Response.Metrics)
+	}
+	if entry.StatusCode != 0 {
+		t.Fatalf("proxy-generated 502 recorded as origin status: %d", entry.StatusCode)
+	}
+	_, pending := b.Broker.List()
+	if len(pending) != 0 {
+		t.Fatal("failed upstream produced a response pause")
+	}
+}
+
 func TestBreakpointResponseStatusValidation(t *testing.T) {
 	for _, tt := range []struct {
 		method         string

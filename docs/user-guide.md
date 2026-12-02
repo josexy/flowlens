@@ -239,6 +239,7 @@ Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS prox
 ### Inspect and Restore a Paused Exchange
 
 - Drag the divider to resize the waiting queue. Select a request or response on the left; its method/status, highlighted URL, and Execute / Skip Remaining / Abort actions appear together on the right.
+- The response status selector shows numeric codes. Streaming and oversized bodies show a centered explanation; bodyless and loading states are centered too. Buffered read-only bodies still offer Text and Hex views.
 - For requests, use **Query parameters**, **Request headers**, and **Request body**. For responses, use **Response headers**, **Response body**, and **Original request** to compare the original and final URL. Counts show the query/header rows; a dot marks nonempty bodies.
 - Use the pane toolbar to add, clear, or restore query/header rows. A new blank query row does not alter the URL. **Restore changes** in the bottom bar restores all edits for the selected pause and clears its validation error.
 - Changing a non-HEAD response from **204/304 to 200** immediately enables an empty body editor; choose a compatible Content-Type for new text. Changing to **204/304** disables the body editor and removes the body and framing when executed.
@@ -249,6 +250,8 @@ Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS prox
 - **Navigation and status:** Pausing recording still triggers breakpoints. Click the status-bar waiting badge to open the executor, right-click a `Paused` traffic row and choose **Open breakpoint** to jump to it, or inspect live outcomes and wait times in **Overview**.
 - **Bulk and safety controls:** **Execute All** and **Abort All** apply unmodified decisions to waiting items. Avoid broad patterns such as `*`, `http://*`, or `https://*` with the system proxy enabled; **Disable & Execute All** stops new pauses and releases current items. Closing the executor with waiting items lets you execute, abort, hide while keeping items waiting, or cancel; quit and update prompts protect both unsaved rule drafts and waiting items.
 - **Limits:** The queue holds up to 64 items. Requests over 8 MiB skip the request breakpoint with a notification; oversized, streaming, binary, or unsupported-encoding bodies stay read-only (with Hex available for buffered bytes). HTTP/1 Abort closes the connection and can affect pipelined requests, while HTTP/2 Abort resets only that stream. See [Live HTTP Breakpoints](technical/http-breakpoints.md) for status-code rules, encoding behavior, timing, and cleanup details.
+
+After executing an SSE response breakpoint, stopping the stream in the client keeps its captured status, headers, and received events available. This is a canceled stream; using **Abort** while paused still records a breakpoint error. If the capture instead reports an upstream connection closing before response headers with `unexpected EOF`, the proxy could not obtain a usable upstream response and returns **502 Bad Gateway** to the client. Check the capture error and logs for the failing stage; 502 in the Request Editor alone does not establish that the origin server returned that status.
 
 ## Python Plugins
 

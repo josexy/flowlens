@@ -238,6 +238,44 @@ func TestRenderBreakpointExecutor(t *testing.T) {
 					rendertest.ShootThemes(t, f.tester, "breakpoint-executor-"+lang+"-"+phase+"-"+tab, setTheme)
 				}
 			}
+			draft := f.data.BreakpointQueue.Selected()
+			original := *draft
+			for _, state := range []string{"streaming", "too-large", "bodyless", "loading", "binary"} {
+				*draft = original
+				draft.StatusCode = 200
+				draft.BodyLoaded = false
+				draft.BodyText, draft.BodyData = "", nil
+				draft.Original.Body.Editable = false
+				switch state {
+				case "streaming":
+					draft.Original.Body.Availability = "streaming"
+					draft.Original.Body.Reason = "streaming response body"
+				case "too-large":
+					draft.Original.Body.Truncated = true
+					draft.Original.Body.Reason = "body exceeds 8 MiB"
+				case "bodyless":
+					draft.StatusCode = 204
+				case "loading":
+					draft.BodyLoading = true
+				case "binary":
+					draft.BodyLoaded = true
+					draft.BodyData = []byte{0, 1, 2, 3, 4}
+					draft.Original.Body.Reason = "body is binary or not valid UTF-8"
+				}
+				f.view.tab, f.view.bodyTab = "body", "hex"
+				f.view.code, f.view.hex, f.view.loaded = nil, nil, false
+				rendertest.ShootThemes(t, f.tester, "breakpoint-executor-"+lang+"-"+state, setTheme)
+			}
+			*draft = original
+			f.view.tab = "headers"
+			f.tester.Frame()
+			if err := f.tester.Click(locales.DetailStatusCode()); err != nil {
+				t.Fatal(err)
+			}
+			f.tester.Frame()
+			f.tester.Key(0, ui.KeyHome)
+			rendertest.ShootThemes(t, f.tester, "breakpoint-executor-"+lang+"-status-selector", setTheme)
+			f.tester.Key(0, ui.KeyEscape)
 			f.view.AskClose()
 			f.tester.Advance(time.Second)
 			rendertest.ShootThemes(t, f.tester, "breakpoint-executor-"+lang+"-close-prompt", setTheme)
@@ -283,7 +321,7 @@ func TestExecutorStatusTransitionsRebuildBodyEditor(t *testing.T) {
 			f.tester.Frame()
 			f.tester.Key(0, ui.KeyHome)
 			f.tester.Frame()
-			if err := f.tester.Click("200 OK"); err != nil {
+			if err := f.tester.Click("200"); err != nil {
 				t.Fatal(err)
 			}
 			f.tester.Frame()

@@ -13100,6 +13100,16 @@ func (msgs Messages) BreakpointsReadOnlyBody(reason string) string {
 	return Catalog.Format(msgs.locale, "breakpointsReadOnlyBody", map[string]any{"reason": reason})
 }
 
+// BreakpointsStreamingBody says "Streaming body cannot be previewed or edited while paused."
+// in the language the app shows.
+func BreakpointsStreamingBody() string { return In(i18n.Locale()).BreakpointsStreamingBody() }
+
+// BreakpointsStreamingBody says "Streaming body cannot be previewed or edited while paused."
+// in the language of msgs.
+func (msgs Messages) BreakpointsStreamingBody() string {
+	return Catalog.Format(msgs.locale, "breakpointsStreamingBody", nil)
+}
+
 // BreakpointsExecutions says "Breakpoints (live only)"
 // in the language the app shows.
 func BreakpointsExecutions() string { return In(i18n.Locale()).BreakpointsExecutions() }

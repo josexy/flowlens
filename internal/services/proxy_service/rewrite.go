@@ -368,6 +368,19 @@ func (x *captureExchange) observeRewrittenResponseSent(result mitmproxy.HTTPResp
 		if result.Canceled {
 			metrics.State = HTTPMessageStateCanceled
 		}
+		// A client can stop an open stream normally. Ordinary capture retains
+		// its response on cancellation; a response pause must do the same even
+		// though its terminal timing comes from the downstream send observer.
+		// Keep timeouts and upstream truncation visible as failures.
+		clientCanceled := errors.Is(result.Err, context.Canceled) ||
+			result.Canceled && (result.Err == nil || errors.Is(x.ctx.Err(), context.Canceled))
+		incomplete := errors.Is(result.Err, io.EOF) || errors.Is(result.Err, io.ErrUnexpectedEOF) ||
+			errors.Is(result.Err, context.DeadlineExceeded) || errors.Is(x.ctx.Err(), context.DeadlineExceeded)
+		if clientCanceled && !incomplete && !result.StartedAt.IsZero() &&
+			breakpointStreaming(firstHeaderFieldValue(x.entry.Response.HeaderFields, "Content-Type")) {
+			x.publishMetricsLocked(true)
+			return
+		}
 		reason := "downstream response canceled"
 		if result.Err != nil {
 			reason = result.Err.Error()

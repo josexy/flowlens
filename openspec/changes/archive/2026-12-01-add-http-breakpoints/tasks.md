@@ -44,6 +44,16 @@
 
 Task 6.2 remains partially verified: Windows request/response edits, HTTP/1 Abort, hide/reopen/cancel, themes, and locales were checked natively. Browser acceptance was stopped by Computer Use URL safety validation; the remaining native matrix (including macOS/Linux) was not completed. The user explicitly authorized archiving with recorded limitations on 2026-12-01, then requested proceeding directly to the PR. See `verification.md`.
 
+## 7. Executor Inspection and Stream Reliability Follow-up (2026-12-02)
+
+- [x] 7.1 Keep response status choices numeric in nui.Select and center body-only states while preserving buffered Text/Hex previews; generate bilingual streaming copy with `task i18n:generate`, pass executor interaction tests and `task vet:ui`, and inspect English/Chinese light/dark renders.
+- [x] 7.2 Preserve captured streaming responses on normal client cancellation after response breakpoint release; verify HTTP/1.1 and HTTP/2 request/response/both/no-breakpoint cases, received SSE bytes, and error retention for deadlines, truncation, unsent responses and explicit Abort.
+- [x] 7.3 Diagnose EOF before upstream response headers without inventing an origin status; verify the local truncated-header regression returns proxy-generated 502 without creating a response pause, and update the user guide and technical contracts.
+- [x] 7.4 Fix upstream TLS HTTP/2 preface initialization before paused interceptors in the approved sibling repository; verify no request arrives before Execute, final query/header edits, cleanup and live pauses, pass library/race checks, merge mitmproxy-go PR #25 after CI, and clean the repair branch.
+- [x] 7.5 Pin `mitmproxy-go/v2 v2.0.5-0.20261202112248-ca39bd20eb2a`, remove temporary workspace overrides, and pass `GOWORK=off task verify`, module verification/tidy checks and the final delayed SSE probe using the downloaded dependency.
+- [x] 7.6 Consolidate the refinement proposal/design, two delta requirements and verification evidence into this existing change, remove the duplicate change, and verify strict main-spec validation, artifact consistency and `git diff --check` without changing application code.
+
 ## Workflow follow-up
 
 - Archive the change with the user-approved Task 6.2 limitation, synchronize all five delta specs, then run `openspec validate --specs --strict --no-interactive`.
+- The 2026-12-02 refinements reuse this archived change at the user's request; retain the original Task 6.2 acceptance limitation.

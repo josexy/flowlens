@@ -327,6 +327,54 @@ func TestRewrittenResponseMetricsAwaitSendAndRejectLateCallbacks(t *testing.T) {
 	}
 }
 
+func TestRewrittenStreamCancellationKeepsResponseButRetainsFailures(t *testing.T) {
+	for _, test := range []struct {
+		name, contentType                          string
+		err                                        error
+		canceled, cancelContext, unsent, wantError bool
+	}{
+		{name: "client cancel", contentType: "text/event-stream", err: fmt.Errorf("read response: %w", context.Canceled)},
+		{name: "closed socket", contentType: "text/event-stream", err: net.ErrClosed, canceled: true, cancelContext: true},
+		{name: "cancel without error", contentType: "application/x-ndjson", canceled: true},
+		{name: "truncated stream", contentType: "text/event-stream", err: io.ErrUnexpectedEOF, wantError: true},
+		{name: "truncated stream and cancellation", contentType: "text/event-stream", err: io.ErrUnexpectedEOF, canceled: true, cancelContext: true, wantError: true},
+		{name: "timeout", contentType: "text/event-stream", err: context.DeadlineExceeded, canceled: true, wantError: true},
+		{name: "unsent stream", contentType: "text/event-stream", err: context.Canceled, unsent: true, wantError: true},
+		{name: "ordinary response", contentType: "application/json", err: context.Canceled, wantError: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := newTestProxyService(t, nil)
+			entry := s.newTrafficEntry(TrafficEntry{Type: "https", StatusCode: 200, Request: &HTTPMessage{}, Response: &HTTPMessage{
+				HeaderFields: []HTTPHeaderField{{Name: "content-type", Value: test.contentType}},
+				Metrics:      newPendingHTTPMessageMetrics(25),
+			}})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if test.cancelContext {
+				cancel()
+			}
+			x := newCaptureExchange(s, ctx, entry)
+			x.resolveRewriteResponseTiming(true)
+			now := time.Now()
+			result := mitmproxy.HTTPResponseSendResult{StartedAt: now, EndedAt: now.Add(time.Second), BodyBytes: 12, Err: test.err, Canceled: test.canceled}
+			if test.unsent {
+				result.StartedAt = time.Time{}
+			}
+			x.observeRewrittenResponseSent(result)
+			if (entry.Error != nil) != test.wantError || entry.StatusCode != 200 {
+				t.Fatalf("response lost or failure hidden: status=%d error=%+v", entry.StatusCode, entry.Error)
+			}
+			metrics := entry.Response.Metrics
+			if metrics.State == HTTPMessageStateCompleted || metrics.BodySize != -1 || metrics.EndedAtMicros != result.EndedAt.UnixMicro() {
+				t.Fatalf("fabricated completion or lost terminal timestamp: %+v", metrics)
+			}
+			if !test.wantError && metrics.State != HTTPMessageStateCanceled {
+				t.Fatal(metrics)
+			}
+		})
+	}
+}
+
 func startRewriteCaptureProxy(t *testing.T, svc *ProxyService) *http.Client {
 	t.Helper()
 	dir := t.TempDir()
