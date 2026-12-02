@@ -174,7 +174,12 @@ func (v *View) editor(c *ui.Context, theme nui.Theme) {
 				})
 			} else {
 				options := v.status.Prepare(strconv.Itoa(d.Original.StatusCode), func() []nui.Option[int] { return statusOptions(d.Original.StatusCode) })
-				nui.Select(c.Key("status"), theme, &d.StatusCode, options, nui.SelectOptions{Label: locales.DetailStatusCode(), Size: nui.SM, Variant: nui.None, Disabled: busy}).Width(80).Shrink(0)
+				ui.Box(c.Key("status-group")).Width(80).Shrink(0).FillHeight().Background(theme.MutedBackground).BorderWidth(0, 1, 0, 0).BorderColor(theme.Border).Children(func() {
+					nui.Select(c.Key("status"), theme, &d.StatusCode, options, nui.SelectOptions{
+						Label: locales.DetailStatusCode(), Size: nui.SM, Variant: nui.Ghost, Color: nui.Neutral, Disabled: busy,
+						UI: nui.Styles{nui.Root: {Radius: nui.Set[float32](0), FontSize: nui.Set(apptheme.TextSize(c, 13)), Weight: nui.Set(600), Foreground: nui.Set(theme.Text)}},
+					}).Fill()
+				})
 			}
 			ui.Box(c.Key("url")).Grow(1).Basis(0).MinWidth(0).PaddingX(8).Children(func() { highlightedURL(c, theme, d.Original.URL) })
 			if d.Original.OriginalURL != d.Original.URL {
