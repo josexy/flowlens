@@ -9,50 +9,44 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/josexy/flowlens/internal/pkg/ruleset"
 	"github.com/josexy/flowlens/internal/pkg/urlpattern"
 )
 
+// compiledRule is what matching an available rule needs.
 type compiledRule struct {
-	rule    Rule
 	matcher *urlpattern.Matcher
 	body    *bodyRegex
 }
 
 // Snapshot is immutable after publication. Match returns detached rule values.
-type Snapshot struct {
-	state State
-	rules []compiledRule
-}
+type Snapshot ruleset.Snapshot[Rule, compiledRule]
+
 type Match struct {
 	Rule     Rule
 	captures []string
 	body     *bodyRegex
 }
 
-func cloneRule(r Rule) Rule {
+// CloneRule detaches a rule's header and query lists; strings are shared.
+func CloneRule(r Rule) Rule {
 	r.Action.Headers = slices.Clone(r.Action.Headers)
 	r.Action.Query = slices.Clone(r.Action.Query)
 	return r
 }
-func cloneState(s State) State {
-	s.Rules = slices.Clone(s.Rules)
-	for i := range s.Rules {
-		s.Rules[i] = cloneRule(s.Rules[i])
-	}
-	return s
-}
 func (s *Snapshot) Match(method, rawURL string) []Match {
-	if s == nil || !s.state.Enabled || method == "CONNECT" {
+	if s == nil || !s.State.Enabled || method == "CONNECT" {
 		return nil
 	}
 	var matches []Match
-	for _, c := range s.rules {
-		if !c.rule.Enabled || (c.rule.Method != "ALL" && c.rule.Method != method) {
+	for _, entry := range s.Entries {
+		rule := entry.Rule
+		if !rule.Enabled || (rule.Method != "ALL" && rule.Method != method) {
 			continue
 		}
-		captures := c.matcher.FindStringSubmatch(rawURL)
+		captures := entry.Compiled.matcher.FindStringSubmatch(rawURL)
 		if captures != nil {
-			matches = append(matches, Match{cloneRule(c.rule), captures[1:], c.body})
+			matches = append(matches, Match{CloneRule(rule), captures[1:], entry.Compiled.body})
 		}
 	}
 	return matches
@@ -186,7 +180,7 @@ func validateTarget(raw string) error {
 	return nil
 }
 func compileRule(r Rule) (compiledRule, error) {
-	c := compiledRule{rule: cloneRule(r)}
+	var c compiledRule
 	if r.Action.Version != ConfigVersion {
 		return c, fmt.Errorf("unsupported action version %d", r.Action.Version)
 	}

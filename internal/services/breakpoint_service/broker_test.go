@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/josexy/flowlens/internal/pkg/ruleset"
 )
 
 func enabledBroker(t *testing.T) *Broker {
@@ -262,7 +264,7 @@ func TestBrokerShutdownDrainsReaderLeasesAndPreparations(t *testing.T) {
 }
 
 func TestDisableAndResolveAllIsAtomicAndPersists(t *testing.T) {
-	s := testService(t)
+	s, db := testService(t)
 	st, err := s.SetEnabled(true, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +273,7 @@ func TestDisableAndResolveAllIsAtomicAndPersists(t *testing.T) {
 	r := reserve(t, s.Broker)
 	done := pause(t, r, nil, nil)
 	// A failed revision must not close the admission gate or release anything.
-	if _, err := s.DisableAndResolveAll(Execute, 0); !errors.Is(err, ErrRevisionConflict) {
+	if _, err := s.DisableAndResolveAll(Execute, 0); !errors.Is(err, ruleset.ErrRevisionConflict) {
 		t.Fatal(err)
 	}
 	_, items := s.Broker.List()
@@ -298,12 +300,7 @@ func TestDisableAndResolveAllIsAtomicAndPersists(t *testing.T) {
 	}
 	r.Release()
 	preparing.Release()
-	other := New(s.db)
-	defer other.Shutdown()
-	if err := other.Load(); err != nil {
-		t.Fatal(err)
-	}
-	if mustGetState(t, other).Enabled {
+	if mustGetState(t, loadService(t, db)).Enabled {
 		t.Fatal("disable was not persisted")
 	}
 }

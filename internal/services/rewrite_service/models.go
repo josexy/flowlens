@@ -2,6 +2,8 @@
 // no network dependencies; proxy_service applies matched actions to traffic.
 package rewriteservice
 
+import "github.com/josexy/flowlens/internal/pkg/ruleset"
+
 const (
 	ConfigVersion  = 1
 	MaxBodyBytes   = 8 * 1024 * 1024
@@ -31,24 +33,17 @@ type Action struct {
 	Body       BodyAction       `json:"body"`
 }
 type Rule struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	Enabled           bool   `json:"enabled"`
-	Method            string `json:"method"`
-	URLPattern        string `json:"urlPattern"`
-	Action            Action `json:"action"`
-	CreatedAt         int64  `json:"createdAt"`
-	UpdatedAt         int64  `json:"updatedAt"`
-	UnavailableReason string `json:"unavailableReason"`
+	ruleset.Meta
+	Method string `json:"method"`
+	Action Action `json:"action"`
 }
-type State struct {
-	Revision int64  `json:"revision"`
-	Enabled  bool   `json:"enabled"`
-	Rules    []Rule `json:"rules"`
-}
-type Changed struct {
-	Revision int64 `json:"revision"`
-}
+
+// State is one revision of the rewrite rules.
+type State = ruleset.State[Rule]
+
+// Changed tells that a mutation committed a new revision.
+type Changed = ruleset.Changed
+
 type PreviewResult struct {
 	Matched   bool     `json:"matched"`
 	Captures  []string `json:"captures"`

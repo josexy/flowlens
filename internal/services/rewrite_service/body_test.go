@@ -12,7 +12,7 @@ import (
 
 func TestPreviewBodyMatchesLiveReplacement(t *testing.T) {
 	// The preview must also work for an unsaved draft, without a database or load.
-	s := &RewriteService{}
+	s := New(nil)
 	for _, tt := range []struct {
 		name, pattern, replacement, input, output string
 		count                                     int
@@ -47,7 +47,7 @@ func TestPreviewBodyMatchesLiveReplacement(t *testing.T) {
 			}
 		})
 	}
-	if s.snapshot.Load() != nil {
+	if s.Snapshot() != nil {
 		t.Fatal("preview published a rule snapshot")
 	}
 }

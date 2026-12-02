@@ -2,24 +2,16 @@
 // It has no transport or desktop dependencies.
 package breakpointservice
 
+import "github.com/josexy/flowlens/internal/pkg/ruleset"
+
 type Rule struct {
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	Enabled           bool   `json:"enabled"`
-	URLPattern        string `json:"urlPattern"`
-	BreakRequest      bool   `json:"breakRequest"`
-	BreakResponse     bool   `json:"breakResponse"`
-	CreatedAt         int64  `json:"createdAt"`
-	UpdatedAt         int64  `json:"updatedAt"`
-	UnavailableReason string `json:"unavailableReason"`
+	ruleset.Meta
+	BreakRequest  bool `json:"breakRequest"`
+	BreakResponse bool `json:"breakResponse"`
 }
 
-type State struct {
-	Revision int64  `json:"revision"`
-	Enabled  bool   `json:"enabled"`
-	Rules    []Rule `json:"rules"`
-}
+// State is one revision of the breakpoint rules.
+type State = ruleset.State[Rule]
 
-type Changed struct {
-	Revision int64 `json:"revision"`
-}
+// Changed tells that a mutation committed a new revision.
+type Changed = ruleset.Changed
