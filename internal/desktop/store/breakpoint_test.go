@@ -34,7 +34,7 @@ func breakpointRuntime(t *testing.T) (Runtime, func(func() bool)) {
 	}
 	return rt, await
 }
-func TestBreakpointDraftSelectionAndExternalConflict(t *testing.T) {
+func TestBreakpointRulesNeedAPhaseAndDisableExecutesAll(t *testing.T) {
 	db, err := database.OpenAt(filepath.Join(t.TempDir(), "rules.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -51,41 +51,44 @@ func TestBreakpointDraftSelectionAndExternalConflict(t *testing.T) {
 	s.Initialize()
 	await(s.Ready)
 	s.Create("first")
-	first := s.SelectedID
+	if rule := s.SelectedRule(); !rule.BreakRequest || rule.BreakResponse || rule.URLPattern != "*://api.example.com/*" {
+		t.Fatalf("new rule: %+v", rule)
+	}
 	s.SelectedRule().BreakRequest = false
-	if s.Validate(first) {
+	if s.Validate(s.SelectedID) || s.FieldErrors(s.SelectedID).Other != BreakpointErrorPhaseRequired {
 		t.Fatal("saved rule without a phase")
 	}
-	s.SelectedRule().BreakRequest = true
-	s.Create("second")
-	second := s.SelectedID
-	s.Select(first)
-	if s.SelectedRule().Name != "first" || !s.HasDirtyDrafts() {
-		t.Fatal("draft lost")
-	}
-	s.Select(second)
+	s.SelectedRule().BreakResponse = true
 	complete := false
 	s.SaveAll(func(ok bool) { complete = ok })
 	await(func() bool { return complete })
-	if s.HasDirtyDrafts() || len(s.State.Rules) != 2 {
-		t.Fatal(s.State)
-	}
-	id := s.State.Rules[0].ID
-	s.Select(id)
-	s.SelectedRule().Name = "my edit"
-	st, _ := backend.GetState(t.Context())
-	rule := st.Rules[0]
-	rule.Name = "external edit"
-	if _, err := backend.SaveRule(rule, st.Revision); err != nil {
+	enabled := false
+	s.SetEnabled(true, func(ok bool) { enabled = ok })
+	await(func() bool { return enabled && backend.Snapshot().State.Enabled })
+	reservation, err := backend.Broker.Reserve(t.Context(), breakpointservice.Request)
+	if err != nil {
 		t.Fatal(err)
 	}
-	await(func() bool { return s.Draft(id).Conflict })
-	if s.Draft(id).Rule.Name != "my edit" {
-		t.Fatal("external update replaced draft")
+	defer reservation.Release()
+	resolved := make(chan breakpointservice.Action, 1)
+	go func() {
+		result, _, _ := reservation.Pause(breakpointservice.Pending{}, nil, nil, nil)
+		resolved <- result.Action
+	}()
+	await(func() bool { _, items := backend.Broker.List(); return len(items) == 1 })
+	done := false
+	s.DisableAndExecuteAll(func(ok bool) { done = ok })
+	await(func() bool { return done })
+	if s.State.Enabled || s.Busy() {
+		t.Fatal("breakpoints stayed on")
 	}
-	s.Revert(id)
-	if s.SelectedRule().Name != "external edit" {
-		t.Fatal("revert did not use current revision")
+	select {
+	case action := <-resolved:
+		if action != breakpointservice.Execute {
+			t.Fatal(action)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiting exchange was not executed")
 	}
 }
 

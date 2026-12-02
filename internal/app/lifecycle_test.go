@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/josexy/flowlens/internal/desktop/rewrite"
+	"github.com/josexy/flowlens/internal/desktop/ruleview"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/pkg/database"
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
@@ -220,7 +220,7 @@ func TestWindowClosesOnceShutdownHasFinished(t *testing.T) {
 type fakeRuleView struct {
 	mu     sync.Mutex
 	dirty  bool
-	prompt *rewrite.QuitPrompt
+	prompt *ruleview.QuitPrompt
 	asked  []string
 }
 
@@ -236,7 +236,7 @@ func (v *fakeRuleView) QuitPending() bool {
 	return v.prompt != nil
 }
 
-func (v *fakeRuleView) AskQuit(prompt rewrite.QuitPrompt) {
+func (v *fakeRuleView) AskQuit(prompt ruleview.QuitPrompt) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.prompt = &prompt
@@ -249,17 +249,17 @@ func (v *fakeRuleView) askedReasons() []string {
 	return slices.Clone(v.asked)
 }
 
-func (v *fakeRuleView) currentPrompt() *rewrite.QuitPrompt {
+func (v *fakeRuleView) currentPrompt() *ruleview.QuitPrompt {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.prompt
 }
 
-func (v *fakeRuleView) reply(decision rewrite.QuitDecision) {
+func (v *fakeRuleView) reply(decision ruleview.QuitDecision) {
 	v.mu.Lock()
 	prompt := v.prompt
 	v.prompt = nil
-	if decision != rewrite.DecisionCancel {
+	if decision != ruleview.DecisionCancel {
 		v.dirty = false
 	}
 	v.mu.Unlock()
@@ -275,7 +275,7 @@ func TestRuleQuitGuardPassesWithoutUnsavedRules(t *testing.T) {
 }
 
 func TestRuleQuitGuardProceedsOnlyAfterSaveOrDiscard(t *testing.T) {
-	for _, decision := range []rewrite.QuitDecision{rewrite.DecisionSave, rewrite.DecisionDiscard} {
+	for _, decision := range []ruleview.QuitDecision{ruleview.DecisionSave, ruleview.DecisionDiscard} {
 		view := &fakeRuleView{dirty: true}
 		shown := 0
 		guard := &ruleQuitGuard{view: view, show: func() { shown++ }}
@@ -302,7 +302,7 @@ func TestRuleQuitGuardIgnoresStaleDecisionsAfterACancel(t *testing.T) {
 	var quits, updates int
 	guard.guard(quitReasonQuit, func() { quits++ })
 	cancelled := view.currentPrompt()
-	view.reply(rewrite.DecisionCancel)
+	view.reply(ruleview.DecisionCancel)
 	if quits != 0 || !view.Dirty() {
 		t.Fatal("cancel proceeded or lost the unsaved rules")
 	}
@@ -310,11 +310,11 @@ func TestRuleQuitGuardIgnoresStaleDecisionsAfterACancel(t *testing.T) {
 		t.Fatal("cancel cleared the guard")
 	}
 	// A decision for the cancelled prompt authorizes nothing.
-	cancelled.Respond(rewrite.DecisionDiscard)
+	cancelled.Respond(ruleview.DecisionDiscard)
 	if quits != 0 || updates != 0 || !view.QuitPending() {
 		t.Fatalf("stale decision: quits %d, updates %d", quits, updates)
 	}
-	view.reply(rewrite.DecisionSave)
+	view.reply(ruleview.DecisionSave)
 	if quits != 0 || updates != 1 {
 		t.Fatalf("quits %d, updates %d", quits, updates)
 	}
@@ -328,7 +328,7 @@ func TestRuleQuitGuardBlocksASecondQuitWhileAsking(t *testing.T) {
 	if !guard.guard(quitReasonUpdate, func() { second++ }) || len(view.askedReasons()) != 1 {
 		t.Fatalf("a second request replaced the open prompt: asked %v", view.askedReasons())
 	}
-	view.reply(rewrite.DecisionDiscard)
+	view.reply(ruleview.DecisionDiscard)
 	if first != 1 || second != 0 {
 		t.Fatalf("first %d, second %d", first, second)
 	}

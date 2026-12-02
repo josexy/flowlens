@@ -1,13 +1,13 @@
 package app
 
-import "github.com/josexy/flowlens/internal/desktop/rewrite"
+import "github.com/josexy/flowlens/internal/desktop/ruleview"
 
 // ruleQuitView is a rule view (rewrite or breakpoint rules) as its quit guard
 // uses it. Every method runs on the main thread.
 type ruleQuitView interface {
 	Dirty() bool
 	QuitPending() bool
-	AskQuit(prompt rewrite.QuitPrompt)
+	AskQuit(prompt ruleview.QuitPrompt)
 }
 
 // ruleQuitGuard asks what to do with unsaved rules before quitting or
@@ -18,7 +18,7 @@ type ruleQuitGuard struct {
 	show func()
 	// asking is the prompt whose decision is awaited. A decision of any other
 	// prompt is stale and authorizes nothing.
-	asking *rewrite.QuitPrompt
+	asking *ruleview.QuitPrompt
 }
 
 func (g *ruleQuitGuard) guard(reason string, proceed func()) (blocked bool) {
@@ -28,13 +28,13 @@ func (g *ruleQuitGuard) guard(reason string, proceed func()) (blocked bool) {
 	if !g.view.Dirty() {
 		return false
 	}
-	prompt := &rewrite.QuitPrompt{Reason: reason}
-	prompt.Respond = func(decision rewrite.QuitDecision) {
+	prompt := &ruleview.QuitPrompt{Reason: reason}
+	prompt.Respond = func(decision ruleview.QuitDecision) {
 		if g.asking != prompt {
 			return
 		}
 		g.asking = nil
-		if decision != rewrite.DecisionCancel {
+		if decision != ruleview.DecisionCancel {
 			proceed()
 		}
 	}

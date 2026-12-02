@@ -23,6 +23,7 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/plugins"
 	"github.com/josexy/flowlens/internal/desktop/pythonapi"
 	"github.com/josexy/flowlens/internal/desktop/rewrite"
+	"github.com/josexy/flowlens/internal/desktop/ruleview"
 	"github.com/josexy/flowlens/internal/desktop/shell"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/startupfailure"
@@ -484,7 +485,7 @@ func openMainWindow(started *launched, shown func()) {
 	pluginsView.Select = func() { data.Workbench.ShowSection(store.WorkspacePythonPlugins) }
 	app.Surfaces[store.WorkspacePythonPlugins] = shell.Surface{Sidebar: pluginsView.Sidebar, Content: pluginsView.Content}
 	app.Surfaces[store.WorkspaceRewriteRules] = shell.Surface{Sidebar: rules.Sidebar, Content: rules.Content}
-	breakpoints := breakpoint.New(data, breakpoint.Host{Kbds: captureWorkspace.Kbds, Select: func() { data.Workbench.ShowSection(store.WorkspaceBreakpoints) }}, app.Dispatcher, &app.Notifier)
+	breakpoints := breakpoint.New(data, ruleview.Host{Kbds: captureWorkspace.Kbds, Select: func() { data.Workbench.ShowSection(store.WorkspaceBreakpoints) }}, app.Dispatcher)
 	app.Surfaces[store.WorkspaceBreakpoints] = shell.Surface{Sidebar: breakpoints.Sidebar, Content: breakpoints.Content}
 	app.Overlays = append(app.Overlays, breakpoints.Overlay)
 	statistics := memstats.New(data.MemStats)

@@ -8,12 +8,11 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
-	"github.com/josexy/flowlens/internal/desktop/rewrite"
+	"github.com/josexy/flowlens/internal/desktop/ruleview"
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/desktop/theme"
-	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/internal/pkg/database"
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
@@ -58,7 +57,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	dispatch := shortcuts.NewDispatcher(func() *settingservice.ShortcutConfig { return nil })
 	f := &fixture{data: data, window: window}
-	f.view = New(data, Host{}, dispatch, &widgets.Notifier{})
+	f.view = New(data, ruleview.Host{}, dispatch)
 	f.tester = ui.NewTester(func(c *ui.Context) {
 		palette := theme.Begin(c, data.Settings.Theme().Config)
 		dispatch.Begin()
@@ -108,14 +107,23 @@ func TestRuleSaveDeleteAndQuitGuard(t *testing.T) {
 	}
 	s.SelectedRule().Name = "Unsaved"
 	f.tester.Frame()
-	var decision rewrite.QuitDecision
-	f.view.AskQuit(rewrite.QuitPrompt{Respond: func(d rewrite.QuitDecision) { decision = d }})
+	var decision ruleview.QuitDecision
+	f.view.AskQuit(ruleview.QuitPrompt{Respond: func(d ruleview.QuitDecision) { decision = d }})
 	f.tester.Frame()
-	f.view.reply(rewrite.DecisionCancel)
-	if decision != rewrite.DecisionCancel || !s.HasDirtyDrafts() {
+	if !f.tester.HasText(locales.BreakpointRulesQuitTitle()) {
+		t.Fatal("quit prompt missing", f.tester.Texts())
+	}
+	f.tester.Advance(time.Second)
+	if err := f.tester.Click(locales.CommonCancel()); err != nil {
+		t.Fatal(err)
+	}
+	f.tester.Frame()
+	if decision != ruleview.DecisionCancel || !s.HasDirtyDrafts() || f.view.QuitPending() {
 		t.Fatal("cancel lost draft")
 	}
-	f.view.remove.show(f.view)
+	if err := f.tester.Click(locales.RewriteRulesDelete()); err != nil {
+		t.Fatal(err)
+	}
 	f.tester.Frame()
 	f.tester.Advance(time.Second)
 	if err := f.tester.Click(locales.CommonDelete()); err != nil {

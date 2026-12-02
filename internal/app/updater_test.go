@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/josexy/flowlens/internal/desktop/rewrite"
+	"github.com/josexy/flowlens/internal/desktop/ruleview"
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
 	"github.com/josexy/flowlens/internal/desktop/settings"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
@@ -371,7 +371,7 @@ func TestRewriteDraftsBlockUpdateRestart(t *testing.T) {
 	if len(view.askedReasons()) != 1 || view.askedReasons()[0] != quitReasonUpdate || f.lifecycle.relaunch.Load() {
 		t.Fatalf("asked %v", view.askedReasons())
 	}
-	view.reply(rewrite.DecisionDiscard)
+	view.reply(ruleview.DecisionDiscard)
 	deadline := time.Now().Add(2 * time.Second)
 	for !f.lifecycle.relaunch.Load() && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
@@ -515,7 +515,7 @@ func TestUpdateRestartWaitsForBothPrompts(t *testing.T) {
 	if len(view.askedReasons()) != 1 || view.askedReasons()[0] != quitReasonUpdate || f.lifecycle.relaunch.Load() {
 		t.Fatalf("the rewrite prompt follows the Settings prompt: asked %v, relaunch %t", view.askedReasons(), f.lifecycle.relaunch.Load())
 	}
-	view.reply(rewrite.DecisionSave)
+	view.reply(ruleview.DecisionSave)
 	for !f.lifecycle.relaunch.Load() && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
