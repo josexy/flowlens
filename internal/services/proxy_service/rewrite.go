@@ -32,6 +32,7 @@ type RewriteExecution struct {
 	Reason   string `json:"reason"`
 }
 type rewriteResult struct {
+	layout      []http.HeaderField
 	fields      []HTTPHeaderField
 	truncated   bool
 	unavailable bool
@@ -179,8 +180,11 @@ func (s *ProxyService) rewriteRequest(ctx context.Context, req *http.Request, pr
 		result.fields = slices.Clone(prepared.headerFields)
 		result.truncated = prepared.headersTruncated
 		result.unavailable = prepared.orderUnavailable
+		result.layout = prepared.headerLayout
 	} else {
-		result.fields, result.truncated, result.unavailable = completeRequestHeaderFields(req, mitmproxy.RequestWireHeaderBlocks(req))
+		blocks := mitmproxy.RequestWireHeaderBlocks(req)
+		result.fields, result.truncated, result.unavailable = completeRequestHeaderFields(req, blocks)
+		result.layout = initialTransformLayout(blocks)
 	}
 	original := slices.Clone(result.fields)
 	originalURL := req.URL.String()
@@ -235,7 +239,7 @@ func (s *ProxyService) rewriteRequest(ctx context.Context, req *http.Request, pr
 	result.changed = result.changed || !slices.Equal(original, result.fields) || originalURL != req.URL.String() || originalHost != req.Host
 	if result.changed {
 		req.Header = rewriteHeaderMap(result.fields)
-		next, err := mitmproxy.WithRequestHeaderBlock(req, rewriteBlock(result.fields, req.Proto))
+		next, err := mitmproxy.WithRequestHeaderBlock(req, result.block())
 		if err != nil {
 			return req, result, fmt.Errorf("final request headers: %v: %w", err, mitmproxy.ErrDropHTTP)
 		}
@@ -254,7 +258,9 @@ func (s *ProxyService) rewriteRequest(ctx context.Context, req *http.Request, pr
 }
 func (s *ProxyService) rewriteResponse(ctx context.Context, req *http.Request, resp *http.Response, matches []rewriteservice.Match, abort context.CancelFunc) (rewriteResult, error) {
 	result := rewriteResult{}
-	result.fields, result.truncated, result.unavailable = completeResponseHeaderFields(resp, mitmproxy.ResponseWireHeaderBlocks(resp))
+	blocks := mitmproxy.ResponseWireHeaderBlocks(resp)
+	result.fields, result.truncated, result.unavailable = completeResponseHeaderFields(resp, blocks)
+	result.layout = initialTransformLayout(blocks)
 	original := slices.Clone(result.fields)
 	phase := newRewriteBodyPhase(ctx, req, abort)
 	phase.originalContentType = resp.Header.Get("Content-Type")
@@ -290,7 +296,7 @@ func (s *ProxyService) rewriteResponse(ctx context.Context, req *http.Request, r
 	result.changed = result.changed || !slices.Equal(original, result.fields)
 	if result.changed {
 		resp.Header = rewriteHeaderMap(result.fields)
-		if err := mitmproxy.SetResponseHeaderBlock(resp, rewriteBlock(result.fields, resp.Proto)); err != nil {
+		if err := mitmproxy.SetResponseHeaderBlock(resp, result.block()); err != nil {
 			return result, fmt.Errorf("final response headers: %v: %w", err, mitmproxy.ErrDropHTTP)
 		}
 	}
@@ -361,6 +367,19 @@ func (x *captureExchange) observeRewrittenResponseSent(result mitmproxy.HTTPResp
 		metrics.State = stateForCaptureError(x.ctx, result.Err)
 		if result.Canceled {
 			metrics.State = HTTPMessageStateCanceled
+		}
+		// A client can stop an open stream normally. Ordinary capture retains
+		// its response on cancellation; a response pause must do the same even
+		// though its terminal timing comes from the downstream send observer.
+		// Keep timeouts and upstream truncation visible as failures.
+		clientCanceled := errors.Is(result.Err, context.Canceled) ||
+			result.Canceled && (result.Err == nil || errors.Is(x.ctx.Err(), context.Canceled))
+		incomplete := errors.Is(result.Err, io.EOF) || errors.Is(result.Err, io.ErrUnexpectedEOF) ||
+			errors.Is(result.Err, context.DeadlineExceeded) || errors.Is(x.ctx.Err(), context.DeadlineExceeded)
+		if clientCanceled && !incomplete && !result.StartedAt.IsZero() &&
+			breakpointStreaming(firstHeaderFieldValue(x.entry.Response.HeaderFields, "Content-Type")) {
+			x.publishMetricsLocked(true)
+			return
 		}
 		reason := "downstream response canceled"
 		if result.Err != nil {

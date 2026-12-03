@@ -14,6 +14,7 @@ Switching workspace tabs or closing a history tab keeps the current sidebar sect
 - [Request Editor and WebSocket Client](#request-editor-and-websocket-client)
 - [API Collections](#api-collections)
 - [Rewrite Rules](#rewrite-rules)
+- [Breakpoints](#breakpoints)
 - [Python Plugins](#python-plugins)
 - [Keyboard Shortcuts](#keyboard-shortcuts)
 - [Windows and Tray](#windows-and-tray)
@@ -224,6 +225,36 @@ Use a request tab’s menu to save it into an API Collection folder. The dialog 
 
 Capture, history, and exports record rewritten traffic. See [HTTP Rewrite Rules](technical/http-rewrite-rules.md) for exact matching, preview, and processing limits.
 
+## Breakpoints
+
+Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS proxy traffic**, inspect or edit it, and then forward or abort it. Request Editor sends, resends, WebSocket traffic, `CONNECT` and raw TCP tunnels, and passthrough hosts are never paused.
+
+### Create and Run a Breakpoint
+
+1. Create a rule, name it, choose an HTTP method (default `ALL`), enter a URL pattern such as `*://api.example.com/*`, and choose **Request**, **Response**, or both.
+2. Save (`Primary+S`), enable the rule, and turn on **Enable breakpoints**. New rules start disabled.
+3. To change the order, clear the search filter and drag rules. Matching rules run top to bottom after rewrite rules, and each passes its edits to the next.
+4. When matching traffic arrives, **Breakpoints Executor** opens. Edit the request's query parameters, headers, or text body, or the response's status code, headers, or text body. Then choose **Execute**, **Skip Remaining** (execute and skip later rules in this phase), or **Abort**.
+
+### Inspect and Edit a Paused Exchange
+
+- Select an item in the queue on the left; drag the divider to resize the queue. The right side shows the method or status, the URL, and the actions.
+- Requests have **Query parameters**, **Request headers**, and **Request body** tabs. Responses have **Response headers**, **Response body**, and **Original request**, which compares the original and final URL.
+- Use the pane toolbar to add, clear, or revert query and header rows. An added blank query row leaves the URL unchanged. **Revert changes** in the bottom bar undoes every edit to the selected item.
+- Changing a non-HEAD response from **204/304 to 200** opens an empty body editor; set a matching `Content-Type` for the new text. Changing to **204/304** removes the body when you execute.
+- Streaming, oversized, slow, and binary bodies are read-only. Buffered ones can still be viewed as Text or Hex.
+- The bottom bar shows the rule and protocol. On HTTP/1, Abort closes the connection and can affect other requests on it, and later requests can wait behind a paused one; hover the info icon for details. On HTTP/2, Abort affects only that request.
+
+### Queue and Limits
+
+- Breakpoints work while recording is paused. Click the status-bar badge to open the executor, or right-click a `Paused` row and choose **Open breakpoint**.
+- **Execute All** and **Abort All** release every waiting item unchanged. With the system proxy on, avoid broad patterns such as `*` or `https://*`; when items are waiting, **Disable & Execute All** in the Breakpoints sidebar turns breakpoints off and releases everything at once.
+- Closing the executor while items wait lets you execute all, abort all, or cancel. Quit and update prompts protect waiting items and unsaved rules.
+- The queue holds 64 items. When it is full, new matches pass through and you get one warning until it drains. Requests over 8 MiB, or whose body takes longer than 10 seconds to arrive, pass through with a notification.
+- Stopping a streamed (SSE) response in the client after Execute keeps what was received; it is recorded as canceled, not failed. A `502` with the error `"upstream connection closed before response headers were received"` means the proxy got no usable response from the server, not that the server sent `502`.
+
+See [Live HTTP Breakpoints](technical/http-breakpoints.md) for status-code rules, encodings, timing, and cleanup.
+
 ## Python Plugins
 
 The HTTP Request Editor can run global Python plugins and a per-request script. Configure a Python 3 interpreter under **Settings > Python**, then see the [Python Plugin Guide](technical/python-plugins.md) for setup, the Hook/Body API, limits, and examples.
@@ -241,9 +272,9 @@ Open **Settings > Shortcuts** to search commands, record or clear bindings, and 
 
 | Command | Default Binding |
 | --- | --- |
-| Save active request, settings, Python file/params, or rewrite rule | `Primary+S` |
+| Save active request, settings, Python file/params, rewrite rule, or breakpoint rule | `Primary+S` |
 | Open Settings | `Primary+,` |
-| Switch workbench: Capture / Categories / API Collections / Rewrite Rules / Python Plugins / Memory | `Primary+1` – `Primary+6` |
+| Switch workbench: Capture / Categories / API Collections / Rewrite Rules / Python Plugins / Memory / Breakpoints | `Primary+1` – `Primary+7` |
 | New HTTP / WebSocket request | `Primary+N` / `Primary+Shift+N` |
 | Close active tab | `Primary+W` |
 | Next / previous tab | `Control+Tab` / `Control+Shift+Tab` |
@@ -290,7 +321,7 @@ Logs can contain hostnames, paths, API Collection names, and local file paths—
 
 FlowLens stores all data in the operating system's user configuration directory:
 
-- `flowlens.db`: Settings, rewrite rules, API Collection metadata, and plugin registry.
+- `flowlens.db`: Settings, rewrite and breakpoint rules, API Collection metadata, and plugin registry.
 - History file pairs (`.hidx` index and `.hbin` data) and `api_collections/files`: Saved histories and managed request-body files.
 - `logs/` and `cache/` (including `cache/process-icons`): Application logs, session body caches, and process icons.
 
@@ -325,7 +356,7 @@ Open **Software Update** from the status bar and click **Check for updates**. Re
 - **Automatic checks** (**Settings > General > Software Updates**): Off by default. Enable **Check for updates automatically** and choose every 6 hours, every 12 hours, daily (default), or weekly; saving takes effect immediately. Available releases add a notification dot to the status-bar update icon; hover for the version or click to open **Software Update**. Background checks fail silently and never download or install automatically.
 - **Restart automatically when finished** defaults to on for the current session (persisting if you close and reopen the update window); clear it to install now and restart manually later.
 - **Hide** or the window close button lets an active update continue in the background. **Cancel** stops a check or an active download; once downloading finishes, installation runs to completion without cancellation. If installation completes before a concurrent cancel takes effect, the update remains ready for restart.
-- Automatic restart triggers only after installation succeeds and still honors unsaved settings, editor tabs, and rewrite-rule drafts. Canceling a quit guard keeps FlowLens running—reopen **Software Update** from the status bar to restart later. Failed restarts can be retried without re-downloading. **Restart later** keeps the current version running until the next launch; it does not postpone installation.
+- Automatic restart triggers only after installation succeeds and still honors unsaved settings, rewrite-rule drafts, breakpoint-rule drafts, and waiting breakpoints. Canceling a quit guard keeps FlowLens running—reopen **Software Update** from the status bar to restart later. Failed restarts can be retried without re-downloading. **Restart later** keeps the current version running until the next launch; it does not postpone installation.
 - Development builds and non-writable installations show **Open release page** for manual installation.
 
 ## Security

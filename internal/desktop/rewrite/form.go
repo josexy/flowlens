@@ -88,20 +88,20 @@ func changeAction(rule *store.RewriteRule, kind string) {
 	}
 }
 
-func (f *ruleForm) build(c *ui.Context, theme nui.Theme, draft *store.RuleDraft) {
+func (f *ruleForm) build(c *ui.Context, theme nui.Theme, draft *store.RewriteDraft) {
 	rewrite := f.view.Data.Rewrite
 	rule := draft.Rule
 	disabled := rule.UnavailableReason != ""
 	errors := rewrite.FieldErrors(rewrite.SelectedID)
 	ui.Column(c.Key("rule-form")).FillWidth().MaxWidth(896).Gap(12).Padding(12).AlignSelf(ui.Center).Children(func() {
-		nui.FormField(c.Key("name"), theme, nui.FormFieldOptions{Label: locales.CommonName(), Required: true, Error: fieldErrorMessage(errors.Name), Disabled: disabled}, func(field nui.Theme) {
+		nui.FormField(c.Key("name"), theme, nui.FormFieldOptions{Label: locales.CommonName(), Required: true, Error: f.view.FieldError(errors.Name), Disabled: disabled}, func(field nui.Theme) {
 			nui.Input(c.Key("input"), field, &rule.Name, nui.InputOptions{Label: locales.CommonName(), Disabled: disabled, Invalid: errors.Name != ""}).FillWidth()
 		})
 		ui.Row(c.Key("match-fields")).FillWidth().AlignItems(ui.Start).Gap(12).Children(func() {
 			nui.FormField(c.Key("method"), theme, nui.FormFieldOptions{Label: locales.RewriteRulesMethod(), Disabled: disabled}, func(field nui.Theme) {
 				nui.Select(c.Key("select"), field, &rule.Method, f.methodChoice.Prepare("", func() []nui.Option[string] { return option(ruleMethods, func(value string) string { return value }) }), nui.SelectOptions{Label: locales.RewriteRulesMethod(), Disabled: disabled})
 			}).Width(128).Shrink(0)
-			nui.FormField(c.Key("pattern"), theme, nui.FormFieldOptions{Label: locales.RewriteRulesUrlPattern(), Required: true, Error: fieldErrorMessage(errors.URLPattern), Disabled: disabled}, func(field nui.Theme) {
+			nui.FormField(c.Key("pattern"), theme, nui.FormFieldOptions{Label: locales.RewriteRulesUrlPattern(), Required: true, Error: f.view.FieldError(errors.URLPattern), Disabled: disabled}, func(field nui.Theme) {
 				nui.Input(c.Key("input"), field, &rule.URLPattern, nui.InputOptions{Label: locales.RewriteRulesUrlPattern(), Disabled: disabled, Invalid: errors.URLPattern != ""}).FillWidth()
 				if errors.URLPattern == "" {
 					ui.Text(c, locales.RewriteRulesPatternHint()).FontSize(apptheme.TextSize(c, 12)).TextColor(field.Muted).FillWidth().Margin(6, 0, 0, 0)
@@ -299,7 +299,7 @@ func (m *matchTest) run(v *View, rule *store.RewriteRule) {
 		return
 	}
 	m.busy = true
-	candidate, method, url := *store.CloneRule(*rule), m.method, m.url
+	candidate, method, url := rewriteservice.CloneRule(*rule), m.method, m.url
 	runtime.Run(v.Data.Runtime.Jobs, "rewrite:match", func(context.Context) (rewriteservice.PreviewResult, error) {
 		return v.Host.Preview(candidate, method, url)
 	}, func(result rewriteservice.PreviewResult, err error) {
@@ -315,12 +315,12 @@ func (m *matchTest) run(v *View, rule *store.RewriteRule) {
 	})
 }
 
-func (m *matchTest) build(c *ui.Context, theme nui.Theme, v *View, draft *store.RuleDraft, rule *store.RewriteRule) {
-	if m.seen == nil || !store.SameRuleContent(*m.seen, *rule) || m.seenMethod != m.method || m.seenURL != m.url {
+func (m *matchTest) build(c *ui.Context, theme nui.Theme, v *View, draft *store.RewriteDraft, rule *store.RewriteRule) {
+	if m.seen == nil || !rewriteservice.SameContent(*m.seen, *rule) || m.seenMethod != m.method || m.seenURL != m.url {
 		if m.seen != nil {
 			m.invalidate()
 		}
-		m.seen, m.seenMethod, m.seenURL = store.CloneRule(*rule), m.method, m.url
+		m.seen, m.seenMethod, m.seenURL = v.Data.Rewrite.CloneRule(*rule), m.method, m.url
 	}
 	nui.Card(c, theme, nui.CardOptions{
 		Title:       locales.RewriteRulesPreview(),

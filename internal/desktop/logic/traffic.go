@@ -5,11 +5,51 @@ import (
 	"strconv"
 	"strings"
 
+	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
+	"github.com/josexy/flowlens/locales"
 )
 
 // TrafficEntry is one captured exchange.
 type TrafficEntry = proxyservice.TrafficEntry
+
+// BreakpointReason localizes a known skip reason. Other reasons are recorded
+// errors and stay as they are.
+func BreakpointReason(reason string) string {
+	switch reason {
+	case breakpointservice.SkipQueueFull:
+		return locales.BreakpointsReasonQueueFull()
+	case breakpointservice.SkipRequestTooLarge:
+		return locales.BreakpointsReasonRequestTooLarge()
+	case breakpointservice.SkipRequestTimedOut:
+		return locales.BreakpointsReasonRequestTimedOut()
+	}
+	return reason
+}
+
+// BreakpointBodyReason localizes a known read-only or unavailable body reason.
+// Other reasons are backend errors and stay as they are.
+func BreakpointBodyReason(reason string) string {
+	switch reason {
+	case breakpointservice.BodyReasonTooLarge:
+		return locales.BreakpointsBodyReasonTooLarge()
+	case breakpointservice.BodyReasonDecodedTooLarge:
+		return locales.BreakpointsBodyReasonDecodedTooLarge()
+	case breakpointservice.BodyReasonTimedOut:
+		return locales.BreakpointsBodyReasonTimedOut()
+	case breakpointservice.BodyReasonStreaming, breakpointservice.BodyReasonStreamingType:
+		return locales.BreakpointsBodyReasonStreaming()
+	case breakpointservice.BodyReasonUnsupportedEncoding:
+		return locales.BreakpointsBodyReasonUnsupportedEncoding()
+	case breakpointservice.BodyReasonBinaryOrInvalidUTF8, breakpointservice.BodyReasonBinaryContentType:
+		return locales.BreakpointsBodyReasonBinary()
+	case breakpointservice.BodyReasonInvalidContentType:
+		return locales.BreakpointsBodyReasonInvalidContentType()
+	case breakpointservice.BodyReasonNonUTF8Charset:
+		return locales.BreakpointsBodyReasonNonUTF8Charset()
+	}
+	return reason
+}
 
 // ProcessCategoryUnavailableKey groups traffic with no identified process.
 const ProcessCategoryUnavailableKey = "process:unavailable"

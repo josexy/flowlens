@@ -28,7 +28,7 @@ func cloneState(state RewriteState) RewriteState {
 	copied := state
 	copied.Rules = make([]RewriteRule, len(state.Rules))
 	for index, rule := range state.Rules {
-		copied.Rules[index] = *CloneRule(rule)
+		copied.Rules[index] = rewriteservice.CloneRule(rule)
 	}
 	return copied
 }
@@ -110,7 +110,7 @@ func (f *fakeRewrite) defaultSave(candidate RewriteRule, revision int64) (Rewrit
 			f.nextID++
 			id = fmt.Sprintf("new-%d", f.nextID)
 		}
-		saved := *CloneRule(candidate)
+		saved := rewriteservice.CloneRule(candidate)
 		saved.ID = id
 		if candidate.ID == "" {
 			saved.Enabled = false
@@ -653,7 +653,7 @@ func TestRewriteEveryContentFieldMakesDraftDirtyAndRevertsExactly(t *testing.T) 
 		func(r *RewriteRule) { r.Action.Body.Replacement = "" },
 	}
 	for index, change := range changes {
-		next := *CloneRule(saved)
+		next := rewriteservice.CloneRule(saved)
 		change(&next)
 		h.store.Update(next)
 		if !h.store.HasDirtyDrafts() {
@@ -678,7 +678,7 @@ func TestRewriteCopiesIsolateContainersAndShareBody(t *testing.T) {
 	saved.Action.Body.Text = strings.Repeat("中", 1024*1024)
 	h := newRewriteHarness(t, RewriteState{Revision: 1, Rules: []RewriteRule{saved}})
 	h.initialize()
-	candidate := *CloneRule(saved)
+	candidate := rewriteservice.CloneRule(saved)
 	h.store.Update(candidate)
 	candidate.Action.Headers[0].Value = "caller mutation"
 	candidate.Action.Body.Text = "caller mutation"
@@ -764,7 +764,7 @@ func TestRewriteMetadataSnapshotsKeepIdentity(t *testing.T) {
 		t.Fatal("metadata changes must not replace the rule on show")
 	}
 	rows := h.store.Rows()
-	if rows[slices.IndexFunc(rows, func(row RewriteRow) bool { return row.Key == "b" })].Rule != second {
+	if rows[slices.IndexFunc(rows, func(row RuleRow[RewriteRule]) bool { return row.Key == "b" })].Rule != second {
 		t.Fatal("other rule keeps identity")
 	}
 	h.edit("saved name")

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+	"github.com/josexy/flowlens/internal/desktop/ruleview"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/locales"
@@ -64,9 +65,9 @@ func TestRenderDeleteRuleDialog(t *testing.T) {
 				if !slices.Equal(buttons, []string{locales.CommonCancel(), locales.CommonDelete()}) {
 					t.Fatalf("delete footer buttons: %v", buttons)
 				}
-				message := locales.RewriteRulesDeleteConfirm(f.view.remove.name)
+				message := locales.RewriteRulesDeleteConfirm(f.data.Rewrite.SelectedRule().Name)
 				if dirty {
-					message = locales.RewriteRulesDeleteDirty(f.view.remove.name)
+					message = locales.RewriteRulesDeleteDirty(f.data.Rewrite.SelectedRule().Name)
 				}
 				if !f.has(message) {
 					t.Fatal("missing deletion warning", f.tester.Texts())
@@ -106,7 +107,7 @@ func TestRenderRewriteDrag(t *testing.T) {
 		f.settle()
 		x, y := f.center("drag Redirect API")
 		f.tester.Press(x, y)
-		f.tester.Move(x+32, y+ruleRowHeight*1.6)
+		f.tester.Move(x+32, y+ruleview.RowHeight*1.6)
 		f.tester.Frame()
 	})
 	f.tester.Key(0, ui.KeyEscape)
@@ -119,7 +120,7 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 		if dark {
 			mode = "dark"
 		}
-		for _, kind := range []string{store.RewriteMutationEnabled, store.RewriteMutationRuleEnabled, store.RewriteMutationSave} {
+		for _, kind := range []string{store.RuleMutationEnabled, store.RuleMutationRuleEnabled, store.RuleMutationSave} {
 			for _, fail := range []bool{false, true} {
 				outcome := "success"
 				if fail {
@@ -133,13 +134,13 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 					f.tester.Advance(time.Second)
 					before := f.tester.Image()
 					labels := []string{locales.RewriteRulesEnableRule("b"), locales.RewriteRulesRefresh(), locales.RewriteRulesNewRule(), locales.RewriteRulesRevert(), locales.RewriteRulesDelete(), "drag b"}
-					if kind != store.RewriteMutationEnabled {
+					if kind != store.RuleMutationEnabled {
 						labels = append(labels, locales.RewriteRulesEnableAll())
 					}
-					if kind != store.RewriteMutationRuleEnabled {
+					if kind != store.RuleMutationRuleEnabled {
 						labels = append(labels, locales.RewriteRulesEnableRule("edited"))
 					}
-					if kind != store.RewriteMutationSave {
+					if kind != store.RuleMutationSave {
 						labels = append(labels, locales.CommonSave())
 					}
 					bounds := make(map[string]ui.Rect)
@@ -165,7 +166,7 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 					}
 					label := locales.CommonSave()
 					switch kind {
-					case store.RewriteMutationEnabled:
+					case store.RuleMutationEnabled:
 						label = locales.RewriteRulesEnableAll()
 						f.backend.enableAll = func(enabled bool, _ int64) (store.RewriteState, error) {
 							if err := wait(); err != nil {
@@ -173,7 +174,7 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 							}
 							return f.backend.apply("enabled", func(next *store.RewriteState) { next.Enabled = enabled })
 						}
-					case store.RewriteMutationRuleEnabled:
+					case store.RuleMutationRuleEnabled:
 						label = locales.RewriteRulesEnableRule("edited")
 						f.backend.enable = func(id string, enabled bool, _ int64) (store.RewriteState, error) {
 							if err := wait(); err != nil {
@@ -181,7 +182,7 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 							}
 							return f.backend.applyEnable(id, enabled)
 						}
-					case store.RewriteMutationSave:
+					case store.RuleMutationSave:
 						f.backend.save = func(candidate store.RewriteRule, revision int64) (store.RewriteState, error) {
 							if err := wait(); err != nil {
 								return store.RewriteState{}, err
@@ -199,7 +200,7 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 					for range 3 {
 						f.tester.Advance(100 * time.Millisecond)
 						info, ok := f.tester.Access(label)
-						if !ok || !info.Disabled || (kind != store.RewriteMutationSave && !info.Checked) {
+						if !ok || !info.Disabled || (kind != store.RuleMutationSave && !info.Checked) {
 							t.Errorf("pending control lost its selected state or write guard: %+v", info)
 						}
 						for _, other := range labels {
@@ -226,7 +227,7 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 					} else if len(f.backend.log()) != 1 {
 						t.Fatal("write repeated", f.backend.log())
 					}
-					if kind != store.RewriteMutationSave {
+					if kind != store.RuleMutationSave {
 						info, ok := f.tester.Access(label)
 						if !ok || info.Disabled || info.Checked == fail {
 							t.Fatalf("switch did not settle to the persisted value: %+v", info)
@@ -249,7 +250,7 @@ func TestLargeFontDragFollowsVisibleRowPitch(t *testing.T) {
 		t.Fatal("first rule missing")
 	}
 	b, ok := f.tester.Find("b")
-	if !ok || b.Y-a.Y <= ruleRowHeight {
+	if !ok || b.Y-a.Y <= ruleview.RowHeight {
 		t.Fatalf("large font rows did not grow: %+v, %+v", a, b)
 	}
 	pitch := b.Y - a.Y

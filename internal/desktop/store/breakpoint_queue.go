@@ -1,0 +1,363 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/josexy/flowlens/internal/desktop/logic"
+	"github.com/josexy/flowlens/internal/desktop/runtime"
+	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
+)
+
+type BreakpointQueueBackend interface {
+	List() (uint64, []breakpointservice.Pending)
+	ReadBody(context.Context, uint64) ([]byte, error)
+	Resolve(uint64, breakpointservice.Decision) error
+	ResolveAll(breakpointservice.Action) error
+}
+type BreakpointQueryRow struct {
+	Enabled bool
+	Added   bool
+	breakpointservice.QueryParam
+}
+type BreakpointMessageDraft struct {
+	Original                                       breakpointservice.Pending
+	QueryRows                                      []BreakpointQueryRow
+	HeaderRows                                     []logic.EditableRow
+	StatusCode                                     int
+	BodyText                                       string
+	BodyData                                       []byte
+	BodyEdited, BodyLoaded, BodyLoading, Resolving bool
+	Error                                          string
+	nextRowID                                      uint64
+	originalBodyText                               string
+	BodyRevision                                   uint64
+}
+
+func (d *BreakpointMessageDraft) AddQuery() {
+	d.nextRowID++
+	d.QueryRows = append(d.QueryRows, BreakpointQueryRow{Enabled: true, Added: true, QueryParam: breakpointservice.QueryParam{RowID: d.nextRowID, HasEquals: true}})
+}
+
+func (d *BreakpointMessageDraft) Bodyless() bool {
+	return d.Original.Phase == breakpointservice.Response && (d.Original.Method == "HEAD" || d.StatusCode == 204 || d.StatusCode == 304 || d.StatusCode < 200)
+}
+
+func (d *BreakpointMessageDraft) BodyEditable() bool {
+	if d.Bodyless() {
+		return false
+	}
+	newBody := d.Original.Phase == breakpointservice.Response && (d.Original.StatusCode == 204 || d.Original.StatusCode == 304)
+	return newBody || d.Original.Body.Editable
+}
+
+func (d *BreakpointMessageDraft) RestoreQuery() {
+	d.QueryRows = nil
+	for _, row := range d.Original.Query {
+		d.QueryRows = append(d.QueryRows, BreakpointQueryRow{Enabled: true, QueryParam: row})
+		d.nextRowID = max(d.nextRowID, row.RowID)
+	}
+}
+
+func (d *BreakpointMessageDraft) RestoreHeaders() {
+	d.HeaderRows = nil
+	for _, h := range d.Original.Headers {
+		d.HeaderRows = append(d.HeaderRows, logic.EditableRow{Enabled: true, Key: h.Name, Value: h.Value})
+	}
+}
+
+// Restore discards only edits; the loaded body snapshot and in-flight read stay
+// owned by this draft until it is deselected or resolved.
+func (d *BreakpointMessageDraft) Restore() {
+	d.RestoreQuery()
+	d.RestoreHeaders()
+	d.StatusCode = d.Original.StatusCode
+	d.BodyText, d.BodyEdited, d.Error = d.originalBodyText, false, ""
+	d.BodyRevision++
+}
+
+func (d *BreakpointMessageDraft) QueryChanged() bool {
+	if len(d.QueryRows) != len(d.Original.Query) {
+		return true
+	}
+	for i, row := range d.QueryRows {
+		if !row.Enabled || row.Added || row.QueryParam != d.Original.Query[i] {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *BreakpointMessageDraft) HeadersChanged() bool {
+	if len(d.HeaderRows) != len(d.Original.Headers) {
+		return true
+	}
+	for i, row := range d.HeaderRows {
+		if !row.Enabled || row.Key != d.Original.Headers[i].Name || row.Value != d.Original.Headers[i].Value {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *BreakpointMessageDraft) HasChanges() bool {
+	return d.QueryChanged() || d.HeadersChanged() || d.StatusCode != d.Original.StatusCode || d.BodyEdited || d.BodyText != d.originalBodyText || d.Error != ""
+}
+func (d *BreakpointMessageDraft) Decision(action breakpointservice.Action) breakpointservice.Decision {
+	decision := breakpointservice.Decision{Action: action}
+	var headers []breakpointservice.HeaderField
+	for _, r := range d.HeaderRows {
+		if r.Enabled && r.Key != "" {
+			headers = append(headers, breakpointservice.HeaderField{Name: r.Key, Value: r.Value})
+		}
+	}
+	if !slices.Equal(headers, d.Original.Headers) {
+		decision.Headers = &headers
+	}
+	if d.Original.Phase == breakpointservice.Request {
+		var query []breakpointservice.QueryParam
+		for _, r := range d.QueryRows {
+			if r.Enabled && (!r.Added || r.Key != "" || r.Value != "") {
+				query = append(query, r.QueryParam)
+			}
+		}
+		if !slices.Equal(query, d.Original.Query) {
+			decision.Query = &query
+		}
+	} else if d.StatusCode != d.Original.StatusCode {
+		status := d.StatusCode
+		decision.StatusCode = &status
+	}
+	if d.BodyEdited && d.BodyEditable() {
+		text := d.BodyText
+		decision.BodyText = &text
+	}
+	return decision
+}
+
+// BreakpointQueueStore is main-thread state. Service event subscribers only
+// post to its dispatcher; all body I/O and validation run as cancelable jobs.
+type BreakpointQueueStore struct {
+	rt                        Runtime
+	backend                   BreakpointQueueBackend
+	changes                   Topic[breakpointservice.QueueChanged]
+	skips                     Topic[breakpointservice.Skipped]
+	off                       []func()
+	Revision                  uint64
+	Items                     []breakpointservice.Pending
+	SelectedID                uint64
+	Drafts                    map[uint64]*BreakpointMessageDraft
+	Error                     string
+	BulkBusy, CapacityWarning bool
+	OnCountChanged            func(previous, current int)
+	OnSkipped                 func(breakpointservice.Skipped)
+	initialized               bool
+	capacity                  breakpointservice.QueueChanged
+}
+
+func NewBreakpointQueueStore(rt Runtime, backend BreakpointQueueBackend, changes Topic[breakpointservice.QueueChanged], skips Topic[breakpointservice.Skipped]) *BreakpointQueueStore {
+	return &BreakpointQueueStore{rt: rt, backend: backend, changes: changes, skips: skips, Drafts: map[uint64]*BreakpointMessageDraft{}}
+}
+func (s *BreakpointQueueStore) Initialize() {
+	if s.initialized {
+		return
+	}
+	s.initialized = true
+	if s.changes != nil {
+		s.off = append(s.off, s.changes.Subscribe(func(event breakpointservice.QueueChanged) {
+			s.rt.Dispatcher.Post(func() {
+				if !s.initialized {
+					return
+				}
+				if event.QueueRevision >= s.capacity.QueueRevision {
+					s.capacity = event
+					if event.Occupied < breakpointservice.MaxPausedExchanges {
+						s.CapacityWarning = false
+					}
+				}
+				if event.QueueRevision > s.Revision {
+					s.Refresh()
+				}
+			})
+		}))
+	}
+	if s.skips != nil {
+		s.off = append(s.off, s.skips.Subscribe(func(event breakpointservice.Skipped) {
+			s.rt.Dispatcher.Post(func() {
+				if !s.initialized {
+					return
+				}
+				// The broker deduplicates full-queue warnings. A late warning must
+				// not restore the capacity indicator after a newer drain event.
+				if event.Execution.Reason == breakpointservice.SkipQueueFull {
+					if event.QueueRevision >= s.capacity.QueueRevision {
+						s.capacity = breakpointservice.QueueChanged{QueueRevision: event.QueueRevision, Occupied: breakpointservice.MaxPausedExchanges}
+					}
+					s.CapacityWarning = s.capacity.Occupied >= breakpointservice.MaxPausedExchanges
+				}
+				if s.OnSkipped != nil {
+					s.OnSkipped(event)
+				}
+			})
+		}))
+	}
+	s.Refresh()
+}
+func (s *BreakpointQueueStore) Refresh() {
+	backend := s.backend
+	type snapshot struct {
+		revision uint64
+		items    []breakpointservice.Pending
+	}
+	runtime.Run(s.rt.Jobs, "breakpoint-queue:list", func(context.Context) (snapshot, error) {
+		rev, items := backend.List()
+		return snapshot{rev, items}, nil
+	}, func(value snapshot, err error) {
+		if err != nil {
+			s.Error = err.Error()
+			return
+		}
+		s.apply(value.revision, value.items)
+	})
+}
+func (s *BreakpointQueueStore) apply(revision uint64, items []breakpointservice.Pending) {
+	if revision < s.Revision {
+		return
+	}
+	previous := len(s.Items)
+	s.Revision, s.Items = revision, items
+	keep := make(map[uint64]bool, len(items))
+	for _, item := range items {
+		keep[item.PauseID] = true
+		if s.Drafts[item.PauseID] == nil {
+			d := &BreakpointMessageDraft{Original: item}
+			d.Restore()
+			s.Drafts[item.PauseID] = d
+		}
+	}
+	for id := range s.Drafts {
+		if !keep[id] {
+			delete(s.Drafts, id)
+		}
+	}
+	if !keep[s.SelectedID] {
+		s.SelectedID = 0
+		s.rt.Jobs.Cancel("breakpoint-queue:body")
+		if len(items) > 0 {
+			s.Select(items[0].PauseID)
+		}
+	}
+	if s.OnCountChanged != nil && previous != len(items) {
+		s.OnCountChanged(previous, len(items))
+	}
+}
+func (s *BreakpointQueueStore) Selected() *BreakpointMessageDraft { return s.Drafts[s.SelectedID] }
+func (s *BreakpointQueueStore) Select(id uint64) {
+	if s.Drafts[id] == nil {
+		return
+	}
+	if s.SelectedID != id {
+		if old := s.Selected(); old != nil && !old.BodyEdited {
+			old.BodyText = ""
+			old.originalBodyText = ""
+			old.BodyData = nil
+			old.BodyLoaded = false
+			old.BodyLoading = false
+		}
+		s.rt.Jobs.Cancel("breakpoint-queue:body")
+		s.SelectedID = id
+	}
+	d := s.Selected()
+	if d.BodyLoaded || d.BodyLoading || d.Original.Body.Availability == "streaming" || d.Original.Body.Truncated {
+		return
+	}
+	d.BodyLoading = true
+	backend := s.backend
+	runtime.Run(s.rt.Jobs, "breakpoint-queue:body", func(ctx context.Context) ([]byte, error) { return backend.ReadBody(ctx, id) }, func(data []byte, err error) {
+		if s.SelectedID != id || s.Drafts[id] != d {
+			return
+		}
+		d.BodyLoading = false
+		if err != nil {
+			d.Error = err.Error()
+			return
+		}
+		d.BodyLoaded = true
+		if d.Original.Body.Editable {
+			d.originalBodyText = string(data)
+			d.BodyText = d.originalBodyText
+		} else {
+			d.BodyData = data
+		}
+	})
+}
+func (s *BreakpointQueueStore) Resolve(action breakpointservice.Action) {
+	d, id := s.Selected(), s.SelectedID
+	if d == nil || d.Resolving || s.BulkBusy {
+		return
+	}
+	decision, backend := d.Decision(action), s.backend
+	d.Error, d.Resolving = "", true
+	runtime.Run(s.rt.Jobs, fmt.Sprintf("breakpoint-queue:resolve:%d", id), func(context.Context) (bool, error) { return true, backend.Resolve(id, decision) }, func(_ bool, err error) {
+		if s.Drafts[id] == d {
+			d.Resolving = false
+			if err != nil {
+				d.Error = err.Error()
+			}
+		}
+		s.Refresh()
+	})
+}
+func (s *BreakpointQueueStore) ResolveAll(action breakpointservice.Action, done func(bool)) {
+	if s.BulkBusy {
+		if done != nil {
+			done(false)
+		}
+		return
+	}
+	s.BulkBusy = true
+	backend := s.backend
+	type snapshot struct {
+		revision uint64
+		items    []breakpointservice.Pending
+	}
+	runtime.Run(s.rt.Jobs, "breakpoint-queue:bulk", func(context.Context) (snapshot, error) {
+		if err := backend.ResolveAll(action); err != nil {
+			return snapshot{}, err
+		}
+		revision, items := backend.List()
+		return snapshot{revision, items}, nil
+	}, func(next snapshot, err error) {
+		s.BulkBusy = false
+		if err != nil {
+			s.Error = err.Error()
+		}
+		if err == nil {
+			s.apply(next.revision, next.items)
+		}
+		if done != nil {
+			done(err == nil)
+		}
+	})
+}
+func (s *BreakpointQueueStore) SelectTraffic(generation, id uint64) bool {
+	for _, item := range s.Items {
+		if ref := item.Traffic; ref != nil && ref.CaptureGeneration == generation && ref.TrafficID == id {
+			s.Select(item.PauseID)
+			return true
+		}
+	}
+	return false
+}
+func (s *BreakpointQueueStore) Cleanup() {
+	s.initialized = false
+	for _, off := range s.off {
+		off()
+	}
+	s.off = nil
+	s.rt.Jobs.CancelPrefix("breakpoint-queue:")
+	clear(s.Drafts)
+	s.Items = nil
+	s.SelectedID = 0
+}

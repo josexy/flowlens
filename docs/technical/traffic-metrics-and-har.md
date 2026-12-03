@@ -4,8 +4,10 @@ This reference specifies how FlowLens measures timings and sizes, maps traffic t
 
 ## Timing Sources
 
-FlowLens captures request-attempt start, request-write end, response first-byte, and response body-end timestamps at the upstream transport boundary. Responses modified by live rewrite rules record downstream send events instead. Live traffic and HBIN histories store all timestamps as Unix microseconds together with each exchange's terminal state.
+FlowLens captures request-attempt start, request-write end, response first-byte, and response body-end timestamps at the upstream transport boundary. Responses modified by live rewrite rules—or paused at a live breakpoint, even without edits—record downstream send events instead. Live traffic and HBIN histories store all timestamps as Unix microseconds together with each exchange's terminal state.
 
+- **Breakpoint pauses:** A paused response stays incomplete until release; its downstream send timestamps then include the pause in total duration and HAR `wait`. Paused requests keep their real upstream transport timestamps. Breakpoint state and execution records are memory-only and never reach spilled entries, HBIN, or HAR; see [Live HTTP Breakpoints](http-breakpoints.md).
+- **Released streams:** When the client stops a streaming response (`text/event-stream`, `ndjson`, `json-seq`) after sending has started, the captured response stays, with a canceled downstream state and no traffic error. Timestamps are the observed send events and an unknown body size stays `-1`. Timeouts, EOF or truncation, and breakpoint Abort keep their errors.
 - **Retries:** A retry replaces the timestamps of the stale attempt.
 - **Unknown values:** Failed, canceled, pending, and incomplete exchanges keep `-1` rather than fabricating completion timings.
 - **Connection phases:** DNS, TCP connect, and TLS handshake durations come from `mitmproxy-go` connection metadata. They belong to the underlying connection, are shared by every request reusing that connection, and are **not** added to an exchange's Total Duration.
@@ -79,7 +81,7 @@ For HBIN v1-v3 list reads, the shared decoder skips the encoded payloads of none
 - **One-time decision:** Admission is evaluated once when the HTTP interceptor registers a request, the WebSocket interceptor registers a successful handshake, or the raw TCP interceptor sees a new tunnel. HTTP requests on reused connections are admitted independently.
 - **Skipped traffic:** Unadmitted exchanges create no traffic entry, cached body, metrics record, or process-attribution subscription, and are never retroactively added when recording resumes. Unrecorded WebSocket frames are still read, forwarded, and released normally.
 - **In-flight traffic:** Exchanges admitted before pausing continue recording to completion—including downloads, SSE streams, and every message on existing WebSocket connections—so existing rows and totals can still update while paused.
-- **Unchanged proxy behavior:** TLS handling, rewrite rules, upstream proxy settings, live request options, and system proxy settings continue operating without dropping connections. Connection-level process lookup stays available for subsequent admitted requests on reused connections.
+- **Unchanged proxy behavior:** TLS handling, rewrite rules, breakpoint rules, upstream proxy settings, live request options, and system proxy settings continue operating without dropping connections. Connection-level process lookup stays available for subsequent admitted requests on reused connections.
 - **State lifetime:** Pause state is process-local and never saved to settings or history. An explicit **Start Proxy** enables recording; configuration-driven listener restarts preserve pause before accepting connections. **Clear Traffic** and capture-session restarts preserve pause while keeping their standard generation and cleanup rules. Existing entries remain readable, periodically savable, and exportable while paused; HBIN and HAR formats are unchanged.
 
 ## Capture Memory

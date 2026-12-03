@@ -11,13 +11,14 @@ const (
 	WorkspaceCategory      WorkspaceSection = "category"
 	WorkspaceAPICollection WorkspaceSection = "apiCollection"
 	WorkspaceRewriteRules  WorkspaceSection = "rewriteRules"
+	WorkspaceBreakpoints   WorkspaceSection = "breakpoints"
 	WorkspacePythonPlugins WorkspaceSection = "pythonPlugins"
 	WorkspaceMemStats      WorkspaceSection = "memstats"
 )
 
 // WorkspaceSections lists the sections in sidebar order.
 var WorkspaceSections = []WorkspaceSection{
-	WorkspaceCapture, WorkspaceCategory, WorkspaceAPICollection, WorkspaceRewriteRules, WorkspacePythonPlugins, WorkspaceMemStats,
+	WorkspaceCapture, WorkspaceCategory, WorkspaceAPICollection, WorkspaceRewriteRules, WorkspaceBreakpoints, WorkspacePythonPlugins, WorkspaceMemStats,
 }
 
 // ContentSurface is what fills the content area.
@@ -27,6 +28,7 @@ type ContentSurface string
 const (
 	ContentTraffic       ContentSurface = "traffic"
 	ContentRewriteRules  ContentSurface = "rewriteRules"
+	ContentBreakpoints   ContentSurface = "breakpoints"
 	ContentPythonPlugins ContentSurface = "pythonPlugins"
 	ContentMemStats      ContentSurface = "memstats"
 )
@@ -68,6 +70,8 @@ func contentForSection(section WorkspaceSection) ContentSurface {
 	switch section {
 	case WorkspaceRewriteRules:
 		return ContentRewriteRules
+	case WorkspaceBreakpoints:
+		return ContentBreakpoints
 	case WorkspacePythonPlugins:
 		return ContentPythonPlugins
 	case WorkspaceMemStats:

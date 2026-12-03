@@ -111,6 +111,7 @@ func (e TrafficEntryEvent) liveSize() int {
 	}
 	size += len(entry.Type) + len(entry.Method) + len(entry.URL) + len(entry.Host) + len(entry.Path) + len(entry.Status)
 	size += len(entry.ResponseMetricsSource) + len(entry.RewriteExecutions)*liveFieldOverhead
+	size += len(entry.BreakpointState) + breakpointExecutionsLiveSize(entry.BreakpointExecutions)
 	size += httpMessageLiveSize(entry.Request) + httpMessageLiveSize(entry.Response)
 	if entry.Error != nil {
 		size += len(entry.Error.Error)
@@ -127,6 +128,10 @@ func (e TrafficEntryEvent) liveSize() int {
 func (e TrafficPatchEvent) liveSize() int {
 	patch := e.Patch
 	size := liveEventOverhead + len(patch.ResponseMetricsSource) + len(patch.RewriteExecutions)*liveFieldOverhead
+	size += breakpointExecutionsLiveSize(patch.BreakpointExecutions)
+	if patch.BreakpointState != nil {
+		size += len(*patch.BreakpointState)
+	}
 	if headers := patch.ResponseHeaders; headers != nil {
 		size += len(headers.Status) + len(headers.Proto) + headerFieldsLiveSize(headers.HeaderFields)
 	}

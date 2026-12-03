@@ -164,6 +164,19 @@ func TestDurationsKeepMicrosecondsBelowOneMillisecond(t *testing.T) {
 	}
 }
 
+func TestElapsedUsesClockFormat(t *testing.T) {
+	for _, test := range []struct {
+		micros int64
+		want   string
+	}{
+		{-1, "0:00"}, {999_999, "0:00"}, {5_000_000, "0:05"}, {65_400_000, "1:05"}, {3_723_000_000, "1:02:03"},
+	} {
+		if got := FormatElapsedMicros(test.micros); got != test.want {
+			t.Errorf("%d: got %q, want %q", test.micros, got, test.want)
+		}
+	}
+}
+
 func TestByteSizesUseCompactBinaryUnits(t *testing.T) {
 	if got := FormatFileSize(0); got != "0 B" {
 		t.Fatal(got)

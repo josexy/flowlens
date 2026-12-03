@@ -24,6 +24,7 @@ var sidebarItems = []sidebarItem{
 	{store.WorkspaceCategory, locales.MenuCategory, lucide.FolderOpen},
 	{store.WorkspaceAPICollection, locales.MenuApiCollection, lucide.GitBranch},
 	{store.WorkspaceRewriteRules, locales.MenuRewriteRules, lucide.Repeat2},
+	{store.WorkspaceBreakpoints, locales.MenuBreakpoints, lucide.CirclePause},
 	{store.WorkspacePythonPlugins, locales.MenuPythonPlugins, lucide.FileCode},
 	{store.WorkspaceMemStats, locales.MenuMemstats, lucide.Activity},
 }
@@ -116,6 +117,7 @@ var sectionCommands = map[store.WorkspaceSection]string{
 	store.WorkspaceCategory:      shortcuts.WorkbenchCategory,
 	store.WorkspaceAPICollection: shortcuts.WorkbenchAPICollection,
 	store.WorkspaceRewriteRules:  shortcuts.WorkbenchRewriteRules,
+	store.WorkspaceBreakpoints:   shortcuts.WorkbenchBreakpoints,
 	store.WorkspacePythonPlugins: shortcuts.WorkbenchPythonPlugins,
 	store.WorkspaceMemStats:      shortcuts.WorkbenchMemStats,
 }

@@ -6,6 +6,7 @@ package store
 import (
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
+	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	rewriteservice "github.com/josexy/flowlens/internal/services/rewrite_service"
 )
 
@@ -36,20 +37,22 @@ type Topic[T any] interface {
 
 // Store is the root of the application state.
 type Store struct {
-	Runtime    Runtime
-	Settings   *SettingsStore
-	Workbench  *WorkbenchStore
-	Events     *EventRouter
-	Traffic    *TrafficStore
-	Filter     *FilterStore
-	Proxy      *ProxyStore
-	History    *HistoryStore
-	Workspace  *WorkspaceStore
-	Collection *CollectionStore
-	Rewrite    *RewriteStore
-	Plugins    *PluginsStore
-	Updater    *UpdaterStore
-	MemStats   *MemStatsStore
+	Runtime         Runtime
+	Settings        *SettingsStore
+	Workbench       *WorkbenchStore
+	Events          *EventRouter
+	Traffic         *TrafficStore
+	Filter          *FilterStore
+	Proxy           *ProxyStore
+	History         *HistoryStore
+	Workspace       *WorkspaceStore
+	Collection      *CollectionStore
+	Rewrite         *RewriteStore
+	Breakpoint      *BreakpointStore
+	BreakpointQueue *BreakpointQueueStore
+	Plugins         *PluginsStore
+	Updater         *UpdaterStore
+	MemStats        *MemStatsStore
 	// ShuttingDown makes the main window show the shutdown indicator.
 	ShuttingDown bool
 	// ClearProcessIcons forgets the process icons the windows hold, after
@@ -61,19 +64,24 @@ type Store struct {
 
 // Dependencies are the services the stores use.
 type Dependencies struct {
-	Settings     SettingsDependencies
-	Storage      StorageBackend
-	Updater      UpdaterBackend
-	MemStats     MemStatsBackend
-	Traffic      TrafficBackend
-	Proxy        ProxyBackend
-	History      HistoryBackend
-	Requests     RequestBackend
-	Saved        SavedRequestBackend
-	Collection   CollectionBackend
-	Rewrite      RewriteBackend
-	Plugins      PluginBackend
-	PluginEvents PluginEvents
+	Settings          SettingsDependencies
+	Storage           StorageBackend
+	Updater           UpdaterBackend
+	MemStats          MemStatsBackend
+	Traffic           TrafficBackend
+	Proxy             ProxyBackend
+	History           HistoryBackend
+	Requests          RequestBackend
+	Saved             SavedRequestBackend
+	Collection        CollectionBackend
+	Rewrite           RewriteBackend
+	Breakpoint        BreakpointBackend
+	BreakpointQueue   BreakpointQueueBackend
+	BreakpointChanges Topic[breakpointservice.Changed]
+	BreakpointPending Topic[breakpointservice.QueueChanged]
+	BreakpointSkipped Topic[breakpointservice.Skipped]
+	Plugins           PluginBackend
+	PluginEvents      PluginEvents
 	// RewriteChanges publishes rule changes.
 	RewriteChanges Topic[rewriteservice.Changed]
 }
@@ -111,6 +119,12 @@ func New(rt Runtime, dependencies Dependencies) *Store {
 	}
 	if dependencies.Rewrite != nil {
 		data.Rewrite = NewRewriteStore(rt, dependencies.Rewrite, dependencies.RewriteChanges)
+	}
+	if dependencies.Breakpoint != nil {
+		data.Breakpoint = NewBreakpointStore(rt, dependencies.Breakpoint, dependencies.BreakpointChanges)
+	}
+	if dependencies.BreakpointQueue != nil {
+		data.BreakpointQueue = NewBreakpointQueueStore(rt, dependencies.BreakpointQueue, dependencies.BreakpointPending, dependencies.BreakpointSkipped)
 	}
 	if dependencies.Plugins != nil {
 		data.Plugins = NewPluginsStore(rt, dependencies.Plugins, dependencies.PluginEvents)

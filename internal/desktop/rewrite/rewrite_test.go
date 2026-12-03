@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/keytest"
+	"github.com/josexy/flowlens/internal/desktop/ruleview"
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -53,7 +54,7 @@ func cloneState(state store.RewriteState) store.RewriteState {
 	copied := state
 	copied.Rules = make([]store.RewriteRule, len(state.Rules))
 	for index, rule := range state.Rules {
-		copied.Rules[index] = *store.CloneRule(rule)
+		copied.Rules[index] = rewriteservice.CloneRule(rule)
 	}
 	return copied
 }
@@ -113,7 +114,7 @@ func (b *fakeBackend) defaultSave(candidate store.RewriteRule, _ int64) (store.R
 			b.nextID++
 			id = fmt.Sprintf("new-%d", b.nextID)
 		}
-		saved := *store.CloneRule(candidate)
+		saved := rewriteservice.CloneRule(candidate)
 		saved.ID = id
 		index := slices.IndexFunc(next.Rules, func(rule store.RewriteRule) bool { return rule.ID == id })
 		if index < 0 {
@@ -364,6 +365,20 @@ func (f *fixture) center(label string) (float32, float32) {
 
 func (f *fixture) has(text string) bool { return f.tester.HasText(text) }
 
+// search replaces the text of the rule search box.
+func (f *fixture) search(text string) {
+	f.click(locales.RewriteRulesSearch())
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Key(0, ui.KeyBackspace)
+	f.tester.Type(text)
+	f.pump()
+}
+
+func deleteOpen(f *fixture) bool {
+	_, ok := f.tester.AccessByRole(ui.RoleDialog, locales.RewriteRulesDelete())
+	return ok
+}
+
 func (f *fixture) ids() string {
 	ids := []string{}
 	for _, rule := range f.data.Rewrite.State.Rules {
@@ -424,7 +439,7 @@ func TestSidebarReordersByDragWithoutArrows(t *testing.T) {
 			t.Fatalf("sidebar still shows %q", label)
 		}
 	}
-	dragGrip(f, "a", ruleRowHeight*1.6)
+	dragGrip(f, "a", ruleview.RowHeight*1.6)
 	f.idle()
 	if f.ids() != "b,a" || f.backend.count("reorder") != 1 {
 		t.Fatal(f.ids(), f.backend.log())
@@ -459,7 +474,7 @@ func TestDragUsesLocalOrderAndExcludesDrafts(t *testing.T) {
 		<-release
 		return f.backend.applyOrder(ids)
 	}
-	dragGrip(f, "a", ruleRowHeight*1.6)
+	dragGrip(f, "a", ruleview.RowHeight*1.6)
 	f.await("reorder call", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -473,7 +488,7 @@ func TestDragUsesLocalOrderAndExcludesDrafts(t *testing.T) {
 	if f.ids() != "a,b" || !f.data.Rewrite.Busy() {
 		t.Fatal("waits for persistence", f.ids())
 	}
-	rows := f.view.rows()
+	rows := f.view.Rows()
 	if rows[0].Key != "b" || rows[1].Key != "a" {
 		t.Fatalf("local order: %v", rows)
 	}
@@ -482,7 +497,7 @@ func TestDragUsesLocalOrderAndExcludesDrafts(t *testing.T) {
 	if f.ids() != "b,a" || !f.data.Rewrite.HasDirtyDrafts() {
 		t.Fatal(f.ids())
 	}
-	rows = f.view.rows()
+	rows = f.view.Rows()
 	if rows[0].Key != "b" || rows[2].Saved != nil {
 		t.Fatalf("%v", rows)
 	}
@@ -493,10 +508,10 @@ func TestDragRestoresOnFailureAndIgnoresFilteredOrStale(t *testing.T) {
 	f.backend.reorder = func([]string, int64) (store.RewriteState, error) {
 		return store.RewriteState{}, errors.New("disk full")
 	}
-	dragGrip(f, "Alpha", ruleRowHeight*1.6)
+	dragGrip(f, "Alpha", ruleview.RowHeight*1.6)
 	f.await("failure", func() bool { return f.data.Rewrite.Error != "" })
 	f.idle()
-	if rows := f.view.rows(); rows[0].Key != "a" || rows[1].Key != "b" || !strings.Contains(f.data.Rewrite.Error, "disk full") {
+	if rows := f.view.Rows(); rows[0].Key != "a" || rows[1].Key != "b" || !strings.Contains(f.data.Rewrite.Error, "disk full") {
 		t.Fatal(rows, f.data.Rewrite.Error)
 	}
 	writes := 0
@@ -504,8 +519,7 @@ func TestDragRestoresOnFailureAndIgnoresFilteredOrStale(t *testing.T) {
 		writes++
 		return store.RewriteState{}, errors.New("must not write")
 	}
-	f.view.search = "Alpha"
-	f.pump()
+	f.search("Alpha")
 	if _, ok := f.tester.Find("drag Alpha"); ok {
 		x, y := f.center("drag Alpha")
 		f.tester.Press(x, y)
@@ -516,11 +530,10 @@ func TestDragRestoresOnFailureAndIgnoresFilteredOrStale(t *testing.T) {
 		f.tester.Frame()
 	}
 	f.settle()
-	if len(f.view.rows()) != 1 || writes != 0 {
+	if len(f.view.Rows()) != 1 || writes != 0 {
 		t.Fatal(writes)
 	}
-	f.view.search = ""
-	f.pump()
+	f.search("")
 	x, y := f.center("drag Alpha")
 	f.tester.Press(x, y)
 	f.tester.Frame()
@@ -531,12 +544,12 @@ func TestDragRestoresOnFailureAndIgnoresFilteredOrStale(t *testing.T) {
 	f.backend.setServer(next)
 	f.emit(next.Revision)
 	f.await("snapshot", func() bool { return f.data.Rewrite.State.Enabled })
-	f.tester.Move(x, y+ruleRowHeight*1.6)
+	f.tester.Move(x, y+ruleview.RowHeight*1.6)
 	f.tester.Frame()
-	f.tester.Release(x, y+ruleRowHeight*1.6)
+	f.tester.Release(x, y+ruleview.RowHeight*1.6)
 	f.tester.Frame()
 	f.settle()
-	if rows := f.view.rows(); writes != 0 || rows[0].Key != "a" {
+	if rows := f.view.Rows(); writes != 0 || rows[0].Key != "a" {
 		t.Fatal(writes, rows)
 	}
 }
@@ -655,17 +668,17 @@ func TestDeleteDirtyOffersCancelDelete(t *testing.T) {
 	f := newFixture(t)
 	f.edit("edited")
 	f.click(locales.RewriteRulesDelete())
-	if !f.view.remove.open || !f.has(locales.RewriteRulesDeleteDirty("edited")) || !f.has(locales.CommonDelete()) {
+	if !deleteOpen(f) || !f.has(locales.RewriteRulesDeleteDirty("edited")) || !f.has(locales.CommonDelete()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	f.click(locales.CommonCancel())
-	if f.view.remove.open || len(f.backend.log()) != 0 || !f.data.Rewrite.IsDirty("a") || f.data.Rewrite.SelectedRule().Name != "edited" {
+	if deleteOpen(f) || len(f.backend.log()) != 0 || !f.data.Rewrite.IsDirty("a") || f.data.Rewrite.SelectedRule().Name != "edited" {
 		t.Fatal("cancel must keep the draft without writing")
 	}
 	f.click(locales.RewriteRulesDelete())
 	f.click(locales.CommonDelete())
 	f.idle()
-	if !slices.Equal(f.backend.log(), []string{"delete:a"}) || f.view.remove.open || f.data.Rewrite.HasDirtyDrafts() {
+	if !slices.Equal(f.backend.log(), []string{"delete:a"}) || deleteOpen(f) || f.data.Rewrite.HasDirtyDrafts() {
 		t.Fatal(f.backend.log())
 	}
 	f.settle()
@@ -687,7 +700,7 @@ func TestDeleteDoesNotRequireValidDraft(t *testing.T) {
 	}
 	f.click(locales.CommonDelete())
 	f.idle()
-	if f.view.remove.open || !slices.Equal(f.backend.log(), []string{"delete:a"}) || f.ids() != "b" || f.data.Rewrite.HasDirtyDrafts() {
+	if deleteOpen(f) || !slices.Equal(f.backend.log(), []string{"delete:a"}) || f.ids() != "b" || f.data.Rewrite.HasDirtyDrafts() {
 		t.Fatal(f.backend.log(), f.ids())
 	}
 }
@@ -701,7 +714,7 @@ func TestDeleteNeverDeletesFallbackAfterConcurrentRemoval(t *testing.T) {
 	f.click(locales.CommonDelete())
 	f.idle()
 	f.settle()
-	if len(f.backend.log()) != 0 || f.ids() != "b" || f.data.Rewrite.SelectedID != "b" || f.view.remove.open {
+	if len(f.backend.log()) != 0 || f.ids() != "b" || f.data.Rewrite.SelectedID != "b" || deleteOpen(f) {
 		t.Fatal("rule a was already deleted; b must survive", f.backend.log())
 	}
 }
@@ -715,7 +728,7 @@ func TestDeleteNewDraftDoesNotWrite(t *testing.T) {
 	f.click(locales.CommonDelete())
 	f.idle()
 	f.settle()
-	if len(f.backend.log()) != 0 || f.data.Rewrite.HasDirtyDrafts() || f.data.Rewrite.SelectedID != "b" || f.ids() != "a,b" || f.view.remove.open {
+	if len(f.backend.log()) != 0 || f.data.Rewrite.HasDirtyDrafts() || f.data.Rewrite.SelectedID != "b" || f.ids() != "a,b" || deleteOpen(f) {
 		t.Fatal(f.backend.log(), f.data.Rewrite.SelectedID, f.ids())
 	}
 }
@@ -744,13 +757,13 @@ func TestDeleteFailureKeepsDraftAndAllowsRetry(t *testing.T) {
 	finish()
 	f.idle()
 	f.settle()
-	if !f.view.remove.open || !f.has("disk full") || !f.data.Rewrite.IsDirty("a") || f.data.Rewrite.SelectedRule().Name != "edited" || f.ids() != "a,b" {
+	if !deleteOpen(f) || !f.has("disk full") || !f.data.Rewrite.IsDirty("a") || f.data.Rewrite.SelectedRule().Name != "edited" || f.ids() != "a,b" {
 		t.Fatal("failed deletion must keep the draft and dialog", f.tester.Texts())
 	}
 	f.backend.remove = nil
 	f.click(locales.CommonDelete())
 	f.idle()
-	if f.view.remove.open || !slices.Equal(f.backend.log(), []string{"delete:a"}) || f.data.Rewrite.HasDirtyDrafts() || f.ids() != "b" {
+	if deleteOpen(f) || !slices.Equal(f.backend.log(), []string{"delete:a"}) || f.data.Rewrite.HasDirtyDrafts() || f.ids() != "b" {
 		t.Fatal("retry must delete without saving", f.backend.log(), f.ids())
 	}
 }
@@ -808,9 +821,9 @@ func TestToggleFeedbackStaysOnActiveSwitch(t *testing.T) {
 	}
 }
 
-func askQuit(f *fixture, reason string) *[]QuitDecision {
-	replies := &[]QuitDecision{}
-	f.view.AskQuit(QuitPrompt{Reason: reason, Respond: func(decision QuitDecision) { *replies = append(*replies, decision) }})
+func askQuit(f *fixture, reason string) *[]ruleview.QuitDecision {
+	replies := &[]ruleview.QuitDecision{}
+	f.view.AskQuit(ruleview.QuitPrompt{Reason: reason, Respond: func(decision ruleview.QuitDecision) { *replies = append(*replies, decision) }})
 	f.pump()
 	return replies
 }
@@ -823,7 +836,7 @@ func TestQuitGuardWaitsForSuccessfulSave(t *testing.T) {
 		<-release
 		return f.backend.defaultSave(rule, revision)
 	}
-	replies := askQuit(f, ReasonUpdate)
+	replies := askQuit(f, ruleview.ReasonUpdate)
 	if !f.has(locales.RewriteRulesUpdateDirty("1")) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
@@ -833,7 +846,7 @@ func TestQuitGuardWaitsForSuccessfulSave(t *testing.T) {
 	}
 	close(release)
 	f.await("reply", func() bool { return len(*replies) == 1 })
-	if (*replies)[0] != DecisionSave || f.data.Rewrite.HasDirtyDrafts() || f.view.QuitPending() {
+	if (*replies)[0] != ruleview.DecisionSave || f.data.Rewrite.HasDirtyDrafts() || f.view.QuitPending() {
 		t.Fatal(*replies)
 	}
 }
@@ -852,12 +865,12 @@ func TestQuitGuardFailedSaveCancelDiscard(t *testing.T) {
 		t.Fatal(*replies, f.selected)
 	}
 	f.click(locales.CommonCancel())
-	if (*replies)[0] != DecisionCancel || !f.data.Rewrite.HasDirtyDrafts() {
+	if (*replies)[0] != ruleview.DecisionCancel || !f.data.Rewrite.HasDirtyDrafts() {
 		t.Fatal(*replies)
 	}
 	replies = askQuit(f, "quit")
 	f.click(locales.RewriteRulesDiscardContinue())
-	if (*replies)[0] != DecisionDiscard || f.data.Rewrite.HasDirtyDrafts() {
+	if (*replies)[0] != ruleview.DecisionDiscard || f.data.Rewrite.HasDirtyDrafts() {
 		t.Fatal(*replies)
 	}
 }
@@ -878,12 +891,12 @@ func TestQuitGuardCancelledPromptTakesNoLaterDecision(t *testing.T) {
 	f.edit("draft")
 	first := askQuit(f, "quit")
 	f.click(locales.CommonCancel())
-	if len(*first) != 1 || (*first)[0] != DecisionCancel || f.view.QuitPending() {
+	if len(*first) != 1 || (*first)[0] != ruleview.DecisionCancel || f.view.QuitPending() {
 		t.Fatal(*first)
 	}
-	second := askQuit(f, ReasonUpdate)
+	second := askQuit(f, ruleview.ReasonUpdate)
 	f.click(locales.RewriteRulesDiscardContinue())
-	if len(*first) != 1 || len(*second) != 1 || (*second)[0] != DecisionDiscard {
+	if len(*first) != 1 || len(*second) != 1 || (*second)[0] != ruleview.DecisionDiscard {
 		t.Fatalf("first %v, second %v: a later decision reached the cancelled prompt", *first, *second)
 	}
 }
@@ -892,8 +905,25 @@ func TestQuitGuardAnswersItselfWhenClean(t *testing.T) {
 	f := newFixture(t)
 	replies := askQuit(f, "update")
 	f.await("reply", func() bool { return len(*replies) == 1 })
-	if (*replies)[0] != DecisionSave || f.view.QuitPending() {
+	if (*replies)[0] != ruleview.DecisionSave || f.view.QuitPending() {
 		t.Fatal(*replies)
+	}
+}
+
+func TestQuitGuardDoesNotLoadUnopenedRules(t *testing.T) {
+	rt := store.NewRuntime()
+	rt.Dispatcher.SetMain(&runtimetest.Window{})
+	t.Cleanup(rt.Close)
+	changes := &changesTopic{}
+	backend := &fakeBackend{}
+	data := store.New(rt, store.Dependencies{Rewrite: backend, RewriteChanges: changes})
+	view := New(data, Host{}, shortcuts.NewDispatcher(func() *settingservice.ShortcutConfig { return nil }), &widgets.Notifier{})
+	// The application asks every rule view before quitting, shown or not.
+	replies := 0
+	view.AskQuit(ruleview.QuitPrompt{Respond: func(ruleview.QuitDecision) { replies++ }})
+	rt.Jobs.Wait()
+	if view.Dirty() || replies != 1 || backend.reads != 0 || changes.subscribed != 0 {
+		t.Fatalf("quit prompt loaded unopened rules: replies=%d reads=%d", replies, backend.reads)
 	}
 }
 
@@ -1156,7 +1186,6 @@ func TestRegexTestOnlyForRegexEdits(t *testing.T) {
 
 func TestLoadFailureBlocksEditing(t *testing.T) {
 	f := newFixture(t)
-	f.view.initialized = false
 	f.data.Rewrite = store.NewRewriteStore(f.data.Runtime, failingBackend{f.backend}, nil)
 	f.pump()
 	f.await("failure", func() bool { return f.data.Rewrite.Error != "" })
@@ -1205,9 +1234,9 @@ func TestNativeDragCommitsAtTheInsertionLine(t *testing.T) {
 	start, _ := f.tester.Find("a")
 	f.tester.Press(x, y)
 	f.tester.Frame()
-	f.tester.Move(x, y+ruleRowHeight*4)
+	f.tester.Move(x, y+ruleview.RowHeight*4)
 	f.tester.Frame()
-	if keys := rowKeys(f.view.rows()); keys != "a,b,c" || f.backend.count("reorder") != 0 {
+	if keys := rowKeys(f.view.Rows()); keys != "a,b,c" || f.backend.count("reorder") != 0 {
 		t.Fatalf("drag changed the saved order: %s", keys)
 	}
 	if row, _ := f.tester.Find("a"); row.Y != start.Y {
@@ -1237,20 +1266,20 @@ func TestCanceledDragRestoresTheRows(t *testing.T) {
 	f.tester.Press(x, y)
 	f.tester.Frame()
 	for step := 1; step <= 6; step++ {
-		f.tester.Move(x, y+ruleRowHeight*float32(step)/6)
+		f.tester.Move(x, y+ruleview.RowHeight*float32(step)/6)
 		f.tester.Frame()
 	}
-	if keys := rowKeys(f.view.rows()); keys != "a,b" {
+	if keys := rowKeys(f.view.Rows()); keys != "a,b" {
 		t.Fatalf("drag changes source order: %s", keys)
 	}
 	f.tester.CancelPress()
 	f.settle()
-	if keys := rowKeys(f.view.rows()); keys != "a,b" || writes != 0 {
+	if keys := rowKeys(f.view.Rows()); keys != "a,b" || writes != 0 {
 		t.Fatalf("rows %s, writes %d", keys, writes)
 	}
 }
 
-func rowKeys(rows []store.RewriteRow) string {
+func rowKeys(rows []store.RuleRow[store.RewriteRule]) string {
 	keys := make([]string, len(rows))
 	for index, row := range rows {
 		keys[index] = row.Key

@@ -1,6 +1,6 @@
 module github.com/josexy/flowlens
 
-go 1.27.3
+go 1.27.4
 
 tool github.com/egoist/mygo/cmd/mygo
 
@@ -13,10 +13,10 @@ require (
 	github.com/gen2brain/gav1d v0.2.7
 	github.com/google/uuid v1.6.0
 	github.com/josexy/logx v0.0.0-20260618062928-f91144c33007
-	github.com/josexy/mitmproxy-go/v2 v2.0.4
+	github.com/josexy/mitmproxy-go/v2 v2.0.5-0.20261202112248-ca39bd20eb2a
 	github.com/josexy/nuxt-ui-go v0.2.0
 	github.com/josexy/websocket v0.0.0-20260820071228-412d0f6b5891
-	github.com/josexy/xhttp v0.0.0-20261112014454-6087dd9bc960
+	github.com/josexy/xhttp v0.0.0-20261202071754-6de8a05fea2c
 	github.com/klauspost/compress v1.20.5
 	github.com/refraction-networking/utls v1.8.2
 	github.com/sergeymakinen/go-ico v1.0.0

@@ -8,10 +8,11 @@ Rewrite rules apply **only to live HTTP/HTTPS proxy traffic**. Request Editor se
 
 | Owner | Responsibility |
 | --- | --- |
-| `internal/services/rewrite_service` | Persistence, validation, compiled matchers, and immutable rule snapshots |
+| `internal/services/rewrite_service` | Rule fields and actions, validation, and compiled matchers |
+| `internal/pkg/ruleset` | Persistence, background loading, and immutable rule snapshots, shared with breakpoints |
 | `internal/services/proxy_service` | Applying rule actions and recording final rewritten traffic |
 | `internal/app` | Startup loading, shutdown coordination, and quit guards |
-| `rewriteRules` store (`internal/desktop/store`) | Editor drafts, dirty tracking, and revision reconciliation |
+| `internal/desktop/{rewrite,ruleview,store}` | Rule form and previews; the rule list, drafts, dirty tracking, revision reconciliation, and quit prompt shared with breakpoints |
 
 Because HTTPS interception may require connecting to the original upstream target and completing TLS first, redirects away from unreachable HTTPS endpoints can fail before the redirect executes.
 

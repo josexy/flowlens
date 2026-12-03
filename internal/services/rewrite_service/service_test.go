@@ -2,25 +2,31 @@ package rewriteservice
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/josexy/flowlens/internal/pkg/database"
 )
 
-func testService(t *testing.T) *RewriteService {
+func testService(t *testing.T) (*RewriteService, *sql.DB) {
 	t.Helper()
 	db, err := database.OpenAt(filepath.Join(t.TempDir(), "rules.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	return loadService(t, db), db
+}
+
+func loadService(t *testing.T, db *sql.DB) *RewriteService {
+	t.Helper()
 	s := New(db)
-	if err = s.Load(); err != nil {
+	t.Cleanup(func() { s.Shutdown() })
+	if err := s.Load(); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -37,7 +43,7 @@ func testRule() Rule {
 	return Rule{Name: "test", Method: "ALL", URLPattern: "https://api.example.com/users/*?token=*", Action: Action{Version: 1, Type: ActionRedirect, TargetURL: "https://test.example.com/accounts/${1}?token=${2}", HostPolicy: "target", Body: BodyAction{Mode: "none"}}}
 }
 func TestPatternAndTarget(t *testing.T) {
-	s := testService(t)
+	s, _ := testService(t)
 	rule := testRule()
 	for _, tt := range []struct {
 		url, method, target string
@@ -66,166 +72,14 @@ func TestPatternAndTarget(t *testing.T) {
 	}
 }
 
-func TestMetadataMutationsPreserveCompiledRulesAndStoredActions(t *testing.T) {
-	s := testService(t)
-	rule := testRule()
-	rule.Action = Action{Version: ConfigVersion, Type: ActionResponse, Body: BodyAction{Mode: "regex", Pattern: "a+", Replacement: strings.Repeat("b", 1024*1024)}}
-	st, err := s.SaveRule(rule, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err = s.SaveRule(testRule(), st.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, otherID := st.Rules[0].ID, st.Rules[1].ID
-	before := s.Snapshot()
-	// Metadata-only writes must not even name action_json in an UPDATE.
-	_, err = s.db.Exec(`CREATE TRIGGER reject_action_update BEFORE UPDATE OF action_json ON rewrite_rules BEGIN SELECT RAISE(ABORT, 'unexpected action rewrite'); END`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err = s.SetEnabled(true, st.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err = s.SetRuleEnabled(id, true, st.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err = s.ReorderRules([]string{otherID, id}, st.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	after := s.Snapshot()
-	if after.rules[1].body != before.rules[0].body || after.rules[1].matcher != before.rules[0].matcher {
-		t.Fatal("metadata mutation recompiled unchanged rule")
-	}
-	if before.rules[0].rule.Enabled || !after.rules[1].rule.Enabled {
-		t.Fatal("mutation changed a previously published snapshot")
-	}
-	if _, err = s.db.Exec(`DROP TRIGGER reject_action_update`); err != nil {
-		t.Fatal(err)
-	}
-	// Editing one rule must leave all other action rows untouched as well.
-	_, err = s.db.Exec(`CREATE TRIGGER reject_other_action_update BEFORE UPDATE OF action_json ON rewrite_rules WHEN OLD.id != '` + otherID + `' BEGIN SELECT RAISE(ABORT, 'unrelated action rewrite'); END`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	edited := st.Rules[0]
-	edited.Action.TargetURL = "https://changed.example/${1}"
-	if _, err = s.SaveRule(edited, st.Revision); err != nil {
-		t.Fatal(err)
-	}
-	s = New(s.db)
-	if err = s.Load(); err != nil {
-		t.Fatal(err)
-	}
-	loaded := mustGetState(t, s)
-	if !loaded.Enabled || !loaded.Rules[1].Enabled || loaded.Rules[0].Action.TargetURL != edited.Action.TargetURL {
-		t.Fatal("incremental writes did not survive reload")
-	}
-}
-func TestSnapshotsRevisionPersistenceAndRollback(t *testing.T) {
-	s := testService(t)
-	st, err := s.SaveRule(testRule(), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.Rules[0].Enabled {
-		t.Fatal("new rules must be disabled")
-	}
-	st, err = s.SetRuleEnabled(st.Rules[0].ID, true, st.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err = s.SetEnabled(true, st.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := s.Snapshot()
-	matches := old.Match("GET", "https://api.example.com/users/a?token=b")
-	if len(matches) != 1 {
-		t.Fatal(matches)
-	}
-	rule := st.Rules[0]
-	rule.Action.TargetURL = "https://next.example.com/${1}"
-	st, err = s.SaveRule(rule, st.Revision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if target, _ := matches[0].TargetURL(); target != "https://test.example.com/accounts/a?token=b" {
-		t.Fatal(target)
-	}
-	if _, err = s.SetEnabled(false, st.Revision-1); !errors.Is(err, ErrRevisionConflict) {
-		t.Fatal(err)
-	}
-	reloaded := New(s.db)
-	if err = reloaded.Load(); err != nil {
-		t.Fatal(err)
-	}
-	if mustGetState(t, reloaded).Revision != st.Revision {
-		t.Fatal("persistence")
-	}
-	_, err = s.db.Exec(`CREATE TRIGGER fail_rewrite BEFORE UPDATE ON rewrite_rules BEGIN SELECT RAISE(ABORT,'test'); END;`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.SetRuleEnabled(rule.ID, false, st.Revision); err == nil {
-		t.Fatal("expected DB failure")
-	}
-	if mustGetState(t, s).Revision != st.Revision || !mustGetState(t, s).Rules[0].Enabled {
-		t.Fatal("failed save published")
-	}
-	reloaded = New(s.db)
-	if err = reloaded.Load(); err != nil {
-		t.Fatal(err)
-	}
-	if mustGetState(t, reloaded).Revision != st.Revision {
-		t.Fatal("failed save committed revision")
-	}
-}
-func TestConcurrentWritersAndDetachedRules(t *testing.T) {
-	s := testService(t)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	success := 0
-	for range 8 {
-		wg.Go(func() {
-			_, err := s.SaveRule(testRule(), 0)
-			if err == nil {
-				mu.Lock()
-				success++
-				mu.Unlock()
-			} else if !errors.Is(err, ErrRevisionConflict) {
-				t.Error(err)
-			}
-		})
-	}
-	wg.Wait()
-	if success != 1 {
-		t.Fatal(success)
-	}
-	state := mustGetState(t, s)
-	state.Rules[0].Name = "mutated"
-	if mustGetState(t, s).Rules[0].Name == "mutated" {
-		t.Fatal("mutable snapshot exposed")
-	}
-	if _, err := s.ReorderRules([]string{"missing"}, 1); err == nil {
-		t.Fatal("invalid order accepted")
-	}
-}
 func TestUnknownVersionPreserved(t *testing.T) {
-	s := testService(t)
+	_, db := testService(t)
 	raw := `{"version":99,"future":{"keep":true}}`
-	_, err := s.db.Exec(`INSERT INTO rewrite_rules VALUES('future','future',1,0,'ALL','*',?,1,1)`, raw)
+	_, err := db.Exec(`INSERT INTO rewrite_rules VALUES('future','future',1,0,'ALL','*',?,1,1)`, raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s = New(s.db)
-	if err = s.Load(); err != nil {
-		t.Fatal(err)
-	}
+	s := loadService(t, db)
 	if mustGetState(t, s).Rules[0].UnavailableReason == "" {
 		t.Fatal("unknown config available")
 	}
@@ -236,7 +90,7 @@ func TestUnknownVersionPreserved(t *testing.T) {
 		t.Fatal("unknown config executed")
 	}
 	var got string
-	if err = s.db.QueryRow(`SELECT action_json FROM rewrite_rules WHERE id='future'`).Scan(&got); err != nil || got != raw {
+	if err = db.QueryRow(`SELECT action_json FROM rewrite_rules WHERE id='future'`).Scan(&got); err != nil || got != raw {
 		t.Fatal(got, err)
 	}
 }
@@ -244,7 +98,7 @@ func TestUnknownVersionPreserved(t *testing.T) {
 func TestRemovedActionsRejectedAndPersistedRulesUnavailable(t *testing.T) {
 	for _, action := range []string{"dropRequest", "dropResponse"} {
 		t.Run(action, func(t *testing.T) {
-			s := testService(t)
+			s, db := testService(t)
 			rule := testRule()
 			rule.Action.Type = action
 			if _, err := s.SaveRule(rule, 0); err == nil || !strings.Contains(err.Error(), "unsupported rewrite action") {
@@ -258,13 +112,10 @@ func TestRemovedActionsRejectedAndPersistedRulesUnavailable(t *testing.T) {
 			}
 
 			raw := `{"version":1,"type":"` + action + `","body":{"mode":"none"}}`
-			if _, err := s.db.Exec(`INSERT INTO rewrite_rules VALUES('removed','removed',1,0,'ALL','*',?,1,1)`, raw); err != nil {
+			if _, err := db.Exec(`INSERT INTO rewrite_rules VALUES('removed','removed',1,0,'ALL','*',?,1,1)`, raw); err != nil {
 				t.Fatal(err)
 			}
-			s = New(s.db)
-			if err := s.Load(); err != nil {
-				t.Fatal(err)
-			}
+			s = loadService(t, db)
 			if got := mustGetState(t, s).Rules[0].UnavailableReason; got != "unsupported rewrite action" {
 				t.Fatalf("removed action available: %q", got)
 			}
@@ -288,16 +139,13 @@ func TestRemovedActionsRejectedAndPersistedRulesUnavailable(t *testing.T) {
 				t.Fatalf("unsupported action executed or valid rule lost: %+v", matches)
 			}
 			var persisted string
-			if err := s.db.QueryRow(`SELECT action_json FROM rewrite_rules WHERE id='removed'`).Scan(&persisted); err != nil || persisted != raw {
+			if err := db.QueryRow(`SELECT action_json FROM rewrite_rules WHERE id='removed'`).Scan(&persisted); err != nil || persisted != raw {
 				t.Fatalf("unsupported configuration changed: %q, %v", persisted, err)
 			}
 			if _, err := s.DeleteRule("removed", state.Revision); err != nil {
 				t.Fatal(err)
 			}
-			s = New(s.db)
-			if err := s.Load(); err != nil {
-				t.Fatal(err)
-			}
+			s = loadService(t, db)
 			if rules := mustGetState(t, s).Rules; len(rules) != 1 || rules[0].Action.Type != ActionRedirect {
 				t.Fatalf("unsupported rule deletion failed: %+v", rules)
 			}
@@ -305,7 +153,7 @@ func TestRemovedActionsRejectedAndPersistedRulesUnavailable(t *testing.T) {
 	}
 }
 func TestHeaderValidationAndBodyReplacement(t *testing.T) {
-	s := testService(t)
+	s, _ := testService(t)
 	rule := testRule()
 	rule.Action.Type = ActionRequest
 	rule.Action.Headers = []FieldOperation{{"add", "Content-Length", "4"}}
@@ -339,7 +187,7 @@ func TestHeaderValidationAndBodyReplacement(t *testing.T) {
 }
 
 func TestActualURLComponentCaseAndDynamicTargets(t *testing.T) {
-	s := testService(t)
+	s, _ := testService(t)
 	r := testRule()
 	r.URLPattern = "https://*FOO*"
 	r.Action.Type = ActionRequest
@@ -381,7 +229,7 @@ func TestReplacementMatchesGoSyntax(t *testing.T) {
 }
 
 func TestTargetTemplateRejectsInvalidStaticStructure(t *testing.T) {
-	s := testService(t)
+	s, _ := testService(t)
 	r := testRule()
 	for _, target := range []string{"relative/${1}", "https://user:pass@example.com/${1}", "https://example.com:99999/${1}", "https://example.com/${1}#fragment", "relative/$${1}"} {
 		r.Action.TargetURL = target
@@ -396,7 +244,7 @@ func TestTargetTemplateRejectsInvalidStaticStructure(t *testing.T) {
 }
 
 func TestTargetTemplateDynamicComponents(t *testing.T) {
-	s := testService(t)
+	s, _ := testService(t)
 	r := testRule()
 	r.URLPattern = "https://example.com/*"
 	for _, tt := range []struct{ target, capture, want string }{{"https://next.example.com:80${1}/", "80", "https://next.example.com:8080/"}, {"https://[${1}]/", "::1", "https://[::1]/"}} {

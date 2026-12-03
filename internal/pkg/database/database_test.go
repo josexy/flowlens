@@ -14,6 +14,7 @@ func TestOpenAtCreatesCurrentSchema(t *testing.T) {
 	for _, table := range []string{
 		"api_nodes", "api_request_payloads", "app_settings",
 		"python_plugins", "python_plugin_rules",
+		"breakpoint_state", "breakpoint_rules",
 	} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
@@ -43,6 +44,96 @@ func TestOpenAtCreatesCurrentSchema(t *testing.T) {
 		if count != 0 {
 			t.Fatalf("removed table %q still exists", table)
 		}
+	}
+}
+
+func TestBreakpointSchemaDefaultsConstraintsAndReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), databaseFileName)
+	db, err := OpenAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { db.Close() }()
+	var enabled bool
+	var revision int64
+	if err := db.QueryRow(`SELECT enabled,revision FROM breakpoint_state WHERE id=1`).Scan(&enabled, &revision); err != nil || enabled || revision != 0 {
+		t.Fatalf("new state: %v %d %v", enabled, revision, err)
+	}
+	for _, statement := range []string{
+		`INSERT INTO breakpoint_state(id) VALUES(2)`,
+		`UPDATE breakpoint_state SET enabled=2`,
+		`INSERT INTO breakpoint_rules VALUES('bad','name',0,-1,'ALL','*',1,0,1,1)`,
+		`INSERT INTO breakpoint_rules VALUES('bad','name',0,0,'ALL','*',2,0,1,1)`,
+	} {
+		if _, err := db.Exec(statement); err == nil {
+			t.Fatalf("accepted %s", statement)
+		}
+	}
+	if _, err := db.Exec(`UPDATE breakpoint_state SET enabled=1,revision=7; INSERT INTO breakpoint_rules VALUES('rule','name',1,0,'POST','*',1,1,12,34)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = OpenAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT enabled,revision FROM breakpoint_state WHERE id=1`).Scan(&enabled, &revision); err != nil || !enabled || revision != 7 {
+		t.Fatalf("reopened state: %v %d %v", enabled, revision, err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM breakpoint_rules WHERE id='rule' AND method='POST' AND break_request=1 AND break_response=1 AND created_at=12 AND updated_at=34`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("rule lost on reopen: %d %v", count, err)
+	}
+}
+
+func TestOpenAtMigratesLegacyBreakpointRulesWithoutMethodColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), databaseFileName)
+	legacy, err := sql.Open("sqlite", databaseDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(`
+		CREATE TABLE breakpoint_state (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+			revision INTEGER NOT NULL DEFAULT 0
+		);
+		INSERT INTO breakpoint_state(id, enabled, revision) VALUES(1, 1, 3);
+		CREATE TABLE breakpoint_rules (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+			sort_order INTEGER NOT NULL CHECK (sort_order >= 0),
+			url_pattern TEXT NOT NULL,
+			break_request INTEGER NOT NULL CHECK (break_request IN (0, 1)),
+			break_response INTEGER NOT NULL CHECK (break_response IN (0, 1)),
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		);
+		INSERT INTO breakpoint_rules VALUES('legacy-1','Legacy',1,0,'*://api.example.com/*',1,0,10,20);
+	`)
+	if err != nil {
+		legacy.Close()
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := OpenAt(path)
+	if err != nil {
+		t.Fatalf("OpenAt legacy db: %v", err)
+	}
+	defer db.Close()
+
+	var method, pattern string
+	if err := db.QueryRow(`SELECT method, url_pattern FROM breakpoint_rules WHERE id='legacy-1'`).Scan(&method, &pattern); err != nil {
+		t.Fatalf("query migrated rule: %v", err)
+	}
+	if method != "ALL" || pattern != "*://api.example.com/*" {
+		t.Fatalf("migrated rule = (%q, %q), want (ALL, *://api.example.com/*)", method, pattern)
 	}
 }
 

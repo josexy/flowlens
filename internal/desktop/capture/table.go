@@ -45,15 +45,16 @@ var columnDefinitions = []columnDefinition{
 
 // TableDependencies are what a table needs besides its traffic.
 type TableDependencies struct {
-	Runtime    store.Runtime
-	Settings   *store.SettingsStore
-	Notifier   *widgets.Notifier
-	Confirm    *widgets.ConfirmDialog
-	Icons      *widgets.ProcessIcons
-	Resend     func(ctx context.Context, id uint64, config proxyservice.ResendConfig) (proxyservice.ResendResult, error)
-	OpenEditor func(entry *logic.TrafficEntry, body *proxyservice.TrafficBodyView, focus bool, historyKey string, done func(error))
-	Exporter   *Exporter
-	MacOS      bool
+	OpenBreakpoint func(entry *logic.TrafficEntry)
+	Runtime        store.Runtime
+	Settings       *store.SettingsStore
+	Notifier       *widgets.Notifier
+	Confirm        *widgets.ConfirmDialog
+	Icons          *widgets.ProcessIcons
+	Resend         func(ctx context.Context, id uint64, config proxyservice.ResendConfig) (proxyservice.ResendResult, error)
+	OpenEditor     func(entry *logic.TrafficEntry, body *proxyservice.TrafficBodyView, focus bool, historyKey string, done func(error))
+	Exporter       *Exporter
+	MacOS          bool
 }
 
 // Table shows traffic in a virtualized table: only the rows in view are built.
@@ -545,6 +546,8 @@ func (t *Table) cell(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry, 
 		cellText(c, theme, logic.TrafficPathLabel(entry))
 	case logic.ColumnStatusCode:
 		switch {
+		case entry.BreakpointState != "":
+			badge(c, theme, locales.BreakpointsPaused(), toneWarning)
 		case entry.Error != nil:
 			badge(c, theme, "ERR", toneError)
 		case entry.StatusCode != 0:

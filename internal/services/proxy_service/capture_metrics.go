@@ -407,7 +407,8 @@ func (x *captureExchange) publishFailureLocked() {
 }
 
 func newTrafficPatch(entry *TrafficEntry) TrafficEntryPatch {
-	return TrafficEntryPatch{TrafficID: entry.ID, Revision: entry.Revision, RewriteExecutions: entry.RewriteExecutions, ResponseMetricsSource: entry.ResponseMetricsSource}
+	state := entry.BreakpointState
+	return TrafficEntryPatch{TrafficID: entry.ID, Revision: entry.Revision, RewriteExecutions: entry.RewriteExecutions, BreakpointState: &state, BreakpointExecutions: entry.BreakpointExecutions, ResponseMetricsSource: entry.ResponseMetricsSource}
 }
 
 func newTrafficMetricsSection(entry *TrafficEntry) *TrafficMetricsPatch {

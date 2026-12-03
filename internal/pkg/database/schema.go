@@ -7,6 +7,25 @@ import (
 )
 
 const currentSchemaSQL = `
+CREATE TABLE IF NOT EXISTS breakpoint_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+    revision INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO breakpoint_state(id, enabled, revision) VALUES(1, 0, 0);
+CREATE TABLE IF NOT EXISTS breakpoint_rules (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+    sort_order INTEGER NOT NULL CHECK (sort_order >= 0),
+    method TEXT NOT NULL DEFAULT 'ALL',
+    url_pattern TEXT NOT NULL,
+    break_request INTEGER NOT NULL CHECK (break_request IN (0, 1)),
+    break_response INTEGER NOT NULL CHECK (break_response IN (0, 1)),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS rewrite_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
@@ -134,8 +153,50 @@ func createCurrentSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, currentSchemaSQL); err != nil {
 		return fmt.Errorf("create current sqlite schema: %w", err)
 	}
+	if err := ensureBreakpointMethodColumn(ctx, tx); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit current sqlite schema: %w", err)
+	}
+	return nil
+}
+
+func ensureBreakpointMethodColumn(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(breakpoint_rules)`)
+	if err != nil {
+		return fmt.Errorf("inspect breakpoint_rules schema: %w", err)
+	}
+	hasMethod := false
+	for rows.Next() {
+		var (
+			cid        int
+			name       string
+			colType    string
+			notNull    int
+			defaultVal sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &defaultVal, &pk); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan breakpoint_rules column info: %w", err)
+		}
+		if name == "method" {
+			hasMethod = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate breakpoint_rules schema: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close breakpoint_rules schema rows: %w", err)
+	}
+	if hasMethod {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE breakpoint_rules ADD COLUMN method TEXT NOT NULL DEFAULT 'ALL'`); err != nil {
+		return fmt.Errorf("add breakpoint_rules.method column: %w", err)
 	}
 	return nil
 }

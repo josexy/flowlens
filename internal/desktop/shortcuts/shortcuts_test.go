@@ -12,6 +12,7 @@ import (
 func TestDefaultBindings(t *testing.T) {
 	for _, test := range []struct{ id, want string }{
 		{AppSave, "ctrl+s"}, {AppOpenSettings, "ctrl+,"}, {WorkbenchCapture, "ctrl+1"}, {WorkbenchMemStats, "ctrl+6"},
+		{WorkbenchBreakpoints, "ctrl+7"}, {WorkbenchPythonPlugins, "ctrl+5"}, {WorkbenchRewriteRules, "ctrl+4"},
 		{WorkspaceNewHTTPRequest, "ctrl+n"}, {WorkspaceNewWebSocket, "ctrl+shift+n"}, {WorkspaceCloseTab, "ctrl+w"},
 		{WorkspaceNextTab, "ctrl+tab"}, {WorkspacePreviousTab, "ctrl+shift+tab"}, {RequestEditorSend, "ctrl+enter"}, {CaptureFocusFilter, "ctrl+f"},
 	} {
@@ -23,7 +24,7 @@ func TestDefaultBindings(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", test.id, got, test.want)
 		}
 	}
-	if len(Catalog) != 20 {
+	if len(Catalog) != 21 {
 		t.Fatalf("catalog has %d commands", len(Catalog))
 	}
 	recording, ok := CommandByID(CaptureToggleRecording)

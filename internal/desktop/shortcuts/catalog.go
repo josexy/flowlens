@@ -35,6 +35,7 @@ const (
 	WorkbenchCategory        = "workbench.category"
 	WorkbenchAPICollection   = "workbench.apiCollection"
 	WorkbenchRewriteRules    = "workbench.rewriteRules"
+	WorkbenchBreakpoints     = "workbench.breakpoints"
 	WorkbenchPythonPlugins   = "workbench.pythonPlugins"
 	WorkbenchMemStats        = "workbench.memstats"
 	WorkspaceNewHTTPRequest  = "workspace.newHttpRequest"
@@ -59,6 +60,7 @@ var Catalog = []Command{
 	{ID: WorkbenchCategory, Category: locales.ShortcutsCategoriesWorkbench, Label: locales.ShortcutsCommandsWorkbenchCategory, DefaultBinding: bind("2", modifierPrimary), DefaultScope: settingservice.ShortcutScopeApplication},
 	{ID: WorkbenchAPICollection, Category: locales.ShortcutsCategoriesWorkbench, Label: locales.ShortcutsCommandsWorkbenchApiCollection, DefaultBinding: bind("3", modifierPrimary), DefaultScope: settingservice.ShortcutScopeApplication},
 	{ID: WorkbenchRewriteRules, Category: locales.ShortcutsCategoriesWorkbench, Label: locales.ShortcutsCommandsWorkbenchRewriteRules, DefaultBinding: bind("4", modifierPrimary), DefaultScope: settingservice.ShortcutScopeApplication},
+	{ID: WorkbenchBreakpoints, Category: locales.ShortcutsCategoriesWorkbench, Label: locales.ShortcutsCommandsWorkbenchBreakpoints, DefaultBinding: bind("7", modifierPrimary), DefaultScope: settingservice.ShortcutScopeApplication},
 	{ID: WorkbenchPythonPlugins, Category: locales.ShortcutsCategoriesWorkbench, Label: locales.ShortcutsCommandsWorkbenchPythonPlugins, DefaultBinding: bind("5", modifierPrimary), DefaultScope: settingservice.ShortcutScopeApplication},
 	{ID: WorkbenchMemStats, Category: locales.ShortcutsCategoriesWorkbench, Label: locales.ShortcutsCommandsWorkbenchMemstats, DefaultBinding: bind("6", modifierPrimary), DefaultScope: settingservice.ShortcutScopeApplication},
 	{ID: WorkspaceNewHTTPRequest, Category: locales.ShortcutsCategoriesWorkspace, Label: locales.ShortcutsCommandsWorkspaceNewHttpRequest, DefaultBinding: bind("n", modifierPrimary), DefaultScope: settingservice.ShortcutScopeApplication},

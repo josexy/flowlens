@@ -8,49 +8,45 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/josexy/flowlens/internal/pkg/ruleset"
+	"github.com/josexy/flowlens/internal/pkg/urlpattern"
 )
 
+// compiledRule is what matching an available rule needs.
 type compiledRule struct {
-	rule    Rule
-	matcher *urlMatcher
+	matcher *urlpattern.Matcher
 	body    *bodyRegex
 }
 
 // Snapshot is immutable after publication. Match returns detached rule values.
-type Snapshot struct {
-	state State
-	rules []compiledRule
-}
+type Snapshot ruleset.Snapshot[Rule, compiledRule]
+
 type Match struct {
 	Rule     Rule
 	captures []string
 	body     *bodyRegex
 }
 
-func cloneRule(r Rule) Rule {
+// CloneRule detaches a rule's header and query lists; strings are shared.
+func CloneRule(r Rule) Rule {
 	r.Action.Headers = slices.Clone(r.Action.Headers)
 	r.Action.Query = slices.Clone(r.Action.Query)
 	return r
 }
-func cloneState(s State) State {
-	s.Rules = slices.Clone(s.Rules)
-	for i := range s.Rules {
-		s.Rules[i] = cloneRule(s.Rules[i])
-	}
-	return s
-}
 func (s *Snapshot) Match(method, rawURL string) []Match {
-	if s == nil || !s.state.Enabled || method == "CONNECT" {
+	if s == nil || !s.State.Enabled || method == "CONNECT" {
 		return nil
 	}
 	var matches []Match
-	for _, c := range s.rules {
-		if !c.rule.Enabled || (c.rule.Method != "ALL" && c.rule.Method != method) {
+	for _, entry := range s.Entries {
+		rule := entry.Rule
+		if !rule.Enabled || (rule.Method != "ALL" && rule.Method != method) {
 			continue
 		}
-		captures := c.matcher.FindStringSubmatch(rawURL)
+		captures := entry.Compiled.matcher.FindStringSubmatch(rawURL)
 		if captures != nil {
-			matches = append(matches, Match{cloneRule(c.rule), captures[1:], c.body})
+			matches = append(matches, Match{CloneRule(rule), captures[1:], entry.Compiled.body})
 		}
 	}
 	return matches
@@ -64,97 +60,6 @@ func (m Match) TargetURL() (string, error) {
 		return "", err
 	}
 	return target, nil
-}
-
-// urlMatcher compares literals at their actual input position. A wildcard may
-// cross authority/path boundaries, so regex-wide case folding would also fold
-// path characters accidentally.
-type urlMatcher struct{ literals []string }
-
-func (m *urlMatcher) NumSubexp() int { return len(m.literals) - 1 }
-func compilePattern(pattern string) (*urlMatcher, error) {
-	if pattern == "" || len(pattern) > 16384 || !utf8.ValidString(pattern) {
-		return nil, errors.New("URL pattern must contain 1–16384 UTF-8 bytes")
-	}
-	m := &urlMatcher{}
-	var literal strings.Builder
-	for i := 0; i < len(pattern); i++ {
-		switch pattern[i] {
-		case '\\':
-			if i+1 >= len(pattern) || pattern[i+1] != '*' {
-				return nil, errors.New("URL patterns only support an escaped literal star")
-			}
-			i++
-			literal.WriteByte('*')
-		case '*':
-			m.literals = append(m.literals, literal.String())
-			literal.Reset()
-		default:
-			literal.WriteByte(pattern[i])
-		}
-	}
-	m.literals = append(m.literals, literal.String())
-	return m, nil
-}
-func (m *urlMatcher) FindStringSubmatch(raw string) []string {
-	foldEnd := 0
-	if scheme := strings.Index(raw, "://"); scheme >= 0 {
-		foldEnd = len(raw)
-		if offset := strings.IndexAny(raw[scheme+3:], "/?#"); offset >= 0 {
-			foldEnd = scheme + 3 + offset
-		}
-	}
-	equalAt := func(literal string, pos int) bool {
-		if pos < 0 || pos+len(literal) > len(raw) {
-			return false
-		}
-		folded := max(0, min(len(literal), foldEnd-pos))
-		return strings.EqualFold(literal[:folded], raw[pos:pos+folded]) && literal[folded:] == raw[pos+folded:pos+len(literal)]
-	}
-	if !equalAt(m.literals[0], 0) {
-		return nil
-	}
-	cursor := len(m.literals[0])
-	result := []string{raw}
-	if len(m.literals) == 1 {
-		if cursor == len(raw) {
-			return result
-		}
-		return nil
-	}
-	for i := 1; i < len(m.literals); i++ {
-		literal := m.literals[i]
-		start := -1
-		if i == len(m.literals)-1 {
-			candidate := len(raw) - len(literal)
-			if candidate >= cursor && equalAt(literal, candidate) {
-				start = candidate
-			}
-		} else {
-			// Only the short scheme/authority prefix needs folded comparisons;
-			// path/query literal runs use the standard linear substring search.
-			for cursorCandidate := cursor; cursorCandidate < foldEnd; cursorCandidate++ {
-				if equalAt(literal, cursorCandidate) {
-					start = cursorCandidate
-					break
-				}
-			}
-			if start < 0 {
-				from := max(cursor, foldEnd)
-				if from <= len(raw) {
-					if index := strings.Index(raw[from:], literal); index >= 0 {
-						start = from + index
-					}
-				}
-			}
-		}
-		if start < 0 {
-			return nil
-		}
-		result = append(result, raw[cursor:start])
-		cursor = start + len(literal)
-	}
-	return result
 }
 
 func expandTarget(template string, captures []string) (string, error) {
@@ -275,7 +180,7 @@ func validateTarget(raw string) error {
 	return nil
 }
 func compileRule(r Rule) (compiledRule, error) {
-	c := compiledRule{rule: cloneRule(r)}
+	var c compiledRule
 	if r.Action.Version != ConfigVersion {
 		return c, fmt.Errorf("unsupported action version %d", r.Action.Version)
 	}
@@ -288,7 +193,7 @@ func compileRule(r Rule) (compiledRule, error) {
 		return c, errors.New("unsupported HTTP method")
 	}
 	var err error
-	c.matcher, err = compilePattern(r.URLPattern)
+	c.matcher, err = urlpattern.Compile(r.URLPattern)
 	if err != nil {
 		return c, err
 	}

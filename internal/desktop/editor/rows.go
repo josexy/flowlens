@@ -19,51 +19,22 @@ type rowsOptions struct {
 	Protocol                         logic.RequestProtocol
 }
 
-// editableRows edits an ordered list of name and value rows in a grid, as
-// 1.0.5's EditableKeyValueTable.
+// editableRows adapts Request Editor rows to the shared editable grid.
 func editableRows(c *ui.Context, theme nui.Theme, rows *[]logic.EditableRow, options rowsOptions) {
 	if len(*rows) == 0 {
 		*rows = []logic.EditableRow{{Enabled: true}}
 	}
-	if options.KeyPlaceholder == "" {
-		options.KeyPlaceholder = locales.WorkspaceHttpRequestHeaderKeyPlaceholder()
+	var validate func(string) bool
+	if options.ValidateHeaders {
+		validate = func(name string) bool { return logic.IsValidRequestHeaderName(name, options.Protocol) }
 	}
-	if options.ValuePlaceholder == "" {
-		options.ValuePlaceholder = locales.WorkspaceHttpRequestHeaderValuePlaceholder()
-	}
-	number := func(index int) string { return strconv.Itoa(index + 1) }
-	invalidName := func(index int) string {
-		row := (*rows)[index]
-		name := strings.TrimSpace(row.Key)
-		if options.ValidateHeaders && row.Enabled && name != "" && !logic.IsValidRequestHeaderName(name, options.Protocol) {
-			return name
-		}
-		return ""
-	}
-	widgets.PaneContent(c.Key("grid"), func() {
-		widgets.EditableGrid(c, theme, widgets.EditableGridOptions{
-			Label: options.KeyPlaceholder, Rows: len(*rows), Resizable: true,
-			Enabled: func(i int) *bool { return &(*rows)[i].Enabled },
-			Key:     func(i int) *string { return &(*rows)[i].Key },
-			Value:   func(i int) *string { return &(*rows)[i].Value },
-			EnabledLabel: func(i int) string {
-				return options.KeyPlaceholder + " " + number(i) + " " + locales.WorkspaceHttpRequestFormDataColEnabled()
-			},
-			KeyLabel:         func(i int) string { return options.KeyPlaceholder + " " + number(i) },
-			ValueLabel:       func(i int) string { return options.ValuePlaceholder + " " + number(i) },
-			KeyPlaceholder:   options.KeyPlaceholder,
-			ValuePlaceholder: options.ValuePlaceholder,
-			KeyTrailing: func(i int) {
-				if name := invalidName(i); name != "" {
-					icon := ui.Icon(c.Key("invalid"), lucide.CircleX()).Size(16, 16).Shrink(0).TextColor(theme.Error).Label(locales.WorkspaceHttpRequestHeaderInvalidName(name))
-					nui.Tooltip(c, theme, icon, locales.WorkspaceHttpRequestHeaderInvalidName(name), nui.TooltipOptions{})
-				}
-			},
-			Actions: func(i int) {
-				nui.Button(c.Key("remove"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: lucide.CircleMinus(), AccessibleLabel: locales.WorkspaceHttpRequestFormDataRowMenuDelete() + " " + number(i)}).
-					OnClick(func() { *rows = removeEditableRow(*rows, i) })
-			},
-		})
+	widgets.EditableRows(c, theme, widgets.EditableRowsOptions{
+		Rows: len(*rows), KeyPlaceholder: options.KeyPlaceholder, ValuePlaceholder: options.ValuePlaceholder,
+		Enabled:      func(i int) *bool { return &(*rows)[i].Enabled },
+		Key:          func(i int) *string { return &(*rows)[i].Key },
+		Value:        func(i int) *string { return &(*rows)[i].Value },
+		ValidateName: validate,
+		Remove:       func(i int) { *rows = removeEditableRow(*rows, i) },
 	})
 }
 

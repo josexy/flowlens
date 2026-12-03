@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/breakpoint"
 	"github.com/josexy/flowlens/internal/desktop/capture"
 	"github.com/josexy/flowlens/internal/desktop/collection"
 	"github.com/josexy/flowlens/internal/desktop/editor"
@@ -22,6 +23,7 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/plugins"
 	"github.com/josexy/flowlens/internal/desktop/pythonapi"
 	"github.com/josexy/flowlens/internal/desktop/rewrite"
+	"github.com/josexy/flowlens/internal/desktop/ruleview"
 	"github.com/josexy/flowlens/internal/desktop/shell"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/startupfailure"
@@ -33,6 +35,7 @@ import (
 	"github.com/josexy/flowlens/internal/serviceruntime"
 	apicollectionservice "github.com/josexy/flowlens/internal/services/api_collection_service"
 	appservice "github.com/josexy/flowlens/internal/services/app_service"
+	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	historyservice "github.com/josexy/flowlens/internal/services/history_service"
 	loggingservice "github.com/josexy/flowlens/internal/services/logging_service"
 	memstatsservice "github.com/josexy/flowlens/internal/services/mem_stats_service"
@@ -136,6 +139,7 @@ type services struct {
 	app           *appservice.AppService
 	setting       *settingservice.SettingService
 	rewrite       *rewriteservice.RewriteService
+	breakpoint    *breakpointservice.BreakpointService
 	proxy         *proxyservice.ProxyService
 	python        *pythonpluginservice.PythonPluginService
 	memStats      *memstatsservice.MemStatsService
@@ -177,8 +181,10 @@ func newServices(db *sql.DB, invokeShortcut func(string), shortcutsChanged func(
 	logger.G().Info("FlowLens startup initialized")
 
 	rewriteSvc := rewriteservice.New(db)
+	breakpointSvc := breakpointservice.New(db)
 	proxySvc := proxyservice.New(settingSvc)
 	proxyservice.SetRewriteService(proxySvc, rewriteSvc)
+	proxyservice.SetBreakpointService(proxySvc, breakpointSvc)
 	pythonSvc, err := pythonpluginservice.New(db, settingSvc)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Python plugin service: %w", err)
@@ -198,10 +204,11 @@ func newServices(db *sql.DB, invokeShortcut func(string), shortcutsChanged func(
 	lifecycle.Register(appSvc, settingSvc, shortcutSvc, loggingSvc, pythonSvc, proxySvc, memStatsSvc, historySvc, apiCollectionSvc)
 	// The rule reader starts after synchronous database consumers: SQLite's
 	// single connection must not make them wait for rule compilation.
-	lifecycle.Register(rewriteSvc)
+	lifecycle.Register(rewriteSvc, breakpointSvc)
 	return &services{
 		app: appSvc, setting: settingSvc, rewrite: rewriteSvc, proxy: proxySvc, python: pythonSvc,
-		memStats: memStatsSvc, history: historySvc, apiCollection: apiCollectionSvc, logging: loggingSvc,
+		breakpoint: breakpointSvc,
+		memStats:   memStatsSvc, history: historySvc, apiCollection: apiCollectionSvc, logging: loggingSvc,
 		shortcut: shortcutSvc, lifecycle: lifecycle,
 	}, nil
 }
@@ -279,14 +286,16 @@ func startServices(db *sql.DB) (_ *launched, startErr error) {
 				all.app.ConfigureAutoUpdateCheck(autoUpdateCheckConfig(config))
 			},
 		},
-		Storage:        all.proxy,
-		Traffic:        all.proxy,
-		Proxy:          all.proxy,
-		History:        all.history,
-		Requests:       all.proxy,
-		Saved:          all.apiCollection,
-		Collection:     all.apiCollection,
-		Rewrite:        all.rewrite,
+		Storage:    all.proxy,
+		Traffic:    all.proxy,
+		Proxy:      all.proxy,
+		History:    all.history,
+		Requests:   all.proxy,
+		Saved:      all.apiCollection,
+		Collection: all.apiCollection,
+		Rewrite:    all.rewrite,
+		Breakpoint: all.breakpoint, BreakpointQueue: all.breakpoint.Broker,
+		BreakpointChanges: &all.breakpoint.Events.Changed, BreakpointPending: &all.breakpoint.Events.Pending, BreakpointSkipped: &all.breakpoint.Events.Skipped,
 		Plugins:        all.python,
 		Updater:        all.app,
 		MemStats:       all.memStats,
@@ -368,11 +377,14 @@ func openMainWindow(started *launched, shown func()) {
 		Environment:       all.app.GetEnvironmentInfo,
 	})
 	started.application = app
+	breakpointWindow := &breakpointWindowController{all: all, data: data}
+	app.Host.OpenBreakpoints = func() { breakpointWindow.open(0) }
 	icons := widgets.NewProcessIcons(data.Runtime.Jobs, all.proxy.GetProcessIcon)
 	data.ClearProcessIcons = icons.Clear
 	captureWorkspace := capture.New(data, capture.Host{
-		ListLocalIPs: all.setting.ListLocalIPv4Addresses,
-		Resend:       all.proxy.ResendRequest,
+		OpenBreakpoint: breakpointWindow.openTraffic,
+		ListLocalIPs:   all.setting.ListLocalIPv4Addresses,
+		Resend:         all.proxy.ResendRequest,
 		Export: &capture.ExportHost{
 			Generation: all.proxy.GetTrafficExportGeneration, ExportLive: all.proxy.ExportTraffic, ExportHistory: all.history.ExportTraffic,
 			ExportLiveHAR: all.proxy.ExportHAR, ExportHistoryHAR: all.history.ExportHAR,
@@ -473,6 +485,9 @@ func openMainWindow(started *launched, shown func()) {
 	pluginsView.Select = func() { data.Workbench.ShowSection(store.WorkspacePythonPlugins) }
 	app.Surfaces[store.WorkspacePythonPlugins] = shell.Surface{Sidebar: pluginsView.Sidebar, Content: pluginsView.Content}
 	app.Surfaces[store.WorkspaceRewriteRules] = shell.Surface{Sidebar: rules.Sidebar, Content: rules.Content}
+	breakpoints := breakpoint.New(data, ruleview.Host{Kbds: captureWorkspace.Kbds, Select: func() { data.Workbench.ShowSection(store.WorkspaceBreakpoints) }}, app.Dispatcher)
+	app.Surfaces[store.WorkspaceBreakpoints] = shell.Surface{Sidebar: breakpoints.Sidebar, Content: breakpoints.Content}
+	app.Overlays = append(app.Overlays, breakpoints.Overlay)
 	statistics := memstats.New(data.MemStats)
 	statistics.Select = func() { data.Workbench.ShowSection(store.WorkspaceMemStats) }
 	app.Surfaces[store.WorkspaceMemStats] = shell.Surface{Sidebar: statistics.Sidebar, Content: statistics.Content}
@@ -505,6 +520,18 @@ func openMainWindow(started *launched, shown func()) {
 	}
 	window = mygo.NewWindow(options)
 	data.Runtime.Dispatcher.SetMain(window)
+	data.BreakpointQueue.OnCountChanged = breakpointWindow.countChanged
+	data.BreakpointQueue.OnSkipped = func(event breakpointservice.Skipped) {
+		app.Notifier.Warning(locales.BreakpointsSkipped(logic.BreakpointReason(event.Execution.Reason), event.Execution.RuleName))
+	}
+	data.BreakpointQueue.Initialize()
+	mygo.App.OnQuit(func() {
+		data.BreakpointQueue.Cleanup()
+		data.Breakpoint.Cleanup()
+		if breakpointWindow.view != nil {
+			breakpointWindow.view.Cleanup()
+		}
+	})
 	data.Events.Connect(&all.proxy.Events.Live, data.Runtime.Dispatcher.Post)
 	mygo.App.OnQuit(data.Workspace.ConnectPluginLogs(&all.python.Events.Log))
 	data.Proxy.Initialize(&all.proxy.Events)
@@ -555,6 +582,7 @@ func openMainWindow(started *launched, shown func()) {
 	})
 	settingsWindow.blocked, updateWindow.blocked = lifecycle.coordinator.InProgress, lifecycle.coordinator.InProgress
 	settingsWindow.canClose = lifecycle.coordinator.CanQuit
+	breakpointWindow.blocked, breakpointWindow.canClose = lifecycle.coordinator.InProgress, lifecycle.coordinator.CanQuit
 	restartForUpdate := &updateRestartHandler{
 		blocked: func(proceed func()) bool { return lifecycle.blockedByGuards(quitReasonUpdate, proceed) },
 		onMain:  mygo.RunOnMain,
@@ -567,8 +595,9 @@ func openMainWindow(started *launched, shown func()) {
 	data.MemStats.SetActive(data.Workbench.ActiveSection == store.WorkspaceMemStats)
 	data.MemStats.Initialize(&all.memStats.Events.Snapshot, data.Runtime.Dispatcher.PostMain)
 	app.Host.ShutdownUIReady = func() { lifecycle.coordinator.UIReady() }
-	rewriteGuard := &rewriteQuitGuard{view: rules, show: show}
-	lifecycle.guards = append(lifecycle.guards, settingsWindow.quitGuard, rewriteGuard.guard)
+	rewriteGuard := &ruleQuitGuard{view: rules, show: show}
+	breakpointGuard := &ruleQuitGuard{view: breakpoints, show: show}
+	lifecycle.guards = append(lifecycle.guards, settingsWindow.quitGuard, rewriteGuard.guard, breakpointGuard.guard, breakpointWindow.quitGuard)
 
 	mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
 		if lifecycle.BeforeQuit() {
@@ -665,6 +694,9 @@ func prepareShutdown(all *services) error {
 	note("save settings", all.setting.Save())
 	note("stop memory monitoring", all.memStats.Shutdown())
 	note("wait for history maintenance", all.history.Shutdown())
+	if all.breakpoint != nil {
+		note("abort active breakpoints", all.breakpoint.Shutdown())
+	}
 	note("stop proxy services", all.proxy.Shutdown())
 	note("stop Python plugin workers", all.python.Shutdown())
 	return errors.Join(failures...)
