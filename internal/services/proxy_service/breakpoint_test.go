@@ -928,6 +928,7 @@ func waitBreakpoint(t *testing.T, b *breakpointservice.Broker, after uint64) bre
 }
 
 func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
+	const escapedPath = "/caf%C3%A9/edited%2Fpath"
 	for _, secure := range []bool{false, true} {
 		t.Run(fmt.Sprint(secure), func(t *testing.T) {
 			setTestConfigDir(t)
@@ -945,7 +946,7 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 					t.Errorf("upstream: %s %q %v %v", r.URL, data, r.Header, err)
 				}
 				// The edited method and typed raw path reach the rewrite target with its Host.
-				if r.Method != "PUT" || r.URL.EscapedPath() != "/edited%2Fpath" || r.Host != r.Context().Value(http.LocalAddrContextKey).(net.Addr).String() || secure != (r.ProtoMajor == 2) {
+				if r.Method != "PUT" || r.URL.EscapedPath() != escapedPath || r.Host != r.Context().Value(http.LocalAddrContextKey).(net.Addr).String() || secure != (r.ProtoMajor == 2) {
 					t.Errorf("upstream request line: %s %s %s host=%s", r.Proto, r.Method, r.URL.EscapedPath(), r.Host)
 				}
 				w.Header().Set("Content-Type", "text/plain")
@@ -995,13 +996,13 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 			rows := first.Query
 			rows[3].Value = "a b"
 			headers := append(first.Headers, breakpointservice.HeaderField{Name: "X-Test", Value: "first"})
-			body, method, path := "edited request", "PUT", "/edited%2Fpath"
+			body, method, path := "edited request", "PUT", "/caf\u00e9/edited%2Fpath"
 			if err := b.Broker.Resolve(first.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute, Method: &method, Path: &path, Query: &rows, Headers: &headers, Body: textReplacement(body)}); err != nil {
 				t.Fatal(err)
 			}
 			second := waitBreakpoint(t, b.Broker, first.PauseID)
 			loaded, err := b.Broker.ReadBody(t.Context(), second.PauseID)
-			if err != nil || string(loaded) != body || second.URL != target.URL+"/edited%2Fpath?keep=%2f&bare&&q=a+b" || second.Method != "PUT" || second.OriginalMethod != "POST" || second.Path != path {
+			if err != nil || string(loaded) != body || second.URL != target.URL+escapedPath+"?keep=%2f&bare&&q=a+b" || second.Method != "PUT" || second.OriginalMethod != "POST" || second.Path != escapedPath {
 				t.Fatal(second, string(loaded), err)
 			}
 			if entries := s.GetTraffic(); len(entries) != 1 || entries[0].Method != "PUT" || entries[0].URL != second.URL {
@@ -1042,7 +1043,7 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 			entry := entries[0]
-			if entry.BreakpointState != "" || len(entry.BreakpointExecutions) != 3 || entry.ResponseMetricsSource != "downstream" || entry.Response.Metrics.State != HTTPMessageStateCompleted || entry.Method != "PUT" || entry.Path != "/edited/path" {
+			if entry.BreakpointState != "" || len(entry.BreakpointExecutions) != 3 || entry.ResponseMetricsSource != "downstream" || entry.Response.Metrics.State != HTTPMessageStateCompleted || entry.Method != "PUT" || entry.Path != "/caf\u00e9/edited/path" {
 				t.Fatalf("final capture: %+v", entry)
 			}
 		})
@@ -1368,6 +1369,34 @@ func TestBreakpointRequestLineValidation(t *testing.T) {
 			}
 			if major == 2 && (pseudo(m, ":method") != "POST" || pseudo(m, ":path") != "/new%2Fpath?keep=%2f&x=2" || pseudo(m, ":authority") != "example.com") {
 				t.Fatal("pseudo-headers not regenerated", m.result.fields)
+			}
+
+			for _, tt := range []struct{ path, want string }{
+				{"/caf\u00e9/a%2Fb/%7e", "/caf%C3%A9/a%2Fb/%7e"},
+				{"/\u4e2d/a%2fb/%25", "/%E4%B8%AD/a%2fb/%25"},
+				{"/caf\u00e9/%252F/%25", "/caf%C3%A9/%252F/%25"},
+				{"/a{b}/%2f/%25", "/a%7Bb%7D/%2f/%25"},
+				{"/caf%c3%a9/a%2fb/%7e", "/caf%c3%a9/a%2fb/%7e"},
+			} {
+				t.Run(tt.path, func(t *testing.T) {
+					m := message(t, "GET")
+					prepared, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, Path: &tt.path})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer prepared.Close()
+					if err := m.apply(prepared.(*preparedBreakpointDecision)); err != nil {
+						t.Fatal(err)
+					}
+					defer m.req.Body.Close()
+					want := tt.want + "?keep=%2f&x=1"
+					if got := m.req.URL.RequestURI(); got != want {
+						t.Fatalf("typed %q: request target = %q, want %q", tt.path, got, want)
+					}
+					if major == 2 && pseudo(m, ":path") != want {
+						t.Fatalf("HTTP/2 :path = %q, want %q", pseudo(m, ":path"), want)
+					}
+				})
 			}
 
 			for _, tt := range []struct{ from, to, path string }{

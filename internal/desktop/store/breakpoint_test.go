@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -418,6 +420,27 @@ func TestBreakpointTargetAndQueryRowsSync(t *testing.T) {
 	if d.Target != "/a%2Fb?keep=%2f&dup=1&dup=1&flag&q=old" || d.Path != "/a%2Fb" || d.HasChanges() {
 		t.Fatal("restore", d.Target)
 	}
+	// Editing only the path preserves the full table, including edited rows,
+	// disabled rows in place, and added rows with their existing identities.
+	d.QueryRows[0].Enabled = false
+	d.QueryRows[4].Value = "a b"
+	d.AddQuery()
+	d.AddQuery()
+	d.QueryRows[len(d.QueryRows)-1].Key = "new"
+	d.SyncTarget()
+	before, nextID := slices.Clone(d.QueryRows), d.nextRowID
+	d.Target = "/other" + strings.TrimPrefix(d.Target, d.Path)
+	d.SyncTarget()
+	if !slices.Equal(d.QueryRows, before) || d.nextRowID != nextID || sent(d) != d.Target {
+		t.Fatal("path-only edit rebuilt query rows", d.QueryRows, d.Target)
+	}
+	// A row edit made before the same sync still reaches the new target.
+	d.QueryRows[4].Value = "changed again"
+	d.Target = "/next" + strings.TrimPrefix(d.Target, d.Path)
+	d.SyncTarget()
+	if d.Path != "/next" || !strings.Contains(d.Target, "q=changed+again") || sent(d) != d.Target {
+		t.Fatal("path-only edit lost a pending row edit", d.Target)
+	}
 	// Resolve syncs a Target edit even if no frame called SyncTarget first.
 	rt, await := breakpointRuntime(t)
 	var resolved breakpointservice.Decision
@@ -433,6 +456,66 @@ func TestBreakpointTargetAndQueryRowsSync(t *testing.T) {
 	await(func() bool { return !s.Selected().Resolving })
 	if resolved.Path == nil || *resolved.Path != "/synced" || resolved.Query == nil || len(*resolved.Query) != 1 || (*resolved.Query)[0].Key != "k" {
 		t.Fatalf("Resolve did not sync Target: %+v", resolved)
+	}
+}
+
+func TestBreakpointTargetSyncRepeatedQueryRows(t *testing.T) {
+	const count = 4096
+	original := breakpointservice.ParseQuery(strings.Repeat("x&", count-1) + "x")
+	d := &BreakpointMessageDraft{Original: breakpointservice.Pending{Phase: breakpointservice.Request, Method: "GET", Path: "/", Query: original}}
+	d.Restore()
+	d.QueryRows[1].Enabled = false
+	d.AddQuery()
+	d.SyncTarget()
+	d.Target += "&new=1&x&x"
+	d.SyncTarget()
+	if len(d.QueryRows) != count+4 {
+		t.Fatal("query rows lost", len(d.QueryRows))
+	}
+	for i := range count - 1 {
+		want := original[i]
+		if i >= 1 {
+			want = original[i+1]
+		}
+		if d.QueryRows[i].QueryParam != want {
+			t.Fatalf("duplicate row %d lost its ordered identity", i)
+		}
+	}
+	for i := count - 1; i < count+2; i++ {
+		if d.QueryRows[i].RowID <= uint64(count+1) || i > count-1 && d.QueryRows[i].RowID <= d.QueryRows[i-1].RowID {
+			t.Fatal("new rows reused an old identity", d.QueryRows[i])
+		}
+	}
+	last := d.QueryRows[count+2:]
+	if last[0].Enabled || last[0].QueryParam != original[1] || !last[1].Added || last[1].Key != "" || last[1].Value != "" {
+		t.Fatal("disabled or blank added row lost", last)
+	}
+	decision := d.Decision(breakpointservice.Execute)
+	raw, err := breakpointservice.FormatQuery(original, *decision.Query)
+	if err != nil || d.Target != "/?"+raw {
+		t.Fatal("target and sent query differ", err)
+	}
+}
+
+func BenchmarkBreakpointTargetSync(b *testing.B) {
+	for _, count := range []int{1000, 10000, 20000} {
+		for _, edit := range []string{"path", "query"} {
+			b.Run(fmt.Sprintf("%s/%d", edit, count), func(b *testing.B) {
+				raw := strings.Repeat("x&", count-1) + "x"
+				d := &BreakpointMessageDraft{Original: breakpointservice.Pending{Phase: breakpointservice.Request, Method: "GET", Path: "/", Query: breakpointservice.ParseQuery(raw)}}
+				d.Restore()
+				targets := [2]string{"/first?" + raw, "/second?" + raw}
+				if edit == "query" {
+					targets = [2]string{"/?" + raw + "&a=1", "/?" + raw + "&a=2"}
+				}
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; b.Loop(); i++ {
+					d.Target = targets[i%2]
+					d.SyncTarget()
+				}
+			})
+		}
 	}
 }
 

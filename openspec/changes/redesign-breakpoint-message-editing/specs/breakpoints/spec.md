@@ -169,6 +169,14 @@ In a request-phase breakpoint, the executor SHALL display the request without HT
 - **WHEN** the user types a path or query segment with specific percent-encoding in the path-and-query field
 - **THEN** it is forwarded exactly as typed, unless it is not valid raw request-target text, while a row edited in the Query tab is re-encoded individually
 
+#### Scenario: Literal path characters mixed with percent-encoding
+- **WHEN** the user types a path containing both literal non-ASCII characters and valid escapes, such as `/café/a%2Fb/%7e`
+- **THEN** only the literal characters needing encoding are escaped, producing `/caf%C3%A9/a%2Fb/%7e` while preserving the encoded slash and the casing of existing escapes
+
+#### Scenario: Path-only edits preserve query rows
+- **WHEN** the user changes only the path of a target with existing query rows
+- **THEN** the query rows retain their order, IDs, enabled states, and edits without being reconstructed, and any pending row edits are reflected in the updated target
+
 #### Scenario: Invalid path is rejected
 - **WHEN** an edited path is empty, does not start with `/`, or contains whitespace, control characters, `#`, or invalid percent-encoding
 - **THEN** validation fails, the item stays paused with the error displayed and the underlying request untouched, and the user can fix and retry

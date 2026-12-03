@@ -65,9 +65,9 @@ func validateBreakpointMethod(paused, method string) error {
 	return nil
 }
 
-// breakpointPath validates a raw escaped origin-form path. It returns the
-// decoded path and, like url.URL, a RawPath only when the default encoding
-// differs from what was typed.
+// breakpointPath validates an origin-form path, escaping literal characters
+// while preserving existing percent-encoding. RawPath is needed only when the
+// result differs from the default encoding of the decoded path.
 func breakpointPath(raw string) (path, rawPath string, err error) {
 	if !strings.HasPrefix(raw, "/") {
 		return "", "", errors.New("request path must start with /")
@@ -82,6 +82,24 @@ func breakpointPath(raw string) (path, rawPath string, err error) {
 	}
 	if path, err = url.PathUnescape(raw); err != nil {
 		return "", "", errors.New("request path has invalid percent-encoding")
+	}
+	if (&url.URL{Path: path, RawPath: raw}).EscapedPath() != raw {
+		// RawPath must itself be escaped. Encode only literal spans so an
+		// existing %2F never becomes a path separator when mixed with Unicode.
+		var encoded strings.Builder
+		encoded.Grow(len(raw))
+		for rest := raw; ; {
+			index := strings.IndexByte(rest, '%')
+			if index < 0 {
+				encoded.WriteString((&url.URL{Path: rest}).EscapedPath())
+				break
+			}
+			encoded.WriteString((&url.URL{Path: rest[:index]}).EscapedPath())
+			// PathUnescape above already validated every escape.
+			encoded.WriteString(rest[index : index+3])
+			rest = rest[index+3:]
+		}
+		raw = encoded.String()
 	}
 	if (&url.URL{Path: path}).EscapedPath() != raw {
 		rawPath = raw

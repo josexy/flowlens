@@ -165,40 +165,49 @@ func (d *BreakpointMessageDraft) querySignature() string {
 // Call it once per frame before the request line builds. A typed segment
 // keeps the ID of the first unused enabled row with the same raw text, so
 // untouched segments keep their encoding; disabled and blank added rows stay
-// after the typed ones.
+// after the typed ones. A path-only edit keeps the query table intact.
 func (d *BreakpointMessageDraft) SyncTarget() {
 	if d.Original.Phase != breakpointservice.Request {
 		return
 	}
+	queryEdited := false
 	if d.Target != d.seenTarget {
 		path, query, _ := strings.Cut(d.Target, "?")
+		_, previousQuery, _ := strings.Cut(d.seenTarget, "?")
 		d.Path = path
-		used := make(map[int]bool, len(d.QueryRows))
-		var typed, kept []BreakpointQueryRow
-		for _, param := range breakpointservice.ParseQuery(query) {
-			param.RowID = 0
-			for i, old := range d.QueryRows {
-				if !used[i] && old.Enabled && !old.Added && old.RawSegment == param.RawSegment {
-					used[i], param.RowID = true, old.RowID
-					break
+		queryEdited = query != previousQuery
+		if queryEdited {
+			// Consume each segment's row IDs in order, including duplicates,
+			// without rescanning the table for every typed segment.
+			available := make(map[string][]uint64, len(d.QueryRows))
+			var kept []BreakpointQueryRow
+			for _, old := range d.QueryRows {
+				if !old.Enabled || old.Added && old.Key == "" && old.Value == "" {
+					kept = append(kept, old)
+				} else if !old.Added {
+					available[old.RawSegment] = append(available[old.RawSegment], old.RowID)
 				}
 			}
-			if param.RowID == 0 {
-				d.nextRowID++
-				param.RowID = d.nextRowID
+			params := breakpointservice.ParseQuery(query)
+			typed := make([]BreakpointQueryRow, 0, len(params)+len(kept))
+			for _, param := range params {
+				if ids := available[param.RawSegment]; len(ids) > 0 {
+					param.RowID = ids[0]
+					available[param.RawSegment] = ids[1:]
+				} else {
+					d.nextRowID++
+					param.RowID = d.nextRowID
+				}
+				typed = append(typed, BreakpointQueryRow{Enabled: true, QueryParam: param})
 			}
-			typed = append(typed, BreakpointQueryRow{Enabled: true, QueryParam: param})
+			d.QueryRows = append(typed, kept...)
 		}
-		for i, old := range d.QueryRows {
-			if !used[i] && (!old.Enabled || old.Added && old.Key == "" && old.Value == "") {
-				kept = append(kept, old)
-			}
-		}
-		d.QueryRows = append(typed, kept...)
-	} else if d.querySignature() != d.seenRows {
+	}
+	rows := d.querySignature()
+	if !queryEdited && rows != d.seenRows {
 		d.Target = d.renderTarget()
 	}
-	d.seenTarget, d.seenRows = d.Target, d.querySignature()
+	d.seenTarget, d.seenRows = d.Target, rows
 }
 
 func (d *BreakpointMessageDraft) QueryChanged() bool {
