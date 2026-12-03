@@ -6,6 +6,7 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/ruleview"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
+	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/locales"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -16,6 +17,9 @@ import (
 type View struct {
 	*ruleview.View[store.BreakpointRule, *store.BreakpointRule]
 	Data *store.Store
+
+	editorKey    string
+	methodChoice widgets.SelectState[string]
 }
 
 // New returns the section of a window.
@@ -28,9 +32,12 @@ func New(data *store.Store, host ruleview.Host, dispatcher *shortcuts.Dispatcher
 		EnableAll: locales.BreakpointRulesEnableAll,
 		NoRules:   locales.BreakpointRulesNoRules,
 		QuitTitle: locales.BreakpointRulesQuitTitle,
-		Badges:    badges,
-		Tools:     v.tools,
-		Form:      v.form,
+		Search: func(rule *store.BreakpointRule) string {
+			return rule.Name + "\n" + rule.Method + "\n" + rule.URLPattern
+		},
+		Badges: badges,
+		Tools:  v.tools,
+		Form:   v.form,
 		FieldError: func(code string) string {
 			if code == store.BreakpointErrorPhaseRequired {
 				return locales.BreakpointsPhaseRequired()
@@ -42,11 +49,14 @@ func New(data *store.Store, host ruleview.Host, dispatcher *shortcuts.Dispatcher
 }
 
 func badges(c *ui.Context, theme nui.Theme, rule *store.BreakpointRule) {
+	if rule.Method != "" {
+		nui.Badge(c.Key("method"), theme, rule.Method, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Subtle, Size: nui.SM})
+	}
 	if rule.BreakRequest {
-		nui.Badge(c.Key("request"), theme, "REQ", nui.BadgeOptions{Color: nui.Primary, Variant: nui.Subtle, Size: nui.SM})
+		nui.Badge(c.Key("request"), theme, locales.BreakpointsPhaseRequest(), nui.BadgeOptions{Color: nui.Primary, Variant: nui.Subtle, Size: nui.SM})
 	}
 	if rule.BreakResponse {
-		nui.Badge(c.Key("response"), theme, "RES", nui.BadgeOptions{Color: nui.Info, Variant: nui.Subtle, Size: nui.SM})
+		nui.Badge(c.Key("response"), theme, locales.BreakpointsPhaseResponse(), nui.BadgeOptions{Color: nui.Info, Variant: nui.Subtle, Size: nui.SM})
 	}
 }
 

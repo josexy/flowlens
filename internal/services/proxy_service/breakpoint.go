@@ -63,7 +63,7 @@ func (s *ProxyService) matchBreakpointRequest(req *http.Request) []breakpointser
 	if s.breakpointService == nil || req == nil || req.URL == nil || req.Method == http.MethodConnect || strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
 		return nil
 	}
-	return s.breakpointService.Snapshot().Match(req.URL.String())
+	return s.breakpointService.Snapshot().Match(req.Method, req.URL.String())
 }
 func hasResponseBreakpoint(rules []breakpointservice.Rule) bool {
 	return slices.ContainsFunc(rules, func(r breakpointservice.Rule) bool { return r.BreakResponse })

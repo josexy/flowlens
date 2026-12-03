@@ -31,7 +31,7 @@ func NewBreakpointStore(rt Runtime, backend BreakpointBackend, connect Topic[bre
 	rules := NewRuleStore[BreakpointRule, *BreakpointRule](rt, RuleKind[BreakpointRule]{
 		Job: "breakpoint",
 		New: func(name string) BreakpointRule {
-			return BreakpointRule{Name: name, URLPattern: "*://api.example.com/*", BreakRequest: true}
+			return BreakpointRule{Name: name, Method: "ALL", URLPattern: "*://api.example.com/*", BreakRequest: true}
 		},
 		Same: breakpointservice.SameContent,
 		Check: func(rule *BreakpointRule) string {

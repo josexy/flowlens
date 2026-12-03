@@ -44,7 +44,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { rules.Shutdown() })
-	if _, err := rules.SaveRule(breakpointservice.Rule{Name: "API debugging", URLPattern: "*://api.example.com/*", BreakRequest: true, BreakResponse: true}, 0); err != nil {
+	if _, err := rules.SaveRule(breakpointservice.Rule{Name: "API debugging", Method: "POST", URLPattern: "*://api.example.com/*", BreakRequest: true, BreakResponse: true}, 0); err != nil {
 		t.Fatal(err)
 	}
 	rt := store.NewRuntime()
@@ -96,14 +96,18 @@ func TestRuleSaveDeleteAndQuitGuard(t *testing.T) {
 	}
 	f.tester.Frame()
 	s.SelectedRule().Name = "New pause"
+	s.SelectedRule().Method = "PUT"
 	s.SelectedRule().URLPattern = "*"
 	f.tester.Frame()
 	if err := f.tester.Click(locales.CommonSave()); err != nil {
 		t.Fatal(err)
 	}
 	f.await(t, func() bool { return !s.Busy() && !s.HasDirtyDrafts() })
-	if len(s.State.Rules) != 2 {
-		t.Fatal("save did not persist")
+	if len(s.State.Rules) != 2 || s.State.Rules[1].Method != "PUT" {
+		t.Fatalf("save did not persist method: %+v", s.State.Rules)
+	}
+	if !f.tester.HasText("PUT") || !f.tester.HasText("POST") {
+		t.Fatalf("method badges missing: %v", f.tester.Texts())
 	}
 	s.SelectedRule().Name = "Unsaved"
 	f.tester.Frame()
@@ -153,6 +157,41 @@ func TestRenderBreakpoints(t *testing.T) {
 				f.tester.Frame()
 			})
 		})
+	}
+}
+
+func TestMethodSelectAndSearch(t *testing.T) {
+	f := newFixture(t)
+	s := f.data.Breakpoint
+	if s.SelectedRule().Method != "POST" {
+		t.Fatalf("initial method = %q, want POST", s.SelectedRule().Method)
+	}
+	if err := f.tester.Click(locales.RewriteRulesMethod()); err != nil {
+		t.Fatal(err)
+	}
+	f.tester.Frame()
+	if err := f.tester.Click("DELETE"); err != nil {
+		t.Fatal(err)
+	}
+	f.tester.Frame()
+	if s.SelectedRule().Method != "DELETE" || !s.IsDirty(s.SelectedID) {
+		t.Fatalf("method selection did not update dirty draft: %+v", s.SelectedRule())
+	}
+	if err := f.tester.Click(locales.CommonSave()); err != nil {
+		t.Fatal(err)
+	}
+	f.await(t, func() bool { return !s.Busy() && !s.HasDirtyDrafts() })
+	if s.State.Rules[0].Method != "DELETE" {
+		t.Fatalf("saved method = %q, want DELETE", s.State.Rules[0].Method)
+	}
+	if err := f.tester.Click(locales.RewriteRulesSearch()); err != nil {
+		t.Fatal(err)
+	}
+	f.tester.Frame()
+	f.tester.Type("delete")
+	f.tester.Frame()
+	if rows := f.view.Rows(); len(rows) != 1 || rows[0].Rule.Method != "DELETE" {
+		t.Fatalf("search by method did not match rule: %+v", rows)
 	}
 }
 

@@ -17,13 +17,13 @@ Breakpoints apply **only to decrypted live HTTP/HTTPS proxy traffic**. Request E
 
 ## Matching and Order
 
-- **Single upfront match:** Enabled rules are matched once against the original client URL; rewritten or edited URLs are never rematched. The pattern syntax is the rewrite rules' syntax: `*` matches any text, `\*` matches a literal `*`, and `?` is literal. Scheme and authority ignore case; path and query keep case and raw encoding. Patterns are 1–16,384 UTF-8 bytes.
+- **Single upfront match:** Enabled rules are matched once against the original HTTP method and client URL; rewritten or edited URLs are never rematched. Supported methods match rewrite rules (`ALL`, `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, `TRACE`), and `CONNECT` and WebSocket upgrades never match even for `ALL`. The pattern syntax is the rewrite rules' syntax: `*` matches any text, `\*` matches a literal `*`, and `?` is literal. Scheme and authority ignore case; path and query keep case and raw encoding. Patterns are 1–16,384 UTF-8 bytes.
 - **Order:** Request rewrites run before request breakpoints, and response rewrites before response breakpoints. Within a phase, matching rules run top to bottom, and each receives the previous rule's committed edits.
 - **Master switch:** Turning it off stops later pauses, including later rules and phases of exchanges already in flight. **Disable & Execute All** saves the off state and releases every admitted item unchanged in one step.
 
 ## Persistence and Startup
 
-SQLite stores the master switch and revision in `breakpoint_state` and ordered rules in `breakpoint_rules`. New databases and new rules start disabled. A rule needs a nonblank name of at most 256 UTF-8 bytes, a valid pattern, and at least one phase (`Request` or `Response`).
+SQLite stores the master switch and revision in `breakpoint_state` and ordered rules in `breakpoint_rules`. New databases and new rules start disabled with method `ALL` (existing tables predating the `method` column are upgraded in place with default `ALL`). A rule needs a nonblank name of at most 256 UTF-8 bytes, a supported HTTP method, a valid pattern, and at least one phase (`Request` or `Response`).
 
 - Mutations validate, compile, commit against the expected revision, publish an immutable snapshot, and emit a change event.
 - A saved rule that cannot be decoded or compiled stays visible with its reason and never executes.

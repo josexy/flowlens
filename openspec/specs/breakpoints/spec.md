@@ -11,7 +11,11 @@ The Breakpoints section SHALL list saved rules in execution order with a master 
 
 #### Scenario: New breakpoint rule defaults
 - **WHEN** the user creates a new breakpoint rule
-- **THEN** the rule starts disabled and requires a non-empty name, a valid URL pattern, and at least one of Request or Response enabled before saving
+- **THEN** the rule starts disabled with HTTP method `ALL` and requires a non-empty name, a supported HTTP method (`ALL`, `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, or `TRACE`), a valid URL pattern, and at least one of Request or Response enabled before saving
+
+#### Scenario: Existing rules migrate with method ALL
+- **WHEN** FlowLens opens an existing SQLite database whose `breakpoint_rules` table predates the `method` column
+- **THEN** FlowLens adds the `method` column with default `ALL` and preserves all existing breakpoint rules without data loss
 
 #### Scenario: Toggles and reordering persist immediately
 - **WHEN** the user toggles the master switch, toggles a rule switch, or reorders rules
@@ -22,14 +26,14 @@ The Breakpoints section SHALL list saved rules in execution order with a master 
 - **THEN** the error is shown, rule editing is blocked, and the proxy does not start
 
 #### Scenario: Unsupported persisted rule
-- **WHEN** a saved breakpoint rule cannot be compiled or decoded
+- **WHEN** a saved breakpoint rule cannot be compiled or decoded (including an unsupported HTTP method or URL pattern)
 - **THEN** it remains visible with its unavailable reason, cannot execute, and is not silently deleted when other rules change
 
 ### Requirement: Breakpoint rule editing and drafts
-Breakpoint rule edits SHALL remain drafts until saved, support reverting to saved values, retain drafts when switching rules, and detect external revision conflicts. The editor SHALL contain the name, URL pattern, and Request/Response phase controls.
+Breakpoint rule edits SHALL remain drafts until saved, support reverting to saved values, retain drafts when switching rules, and detect external revision conflicts. The editor SHALL contain the name, an HTTP method selector to the left of the URL pattern field, and Request/Response phase controls, and the rule list SHALL show each rule's method badge and match method in sidebar search.
 
 #### Scenario: Switching rules preserves drafts
-- **WHEN** the user edits one rule and selects another rule
+- **WHEN** the user edits one rule (including changing its HTTP method) and selects another rule
 - **THEN** the first rule's draft is retained and marked unsaved
 
 #### Scenario: Deleting a dirty rule
@@ -41,11 +45,15 @@ Breakpoint rule edits SHALL remain drafts until saved, support reverting to save
 - **THEN** the editor shows a warning that broad patterns can stall system-proxy traffic
 
 ### Requirement: Scope and ordered single-match evaluation
-Breakpoints SHALL apply only to decrypted live HTTP and HTTPS proxy exchanges and SHALL match enabled rules once against the original client URL in top-to-bottom order.
+Breakpoints SHALL apply only to decrypted live HTTP and HTTPS proxy exchanges and SHALL match enabled rules once against the original client HTTP method and original client URL in top-to-bottom order.
 
 #### Scenario: Out-of-scope traffic bypasses breakpoints
 - **WHEN** traffic comes from the HTTP Request Editor, Resend, WebSocket upgrades or frames, `CONNECT` tunnels, raw TCP tunnels, or non-decrypted passthrough hosts
-- **THEN** no breakpoint rule matches or pauses that traffic
+- **THEN** no breakpoint rule matches or pauses that traffic (even when a rule uses method `ALL`)
+
+#### Scenario: Method filtering matches ALL or exact HTTP method
+- **WHEN** an enabled breakpoint rule specifies a concrete HTTP method such as `POST` and another specifies `ALL`
+- **THEN** a `GET` request matching the URL pattern matches only the `ALL` rule, while a `POST` request matches both in top-to-bottom order
 
 #### Scenario: Multiple matching rules execute in order
 - **WHEN** an exchange matches two enabled request-phase rules in top-to-bottom order

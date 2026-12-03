@@ -231,7 +231,7 @@ Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS prox
 
 ### Create and Run a Breakpoint
 
-1. Create a rule, name it, enter a URL pattern such as `*://api.example.com/*`, and choose **Request**, **Response**, or both.
+1. Create a rule, name it, choose an HTTP method (default `ALL`), enter a URL pattern such as `*://api.example.com/*`, and choose **Request**, **Response**, or both.
 2. Save (`Primary+S`), enable the rule, and turn on **Enable breakpoints**. New rules start disabled.
 3. To change the order, clear the search filter and drag rules. Matching rules run top to bottom after rewrite rules, and each passes its edits to the next.
 4. When matching traffic arrives, **Breakpoints Executor** opens. Edit the request's query parameters, headers, or text body, or the response's status code, headers, or text body. Then choose **Execute**, **Skip Remaining** (execute and skip later rules in this phase), or **Abort**.

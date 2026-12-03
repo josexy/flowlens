@@ -590,7 +590,7 @@ func TestBreakpointPreparingDrainDoesNotPause(t *testing.T) {
 					t.Errorf("preparing drain published Paused: %s", entry.BreakpointState)
 				}
 			}
-			paused, err := s.runBreakpoints(t.Context(), &m, b.Snapshot().Match(req.URL.String()), req.URL.String(), x)
+			paused, err := s.runBreakpoints(t.Context(), &m, b.Snapshot().Match(req.Method, req.URL.String()), req.URL.String(), x)
 			if err != nil || paused {
 				t.Fatalf("preparing drain reported paused=%v: %v", paused, err)
 			}
@@ -640,6 +640,9 @@ func attachBreakpointRules(t *testing.T, s *ProxyService, rules ...breakpointser
 		t.Fatal(err)
 	}
 	for _, rule := range rules {
+		if rule.Method == "" {
+			rule.Method = "ALL"
+		}
 		st, err = b.SaveRule(rule, st.Revision)
 		if err != nil {
 			t.Fatal(err)
@@ -1356,5 +1359,71 @@ func TestProxyShutdownInterruptsStartWaitingForBreakpoints(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("shutdown deadlocked with proxy startup waiting for rules")
 		}
+	}
+}
+
+func TestBreakpointMethodFiltering(t *testing.T) {
+	setTestConfigDir(t)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, r.Method)
+	}))
+	defer origin.Close()
+	s := newTestProxyService(t, nil)
+	b := attachBreakpointRules(t, s, breakpointservice.Rule{
+		Name:         "post only",
+		Method:       "POST",
+		URLPattern:   origin.URL + "/items*",
+		BreakRequest: true,
+	})
+	client := startRecordingTestProxy(t, s)
+	t.Cleanup(func() { b.Broker.ResolveAll(breakpointservice.Abort) })
+
+	// Non-matching method passes straight through without pausing.
+	resp, err := client.Get(origin.URL + "/items")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || string(body) != "GET" {
+		t.Fatalf("GET response = (%q, %v), want (GET, nil)", string(body), err)
+	}
+	if _, items := b.Broker.List(); len(items) != 0 {
+		t.Fatalf("GET paused unexpectedly: %+v", items)
+	}
+
+	// Matching method pauses and resumes on Execute.
+	done := make(chan string, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		r, err := client.Post(origin.URL+"/items", "text/plain", strings.NewReader("payload"))
+		if err != nil {
+			errCh <- err
+			return
+		}
+		data, err := io.ReadAll(r.Body)
+		r.Body.Close()
+		if err != nil {
+			errCh <- err
+			return
+		}
+		done <- string(data)
+	}()
+	item := waitBreakpoint(t, b.Broker, 0)
+	if item.Method != "POST" || item.RuleName != "post only" {
+		t.Fatalf("unexpected paused item: %+v", item)
+	}
+	if err := b.Broker.Resolve(item.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-errCh:
+		t.Fatal(err)
+	case got := <-done:
+		if got != "POST" {
+			t.Fatalf("POST response = %q, want POST", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("POST did not complete after Execute")
 	}
 }

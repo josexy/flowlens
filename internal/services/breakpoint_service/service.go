@@ -34,12 +34,12 @@ func New(db *sql.DB) *BreakpointService {
 	s.Broker = newBroker(&s.Events)
 	s.Set = ruleset.New[Rule, *Rule](db, ruleset.Kind[Rule, *urlpattern.Matcher]{
 		Name:    "breakpoint",
-		Columns: []string{"break_request", "break_response"},
+		Columns: []string{"method", "break_request", "break_response"},
 		Scan: func(rule *Rule) ([]any, func() error) {
-			return []any{&rule.BreakRequest, &rule.BreakResponse}, nil
+			return []any{&rule.Method, &rule.BreakRequest, &rule.BreakResponse}, nil
 		},
 		Values: func(rule *Rule) ([]any, error) {
-			return []any{rule.BreakRequest, rule.BreakResponse}, nil
+			return []any{rule.Method, rule.BreakRequest, rule.BreakResponse}, nil
 		},
 		Same:    SameContent,
 		Compile: compileRule,
@@ -76,7 +76,7 @@ func (s *BreakpointService) Shutdown() error {
 
 // SameContent reports whether two rules have the same editable content.
 func SameContent(a, b Rule) bool {
-	return a.Name == b.Name && a.URLPattern == b.URLPattern && a.BreakRequest == b.BreakRequest && a.BreakResponse == b.BreakResponse
+	return a.Name == b.Name && a.Method == b.Method && a.URLPattern == b.URLPattern && a.BreakRequest == b.BreakRequest && a.BreakResponse == b.BreakResponse
 }
 
 // DisableAndResolveAll persists the master switch before atomically closing

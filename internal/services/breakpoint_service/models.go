@@ -6,8 +6,9 @@ import "github.com/josexy/flowlens/internal/pkg/ruleset"
 
 type Rule struct {
 	ruleset.Meta
-	BreakRequest  bool `json:"breakRequest"`
-	BreakResponse bool `json:"breakResponse"`
+	Method        string `json:"method"`
+	BreakRequest  bool   `json:"breakRequest"`
+	BreakResponse bool   `json:"breakResponse"`
 }
 
 // State is one revision of the breakpoint rules.

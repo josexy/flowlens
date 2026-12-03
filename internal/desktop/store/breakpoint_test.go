@@ -51,7 +51,7 @@ func TestBreakpointRulesNeedAPhaseAndDisableExecutesAll(t *testing.T) {
 	s.Initialize()
 	await(s.Ready)
 	s.Create("first")
-	if rule := s.SelectedRule(); !rule.BreakRequest || rule.BreakResponse || rule.URLPattern != "*://api.example.com/*" {
+	if rule := s.SelectedRule(); rule.Method != "ALL" || !rule.BreakRequest || rule.BreakResponse || rule.URLPattern != "*://api.example.com/*" {
 		t.Fatalf("new rule: %+v", rule)
 	}
 	s.SelectedRule().BreakRequest = false
