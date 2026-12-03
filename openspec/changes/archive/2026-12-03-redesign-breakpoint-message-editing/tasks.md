@@ -89,6 +89,9 @@ Interpretations to confirm in review:
 
 Remaining risks: a path swapped for a FIFO between `stat` and `open` can still block validation briefly; an already compressed file is compressed again unless the user removes or changes `Content-Encoding`; binary bodies cannot be inspected in the executor (the traffic detail still offers Hex after release); native acceptance (7.3) remains open.
 
-## Workflow follow-up
+## Archive record
 
-- After review and acceptance, archive the change with the `openspec-archive-change` workflow and run `openspec validate --specs --strict --no-interactive` on the synchronized specs.
+- Archived on 2026-12-03 using the `spec-driven` schema, with the user's explicit approval to synchronize specs and retain the incomplete native acceptance record.
+- Synchronized `breakpoints` into `openspec/specs/breakpoints/spec.md`: four requirements added, three modified, and two removed. All delta requirements match the main spec; its title, Purpose, and unrelated requirements remain unchanged.
+- The change passed `openspec validate redesign-breakpoint-message-editing --strict --no-interactive` before synchronization. After synchronization, `openspec validate --specs --strict --no-interactive` passed all 19 specs, and `git diff --check` passed.
+- Task completion remains 26/27. Task 7.3 remains unchecked: manual native acceptance on Windows, macOS, and Linux is still outstanding. The existing acceptance evidence and limitations above are retained; archiving does not mark that acceptance complete.
