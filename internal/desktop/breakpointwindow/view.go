@@ -36,6 +36,7 @@ type View struct {
 	selected       uint64
 	tab            string
 	code           *widgets.CodeView
+	codePlain      bool // code holds text too large to highlight, checked per edit
 	locked         bool
 	bodyRevision   uint64
 	queueWidth     float32
@@ -404,14 +405,16 @@ func (v *View) body(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDr
 	if text && v.code == nil {
 		v.code = widgets.NewCodeView("plaintext", false)
 		v.code.SetText(d.BodyText)
-		v.code.SetWordWrap(!widgets.RequiresPlainText(d.BodyText))
 		v.configureCode(d.BodyText, draftContentType(d))
+		v.code.SetWordWrap(!v.codePlain)
 		v.code.OnChange = func(text string) {
 			d.BodyText, d.BodyEdited = text, true
 			v.configureCode(text, draftContentType(d))
 		}
 	} else if text {
-		v.code.SetLanguage(codeLanguage(d.BodyText, draftContentType(d)))
+		// Only the Content-Type header can change without an edit, so skip
+		// rescanning the body text every frame.
+		v.code.SetLanguage(codeLanguage(v.codePlain, draftContentType(d)))
 	}
 	widgets.PaneToolbar(c.Key("body-type"), func() {
 		label := locales.WorkspaceHttpRequestBodyType()
@@ -541,16 +544,17 @@ func draftContentType(d *store.BreakpointMessageDraft) string {
 	return d.Original.Body.ContentType
 }
 
-func codeLanguage(text, contentType string) string {
-	if widgets.RequiresPlainText(text) {
+func codeLanguage(plain bool, contentType string) string {
+	if plain {
 		return "plaintext"
 	}
 	return logic.EditorLanguage(logic.ClassifyBody(contentType, false))
 }
 
 func (v *View) configureCode(text, contentType string) {
-	v.code.SetLanguage(codeLanguage(text, contentType))
-	if widgets.RequiresPlainText(text) {
+	v.codePlain = widgets.RequiresPlainText(text)
+	v.code.SetLanguage(codeLanguage(v.codePlain, contentType))
+	if v.codePlain {
 		v.code.SetWordWrap(false)
 	}
 }

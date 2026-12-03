@@ -690,12 +690,16 @@ func TestExecutorBodyTypesAndNoHexView(t *testing.T) {
 	// Syntax highlighting follows the draft's edited Content-Type header.
 	d.HeaderRows = []logic.EditableRow{{Enabled: true, Key: "Content-Type", Value: "application/json"}}
 	f.tester.Frame()
-	if got := codeLanguage(d.BodyText, draftContentType(d)); got != "json" {
+	if got := codeLanguage(f.view.codePlain, draftContentType(d)); f.view.codePlain || got != "json" {
 		t.Fatal("draft Content-Type did not update language", got)
 	}
 	d.HeaderRows = nil
-	if got := codeLanguage(d.BodyText, draftContentType(d)); got != "plaintext" {
+	if got := codeLanguage(f.view.codePlain, draftContentType(d)); got != "plaintext" {
 		t.Fatal("removed Content-Type kept old language", got)
+	}
+	// Large text stays plain whatever the Content-Type, without a per-frame rescan.
+	if got := codeLanguage(true, "application/json"); got != "plaintext" {
+		t.Fatal("large text was highlighted", got)
 	}
 	code := f.view.code
 	code.State().Buffer.Edit(codeeditor.Edit{Start: 0, End: 0, Text: "replacement"})
