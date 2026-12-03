@@ -3,14 +3,15 @@ package breakpointwindow
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/josexy/flowlens/internal/desktop/inspect"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -24,27 +25,31 @@ import (
 )
 
 type View struct {
-	Inspect          inspect.Dependencies
-	Notifier         widgets.Notifier
-	Data             *store.Store
-	Frame            widgets.WindowFrame
-	Close            func()
-	Now              time.Time
-	selected         uint64
-	tab, bodyTab     string
-	code             *widgets.CodeView
-	hex              *inspect.HexView
-	loaded, editable bool
-	bodyRevision     uint64
-	queueWidth       float32
-	status           widgets.SelectState[int]
-	list             ui.ListState
-	active, prompt   bool
-	quit             func(bool)
+	Notifier widgets.Notifier
+	Data     *store.Store
+	Frame    widgets.WindowFrame
+	Close    func()
+	// PickFile asks for a body file; an empty path means canceled.
+	PickFile func() (string, error)
+	// ResolveFile reads the facts of a chosen body file.
+	ResolveFile    func(path string) (*logic.RequestFileValue, error)
+	Now            time.Time
+	selected       uint64
+	tab            string
+	code           *widgets.CodeView
+	locked         bool
+	bodyRevision   uint64
+	queueWidth     float32
+	status         widgets.SelectState[int]
+	method         widgets.SelectState[string]
+	bodyType       widgets.SelectState[breakpointservice.BodyKind]
+	list           ui.ListState
+	active, prompt bool
+	quit           func(bool)
 }
 
 func New(data *store.Store) *View {
-	return &View{Data: data, Now: time.Now(), tab: "headers", bodyTab: "text", queueWidth: 290}
+	return &View{Data: data, Now: time.Now(), tab: "headers", queueWidth: 290}
 }
 
 // SetActive runs the elapsed-time ticker only while visible with waiting work.
@@ -72,7 +77,10 @@ func (v *View) SetActive(active bool) {
 		}
 	}, nil)
 }
-func (v *View) ResetBody()              { v.code = nil; v.hex = nil; v.selected = 0; v.loaded = false }
+func (v *View) ResetBody() {
+	v.code, v.selected = nil, 0
+	v.Data.Runtime.Jobs.Cancel("breakpoint-window:file")
+}
 func (v *View) Cleanup()                { v.SetActive(false); v.ResetBody() }
 func (v *View) AskClose()               { v.prompt = true; v.quit = nil }
 func (v *View) AskQuit(done func(bool)) { v.prompt = true; v.quit = done }
@@ -84,8 +92,8 @@ func (v *View) Build(c *ui.Context) {
 	if v.selected != queue.SelectedID {
 		v.ResetBody()
 		v.selected = queue.SelectedID
-		v.tab, v.bodyTab = "headers", "text"
-		v.status = widgets.SelectState[int]{}
+		v.tab = "headers"
+		v.status, v.method = widgets.SelectState[int]{}, widgets.SelectState[string]{}
 	}
 	ui.Column(c.Key("breakpoint-window")).Fill().Background(theme.Background).Children(func() {
 		v.Frame.Build(c, theme)
@@ -164,13 +172,15 @@ func (v *View) editor(c *ui.Context, theme nui.Theme) {
 		return
 	}
 	busy := d.Resolving || queue.BulkBusy
+	request := d.Original.Phase == breakpointservice.Request
+	if request {
+		d.SyncTarget()
+	}
 	ui.Row(c.Key("request-line")).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(6).Padding(4, 8).Background(theme.MutedBackground).BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
 		ui.Row(c.Key("url-group")).Grow(1).Basis(0).MinWidth(0).Height(max(32, apptheme.TextSize(c, 14)*1.5+8)).AlignItems(ui.Center).Border(1, theme.Border).Radius(4).Background(theme.Background).Clip().Children(func() {
-			if d.Original.Phase == breakpointservice.Request {
-				color := apptheme.MethodColor(d.Original.Method)
-				ui.Box(c.Key("method")).Shrink(0).FillHeight().PaddingX(10).Center().Background(color.Alpha(0.1).Over(theme.Background)).BorderWidth(0, 1, 0, 0).BorderColor(theme.Border).Children(func() {
-					ui.Text(c, d.Original.Method).Bold().FontSize(apptheme.TextSize(c, 13)).TextColor(color)
-				})
+			if request {
+				widgets.MethodSelect(c, theme, &d.Method, &v.method, methodOptions(d.Original.Method), busy || d.Original.Method == "HEAD")
+				v.target(c, theme, d, busy)
 			} else {
 				options := v.status.Prepare(strconv.Itoa(d.Original.StatusCode), func() []nui.Option[int] { return statusOptions(d.Original.StatusCode) })
 				ui.Box(c.Key("status-group")).Width(80).Shrink(0).FillHeight().Background(theme.MutedBackground).BorderWidth(0, 1, 0, 0).BorderColor(theme.Border).Children(func() {
@@ -179,8 +189,8 @@ func (v *View) editor(c *ui.Context, theme nui.Theme) {
 						UI: nui.Styles{nui.Root: {Radius: nui.Set[float32](0), FontSize: nui.Set(apptheme.TextSize(c, 13)), Weight: nui.Set(600), Foreground: nui.Set(theme.Text)}},
 					}).Fill()
 				})
+				ui.Box(c.Key("url")).Grow(1).Basis(0).MinWidth(0).PaddingX(8).Children(func() { highlightedURL(c, theme, d.Original.URL) })
 			}
-			ui.Box(c.Key("url")).Grow(1).Basis(0).MinWidth(0).PaddingX(8).Children(func() { highlightedURL(c, theme, d.Original.URL) })
 			if d.Original.OriginalURL != d.Original.URL {
 				nui.Badge(c, theme, locales.BreakpointsRewritten(), nui.BadgeOptions{Color: nui.Info, Variant: nui.Soft, Size: nui.XS}).Shrink(0)
 			}
@@ -190,9 +200,11 @@ func (v *View) editor(c *ui.Context, theme nui.Theme) {
 		nui.Tooltip(c, theme, skip, locales.BreakpointsExecuteSkipHint(), nui.TooltipOptions{})
 		nui.Button(c.Key("abort"), theme, locales.BreakpointsAbort(), nui.ButtonOptions{Size: nui.SM, Leading: lucide.Ban(), Disabled: busy, Color: nui.Error, Variant: nui.Outline}).Shrink(0).OnClick(func() { queue.Resolve(breakpointservice.Abort) })
 	})
-	if v.editable != d.BodyEditable() || v.bodyRevision != d.BodyRevision {
-		v.code, v.hex, v.loaded = nil, nil, false
-		v.editable, v.bodyRevision = d.BodyEditable(), d.BodyRevision
+	// The text editor survives body type switches, but not a revert or a
+	// change in whether the body can be replaced.
+	if v.locked != d.BodyLocked() || v.bodyRevision != d.BodyRevision {
+		v.code = nil
+		v.locked, v.bodyRevision = d.BodyLocked(), d.BodyRevision
 	}
 	if d.Error != "" || queue.Error != "" {
 		ui.Column(c.Key("errors")).FillWidth().Padding(6, 8).Gap(4).Children(func() {
@@ -208,7 +220,7 @@ func (v *View) editor(c *ui.Context, theme nui.Theme) {
 	if d.Original.Phase == breakpointservice.Response {
 		headerTitle, headerTab, bodyTitle = locales.RewriteRulesResponseHeaders(), locales.DetailResponseHeaders(), locales.DetailResponseBody()
 	}
-	if !d.Bodyless() && (len(d.BodyText) > 0 || len(d.BodyData) > 0 || (!d.BodyLoaded && d.Original.Body.Size > 0)) {
+	if bodyMarked(d) {
 		bodyTitle += " •"
 	}
 	tabs := []nui.TabItem{{ID: "headers", Label: fmt.Sprintf("%s(%d)", headerTab, len(d.HeaderRows))}, {ID: "body", Label: bodyTitle}}
@@ -225,7 +237,7 @@ func (v *View) editor(c *ui.Context, theme nui.Theme) {
 		case "headers":
 			v.headers(c, theme, d, headerTitle)
 		case "body":
-			v.body(c, theme, d)
+			v.body(c, theme, d, busy)
 		case "original":
 			v.originalRequest(c, theme, d)
 		}
@@ -275,13 +287,16 @@ func (v *View) originalRequest(c *ui.Context, theme nui.Theme, d *store.Breakpoi
 	widgets.PaneTitle(c, theme, locales.BreakpointsOriginalRequest(), nil)
 	ui.Scroll(c.Key("original-summary")).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().Padding(12).Gap(12).Children(func() {
-			for i, row := range [][2]string{
-				{locales.DetailMethod(), d.Original.Method},
+			methods := [][2]string{{locales.DetailMethod(), d.Original.Method}}
+			if d.Original.OriginalMethod != "" && d.Original.OriginalMethod != d.Original.Method {
+				methods = [][2]string{{locales.BreakpointsOriginalMethod(), d.Original.OriginalMethod}, {locales.BreakpointsFinalMethod(), d.Original.Method}}
+			}
+			for i, row := range append(methods, [][2]string{
 				{locales.BreakpointsOriginalURL(), d.Original.OriginalURL},
 				{locales.BreakpointsFinalURL(), d.Original.URL},
 				{locales.DetailProtocol(), d.Original.Protocol},
 				{locales.BreakpointsRule(), fmt.Sprintf("%s (%d/%d)", d.Original.RuleName, d.Original.RuleIndex, d.Original.RuleCount)},
-			} {
+			}...) {
 				ui.Column(c.Key(i)).FillWidth().Gap(3).Children(func() {
 					ui.Text(c, row[0]).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
 					ui.Text(c, row[1]).FillWidth().Selectable().FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Text)
@@ -291,15 +306,68 @@ func (v *View) originalRequest(c *ui.Context, theme nui.Theme, d *store.Breakpoi
 	})
 }
 
+// statusOptions lists the registered codes a response can change to, and the
+// paused code when it is not one of them.
 func statusOptions(original int) []nui.Option[int] {
-	var options []nui.Option[int]
-	for code := 200; code <= 599; code++ {
+	options := make([]nui.Option[int], 0, len(breakpointservice.EditableStatusCodes)+1)
+	for _, code := range breakpointservice.EditableStatusCodes {
 		options = append(options, nui.Option[int]{Value: code, Label: strconv.Itoa(code)})
 	}
-	if !slices.ContainsFunc(options, func(o nui.Option[int]) bool { return o.Value == original }) {
+	if !breakpointservice.IsEditableStatus(original) {
 		options = append(options, nui.Option[int]{Value: original, Label: strconv.Itoa(original)})
 	}
 	return options
+}
+
+// methodOptions lists the methods a request can change to, and the paused
+// method when it is not one of them. HEAD is offered only to keep it.
+func methodOptions(original string) []string {
+	if slices.Contains(breakpointservice.EditableMethods, original) {
+		return breakpointservice.EditableMethods
+	}
+	return append(slices.Clone(breakpointservice.EditableMethods), original)
+}
+
+// requestOrigin is the fixed scheme and authority of a request URL.
+func requestOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// target is the fixed origin followed by the editable path and query.
+func (v *View) target(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft, busy bool) {
+	origin := requestOrigin(d.Original.URL)
+	ui.Row(c.Key("target")).Grow(1).Basis(0).MinWidth(0).FillHeight().AlignItems(ui.Center).PaddingX(8).Children(func() {
+		ui.Text(c, origin).SingleLine().Shrink(1).MinWidth(0).Selectable().FontSize(apptheme.TextSize(c, 13)).TextColor(theme.Muted)
+		ui.Box(c).Grow(1).Basis(0).MinWidth(80).Children(func() {
+			nui.Input(c, theme, &d.Target, nui.InputOptions{
+				Label: locales.BreakpointsTarget(), Placeholder: locales.BreakpointsTargetPlaceholder(), Variant: nui.None, Size: nui.SM, Disabled: busy,
+				UI: nui.Styles{nui.Root: {PaddingX: nui.Set[float32](0)}},
+				Style: func(_, editor, _, _ ui.Element) {
+					editor.FontSize(apptheme.TextSize(c, 13)).TextRanges(widgets.TargetTextRanges(origin, d.Target, theme)...)
+				},
+			}).FillWidth()
+		})
+	})
+}
+
+// bodyMarked reports whether the body tab marks content: text to send, a
+// chosen file, or an original body that is kept.
+func bodyMarked(d *store.BreakpointMessageDraft) bool {
+	switch {
+	case d.Bodyless():
+		return false
+	case d.BodyLocked():
+		return d.Original.Body.Size != 0
+	case d.BodyType == breakpointservice.BodyText:
+		return d.BodyText != "" || !d.BodyLoaded && d.InitialBodyType() == breakpointservice.BodyText && d.Original.Body.Size > 0
+	case d.BodyType == breakpointservice.BodyFile:
+		return d.BodyFile != nil || d.InitialBodyType() == breakpointservice.BodyFile && d.Original.Body.Size > 0
+	}
+	return false
 }
 
 func (v *View) query(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft) {
@@ -331,66 +399,136 @@ func validHeaderName(name, protocol string) bool {
 	return true
 }
 
-func (v *View) body(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft) {
-	if d.Bodyless() {
-		ui.Column(c.Key("bodyless")).Fill().Center().Children(func() {
-			widgets.EmptyState(c, theme, nui.EmptyOptions{Icon: lucide.File(), Title: locales.BreakpointsBodyless()})
-		})
-		return
-	}
-	if d.BodyLoading {
-		ui.Column(c.Key("loading")).Fill().Center().Children(func() {
-			ui.Text(c, locales.RewriteRulesLoading()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-		})
-		return
-	}
-	editable := d.BodyEditable()
-	if !d.BodyLoaded && !editable {
-		message := locales.BreakpointsReadOnlyBody(logic.BreakpointBodyReason(d.Original.Body.Reason))
-		if d.Original.Body.Availability == "streaming" {
-			message = locales.BreakpointsStreamingBody()
-		}
-		ui.Column(c.Key("unavailable")).Fill().Center().Children(func() {
-			widgets.EmptyState(c, theme, nui.EmptyOptions{Icon: lucide.Lock(), Title: message})
-		})
-		return
-	}
-	if !editable {
-		ui.Column(c.Key("read-only")).FillWidth().Shrink(0).Padding(8).Children(func() {
-			nui.Alert(c, theme, nui.AlertOptions{Description: locales.BreakpointsReadOnlyBody(logic.BreakpointBodyReason(d.Original.Body.Reason)), Color: nui.Warning, Variant: nui.Subtle})
-		})
-	}
-	if !d.BodyLoaded {
-		return
-	}
-	widgets.TabStrip(c.Key("body-tabs"), theme, &v.bodyTab, []nui.TabItem{{ID: "text", Label: locales.FilterText()}, {ID: "hex", Label: locales.DetailHex()}}, widgets.TabStripOptions{})
-	if v.code == nil || !v.loaded {
-		v.code = widgets.NewCodeView("plaintext", !editable)
-		text := d.BodyText
-		if !editable {
-			text = string(d.BodyData)
-		}
-		v.code.SetText(text)
-		v.code.SetWordWrap(!widgets.RequiresPlainText(text))
-		v.configureCode(text, d.Original.Body.ContentType)
-		v.loaded = true
+func (v *View) body(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft, busy bool) {
+	locked := d.BodyLocked()
+	text := !locked && !d.BodyLoading && d.BodyType == breakpointservice.BodyText
+	if text && v.code == nil {
+		v.code = widgets.NewCodeView("plaintext", false)
+		v.code.SetText(d.BodyText)
+		v.code.SetWordWrap(!widgets.RequiresPlainText(d.BodyText))
+		v.configureCode(d.BodyText, d.Original.Body.ContentType)
 		v.code.OnChange = func(text string) {
 			d.BodyText, d.BodyEdited = text, true
 			v.configureCode(text, d.Original.Body.ContentType)
 		}
-		deps := v.Inspect
-		deps.Runtime, deps.Settings, deps.Notifier = v.Data.Runtime, v.Data.Settings, &v.Notifier
-		v.hex = inspect.NewHexView(deps)
 	}
-	if v.bodyTab == "hex" {
-		text := d.BodyText
-		if !editable {
-			text = string(d.BodyData)
+	widgets.PaneToolbar(c.Key("body-type"), func() {
+		label := locales.WorkspaceHttpRequestBodyType()
+		ui.Text(c, label).Shrink(1).MinWidth(0).SingleLine().FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
+		options := v.bodyType.Prepare(c.Locale(), func() []nui.Option[breakpointservice.BodyKind] {
+			return []nui.Option[breakpointservice.BodyKind]{
+				{Value: breakpointservice.BodyNone, Label: locales.WorkspaceHttpRequestBodyTypeNone()},
+				{Value: breakpointservice.BodyText, Label: locales.WorkspaceHttpRequestBodyTypeText()},
+				{Value: breakpointservice.BodyFile, Label: locales.WorkspaceHttpRequestBodyTypeFile()},
+			}
+		})
+		nui.Select(c.Key("type"), theme, &d.BodyType, options, nui.SelectOptions{Label: label, Size: nui.XS, Disabled: locked || busy || d.BodyLoading}).Width(150).Shrink(1).MinWidth(0)
+	}, func() {
+		if text {
+			widgets.WordWrapButton(c, theme, v.code)
 		}
-		v.hex.Build(c, theme, v.selected, text, !editable)
+	})
+	centered := func(key string, icon *ui.SVG, title string) {
+		ui.Column(c.Key(key)).FillWidth().Grow(1).Basis(0).MinHeight(0).Center().Children(func() {
+			widgets.EmptyState(c, theme, nui.EmptyOptions{Icon: icon, Title: title})
+		})
+	}
+	switch {
+	case d.Bodyless():
+		centered("bodyless", lucide.File(), locales.BreakpointsBodyless())
+	case locked:
+		message := locales.BreakpointsReadOnlyBody(logic.BreakpointBodyReason(d.Original.Body.Reason))
+		if d.Original.Body.Availability == "streaming" {
+			message = locales.BreakpointsStreamingBody()
+		}
+		centered("unavailable", lucide.Lock(), message)
+	case d.BodyLoading:
+		ui.Column(c.Key("loading")).FillWidth().Grow(1).Basis(0).MinHeight(0).Center().Children(func() {
+			ui.Text(c, locales.RewriteRulesLoading()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
+		})
+	case d.BodyType == breakpointservice.BodyNone:
+		centered("none", lucide.CircleSlash(), locales.BreakpointsNoBody())
+	case text:
+		widgets.PaneContent(c.Key("text"), func() {
+			v.code.Build(c, theme, v.Data.Settings.CodeFont())
+		})
+	default:
+		widgets.PaneContent(c.Key("file"), func() { v.fileBody(c, theme, d) })
+	}
+}
+
+func (v *View) fileBody(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft) {
+	var summary func()
+	if d.InitialBodyType() == breakpointservice.BodyFile {
+		body := d.Original.Body
+		summary = func() {
+			ui.Icon(c, lucide.FileBox()).Size(28, 28).TextColor(theme.Muted)
+			ui.Text(c, locales.BreakpointsOriginalBody()).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Text)
+			details := []string{locales.WorkspaceHttpRequestFileSize() + ": " + logic.FormatFileSize(body.Size)}
+			if body.ContentType != "" {
+				details = append(details, "Content-Type: "+body.ContentType)
+			}
+			if body.Reason != "" {
+				details = append(details, logic.BreakpointBodyReason(body.Reason))
+			}
+			for i, line := range details {
+				ui.Text(c.Key(i), line).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted).Selectable()
+			}
+			ui.Text(c, locales.BreakpointsOriginalBodyHint()).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
+		}
+	}
+	widgets.FileDropArea(c, theme, "file-drop", widgets.FileDropOptions{
+		File:     d.BodyFile,
+		Summary:  summary,
+		OnChoose: func() { v.chooseFile(d, "") },
+		OnDrop: func(paths []string) {
+			if path := strings.TrimSpace(paths[0]); path != "" {
+				v.chooseFile(d, path)
+			} else {
+				v.Notifier.Error(locales.WorkspaceHttpRequestFilePathUnresolved())
+			}
+		},
+		OnClear: d.ClearFile,
+	})
+}
+
+// chooseFile picks a file when path is empty, then resolves it in the
+// background. The result applies only to the same selected draft with no
+// later choice, clear, or revert.
+func (v *View) chooseFile(d *store.BreakpointMessageDraft, path string) {
+	if v.ResolveFile == nil || path == "" && v.PickFile == nil {
 		return
 	}
-	v.code.Build(c, theme, v.Data.Settings.CodeFont()).Grow(1).Basis(0).MinHeight(0)
+	fresh, queue := d.BeginFileChoice(), v.Data.BreakpointQueue
+	pick, resolve := v.PickFile, v.ResolveFile
+	runtime.Run(v.Data.Runtime.Jobs, "breakpoint-window:file", func(context.Context) (*logic.RequestFileValue, error) {
+		if path == "" {
+			picked, err := pick()
+			if err != nil || strings.TrimSpace(picked) == "" {
+				return nil, err
+			}
+			path = picked
+		}
+		file, err := resolve(path)
+		if err != nil || file == nil {
+			return nil, err
+		}
+		if file.Size > breakpointservice.MaxBodyBytes {
+			return nil, errors.New(locales.BreakpointsFileTooLarge(file.Name))
+		}
+		return file, nil
+	}, func(file *logic.RequestFileValue, err error) {
+		if queue.Selected() != d || !fresh() {
+			return
+		}
+		if err != nil {
+			v.Notifier.Error(err.Error())
+			return
+		}
+		if file != nil {
+			d.BodyFile = file
+		}
+	})
 }
 
 func (v *View) configureCode(text, contentType string) {

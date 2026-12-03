@@ -49,6 +49,9 @@ type BodyInfo struct {
 	Size                                 int64
 }
 type TrafficRef struct{ CaptureGeneration, TrafficID uint64 }
+
+// Pending describes a paused exchange. Path is the effective escaped request
+// path, and OriginalMethod is the method the client sent.
 type Pending struct {
 	PauseID                            uint64
 	State                              ItemState
@@ -56,6 +59,7 @@ type Pending struct {
 	RuleID, RuleName                   string
 	RuleIndex, RuleCount               int
 	Method, URL, OriginalURL, Protocol string
+	Path, OriginalMethod               string
 	StatusCode                         int
 	Headers                            []HeaderField
 	Query                              []QueryParam
@@ -63,13 +67,32 @@ type Pending struct {
 	Traffic                            *TrafficRef
 	StartedAtMicros                    int64
 }
+
+// BodyKind is the type of a body replacement.
+type BodyKind string
+
+const (
+	BodyNone BodyKind = "none"
+	BodyText BodyKind = "text"
+	BodyFile BodyKind = "file"
+)
+
+// BodyReplacement replaces a whole body. A file is read during validation.
+type BodyReplacement struct {
+	Kind     BodyKind
+	Text     string // BodyText
+	FilePath string // BodyFile
+}
 type Decision struct {
 	Action Action
 	// Nil means unchanged. A pointer to an empty slice/string means clear it.
+	Method *string
+	// Path is the raw escaped request path.
+	Path       *string
 	Headers    *[]HeaderField
 	Query      *[]QueryParam
 	StatusCode *int
-	BodyText   *string
+	Body       *BodyReplacement
 }
 
 // PreparedDecision owns any newly prepared resources. The proxy provides an
@@ -148,9 +171,17 @@ func cloneDecision(d Decision) Decision {
 		v := *d.StatusCode
 		d.StatusCode = &v
 	}
-	if d.BodyText != nil {
-		v := *d.BodyText
-		d.BodyText = &v
+	if d.Method != nil {
+		v := *d.Method
+		d.Method = &v
+	}
+	if d.Path != nil {
+		v := *d.Path
+		d.Path = &v
+	}
+	if d.Body != nil {
+		v := *d.Body
+		d.Body = &v
 	}
 	return d
 }

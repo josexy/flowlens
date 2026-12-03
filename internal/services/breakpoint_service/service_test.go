@@ -3,6 +3,7 @@ package breakpointservice
 import (
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/josexy/flowlens/internal/pkg/database"
@@ -120,6 +121,97 @@ func TestOrderedMatches(t *testing.T) {
 	} {
 		if got := s.Snapshot().Match(tt.method, tt.url); len(got) != tt.count {
 			t.Fatalf("match %s %q: %+v", tt.method, tt.url, got)
+		}
+	}
+}
+
+func TestEditableMethodsAndStatusCodes(t *testing.T) {
+	if slices.Contains(EditableMethods, "HEAD") || slices.Contains(EditableMethods, "CONNECT") {
+		t.Fatal("HEAD or CONNECT offered", EditableMethods)
+	}
+	for _, tt := range []struct {
+		from, to string
+		change   bool
+	}{
+		{"GET", "HEAD", true}, {"HEAD", "GET", true}, {"HEAD", "HEAD", false}, {"GET", "POST", false}, {"PROPFIND", "PROPFIND", false},
+	} {
+		if IsHEADChange(tt.from, tt.to) != tt.change {
+			t.Errorf("IsHEADChange(%s, %s)", tt.from, tt.to)
+		}
+	}
+	if len(EditableStatusCodes) != 58 || !slices.IsSorted(EditableStatusCodes) {
+		t.Fatal("status codes", len(EditableStatusCodes))
+	}
+	for _, tt := range []struct {
+		code  int
+		valid bool
+	}{
+		{100, false}, {103, false}, {199, false}, {200, true}, {209, false}, {226, true}, {304, true}, {306, false}, {418, true}, {451, true}, {509, false}, {511, true}, {599, false}, {600, false},
+	} {
+		if IsEditableStatus(tt.code) != tt.valid {
+			t.Errorf("IsEditableStatus(%d)", tt.code)
+		}
+	}
+}
+
+func TestQueryParseAndFormat(t *testing.T) {
+	original := ParseQuery("keep=%2f&bare&&q=old&dup=1&dup=1&bad=%zz&sp=a+b")
+	if len(original) != 8 || original[1] != (QueryParam{RowID: 2, Key: "bare", RawSegment: "bare"}) || original[2].RawSegment != "" || original[6].Value != "%zz" || original[7].Value != "a b" {
+		t.Fatal(original)
+	}
+	if ParseQuery("") != nil {
+		t.Fatal("empty query has rows")
+	}
+	format := func(edited []QueryParam) string {
+		t.Helper()
+		raw, err := FormatQuery(original, edited)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	// Untouched rows, duplicates, bare flags, and empty segments keep raw text.
+	if got := format(original); got != "keep=%2f&bare&&q=old&dup=1&dup=1&bad=%zz&sp=a+b" {
+		t.Fatal(got)
+	}
+	edited := slices.Clone(original)
+	edited[3].Value = "a b&c"
+	edited[1].HasEquals = true
+	if got := format(edited); got != "keep=%2f&bare=&&q=a+b%26c&dup=1&dup=1&bad=%zz&sp=a+b" {
+		t.Fatal(got)
+	}
+	for _, tt := range []struct {
+		name string
+		row  QueryParam
+		want string
+	}{
+		{"typed escape", QueryParam{Key: "q", Value: "a b", RawSegment: "q=a%20b", HasEquals: true}, "q=a%20b"},
+		{"typed plus", QueryParam{Key: "q", Value: "a b", RawSegment: "q=a+b", HasEquals: true}, "q=a+b"},
+		{"typed slash", QueryParam{Key: "path", Value: "/x/y", RawSegment: "path=/x/y", HasEquals: true}, "path=/x/y"},
+		{"typed bare flag", QueryParam{Key: "flag", RawSegment: "flag"}, "flag"},
+		{"typed empty segment", QueryParam{}, ""},
+		{"typed empty value", QueryParam{Key: "e", RawSegment: "e=", HasEquals: true}, "e="},
+		{"space re-encoded", QueryParam{Key: "q", Value: "a b", RawSegment: "q=a b", HasEquals: true}, "q=a+b"},
+		{"hash re-encoded", QueryParam{Key: "q", Value: "a#b", RawSegment: "q=a#b", HasEquals: true}, "q=a%23b"},
+		{"bad escape re-encoded", QueryParam{Key: "q", Value: "%zz", RawSegment: "q=%zz", HasEquals: true}, "q=%25zz"},
+		{"non-ASCII re-encoded", QueryParam{Key: "q", Value: "é", RawSegment: "q=é", HasEquals: true}, "q=%C3%A9"},
+		{"stale segment re-encoded", QueryParam{Key: "q", Value: "new value", RawSegment: "q=old", HasEquals: true}, "q=new+value"},
+		{"blank row", QueryParam{HasEquals: true}, "="},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.row.RowID = 100
+			if got := format([]QueryParam{tt.row}); got != tt.want {
+				t.Fatalf("got %q want %q", got, tt.want)
+			}
+		})
+	}
+	// A blank added row is left out by the caller; the original stays exact.
+	if got := format(slices.Clone(original)); got != "keep=%2f&bare&&q=old&dup=1&dup=1&bad=%zz&sp=a+b" {
+		t.Fatal(got)
+	}
+	for _, rows := range [][]QueryParam{{{RowID: 0, Key: "a"}}, {{RowID: 1, Key: "keep"}, {RowID: 1, Key: "keep"}}} {
+		if _, err := FormatQuery(original, rows); err == nil {
+			t.Fatal("invalid row IDs accepted", rows)
 		}
 	}
 }

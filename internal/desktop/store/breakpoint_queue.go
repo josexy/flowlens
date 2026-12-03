@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
@@ -21,18 +22,27 @@ type BreakpointQueryRow struct {
 	Added   bool
 	breakpointservice.QueryParam
 }
+
+// BreakpointMessageDraft is the editable copy of one paused exchange. Target
+// is the path and query shown in the request line; SyncTarget keeps it and the
+// query rows equal.
 type BreakpointMessageDraft struct {
 	Original                                       breakpointservice.Pending
+	Method, Path, Target                           string
 	QueryRows                                      []BreakpointQueryRow
 	HeaderRows                                     []logic.EditableRow
 	StatusCode                                     int
+	BodyType                                       breakpointservice.BodyKind
 	BodyText                                       string
-	BodyData                                       []byte
+	BodyFile                                       *logic.RequestFileValue
 	BodyEdited, BodyLoaded, BodyLoading, Resolving bool
 	Error                                          string
 	nextRowID                                      uint64
 	originalBodyText                               string
+	initialBodyType                                breakpointservice.BodyKind
 	BodyRevision                                   uint64
+	fileGuard                                      uint64
+	seenTarget, seenRows                           string
 }
 
 func (d *BreakpointMessageDraft) AddQuery() {
@@ -44,12 +54,34 @@ func (d *BreakpointMessageDraft) Bodyless() bool {
 	return d.Original.Phase == breakpointservice.Response && (d.Original.Method == "HEAD" || d.StatusCode == 204 || d.StatusCode == 304 || d.StatusCode < 200)
 }
 
-func (d *BreakpointMessageDraft) BodyEditable() bool {
-	if d.Bodyless() {
-		return false
+// newBody reports a body-bearing status on a response paused as 204 or 304.
+func (d *BreakpointMessageDraft) newBody() bool {
+	return !d.Bodyless() && d.Original.Phase == breakpointservice.Response && (d.Original.StatusCode == 204 || d.Original.StatusCode == 304)
+}
+
+// BodyLocked reports that the body cannot be replaced: the method or status
+// allows no body, or its bytes were not buffered.
+func (d *BreakpointMessageDraft) BodyLocked() bool {
+	return d.Bodyless() || !d.newBody() && d.Original.Body.Availability != "available"
+}
+
+// InitialBodyType is the body type of the paused body: None when it is empty,
+// Text when it can be edited as text, and File (the original) otherwise.
+func (d *BreakpointMessageDraft) InitialBodyType() breakpointservice.BodyKind {
+	return d.initialBodyType
+}
+
+func (d *BreakpointMessageDraft) initialType() breakpointservice.BodyKind {
+	body := d.Original.Body
+	switch {
+	case d.Original.Phase == breakpointservice.Response && (d.Original.Method == "HEAD" || d.Original.StatusCode == 204 || d.Original.StatusCode == 304 || d.Original.StatusCode < 200):
+		return breakpointservice.BodyNone
+	case body.Availability == "available" && body.Size == 0:
+		return breakpointservice.BodyNone
+	case body.Editable:
+		return breakpointservice.BodyText
 	}
-	newBody := d.Original.Phase == breakpointservice.Response && (d.Original.StatusCode == 204 || d.Original.StatusCode == 304)
-	return newBody || d.Original.Body.Editable
+	return breakpointservice.BodyFile
 }
 
 func (d *BreakpointMessageDraft) RestoreQuery() {
@@ -68,13 +100,105 @@ func (d *BreakpointMessageDraft) RestoreHeaders() {
 }
 
 // Restore discards only edits; the loaded body snapshot and in-flight read stay
-// owned by this draft until it is deselected or resolved.
+// owned by this draft until it is deselected or resolved. A pending file
+// choice is discarded.
 func (d *BreakpointMessageDraft) Restore() {
+	d.Method, d.Path = d.Original.Method, d.Original.Path
 	d.RestoreQuery()
 	d.RestoreHeaders()
+	d.Target = d.renderTarget()
+	d.seenTarget, d.seenRows = d.Target, d.querySignature()
 	d.StatusCode = d.Original.StatusCode
-	d.BodyText, d.BodyEdited, d.Error = d.originalBodyText, false, ""
+	d.initialBodyType = d.initialType()
+	d.BodyType, d.BodyText, d.BodyFile, d.BodyEdited, d.Error = d.initialBodyType, d.originalBodyText, nil, false, ""
+	d.fileGuard++
 	d.BodyRevision++
+}
+
+// BeginFileChoice starts choosing a body file. The returned check is true
+// only while no later choice, clear, revert, or deselection happened.
+func (d *BreakpointMessageDraft) BeginFileChoice() func() bool {
+	d.fileGuard++
+	seen := d.fileGuard
+	return func() bool { return d.fileGuard == seen }
+}
+
+// ClearFile discards the chosen body file and any pending choice.
+func (d *BreakpointMessageDraft) ClearFile() {
+	d.fileGuard++
+	d.BodyFile = nil
+}
+
+// sentQuery is the query as it will be sent: enabled rows without blank
+// added ones.
+func (d *BreakpointMessageDraft) sentQuery() []breakpointservice.QueryParam {
+	var query []breakpointservice.QueryParam
+	for _, r := range d.QueryRows {
+		if r.Enabled && (!r.Added || r.Key != "" || r.Value != "") {
+			query = append(query, r.QueryParam)
+		}
+	}
+	return query
+}
+
+func (d *BreakpointMessageDraft) renderTarget() string {
+	query := d.sentQuery()
+	if len(query) == 0 {
+		return d.Path
+	}
+	raw, err := breakpointservice.FormatQuery(d.Original.Query, query)
+	if err != nil {
+		return d.Target
+	}
+	return d.Path + "?" + raw
+}
+
+func (d *BreakpointMessageDraft) querySignature() string {
+	var b strings.Builder
+	for _, r := range d.QueryRows {
+		fmt.Fprintf(&b, "%t %t %d %q %q %q %t\n", r.Enabled, r.Added, r.RowID, r.Key, r.Value, r.RawSegment, r.HasEquals)
+	}
+	return b.String()
+}
+
+// SyncTarget keeps Target and the query rows equal, whichever was edited.
+// Call it once per frame before the request line builds. A typed segment
+// keeps the ID of the first unused enabled row with the same raw text, so
+// untouched segments keep their encoding; disabled and blank added rows stay
+// after the typed ones.
+func (d *BreakpointMessageDraft) SyncTarget() {
+	if d.Original.Phase != breakpointservice.Request {
+		return
+	}
+	if d.Target != d.seenTarget {
+		path, query, _ := strings.Cut(d.Target, "?")
+		d.Path = path
+		used := make(map[int]bool, len(d.QueryRows))
+		var typed, kept []BreakpointQueryRow
+		for _, param := range breakpointservice.ParseQuery(query) {
+			param.RowID = 0
+			for i, old := range d.QueryRows {
+				if !used[i] && old.Enabled && !old.Added && old.RawSegment == param.RawSegment {
+					used[i], param.RowID = true, old.RowID
+					break
+				}
+			}
+			if param.RowID == 0 {
+				d.nextRowID++
+				param.RowID = d.nextRowID
+			}
+			typed = append(typed, BreakpointQueryRow{Enabled: true, QueryParam: param})
+		}
+		for i, old := range d.QueryRows {
+			if !used[i] && (!old.Enabled || old.Added && old.Key == "" && old.Value == "") {
+				kept = append(kept, old)
+			}
+		}
+		d.QueryRows = append(typed, kept...)
+	} else if d.querySignature() != d.seenRows {
+		d.Target = d.renderTarget()
+	}
+	d.seenTarget, d.seenRows = d.Target, d.querySignature()
 }
 
 func (d *BreakpointMessageDraft) QueryChanged() bool {
@@ -102,10 +226,40 @@ func (d *BreakpointMessageDraft) HeadersChanged() bool {
 }
 
 func (d *BreakpointMessageDraft) HasChanges() bool {
-	return d.QueryChanged() || d.HeadersChanged() || d.StatusCode != d.Original.StatusCode || d.BodyEdited || d.BodyText != d.originalBodyText || d.Error != ""
+	return d.Method != d.Original.Method || d.Path != d.Original.Path || d.QueryChanged() || d.HeadersChanged() || d.StatusCode != d.Original.StatusCode ||
+		d.BodyType != d.initialBodyType || d.BodyEdited || d.BodyText != d.originalBodyText || d.BodyFile != nil || d.Error != ""
 }
+
+// body is the body replacement to send, nil when the body forwards unchanged.
+func (d *BreakpointMessageDraft) body() *breakpointservice.BodyReplacement {
+	if d.BodyLocked() {
+		return nil
+	}
+	switch d.BodyType {
+	case breakpointservice.BodyNone:
+		if d.initialBodyType == breakpointservice.BodyNone {
+			return nil
+		}
+	case breakpointservice.BodyText:
+		if d.initialBodyType == breakpointservice.BodyText && d.BodyText == d.originalBodyText {
+			return nil
+		}
+		return &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyText, Text: d.BodyText}
+	case breakpointservice.BodyFile:
+		if d.BodyFile != nil {
+			return &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyFile, FilePath: d.BodyFile.Path}
+		}
+		if d.initialBodyType == breakpointservice.BodyFile {
+			return nil
+		}
+		// Validation reports the missing choice where other errors show.
+		return &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyFile}
+	}
+	return &breakpointservice.BodyReplacement{Kind: d.BodyType}
+}
+
 func (d *BreakpointMessageDraft) Decision(action breakpointservice.Action) breakpointservice.Decision {
-	decision := breakpointservice.Decision{Action: action}
+	decision := breakpointservice.Decision{Action: action, Body: d.body()}
 	var headers []breakpointservice.HeaderField
 	for _, r := range d.HeaderRows {
 		if r.Enabled && r.Key != "" {
@@ -116,22 +270,20 @@ func (d *BreakpointMessageDraft) Decision(action breakpointservice.Action) break
 		decision.Headers = &headers
 	}
 	if d.Original.Phase == breakpointservice.Request {
-		var query []breakpointservice.QueryParam
-		for _, r := range d.QueryRows {
-			if r.Enabled && (!r.Added || r.Key != "" || r.Value != "") {
-				query = append(query, r.QueryParam)
-			}
+		if d.Method != d.Original.Method {
+			method := d.Method
+			decision.Method = &method
 		}
-		if !slices.Equal(query, d.Original.Query) {
+		if d.Path != d.Original.Path {
+			path := d.Path
+			decision.Path = &path
+		}
+		if query := d.sentQuery(); !slices.Equal(query, d.Original.Query) {
 			decision.Query = &query
 		}
 	} else if d.StatusCode != d.Original.StatusCode {
 		status := d.StatusCode
 		decision.StatusCode = &status
-	}
-	if d.BodyEdited && d.BodyEditable() {
-		text := d.BodyText
-		decision.BodyText = &text
 	}
 	return decision
 }
@@ -258,18 +410,26 @@ func (s *BreakpointQueueStore) Select(id uint64) {
 		return
 	}
 	if s.SelectedID != id {
-		if old := s.Selected(); old != nil && !old.BodyEdited {
-			old.BodyText = ""
-			old.originalBodyText = ""
-			old.BodyData = nil
-			old.BodyLoaded = false
-			old.BodyLoading = false
+		if old := s.Selected(); old != nil {
+			// A pending file choice belongs to the selection it started in.
+			old.fileGuard++
+			if !old.BodyEdited {
+				old.BodyText = ""
+				old.originalBodyText = ""
+				old.BodyLoaded = false
+				old.BodyLoading = false
+			}
 		}
 		s.rt.Jobs.Cancel("breakpoint-queue:body")
 		s.SelectedID = id
 	}
 	d := s.Selected()
-	if d.BodyLoaded || d.BodyLoading || d.Original.Body.Availability == "streaming" || d.Original.Body.Truncated {
+	if d.BodyLoaded || d.BodyLoading {
+		return
+	}
+	// Only text bodies are read; other bytes never enter the interface.
+	if !d.Original.Body.Editable {
+		d.BodyLoaded = true
 		return
 	}
 	d.BodyLoading = true
@@ -284,12 +444,8 @@ func (s *BreakpointQueueStore) Select(id uint64) {
 			return
 		}
 		d.BodyLoaded = true
-		if d.Original.Body.Editable {
-			d.originalBodyText = string(data)
-			d.BodyText = d.originalBodyText
-		} else {
-			d.BodyData = data
-		}
+		d.originalBodyText = string(data)
+		d.BodyText = d.originalBodyText
 	})
 }
 func (s *BreakpointQueueStore) Resolve(action breakpointservice.Action) {

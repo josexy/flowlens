@@ -680,6 +680,28 @@ func (msgs Messages) BreakpointsExecutor() string {
 	return Catalog.Format(msgs.locale, "breakpointsExecutor", nil)
 }
 
+// BreakpointsFileTooLarge says "{name} exceeds 8 MiB"
+// in the language the app shows.
+func BreakpointsFileTooLarge(name string) string {
+	return In(i18n.Locale()).BreakpointsFileTooLarge(name)
+}
+
+// BreakpointsFileTooLarge says "{name} exceeds 8 MiB"
+// in the language of msgs.
+func (msgs Messages) BreakpointsFileTooLarge(name string) string {
+	return Catalog.Format(msgs.locale, "breakpointsFileTooLarge", map[string]any{"name": name})
+}
+
+// BreakpointsFinalMethod says "Final method"
+// in the language the app shows.
+func BreakpointsFinalMethod() string { return In(i18n.Locale()).BreakpointsFinalMethod() }
+
+// BreakpointsFinalMethod says "Final method"
+// in the language of msgs.
+func (msgs Messages) BreakpointsFinalMethod() string {
+	return Catalog.Format(msgs.locale, "breakpointsFinalMethod", nil)
+}
+
 // BreakpointsFinalURL says "Final URL"
 // in the language the app shows.
 func BreakpointsFinalURL() string { return In(i18n.Locale()).BreakpointsFinalURL() }
@@ -700,6 +722,16 @@ func (msgs Messages) BreakpointsHTTP1Note() string {
 	return Catalog.Format(msgs.locale, "breakpointsHTTP1Note", nil)
 }
 
+// BreakpointsNoBody says "Sent without a body."
+// in the language the app shows.
+func BreakpointsNoBody() string { return In(i18n.Locale()).BreakpointsNoBody() }
+
+// BreakpointsNoBody says "Sent without a body."
+// in the language of msgs.
+func (msgs Messages) BreakpointsNoBody() string {
+	return Catalog.Format(msgs.locale, "breakpointsNoBody", nil)
+}
+
 // BreakpointsOpenExecutor says "Open breakpoint"
 // in the language the app shows.
 func BreakpointsOpenExecutor() string { return In(i18n.Locale()).BreakpointsOpenExecutor() }
@@ -708,6 +740,36 @@ func BreakpointsOpenExecutor() string { return In(i18n.Locale()).BreakpointsOpen
 // in the language of msgs.
 func (msgs Messages) BreakpointsOpenExecutor() string {
 	return Catalog.Format(msgs.locale, "breakpointsOpenExecutor", nil)
+}
+
+// BreakpointsOriginalBody says "Original body"
+// in the language the app shows.
+func BreakpointsOriginalBody() string { return In(i18n.Locale()).BreakpointsOriginalBody() }
+
+// BreakpointsOriginalBody says "Original body"
+// in the language of msgs.
+func (msgs Messages) BreakpointsOriginalBody() string {
+	return Catalog.Format(msgs.locale, "breakpointsOriginalBody", nil)
+}
+
+// BreakpointsOriginalBodyHint says "Sent unchanged unless you choose a file."
+// in the language the app shows.
+func BreakpointsOriginalBodyHint() string { return In(i18n.Locale()).BreakpointsOriginalBodyHint() }
+
+// BreakpointsOriginalBodyHint says "Sent unchanged unless you choose a file."
+// in the language of msgs.
+func (msgs Messages) BreakpointsOriginalBodyHint() string {
+	return Catalog.Format(msgs.locale, "breakpointsOriginalBodyHint", nil)
+}
+
+// BreakpointsOriginalMethod says "Original method"
+// in the language the app shows.
+func BreakpointsOriginalMethod() string { return In(i18n.Locale()).BreakpointsOriginalMethod() }
+
+// BreakpointsOriginalMethod says "Original method"
+// in the language of msgs.
+func (msgs Messages) BreakpointsOriginalMethod() string {
+	return Catalog.Format(msgs.locale, "breakpointsOriginalMethod", nil)
 }
 
 // BreakpointsOriginalRequest says "Original Request"
@@ -906,6 +968,26 @@ func BreakpointsStreamingBody() string { return In(i18n.Locale()).BreakpointsStr
 // in the language of msgs.
 func (msgs Messages) BreakpointsStreamingBody() string {
 	return Catalog.Format(msgs.locale, "breakpointsStreamingBody", nil)
+}
+
+// BreakpointsTarget says "Path and query"
+// in the language the app shows.
+func BreakpointsTarget() string { return In(i18n.Locale()).BreakpointsTarget() }
+
+// BreakpointsTarget says "Path and query"
+// in the language of msgs.
+func (msgs Messages) BreakpointsTarget() string {
+	return Catalog.Format(msgs.locale, "breakpointsTarget", nil)
+}
+
+// BreakpointsTargetPlaceholder says "/path?key=value"
+// in the language the app shows.
+func BreakpointsTargetPlaceholder() string { return In(i18n.Locale()).BreakpointsTargetPlaceholder() }
+
+// BreakpointsTargetPlaceholder says "/path?key=value"
+// in the language of msgs.
+func (msgs Messages) BreakpointsTargetPlaceholder() string {
+	return Catalog.Format(msgs.locale, "breakpointsTargetPlaceholder", nil)
 }
 
 // BreakpointsWaiting says "{count} paused"

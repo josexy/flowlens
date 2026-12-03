@@ -234,15 +234,21 @@ Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS prox
 1. Create a rule, name it, choose an HTTP method (default `ALL`), enter a URL pattern such as `*://api.example.com/*`, and choose **Request**, **Response**, or both.
 2. Save (`Primary+S`), enable the rule, and turn on **Enable breakpoints**. New rules start disabled.
 3. To change the order, clear the search filter and drag rules. Matching rules run top to bottom after rewrite rules, and each passes its edits to the next.
-4. When matching traffic arrives, **Breakpoints Executor** opens. Edit the request's query parameters, headers, or text body, or the response's status code, headers, or text body. Then choose **Execute**, **Skip Remaining** (execute and skip later rules in this phase), or **Abort**.
+4. When matching traffic arrives, **Breakpoints Executor** opens. Edit the request's method, path and query, headers, or body, or the response's status code, headers, or body. Then choose **Execute**, **Skip Remaining** (execute and skip later rules in this phase), or **Abort**.
 
 ### Inspect and Edit a Paused Exchange
 
 - Select an item in the queue on the left; drag the divider to resize the queue. The right side shows the method or status, the URL, and the actions.
-- Requests have **Query**, **Headers**, and **Body** tabs. Responses have **Headers**, **Body**, and **Original Request**, which compares the original and final URL.
-- Use the pane toolbar to add, clear, or revert query and header rows. An added blank query row leaves the URL unchanged. **Revert changes** in the bottom bar undoes every edit to the selected item.
-- Changing a non-HEAD response from **204/304 to 200** opens an empty body editor; set a matching `Content-Type` for the new text. Changing to **204/304** removes the body when you execute.
-- Streaming, oversized, slow, and binary bodies are read-only. Buffered ones can still be viewed as Text or Hex.
+- Requests have **Query**, **Headers**, and **Body** tabs. Responses have **Headers**, **Body**, and **Original Request**, which compares the original and final method and URL.
+- **Change the method:** choose `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, or `TRACE`, or keep an unusual method the client sent. A `HEAD` request stays `HEAD`.
+- **Change the path or query:** edit the field after the scheme and host; the **Query** tab follows your typing, and editing rows updates the field. The scheme and host are fixed, and the request still goes to the same server. Encoding you type, such as `%2F`, is sent as typed. Pressing Enter in the field does not execute.
+- Use the pane toolbar to add, clear, or revert query and header rows. An added blank query row leaves the URL unchanged. **Revert changes** in the bottom bar undoes every edit to the selected item, including the method, path, body type, and chosen file.
+- **Replace a body:** choose a **Data Type** in the **Body** tab. **None** sends an empty body. **Text** replaces the body with what you type. **File** sends a file you choose or drop on the pane, up to 8 MiB. Until you change the type, the text, or the file, the original body is sent unchanged.
+- **Binary bodies:** a buffered body that is not text, such as an image, starts as **File** and shows its size, `Content-Type`, and why it is not text. You can replace it with None, Text, or a file, but it cannot be viewed in the executor; use the traffic detail after it is released.
+- **Set `Content-Type` yourself:** changing the body type never changes headers. **Text** needs a text `Content-Type` (or none); a file's name never changes it.
+- **Compression:** text and files are treated as uncompressed content and compressed with the message's `Content-Encoding`, so an already compressed file would be compressed again. To send a file's bytes exactly, remove or change `Content-Encoding` in **Headers**.
+- Changing a non-HEAD response from **204/304 to 200** starts with **None**; choose Text or File for the new body. Changing to **204/304** removes the body when you execute.
+- Streaming, oversized, and slow bodies cannot be replaced: they are sent as they arrive, and their **Data Type** stays locked.
 - The bottom bar shows the rule and protocol. On HTTP/1, Abort closes the connection and can affect other requests on it, and later requests can wait behind a paused one; hover the info icon for details. On HTTP/2, Abort affects only that request.
 
 ### Queue and Limits
@@ -253,7 +259,7 @@ Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS prox
 - The queue holds 64 items. When it is full, new matches pass through and you get one warning until it drains. Requests over 8 MiB, or whose body takes longer than 10 seconds to arrive, pass through with a notification.
 - Stopping a streamed (SSE) response in the client after Execute keeps what was received; it is recorded as canceled, not failed. A `502` with the error `"upstream connection closed before response headers were received"` means the proxy got no usable response from the server, not that the server sent `502`.
 
-See [Live HTTP Breakpoints](technical/http-breakpoints.md) for status-code rules, encodings, timing, and cleanup.
+See [Live HTTP Breakpoints](technical/http-breakpoints.md) for method, path, and status-code rules, body replacement and encodings, timing, and cleanup.
 
 ## Python Plugins
 

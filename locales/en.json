@@ -929,9 +929,22 @@
   "breakpointsExecuteSkip": "Skip Remaining",
   "breakpointsExecuteSkipHint": "Execute and skip remaining rules in this phase",
   "breakpointsExecutor": "Breakpoints Executor",
+  "breakpointsFileTooLarge": "{name} exceeds 8 MiB",
+  "@breakpointsFileTooLarge": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "breakpointsFinalMethod": "Final method",
   "breakpointsFinalURL": "Final URL",
   "breakpointsHTTP1Note": "HTTP/1 Abort closes the connection and may affect pipelined requests; later requests can wait behind earlier pauses.",
+  "breakpointsNoBody": "Sent without a body.",
   "breakpointsOpenExecutor": "Open breakpoint",
+  "breakpointsOriginalBody": "Original body",
+  "breakpointsOriginalBodyHint": "Sent unchanged unless you choose a file.",
+  "breakpointsOriginalMethod": "Original method",
   "breakpointsOriginalRequest": "Original Request",
   "breakpointsOriginalURL": "Original URL",
   "breakpointsPaused": "Paused",
@@ -968,6 +981,8 @@
     }
   },
   "breakpointsStreamingBody": "Streaming body cannot be previewed or edited while paused.",
+  "breakpointsTarget": "Path and query",
+  "breakpointsTargetPlaceholder": "/path?key=value",
   "breakpointsWaiting": "{count} paused",
   "@breakpointsWaiting": {
     "placeholders": {

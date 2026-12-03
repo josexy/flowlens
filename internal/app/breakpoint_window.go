@@ -58,9 +58,19 @@ func (s *breakpointWindowController) open(id uint64) {
 			s.window.Destroy()
 		}
 	}
-	s.view.Inspect.SaveBody = s.all.proxy.SaveBodyToFile
-	s.view.Inspect.PickSavePath = func(filename string) (string, error) {
-		return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: s.window, DefaultPath: filename})
+	s.view.PickFile = func() (string, error) {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: s.window})
+		if err != nil || len(paths) == 0 {
+			return "", err
+		}
+		return paths[0], nil
+	}
+	s.view.ResolveFile = func(path string) (*logic.RequestFileValue, error) {
+		file, err := s.all.proxy.ResolveRequestDraftFile(path)
+		if err != nil || file == nil {
+			return nil, err
+		}
+		return &logic.RequestFileValue{Path: file.Path, Name: file.Name, Size: file.Size}, nil
 	}
 	options.Content = ui.View(s.view.Build)
 	window := mygo.NewWindow(options)

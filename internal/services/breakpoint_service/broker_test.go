@@ -221,6 +221,55 @@ func TestBrokerValidationRetryAndConcurrentResolve(t *testing.T) {
 	}
 }
 
+func TestBrokerDecisionAndPendingClonesAreDetached(t *testing.T) {
+	method, path, status := "POST", "/edited%2Fpath", 201
+	headers := []HeaderField{{"X-Test", "one"}}
+	query := []QueryParam{{RowID: 1, Key: "a", RawSegment: "a"}}
+	body := &BodyReplacement{Kind: BodyFile, FilePath: "/tmp/body.bin"}
+	d := Decision{Action: Execute, Method: &method, Path: &path, Headers: &headers, Query: &query, StatusCode: &status, Body: body}
+	c := cloneDecision(d)
+	*c.Method, *c.Path, *c.StatusCode = "PUT", "/other", 500
+	(*c.Headers)[0].Value = "two"
+	(*c.Query)[0].Key = "b"
+	c.Body.Kind, c.Body.FilePath, c.Body.Text = BodyText, "", "text"
+	if method != "POST" || path != "/edited%2Fpath" || status != 201 || headers[0].Value != "one" || query[0].Key != "a" || *body != (BodyReplacement{Kind: BodyFile, FilePath: "/tmp/body.bin"}) {
+		t.Fatal("decision clone shares state", d)
+	}
+	if empty := cloneDecision(Decision{Action: Abort}); empty.Method != nil || empty.Path != nil || empty.Body != nil {
+		t.Fatal("clone invented unchanged fields", empty)
+	}
+
+	b := enabledBroker(t)
+	r := reserve(t, b)
+	received := make(chan Decision, 1)
+	done := make(chan resolutionResult, 1)
+	go func() {
+		result, _, err := r.Pause(Pending{Method: "POST", OriginalMethod: "GET", Path: "/a%2Fb"}, nil, func(_ context.Context, d Decision) (PreparedDecision, error) {
+			received <- d
+			*d.Method, d.Body.FilePath = "PATCH", "changed"
+			return nil, errors.New("invalid")
+		}, nil)
+		done <- resolutionResult{result, err}
+	}()
+	var items []Pending
+	for deadline := time.Now().Add(2 * time.Second); len(items) == 0 && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		_, items = b.List()
+	}
+	if len(items) != 1 || items[0].Path != "/a%2Fb" || items[0].OriginalMethod != "GET" || items[0].Method != "POST" {
+		t.Fatal("pending lost request line", items)
+	}
+	if err := b.Resolve(r.ID(), d); err == nil {
+		t.Fatal("validation error lost")
+	}
+	if got := <-received; got.Method == d.Method || got.Body == d.Body || method != "POST" || body.FilePath != "/tmp/body.bin" {
+		t.Fatal("validator received caller state")
+	}
+	if err := b.Resolve(r.ID(), Decision{Action: Abort}); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, done)
+}
+
 func TestBrokerCancelDuringValidationDisposesPreparedResult(t *testing.T) {
 	b := enabledBroker(t)
 	r := reserve(t, b)
