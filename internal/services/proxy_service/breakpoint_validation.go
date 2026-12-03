@@ -205,11 +205,11 @@ func (m effectiveHTTPMessage) validate(ctx context.Context, d breakpointservice.
 			return fail(errors.New("this body is read-only: " + m.body.info.Reason))
 		}
 		if !newBody {
-			if err := validateRewriteTextType(m.body.info.ContentType); err != nil {
+			if err := validateBreakpointTextType(m.body.info.ContentType); err != nil {
 				return fail(err)
 			}
 		}
-		if err := validateRewriteTextType(firstHeaderFieldValue(p.fields, "Content-Type")); err != nil {
+		if err := validateBreakpointTextType(firstHeaderFieldValue(p.fields, "Content-Type")); err != nil {
 			return fail(err)
 		}
 		text := ""

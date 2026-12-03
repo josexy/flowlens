@@ -41,12 +41,6 @@ func (s *breakpointWindowController) open(id uint64) {
 			s.window.Destroy()
 		}
 	}
-	s.view.Hide = func() {
-		if s.window != nil {
-			s.window.Hide()
-		}
-		s.updateTicker()
-	}
 	s.view.Inspect.SaveBody = s.all.proxy.SaveBodyToFile
 	s.view.Inspect.PickSavePath = func(filename string) (string, error) {
 		return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: s.window, DefaultPath: filename})
@@ -61,7 +55,9 @@ func (s *breakpointWindowController) open(id uint64) {
 		}
 		if len(s.data.BreakpointQueue.Items) > 0 {
 			event.PreventDefault()
-			s.view.AskClose()
+			if !s.asking {
+				s.view.AskClose()
+			}
 		}
 	})
 	window.OnClosed(func() {
@@ -101,6 +97,7 @@ func (s *breakpointWindowController) quitGuard(_ string, proceed func()) bool {
 		return false
 	}
 	if s.asking {
+		s.open(0)
 		return true
 	}
 	s.open(0)

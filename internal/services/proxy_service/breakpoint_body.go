@@ -159,8 +159,22 @@ func breakpointStreaming(contentType string) bool {
 	return strings.Contains(value, "text/event-stream") || strings.Contains(value, "ndjson") || strings.Contains(value, "json-seq")
 }
 
+func validateBreakpointTextType(contentType string) error {
+	err := validateRewriteTextType(contentType)
+	if err == nil {
+		return nil
+	}
+	switch err.Error() {
+	case "continuous streaming bodies cannot be rewritten":
+		return errors.New(breakpointservice.BodyReasonStreamingType)
+	case "binary bodies cannot be rewritten":
+		return errors.New(breakpointservice.BodyReasonBinaryContentType)
+	}
+	return err
+}
+
 func (b *breakpointBodyOwner) markTimedOut() {
-	b.info.Availability, b.info.Reason, b.info.Truncated = breakpointBodyTimedOut, "body pre-read timed out", true
+	b.info.Availability, b.info.Reason, b.info.Truncated = breakpointBodyTimedOut, breakpointservice.BodyReasonTimedOut, true
 }
 
 // prepareBreakpointBody reads no more than limit+1 encoded bytes. Waiting for a
@@ -175,16 +189,16 @@ func prepareBreakpointBody(ctx context.Context, req *http.Request, body io.ReadC
 	owner = &breakpointBodyOwner{forward: body, info: breakpointservice.BodyInfo{Availability: "available", Size: length, ContentType: firstHeaderFieldValue(fields, "Content-Type"), ContentEncoding: breakpointEncoding(fields)}}
 	if body == http.NoBody {
 		owner.buffered, owner.info.Size = true, 0
-		owner.info.Editable = validateRewriteTextType(owner.info.ContentType) == nil
+		owner.info.Editable = validateBreakpointTextType(owner.info.ContentType) == nil
 		return owner, false, nil
 	}
 	if length > breakpointservice.MaxBodyBytes {
-		owner.info.Availability, owner.info.Reason = "too_large", "body exceeds 8 MiB"
+		owner.info.Availability, owner.info.Reason = "too_large", breakpointservice.BodyReasonTooLarge
 		owner.info.Truncated = true
 		return owner, request, nil
 	}
 	if !request && breakpointStreaming(owner.info.ContentType) {
-		owner.info.Availability, owner.info.Reason = "streaming", "streaming response body"
+		owner.info.Availability, owner.info.Reason = "streaming", breakpointservice.BodyReasonStreaming
 		return owner, false, nil
 	}
 	slotCtx, cancelSlot := context.WithTimeout(ctx, breakpointBodyTimeout)
@@ -248,7 +262,7 @@ func prepareBreakpointBody(ctx context.Context, req *http.Request, body io.ReadC
 		preread.deadline = nil
 		owner.forward = &stitchedBody{Reader: io.MultiReader(prefix, preread), prefix: prefix, original: preread, store: store}
 		if raw.Size() > breakpointservice.MaxBodyBytes {
-			owner.info.Availability, owner.info.Reason, owner.info.Truncated = "too_large", "body exceeds 8 MiB", true
+			owner.info.Availability, owner.info.Reason, owner.info.Truncated = "too_large", breakpointservice.BodyReasonTooLarge, true
 		} else {
 			owner.markTimedOut()
 		}
@@ -266,7 +280,7 @@ func prepareBreakpointBody(ctx context.Context, req *http.Request, body io.ReadC
 	handoff = true
 	owner.buffered, owner.decoded, owner.info.Size = true, raw, raw.Size()
 	if hasUnsupportedContentEncoding(owner.info.ContentEncoding) {
-		owner.info.Reason = "unsupported content encoding"
+		owner.info.Reason = breakpointservice.BodyReasonUnsupportedEncoding
 		return owner, false, nil
 	}
 	encoded, err := raw.Open()
@@ -286,7 +300,7 @@ func prepareBreakpointBody(ctx context.Context, req *http.Request, body io.ReadC
 		return owner, false, ctx.Err()
 	}
 	if payload.Size() > breakpointservice.MaxBodyBytes {
-		owner.info.Availability, owner.info.Reason = "too_large", "decoded body exceeds 8 MiB"
+		owner.info.Availability, owner.info.Reason = "too_large", breakpointservice.BodyReasonDecodedTooLarge
 		return owner, false, nil
 	}
 	owner.decoded = payload
@@ -294,12 +308,12 @@ func prepareBreakpointBody(ctx context.Context, req *http.Request, body io.ReadC
 	if err != nil {
 		return owner, false, err
 	}
-	if err := validateRewriteTextType(owner.info.ContentType); err != nil {
+	if err := validateBreakpointTextType(owner.info.ContentType); err != nil {
 		owner.info.Reason = err.Error()
 		return owner, false, nil
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		owner.info.Reason = "body is binary or not valid UTF-8"
+		owner.info.Reason = breakpointservice.BodyReasonBinaryOrInvalidUTF8
 		return owner, false, nil
 	}
 	owner.info.Editable = true

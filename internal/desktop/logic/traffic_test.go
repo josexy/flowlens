@@ -18,6 +18,15 @@ func TestBreakpointPatchClearsPausedState(t *testing.T) {
 	}
 }
 
+func TestBreakpointBodyReasonLocalizesKnownReasons(t *testing.T) {
+	if got := BreakpointBodyReason("body exceeds 8 MiB"); got == "" || got == "body exceeds 8 MiB" {
+		t.Fatalf("expected localized reason, got %q", got)
+	}
+	if got := BreakpointBodyReason("custom decoder error"); got != "custom decoder error" {
+		t.Fatalf("expected unknown reason preserved, got %q", got)
+	}
+}
+
 func rawTCPEntry() *TrafficEntry {
 	return &TrafficEntry{
 		Type: "tcp", Host: "[2001:db8::1]:8443", URL: "tcp://[2001:db8::1]:8443",

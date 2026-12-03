@@ -906,6 +906,78 @@
   "appShutdownDescription": "Saving data, please wait…",
   "appShutdownTitle": "Closing FlowLens",
   "appTitle": "FlowLens",
+  "breakpointRulesEnableAll": "Enable breakpoints",
+  "breakpointRulesNoRules": "No breakpoint rules",
+  "breakpointRulesQuitTitle": "Unsaved breakpoint rules",
+  "breakpointsAbort": "Abort",
+  "breakpointsAbortAll": "Abort All",
+  "breakpointsBodyReasonBinary": "binary or non-UTF-8 content",
+  "breakpointsBodyReasonDecodedTooLarge": "decoded size exceeds 8 MiB",
+  "breakpointsBodyReasonInvalidContentType": "invalid Content-Type",
+  "breakpointsBodyReasonNonUTF8Charset": "charset is not UTF-8",
+  "breakpointsBodyReasonStreaming": "streaming content",
+  "breakpointsBodyReasonTimedOut": "pre-read timed out",
+  "breakpointsBodyReasonTooLarge": "exceeds 8 MiB",
+  "breakpointsBodyReasonUnsupportedEncoding": "unsupported Content-Encoding",
+  "breakpointsBodyless": "No body for this method or status.",
+  "breakpointsBroadWarning": "Broad pattern may stall system-proxy traffic. Use Disable & Execute All to release.",
+  "breakpointsClosePrompt": "Paused exchanges remain. Execute all or abort all before closing.",
+  "breakpointsDisableExecuteAll": "Disable & Execute All",
+  "breakpointsEmptyQueue": "No paused exchanges",
+  "breakpointsExecute": "Execute",
+  "breakpointsExecuteAll": "Execute All",
+  "breakpointsExecuteSkip": "Skip Remaining",
+  "breakpointsExecuteSkipHint": "Execute and skip remaining rules in this phase",
+  "breakpointsExecutor": "Breakpoints Executor",
+  "breakpointsFinalURL": "Final URL",
+  "breakpointsHTTP1Note": "HTTP/1 Abort closes the connection and may affect pipelined requests; later requests can wait behind earlier pauses.",
+  "breakpointsOpenExecutor": "Open breakpoint",
+  "breakpointsOriginalRequest": "Original request",
+  "breakpointsOriginalURL": "Original URL",
+  "breakpointsPaused": "Paused",
+  "breakpointsPhaseRequest": "Request",
+  "breakpointsPhaseRequired": "Select Request, Response, or both",
+  "breakpointsPhaseResponse": "Response",
+  "breakpointsPhases": "Pause at",
+  "breakpointsQueueFull": "Breakpoint queue full (64)",
+  "breakpointsQuitPrompt": "Resolve paused exchanges before quitting or restarting.",
+  "breakpointsReadOnlyBody": "Body is read-only: {reason}",
+  "@breakpointsReadOnlyBody": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "breakpointsReasonQueueFull": "queue full",
+  "breakpointsReasonRequestTimedOut": "request body timed out",
+  "breakpointsReasonRequestTooLarge": "request body too large",
+  "breakpointsRequestBody": "Request body",
+  "breakpointsResponseBody": "Response body",
+  "breakpointsRestore": "Revert changes",
+  "breakpointsRestoreTab": "Revert tab",
+  "breakpointsRewritten": "Rewritten",
+  "breakpointsRule": "Rule",
+  "breakpointsSkipped": "{rule}: skipped ({reason})",
+  "@breakpointsSkipped": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      },
+      "rule": {
+        "type": "String"
+      }
+    }
+  },
+  "breakpointsStreamingBody": "Streaming body cannot be previewed or edited while paused.",
+  "breakpointsWaiting": "{count} paused",
+  "@breakpointsWaiting": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
   "captureAliasCleared": "Alias cleared",
   "captureAliasPlaceholder": "Enter an alias for the current session",
   "captureAliasSaveFailed": "Failed to save alias: {error}",
@@ -1234,6 +1306,7 @@
   "memstatsStop": "Pause",
   "memstatsTitle": "Memory Stats",
   "menuApiCollection": "API Collection",
+  "menuBreakpoints": "Breakpoints",
   "menuCapture": "Capture",
   "menuCategory": "Category",
   "menuMemstats": "Memory",
@@ -1677,6 +1750,7 @@
   "shortcutsCommandsCaptureToggleSystemProxy": "Toggle System Proxy",
   "shortcutsCommandsRequestEditorSend": "Send",
   "shortcutsCommandsWorkbenchApiCollection": "Open API Collection",
+  "shortcutsCommandsWorkbenchBreakpoints": "Open Breakpoints",
   "shortcutsCommandsWorkbenchCapture": "Open Capture",
   "shortcutsCommandsWorkbenchCategory": "Open Categories",
   "shortcutsCommandsWorkbenchMemstats": "Open Memory Monitor",
@@ -1734,9 +1808,7 @@
   "statusUpdateAvailableVersion": "Update available: {version}",
   "@statusUpdateAvailableVersion": {
     "placeholders": {
-      "version": {
-        "type": "String"
-      }
+      "version": { "type": "String" }
     }
   },
   "statusUpdateError": "Update failed",
@@ -2065,70 +2137,5 @@
   "workspaceWebsocketClientSendMessage": "Send Message",
   "workspaceWebsocketClientSettings": "Settings",
   "workspaceWebsocketClientStopConnecting": "Stop connection attempt",
-  "workspaceWebsocketClientUrlPlaceholder": "Enter WebSocket URL",
-  "breakpointRulesQuitTitle": "Unsaved breakpoint rules",
-  "breakpointRulesNoRules": "No breakpoint rules",
-  "breakpointRulesEnableAll": "Enable breakpoints",
-  "menuBreakpoints": "Breakpoints",
-  "shortcutsCommandsWorkbenchBreakpoints": "Open Breakpoints",
-  "breakpointsDisableExecuteAll": "Disable & Execute All",
-  "breakpointsPhaseRequired": "Select Request, Response, or both",
-  "breakpointsPhases": "Pause at",
-  "breakpointsBroadWarning": "Broad pattern may stall system-proxy traffic. Use Disable & Execute All to release.",
-  "breakpointsExecutor": "Breakpoints Executor",
-  "breakpointsWaiting": "{count} paused",
-  "@breakpointsWaiting": {
-    "placeholders": {
-      "count": {
-        "type": "String"
-      }
-    }
-  },
-  "breakpointsPaused": "Paused",
-  "breakpointsOpenExecutor": "Open breakpoint",
-  "breakpointsQueueFull": "Breakpoint queue full (64)",
-  "breakpointsSkipped": "{rule}: skipped ({reason})",
-  "@breakpointsSkipped": {
-    "placeholders": {
-      "reason": {
-        "type": "String"
-      },
-      "rule": {
-        "type": "String"
-      }
-    }
-  },
-  "breakpointsReasonQueueFull": "queue full",
-  "breakpointsReasonRequestTooLarge": "request body too large",
-  "breakpointsReasonRequestTimedOut": "request body timed out",
-  "breakpointsExecute": "Execute",
-  "breakpointsExecuteSkip": "Skip Remaining",
-  "breakpointsAbort": "Abort",
-  "breakpointsExecuteAll": "Execute All",
-  "breakpointsAbortAll": "Abort All",
-  "breakpointsHide": "Hide & Wait",
-  "breakpointsClosePrompt": "Paused exchanges remain. Execute, abort, or hide and keep waiting.",
-  "breakpointsQuitPrompt": "Resolve paused exchanges before quitting or restarting.",
-  "breakpointsEmptyQueue": "No paused exchanges",
-  "breakpointsHTTP1Note": "HTTP/1 Abort closes the connection and may affect pipelined requests; later requests can wait behind earlier pauses.",
-  "breakpointsBodyless": "No body for this method or status.",
-  "breakpointsReadOnlyBody": "Body is read-only: {reason}",
-  "@breakpointsReadOnlyBody": {
-    "placeholders": {
-      "reason": {
-        "type": "String"
-      }
-    }
-  },
-  "breakpointsStreamingBody": "Streaming body cannot be previewed or edited while paused.",
-  "breakpointsOriginalRequest": "Original request",
-  "breakpointsExecuteSkipHint": "Execute and skip remaining rules in this phase",
-  "breakpointsRewritten": "Rewritten",
-  "breakpointsRequestBody": "Request body",
-  "breakpointsResponseBody": "Response body",
-  "breakpointsRestore": "Revert changes",
-  "breakpointsRestoreTab": "Revert tab",
-  "breakpointsOriginalURL": "Original URL",
-  "breakpointsFinalURL": "Final URL",
-  "breakpointsRule": "Rule"
+  "workspaceWebsocketClientUrlPlaceholder": "Enter WebSocket URL"
 }

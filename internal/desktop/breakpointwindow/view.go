@@ -28,7 +28,7 @@ type View struct {
 	Notifier         widgets.Notifier
 	Data             *store.Store
 	Frame            widgets.WindowFrame
-	Close, Hide      func()
+	Close            func()
 	Now              time.Time
 	selected         uint64
 	tab, bodyTab     string
@@ -150,8 +150,7 @@ func (v *View) queueStatus(c *ui.Context, theme nui.Theme) {
 		}
 		disabled := len(queue.Items) == 0 || queue.BulkBusy
 		nui.Button(c.Key("execute-all"), theme, locales.BreakpointsExecuteAll(), nui.ButtonOptions{Size: nui.XS, Variant: nui.Ghost, Disabled: disabled}).Shrink(0).OnClick(func() { queue.ResolveAll(breakpointservice.Execute, nil) })
-		abort := nui.Button(c.Key("abort-all"), theme, locales.BreakpointsAbortAll(), nui.ButtonOptions{Size: nui.XS, Color: nui.Error, Variant: nui.Ghost, Disabled: disabled}).Shrink(0).OnClick(func() { queue.ResolveAll(breakpointservice.Abort, nil) })
-		nui.Tooltip(c, theme, abort, locales.BreakpointsAbortAll(), nui.TooltipOptions{})
+		nui.Button(c.Key("abort-all"), theme, locales.BreakpointsAbortAll(), nui.ButtonOptions{Size: nui.XS, Color: nui.Error, Variant: nui.Ghost, Disabled: disabled}).Shrink(0).OnClick(func() { queue.ResolveAll(breakpointservice.Abort, nil) })
 	})
 }
 
@@ -189,8 +188,7 @@ func (v *View) editor(c *ui.Context, theme nui.Theme) {
 		nui.Button(c.Key("execute"), theme, locales.BreakpointsExecute(), nui.ButtonOptions{Size: nui.SM, Leading: lucide.Play(), Disabled: busy, Loading: d.Resolving}).Shrink(0).OnClick(func() { queue.Resolve(breakpointservice.Execute) })
 		skip := nui.Button(c.Key("skip"), theme, locales.BreakpointsExecuteSkip(), nui.ButtonOptions{Size: nui.SM, Disabled: busy, Color: nui.Neutral, Variant: nui.Outline}).Shrink(0).OnClick(func() { queue.Resolve(breakpointservice.ExecuteSkipRemaining) })
 		nui.Tooltip(c, theme, skip, locales.BreakpointsExecuteSkipHint(), nui.TooltipOptions{})
-		abort := nui.Button(c.Key("abort"), theme, locales.BreakpointsAbort(), nui.ButtonOptions{Size: nui.SM, Leading: lucide.Ban(), Disabled: busy, Color: nui.Error, Variant: nui.Outline}).Shrink(0).OnClick(func() { queue.Resolve(breakpointservice.Abort) })
-		nui.Tooltip(c, theme, abort, locales.BreakpointsAbort(), nui.TooltipOptions{})
+		nui.Button(c.Key("abort"), theme, locales.BreakpointsAbort(), nui.ButtonOptions{Size: nui.SM, Leading: lucide.Ban(), Disabled: busy, Color: nui.Error, Variant: nui.Outline}).Shrink(0).OnClick(func() { queue.Resolve(breakpointservice.Abort) })
 	})
 	if v.editable != d.BodyEditable() || v.bodyRevision != d.BodyRevision {
 		v.code, v.hex, v.loaded = nil, nil, false
@@ -348,7 +346,7 @@ func (v *View) body(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDr
 	}
 	editable := d.BodyEditable()
 	if !d.BodyLoaded && !editable {
-		message := locales.BreakpointsReadOnlyBody(d.Original.Body.Reason)
+		message := locales.BreakpointsReadOnlyBody(logic.BreakpointBodyReason(d.Original.Body.Reason))
 		if d.Original.Body.Availability == "streaming" {
 			message = locales.BreakpointsStreamingBody()
 		}
@@ -359,7 +357,7 @@ func (v *View) body(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDr
 	}
 	if !editable {
 		ui.Column(c.Key("read-only")).FillWidth().Shrink(0).Padding(8).Children(func() {
-			nui.Alert(c, theme, nui.AlertOptions{Description: locales.BreakpointsReadOnlyBody(d.Original.Body.Reason), Color: nui.Warning, Variant: nui.Subtle})
+			nui.Alert(c, theme, nui.AlertOptions{Description: locales.BreakpointsReadOnlyBody(logic.BreakpointBodyReason(d.Original.Body.Reason)), Color: nui.Warning, Variant: nui.Subtle})
 		})
 	}
 	if !d.BodyLoaded {
@@ -419,14 +417,6 @@ func (v *View) dialog(c *ui.Context, theme nui.Theme) {
 	nui.ModalWithOptions(c.Key("close-prompt"), theme, &v.prompt, nui.ModalOptions{Title: locales.BreakpointsExecutor(), Width: nui.Set[float32](560), Dismissible: nui.Set(false), CloseButton: nui.Set(false), Footer: func(c *ui.Context, palette nui.Theme) {
 		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Ghost, Disabled: queue.BulkBusy}).OnClick(func() { v.finishPrompt(false) })
-			if v.quit == nil {
-				nui.Button(c.Key("hide"), palette, locales.BreakpointsHide(), nui.ButtonOptions{Variant: nui.Outline, Disabled: queue.BulkBusy}).OnClick(func() {
-					v.prompt = false
-					if v.Hide != nil {
-						v.Hide()
-					}
-				})
-			}
 			for _, action := range []breakpointservice.Action{breakpointservice.Execute, breakpointservice.Abort} {
 				label, color := locales.BreakpointsExecuteAll(), nui.Primary
 				if action == breakpointservice.Abort {

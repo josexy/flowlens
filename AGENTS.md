@@ -27,7 +27,7 @@ Stack: Go (version in `go.mod`), MyGo native UI, `nuxt-ui-go` (`nui`), Task, SQL
 | `internal/pkg/urlpattern` | Shared anchored URL wildcard matching and exact captures for rewrites and breakpoints |
 | `internal/pkg/ruleset` | Shared ordered-rule persistence for rewrites and breakpoints: background loading, revisioned SQLite mutations, published snapshots |
 | `internal/services/{setting,logging,shortcut,mem_stats}_service` | Settings and CA trust, logging, system shortcuts, and memory sampling, respectively |
-| `internal/pkg/` | `process_attribution`, `systemproxy`, `body_cache`, `body_spool` (Python body temp files), `database`, `logger` |
+| `internal/pkg/` | `process_attribution`, `systemproxy`, `body_cache`, `body_spool` (temporary body spool files), `database`, `logger` |
 | `internal/desktop/store` | Shared interface state on the main thread |
 | `internal/desktop/logic` | Pure rules: formatting, headers, cookies, filters, hex, table state |
 | `internal/desktop/runtime` | Main-thread dispatcher and cancelable background jobs |
@@ -121,7 +121,7 @@ Run the smallest checks that match the risk; `task verify` is the full check and
 
 ## Docs, Releases, and Completion
 
-- Update docs with behavior: the user guide stays task-oriented, and details go in `docs/technical/` (such as `traffic-metrics-and-har.md` and `http-rewrite-rules.md`). Python hook/scope/order/limit/security/console changes also update both plugin guides, the examples, README, and `internal/desktop/pythonapi/data`.
+- Update docs with behavior: the user guide stays task-oriented, and details go in `docs/technical/` (such as `traffic-metrics-and-har.md`, `http-rewrite-rules.md`, and `http-breakpoints.md`). Python hook/scope/order/limit/security/console changes also update both plugin guides, the examples, README, and `internal/desktop/pythonapi/data`.
 - Change specified behavior through an OpenSpec change, archived once implemented.
 - Commits are English Conventional Commits, `<type>(<scope>): <summary>`, one class of change each, with only verified in-scope files.
 - Every `git commit` message should describe the actual changes as concretely as possible. For fixes, explain the problem and how the change resolves it; use the commit body when the summary cannot capture the relevant details.

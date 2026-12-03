@@ -28,8 +28,8 @@ func (v *View) form(c *ui.Context, theme nui.Theme, draft *store.BreakpointDraft
 		}
 		nui.FormField(c.Key("phases"), theme, nui.FormFieldOptions{Label: locales.BreakpointsPhases(), Required: true, Error: v.FieldError(fields.Other)}, func(palette nui.Theme) {
 			ui.Row(c).Gap(20).Children(func() {
-				nui.Checkbox(c.Key("request"), palette, &rule.BreakRequest, nui.CheckboxOptions{Label: locales.DetailRequestSize(), Disabled: disabled})
-				nui.Checkbox(c.Key("response"), palette, &rule.BreakResponse, nui.CheckboxOptions{Label: locales.DetailResponseSize(), Disabled: disabled})
+				nui.Checkbox(c.Key("request"), palette, &rule.BreakRequest, nui.CheckboxOptions{Label: locales.BreakpointsPhaseRequest(), Disabled: disabled})
+				nui.Checkbox(c.Key("response"), palette, &rule.BreakResponse, nui.CheckboxOptions{Label: locales.BreakpointsPhaseResponse(), Disabled: disabled})
 			})
 		})
 	})
@@ -37,5 +37,5 @@ func (v *View) form(c *ui.Context, theme nui.Theme, draft *store.BreakpointDraft
 func broadPattern(pattern string) bool {
 	pattern = strings.TrimSpace(pattern)
 	pattern = strings.TrimPrefix(strings.TrimPrefix(pattern, "https://"), "http://")
-	return strings.Trim(pattern, "*:/") == ""
+	return strings.Contains(pattern, "*") && strings.Trim(pattern, "*:/") == ""
 }

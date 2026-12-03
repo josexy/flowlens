@@ -91,7 +91,7 @@ When the first paused exchange enters an empty queue, FlowLens SHALL automatical
 
 #### Scenario: Closing the executor window while items wait
 - **WHEN** the user closes the executor window while one or more exchanges are paused
-- **THEN** FlowLens prompts to Execute All, Abort All, Hide (Keep Waiting), or Cancel, and during application shutdown the window closes without blocking exit
+- **THEN** FlowLens prompts to Execute All, Abort All, or Cancel, and during application shutdown the window closes without blocking exit
 
 #### Scenario: Elapsed waiting time updates only while active
 - **WHEN** the executor window is visible with waiting items
@@ -106,12 +106,12 @@ When the first paused exchange enters an empty queue, FlowLens SHALL automatical
 - **THEN** a draggable divider separates a left-aligned queue (initial width about 290 DIP, minimum 220 DIP) with fixed count/bulk-action footer from the editor
 - **AND** the editor's single top line shows method or status, a highlighted selectable URL, an optional Rewritten badge, and Execute / Skip Remaining / Abort actions
 - **AND** request tabs are Query parameters, Request headers, Request body, while response tabs are Response headers, Response body, Original request; row counts and nonempty body markers describe content
-- **AND** query/header pane toolbars offer add, clear, and tab restore actions, and the bottom bar shows rule/protocol status and the HTTP/1 connection-impact tooltip
+- **AND** query/header pane toolbars offer add, clear, and tab revert actions, and the bottom bar shows rule/protocol status and the HTTP/1 connection-impact tooltip
 
-#### Scenario: Restore selected pause edits
-- **WHEN** a user chooses Restore changes after editing a pause
+#### Scenario: Revert selected pause edits
+- **WHEN** a user chooses Revert changes after editing a pause
 - **THEN** query rows, ordered headers, status code, and body return to the original pause snapshot, the body-edited flag and validation error clear, and the editor is recreated without old undo state
-- **AND** Restore changes is disabled when the draft has no changes; Restore this tab affects only its query or header tab
+- **AND** Revert changes is disabled when the draft has no changes; Revert tab affects only its query or header tab
 
 ### Requirement: Request breakpoint inspection and editing
 In a request-phase breakpoint, the executor SHALL display the request without HTTP/2 pseudo-headers and SHALL let the user edit query parameters, ordinary headers, and eligible UTF-8 text bodies before backend normalization.
@@ -213,7 +213,7 @@ Breakpoint wait duration SHALL be allowed to appear in downstream response timin
 - **THEN** request send timestamps reflect the actual upstream transport attempt after release rather than fabricated timestamps during the pause
 
 ### Requirement: Compact status and centered body states
-The executor SHALL display status choices as numeric codes only and center body-only unavailable, bodyless, and loading messages in the body pane. Streaming-body explanations SHALL use the current interface language. Buffered read-only bodies SHALL retain their Text and Hex views.
+The executor SHALL display status choices as numeric codes only and center body-only unavailable, bodyless, and loading messages in the body pane. Streaming and standard read-only body explanations SHALL use the current interface language. Buffered read-only bodies SHALL retain their Text and Hex views.
 
 #### Scenario: Numeric response status choices
 - **WHEN** the user opens the response status selector

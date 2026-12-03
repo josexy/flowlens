@@ -6,7 +6,7 @@ import (
 	"slices"
 )
 
-const MaxPausedExchanges = 64
+const MaxPausedExchanges = 3
 const MaxBodyBytes = 8 * 1024 * 1024
 
 type Phase string
@@ -103,6 +103,20 @@ const (
 	SkipQueueFull       = "queue full"
 	SkipRequestTooLarge = "request body too large"
 	SkipRequestTimedOut = "request body timed out"
+)
+
+// Reasons recorded on a read-only or unavailable BodyInfo.
+const (
+	BodyReasonTooLarge            = "body exceeds 8 MiB"
+	BodyReasonDecodedTooLarge     = "decoded body exceeds 8 MiB"
+	BodyReasonTimedOut            = "body pre-read timed out"
+	BodyReasonStreaming           = "streaming response body"
+	BodyReasonUnsupportedEncoding = "unsupported content encoding"
+	BodyReasonBinaryOrInvalidUTF8 = "body is binary or not valid UTF-8"
+	BodyReasonInvalidContentType  = "invalid body content type"
+	BodyReasonNonUTF8Charset      = "body charset is not UTF-8"
+	BodyReasonBinaryContentType   = "binary body cannot be edited"
+	BodyReasonStreamingType       = "streaming body cannot be edited"
 )
 
 type Skipped struct {

@@ -27,6 +27,30 @@ func BreakpointReason(reason string) string {
 	return reason
 }
 
+// BreakpointBodyReason localizes a known read-only or unavailable body reason.
+// Other reasons are backend errors and stay as they are.
+func BreakpointBodyReason(reason string) string {
+	switch reason {
+	case breakpointservice.BodyReasonTooLarge:
+		return locales.BreakpointsBodyReasonTooLarge()
+	case breakpointservice.BodyReasonDecodedTooLarge:
+		return locales.BreakpointsBodyReasonDecodedTooLarge()
+	case breakpointservice.BodyReasonTimedOut:
+		return locales.BreakpointsBodyReasonTimedOut()
+	case breakpointservice.BodyReasonStreaming, breakpointservice.BodyReasonStreamingType:
+		return locales.BreakpointsBodyReasonStreaming()
+	case breakpointservice.BodyReasonUnsupportedEncoding:
+		return locales.BreakpointsBodyReasonUnsupportedEncoding()
+	case breakpointservice.BodyReasonBinaryOrInvalidUTF8, breakpointservice.BodyReasonBinaryContentType:
+		return locales.BreakpointsBodyReasonBinary()
+	case breakpointservice.BodyReasonInvalidContentType:
+		return locales.BreakpointsBodyReasonInvalidContentType()
+	case breakpointservice.BodyReasonNonUTF8Charset:
+		return locales.BreakpointsBodyReasonNonUTF8Charset()
+	}
+	return reason
+}
+
 // ProcessCategoryUnavailableKey groups traffic with no identified process.
 const ProcessCategoryUnavailableKey = "process:unavailable"
 

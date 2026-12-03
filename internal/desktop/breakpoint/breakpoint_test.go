@@ -162,7 +162,7 @@ func TestBroadPatternWarning(t *testing.T) {
 			t.Errorf("missing warning: %q", pattern)
 		}
 	}
-	for _, pattern := range []string{"https://api.example.com/*", "http://*/users", "*://api.example.com/*", "https://*?a=1"} {
+	for _, pattern := range []string{"", "   ", "http://", "https://", "https://api.example.com/*", "http://*/users", "*://api.example.com/*", "https://*?a=1"} {
 		if broadPattern(pattern) {
 			t.Errorf("unexpected warning: %q", pattern)
 		}

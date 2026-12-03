@@ -181,25 +181,22 @@ func TestExecutorCloseAndQuitChoicesAndActiveTicker(t *testing.T) {
 	if f.data.Runtime.Jobs.Active("breakpoint-window:ticker") {
 		t.Fatal("hidden timer active")
 	}
-	hidden := false
-	v.Hide = func() { hidden = true }
+	closed := false
+	v.Close = func() { closed = true }
 	v.AskClose()
 	f.tester.Frame()
 	f.tester.Advance(time.Second)
-	if err := f.tester.Click(locales.BreakpointsHide()); err != nil {
+	if err := f.tester.Click(locales.CommonCancel()); err != nil {
 		t.Fatal(err)
 	}
 	f.tester.Frame()
-	if !hidden || len(f.data.BreakpointQueue.Items) != 2 {
-		t.Fatal("hide resolved queue")
+	if closed || v.PromptPending() || len(f.data.BreakpointQueue.Items) != 2 {
+		t.Fatal("cancel closed window or resolved queue")
 	}
 	proceeded := false
 	v.AskQuit(func(ok bool) { proceeded = ok })
 	f.tester.Frame()
 	f.tester.Advance(time.Second)
-	if _, ok := f.tester.Find(locales.BreakpointsHide()); ok {
-		t.Fatal("quit prompt offered hide")
-	}
 	if err := f.tester.Click(locales.BreakpointsAbortAll()); err != nil {
 		t.Fatal(err)
 	}

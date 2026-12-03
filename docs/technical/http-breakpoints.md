@@ -71,18 +71,18 @@ Each breakpoint edits the effective message left by the anti-cache and anti-comp
 
 ## Timing and Retention
 
-- **Timing:** Paused requests keep their real upstream transport timestamps. A paused response, executed with or without edits, uses downstream send timing: it never shows completion while paused, and its wait counts toward total duration and HAR `wait`. See [Traffic Metrics and HAR](traffic-metrics-and-har.md).
-- **Released streams:** If the client stops a streaming response after Execute, the captured status, headers, and received bytes are kept with a canceled downstream state and no error. Abort while paused, deadlines, and upstream truncation still report errors. EOF before complete upstream response headers is reported with that stage and gets the proxy's `502`; it creates no response pause and is not recorded as an origin status.
+- **Timing and released streams:** Paused requests keep their real upstream transport timestamps; paused responses use downstream send timing and never report completion while paused. Stopping a released streaming response preserves captured headers and bytes as canceled without error, whereas Abort, deadlines, and truncation remain errors. See [Traffic Metrics and HAR](traffic-metrics-and-har.md) for the exact timing and stream rules.
+- **EOF before headers:** Upstream EOF before complete response headers is reported with that stage and gets the proxy's `502`; it creates no response pause and is not recorded as an origin status.
 - **Retention:** The `Paused` row state and execution records (rule, outcome, reason, wait time) are memory-only; spilled entries and HBIN histories omit them, and the HBIN v3 and HAR formats are unchanged.
 
 ## Desktop
 
 - **Rules:** Breakpoints follows Rewrite Rules in the sidebar (`Primary+7`). With the search filter cleared, saved rules reorder by drag. Broad patterns (`*`, `*://*`, `*://*/*`, `http://*`, `https://*`, `http://*/*`, `https://*/*`) show a system-proxy warning.
-- **Executor window:** Opens and takes focus only when the queue goes from 0 to 1. It registers no application shortcuts, runs its 1-second elapsed timer only while visible with waiting items, and asks on close (Execute All / Abort All / Hide / Cancel). Waiting items and unsaved rule drafts both take part in quit and update prompts.
+- **Executor window:** Opens and takes focus only when the queue goes from 0 to 1. It registers no application shortcuts, runs its 1-second elapsed timer only while visible with waiting items, and asks on close (Execute All / Abort All / Cancel). Waiting items and unsaved rule drafts both take part in quit and update prompts.
 - **Layout:** The queue starts at 290 DIP and resizes between 220 and 420 DIP. Each row shows the direction, URL, rule position, and elapsed wait; the count and bulk actions sit in a fixed footer. The editor's top line holds the method badge or a numeric status selector, the highlighted URL, a Rewritten badge when a rewrite changed the URL, and Execute / Skip Remaining / Abort. Skip Remaining executes the draft and skips later rules in this phase.
-- **Tabs:** Requests have Query parameters, Request headers, and Request body. Responses have Response headers, Response body, and Original request (method, original and final URL, protocol, rule position). Counts and a dot mark nonempty content, and the query and header toolbars add, clear, or restore rows.
-- **Body pane:** Bodyless, loading, and unavailable bodies show a centered message; the streaming message follows the interface language. Buffered read-only bodies keep their Text and Hex views under a warning.
-- **Restore:** **Restore changes** returns query rows, headers, status, and body to the paused snapshot, clears the error, and recreates the editor without undo history; it is disabled for a clean draft. Restoring a tab affects only that tab. A status change that alters body eligibility also recreates the editor.
+- **Tabs:** Requests have Query parameters, Request headers, and Request body. Responses have Response headers, Response body, and Original request (method, original and final URL, protocol, rule position). Counts and a dot mark nonempty content, and the query and header toolbars add, clear, or revert rows.
+- **Body pane:** Bodyless, loading, and unavailable bodies show a centered message; streaming and standard read-only reasons follow the interface language. Buffered read-only bodies keep their Text and Hex views under a warning.
+- **Revert:** **Revert changes** returns query rows, headers, status, and body to the paused snapshot, clears the error, and recreates the editor without undo history; it is disabled for a clean draft. **Revert tab** affects only that tab. A status change that alters body eligibility also recreates the editor.
 - **Footer:** Shows the paused rule and protocol; on HTTP/1, an info tooltip explains pipeline waiting and the effect of Abort.
 
 ## Verification
