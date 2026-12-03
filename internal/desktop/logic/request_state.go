@@ -243,15 +243,13 @@ func ParseRequestQueryRows(rawURL string) []EditableRow {
 	return rows
 }
 
-// encodeFormComponent escapes as URLSearchParams does.
-func encodeFormComponent(value string) string {
+// encodeQueryComponent percent-encodes a query name or value, including spaces.
+func encodeQueryComponent(value string) string {
 	var out strings.Builder
 	for _, b := range []byte(value) {
 		switch {
 		case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9', b == '*', b == '-', b == '.', b == '_':
 			out.WriteByte(b)
-		case b == ' ':
-			out.WriteByte('+')
 		default:
 			fmt.Fprintf(&out, "%%%02X", b)
 		}
@@ -265,7 +263,7 @@ func SerializeRequestQueryRows(rows []EditableRow) string {
 	for _, row := range rows {
 		key := strings.TrimSpace(row.Key)
 		if row.Enabled && key != "" {
-			parts = append(parts, encodeFormComponent(key)+"="+encodeFormComponent(row.Value))
+			parts = append(parts, encodeQueryComponent(key)+"="+encodeQueryComponent(row.Value))
 		}
 	}
 	return strings.Join(parts, "&")

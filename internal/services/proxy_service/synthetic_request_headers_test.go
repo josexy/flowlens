@@ -19,6 +19,27 @@ import (
 	"github.com/josexy/xhttp/httptest"
 )
 
+func TestEncodeSyntheticQuery(t *testing.T) {
+	for _, tc := range []struct{ name, raw, want string }{
+		{"empty", "", ""},
+		{"spaces", " first name = a  b &keep=a+b%20c&trailing= ", "%20first%20name%20=%20a%20%20b%20&keep=a+b%20c&trailing=%20"},
+		{"valid escapes", "q=%2f%2F%25%20%aB%00%FF+&dup=1&&dup=2&flag&empty=&=value", "q=%2f%2F%25%20%aB%00%FF+&dup=1&&dup=2&flag&empty=&=value"},
+		{"malformed escapes", "%=%&bad=%GG&x=%1G&y=%G1&short=%A", "%25=%25&bad=%25GG&x=%251G&y=%25G1&short=%25A"},
+		{"adjacent valid escape", "q=%%20%%%25%2f%2F", "q=%25%20%25%25%25%2f%2F"},
+		{"unicode and percent", "%名=中 文%&😄=😂%&keep=%23%2b&tail=%", "%25%E5%90%8D=%E4%B8%AD%20%E6%96%87%25&%F0%9F%98%84=%F0%9F%98%82%25&keep=%23%2b&tail=%25"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := encodeSyntheticQuery(tc.raw)
+			if got != tc.want {
+				t.Fatalf("query = %q, want %q", got, tc.want)
+			}
+			if again := encodeSyntheticQuery(got); again != got {
+				t.Fatalf("repeated encoding changed query: %q -> %q", got, again)
+			}
+		})
+	}
+}
+
 func TestNormalizeSyntheticHeaderFieldsRoutesAndContentType(t *testing.T) {
 	target, err := url.Parse("https://new.test:8443/path?q=1")
 	if err != nil {

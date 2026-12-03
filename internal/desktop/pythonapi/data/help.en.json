@@ -141,7 +141,7 @@
   },
   {
    "title": "URL and generated headers",
-   "text": "request.url controls routing. Assigning url reparses path and queries; changing path or queries rebuilds url. Methods must stay uppercase. Host, pseudo-headers, framing and generated request headers remain backend-owned. content_type is read-only. A non-empty request Body determines outgoing Content-Type; clearing the Body does not remove an existing Content-Type. Modify response Content-Type through response.headers."
+   "text": "request.url controls routing. Assigning url reparses path and queries; changing path or queries rebuilds url. Methods must stay uppercase. Host, pseudo-headers, framing and generated request headers remain backend-owned. Sending percent-encodes non-ASCII bytes, spaces and stray % in the final query and omits any #fragment; response.request keeps the URL as hooks left it. content_type is read-only. A non-empty request Body determines outgoing Content-Type; clearing the Body does not remove an existing Content-Type. Modify response Content-Type through response.headers."
   },
   {
    "title": "Body kinds and replacement",

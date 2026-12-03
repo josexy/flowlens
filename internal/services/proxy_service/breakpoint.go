@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -65,6 +66,14 @@ func (s *ProxyService) matchBreakpointRequest(req *http.Request) []breakpointser
 	}
 	return s.breakpointService.Snapshot().Match(req.Method, req.URL.String())
 }
+
+// breakpointEscapedPath is the path of a request target, "/" when empty.
+func breakpointEscapedPath(u *url.URL) string {
+	if path := u.EscapedPath(); path != "" {
+		return path
+	}
+	return "/"
+}
 func hasResponseBreakpoint(rules []breakpointservice.Rule) bool {
 	return slices.ContainsFunc(rules, func(r breakpointservice.Rule) bool { return r.BreakResponse })
 }
@@ -105,7 +114,7 @@ func (x *captureExchange) installBreakpointMessage(m *effectiveHTTPMessage) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if m.resp == nil {
-		x.entry.URL, x.entry.Host, x.entry.Path = m.req.URL.String(), m.req.Host, m.req.URL.Path
+		x.entry.Method, x.entry.URL, x.entry.Host, x.entry.Path = m.req.Method, m.req.URL.String(), m.req.Host, m.req.URL.Path
 		x.entry.Request.HeaderFields = slices.Clone(m.result.fields)
 		x.entry.Request.HeadersTruncated, x.entry.Request.HeaderOrderUnavailable = m.result.truncated, m.result.unavailable
 	} else {
@@ -137,7 +146,8 @@ func (m *effectiveHTTPMessage) apply(p *preparedBreakpointDecision) error {
 			return nil
 		}
 		m.req = m.req.Clone(m.req.Context())
-		m.req.URL.RawQuery, m.req.Host = p.rawQuery, p.host
+		m.req.Method, m.req.Host = p.method, p.host
+		m.req.URL.Path, m.req.URL.RawPath, m.req.URL.RawQuery = p.path, p.rawPath, p.rawQuery
 		m.req.Header = rewriteHeaderMap(p.fields)
 		if p.bodyChanged {
 			m.req.ContentLength = p.length
@@ -174,7 +184,7 @@ func (m *effectiveHTTPMessage) apply(p *preparedBreakpointDecision) error {
 	return nil
 }
 
-func (s *ProxyService) runBreakpoints(ctx context.Context, m *effectiveHTTPMessage, rules []breakpointservice.Rule, originalURL string, x *captureExchange) (paused bool, err error) {
+func (s *ProxyService) runBreakpoints(ctx context.Context, m *effectiveHTTPMessage, rules []breakpointservice.Rule, originalMethod, originalURL string, x *captureExchange) (paused bool, err error) {
 	phase := breakpointservice.Request
 	if m.resp != nil {
 		phase = breakpointservice.Response
@@ -238,8 +248,8 @@ func (s *ProxyService) runBreakpoints(ctx context.Context, m *effectiveHTTPMessa
 				skipRemaining = true
 				return m.apply(nil)
 			}
-			m.query = breakpointQuery(m.req.URL.RawQuery)
-			pending := breakpointservice.Pending{RuleID: rule.ID, RuleName: rule.Name, RuleIndex: i + 1, RuleCount: len(matched), Method: m.req.Method, URL: m.req.URL.String(), OriginalURL: originalURL, Protocol: m.req.Proto, Headers: breakpointOrdinaryHeaders(m.result.fields), Body: owner.info, Traffic: x.breakpointTrafficRef()}
+			m.query = breakpointservice.ParseQuery(m.req.URL.RawQuery)
+			pending := breakpointservice.Pending{RuleID: rule.ID, RuleName: rule.Name, RuleIndex: i + 1, RuleCount: len(matched), Method: m.req.Method, OriginalMethod: originalMethod, URL: m.req.URL.String(), OriginalURL: originalURL, Path: breakpointEscapedPath(m.req.URL), Protocol: m.req.Proto, Headers: breakpointOrdinaryHeaders(m.result.fields), Body: owner.info, Traffic: x.breakpointTrafficRef()}
 			if m.resp == nil {
 				pending.Query = m.query
 			} else {

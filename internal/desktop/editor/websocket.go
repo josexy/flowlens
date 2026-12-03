@@ -249,7 +249,7 @@ func (p *socketPane) messagePane(c *ui.Context, theme nui.Theme) {
 		paneSelect(c, theme, locales.WorkspaceWebsocketClientDraftType(), &state.DraftType, &p.draftChoice, options)
 	}, func() {
 		if !binary {
-			wordWrapButton(c, theme, p.draft)
+			widgets.WordWrapButton(c, theme, p.draft)
 		}
 	})
 	widgets.PaneContent(c.Key("draft"), func() {

@@ -295,13 +295,13 @@ Hook 必须为同步函数（`def`，禁止 `async def`），且必须返回传�
 - **可变属性：** `method`、`url`、`path`、`queries`、`headers`、`body`。
 - **只读派生视图：** `scheme`、`host`、`port`、`content_type`。
 - **URL 联动：** 为 `url` 赋值会重新解析 `path` 与 `queries`；修改 `path` 或 `queries` 会自动重建 `url`。
-- **规范化：** 最终请求会重新校验并进入 FlowLens 既有请求管线（URL 路由、自动生成请求头、framing、内容编码、代理、协议、TLS 与 HTTP/2 指纹）。方法必须保持大写，伪请求头、自动生成请求头与 framing 请求头仍由 FlowLens 负责。
+- **规范化：** 最终请求会重新校验并进入 FlowLens 既有请求管线（URL 路由、自动生成请求头、framing、内容编码、代理、协议、TLS 与 HTTP/2 指纹）。方法必须保持大写，伪请求头、自动生成请求头与 framing 请求头仍由 FlowLens 负责。发送时会对最终查询串中的非 ASCII 字节、空格（编码为 `%20`）以及后面不是两位十六进制数字的 `%`（编码为 `%25`）进行百分号编码，并且不在请求目标中发送 `#` 片段；匹配与钩子输入中的 URL 文本保持不变。
 
 ### `response` 与 `response.request`
 
 - **`response` 可变属性：** `code`、`headers`、`trailers`、`body`。
 - **`response` 只读属性：** `protocol`（上游实际协议，如 `HTTP/1.1`、`HTTP/2.0`）、`status_text`（初始保留上游状态行文本；修改 `code` 时自动更新为对应标准文本）与 `content_type`。
-- **`response.request`：** 交给传输层的只读请求语义快照（`method`、`url`、`scheme`、`host`、`port`、`path`、`queries`、`content_type`、`headers`、`body`），不暴露 FlowLens 内部存储字段或托管临时文件路径。
+- **`response.request`：** 交给传输层的只读请求语义快照（`method`、`url`、`scheme`、`host`、`port`、`path`、`queries`、`content_type`、`headers`、`body`），保持请求钩子处理后的原样，不包含自动生成的请求头、查询编码与片段移除；不暴露 FlowLens 内部存储字段或托管临时文件路径。
 
 ### `Headers`
 

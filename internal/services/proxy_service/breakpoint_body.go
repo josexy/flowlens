@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -123,7 +125,9 @@ type breakpointBodyOwner struct {
 	forward  io.ReadCloser
 	decoded  bodyspool.Payload
 	buffered bool
-	info     breakpointservice.BodyInfo
+	// decodedOK reports that decoded holds the payload decoded within limits.
+	decodedOK bool
+	info      breakpointservice.BodyInfo
 }
 
 func (b *breakpointBodyOwner) Open(ctx context.Context) (io.ReadCloser, error) {
@@ -303,7 +307,7 @@ func prepareBreakpointBody(ctx context.Context, req *http.Request, body io.ReadC
 		owner.info.Availability, owner.info.Reason = "too_large", breakpointservice.BodyReasonDecodedTooLarge
 		return owner, false, nil
 	}
-	owner.decoded = payload
+	owner.decoded, owner.decodedOK = payload, true
 	data, err := rewritePayloadBytes(payload)
 	if err != nil {
 		return owner, false, err
@@ -335,15 +339,78 @@ func (b *breakpointEncodedBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
-// Encode synchronously so no encoder goroutine can outlive validation or own a
-// spool after shutdown. Each emitted write is bounded and cancellation-aware.
-func prepareBreakpointText(ctx context.Context, text, encoding string) (io.ReadCloser, int64, error) {
-	if len(text) > breakpointservice.MaxBodyBytes {
-		return nil, 0, errors.New("body exceeds 8 MiB")
+// prepareBody prepares a replacement body, or re-encodes the decoded original
+// when replacement is nil. A non-nil result owns a new spool.
+func (m effectiveHTTPMessage) prepareBody(ctx context.Context, replacement *breakpointservice.BodyReplacement, fields []HTTPHeaderField, encoding string) (io.ReadCloser, int64, error) {
+	if replacement == nil {
+		if !m.body.decodedOK {
+			return nil, 0, errors.New("cannot change the Content-Encoding of a body that was not decoded: " + m.body.info.Reason)
+		}
+		reader, err := m.body.decoded.Open()
+		if err != nil {
+			return nil, 0, err
+		}
+		defer reader.Close()
+		return prepareBreakpointReplacement(ctx, reader, encoding)
 	}
-	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return nil, 0, errors.New("body must be UTF-8 text without NUL bytes")
+	switch replacement.Kind {
+	case breakpointservice.BodyNone:
+		return http.NoBody, 0, nil
+	case breakpointservice.BodyText:
+		text := replacement.Text
+		if contentType := firstHeaderFieldValue(fields, "Content-Type"); validateBreakpointTextType(contentType) != nil {
+			return nil, 0, fmt.Errorf("a Text body cannot use Content-Type %q", contentType)
+		}
+		if len(text) > breakpointservice.MaxBodyBytes {
+			return nil, 0, errors.New("body exceeds 8 MiB")
+		}
+		if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+			return nil, 0, errors.New("body must be UTF-8 text without NUL bytes")
+		}
+		return prepareBreakpointReplacement(ctx, strings.NewReader(text), encoding)
+	case breakpointservice.BodyFile:
+		return prepareBreakpointFile(ctx, replacement.FilePath, encoding)
 	}
+	return nil, 0, fmt.Errorf("unknown body type %q", replacement.Kind)
+}
+
+// prepareBreakpointFile reads one regular file. Checking the path before
+// opening it keeps a FIFO or device from blocking validation, and the open
+// handle must still be that file. The file is closed before returning.
+func prepareBreakpointFile(ctx context.Context, path, encoding string) (io.ReadCloser, int64, error) {
+	if path == "" {
+		return nil, 0, errors.New("choose a file for the body")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, 0, fmt.Errorf("cannot read the body file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, errors.New("the body file must be a regular file")
+	}
+	if info.Size() > breakpointservice.MaxBodyBytes {
+		return nil, 0, errors.New("body file exceeds 8 MiB")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, 0, fmt.Errorf("cannot read the body file: %w", err)
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, 0, fmt.Errorf("cannot read the body file: %w", err)
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, 0, errors.New("the body file changed while it was opened")
+	}
+	return prepareBreakpointReplacement(ctx, file, encoding)
+}
+
+// prepareBreakpointReplacement encodes at most 8 MiB of decoded content into a
+// new spool, and the encoded result is bounded the same way. Encode
+// synchronously so no encoder goroutine can outlive validation or own a spool
+// after shutdown. Each emitted write is bounded and cancellation-aware.
+func prepareBreakpointReplacement(ctx context.Context, src io.Reader, encoding string) (io.ReadCloser, int64, error) {
 	if hasUnsupportedContentEncoding(encoding) {
 		return nil, 0, errors.New("unsupported content encoding")
 	}
@@ -359,7 +426,11 @@ func prepareBreakpointText(ctx context.Context, text, encoding string) (io.ReadC
 		writer = next
 		closers = append(closers, next)
 	}
-	_, err := io.Copy(writer, strings.NewReader(text))
+	// Hide any ReadFrom so every write goes through the bounded buffer.
+	n, err := io.Copy(struct{ io.Writer }{writer}, io.LimitReader(src, breakpointservice.MaxBodyBytes+1))
+	if err == nil && n > breakpointservice.MaxBodyBytes {
+		err = errors.New("body exceeds 8 MiB")
+	}
 	err = errors.Join(err, closeBodyEncoderWriters(closers), ctx.Err())
 	if err != nil {
 		return nil, 0, err

@@ -42,6 +42,44 @@ func startRecordingTestProxy(t *testing.T, svc *ProxyService) *http.Client {
 	return &http.Client{Transport: transport, Timeout: 5 * time.Second}
 }
 
+func TestSendHTTPRequestMITMQueryEncoding(t *testing.T) {
+	for _, protocol := range []SendRequestProtocol{SendRequestProtocolHTTP1, SendRequestProtocolHTTP2} {
+		t.Run(string(protocol), func(t *testing.T) {
+			setTestConfigDir(t)
+			const want = "/get?%E4%B8%AD%E6%96%87=%E4%BD%A0%E5%A5%BD&keep=%2f&literal=%25%25%25%25%25%25&sp=a%20b&hash=a%23b"
+			seen := make(chan string, 1)
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				seen <- req.RequestURI
+				_, _ = io.WriteString(w, "ok")
+			}))
+			server.EnableHTTP2 = true
+			server.StartTLS()
+			defer server.Close()
+			svc := newTestProxyService(t, nil)
+			startRecordingTestProxy(t, svc)
+			response, err := svc.SendHTTPRequest(t.Context(), SendRequestConfig{
+				ProxyMode: SendRequestProxyModeMITM, Protocol: protocol, SkipVerifyTLS: true, TimeoutMs: 3000, DisablePlugins: true,
+			}, http.MethodGet, server.URL+"/get?中文=你好&keep=%2f&literal=%%%%%%&sp=a b&hash=a%23b#ignored", []HTTPHeaderField{{Name: "accept-encoding", Value: "identity"}}, SendRequestBody{BodyType: SendRequestBodyTypeNone}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.Body != "ok" {
+				t.Fatal("unexpected response", response.Body)
+			}
+			if got := <-seen; got != want {
+				t.Fatalf("upstream target = %q, want %q", got, want)
+			}
+			entries := svc.GetTraffic()
+			if len(entries) != 1 || entries[0].URL != server.URL+want {
+				t.Fatalf("captured URL does not match the encoded request: %+v", entries)
+			}
+			if protocol == SendRequestProtocolHTTP2 && firstHeaderFieldValue(entries[0].Request.HeaderFields, ":path") != want {
+				t.Fatal("captured :path is not encoded", entries[0].Request.HeaderFields)
+			}
+		})
+	}
+}
+
 func setRecordingPause(t *testing.T, svc *ProxyService, paused bool) ProxyStatus {
 	t.Helper()
 	status, err := svc.SetRecordingPaused(paused)

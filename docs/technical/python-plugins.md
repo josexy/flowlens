@@ -295,13 +295,13 @@ Hooks must be synchronous (`def`, never `async def`) and must return either the 
 - **Mutable properties:** `method`, `url`, `path`, `queries`, `headers`, `body`.
 - **Read-only derived views:** `scheme`, `host`, `port`, `content_type`.
 - **URL synchronization:** Assigning `url` reparses `path` and `queries`; mutating `path` or `queries` rebuilds `url`.
-- **Normalization:** The final request is revalidated and fed into FlowLens's request pipeline (URL routing, generated headers, framing, content encoding, proxy, protocol, TLS, and HTTP/2 fingerprint). Methods must stay uppercase, and FlowLens retains ownership of pseudo-headers, generated headers, and framing headers.
+- **Normalization:** The final request is revalidated and fed into FlowLens's request pipeline (URL routing, generated headers, framing, content encoding, proxy, protocol, TLS, and HTTP/2 fingerprint). Methods must stay uppercase, and FlowLens retains ownership of pseudo-headers, generated headers, and framing headers. Sending then percent-encodes non-ASCII bytes, spaces (as `%20`), and `%` signs not followed by two hex digits (as `%25`) in the final query, and omits any `#` fragment from the request target; matching and hook inputs keep the URL text unchanged.
 
 ### `response` and `response.request`
 
 - **Mutable properties on `response`:** `code`, `headers`, `trailers`, `body`.
 - **Read-only properties on `response`:** `protocol` (actual upstream protocol such as `HTTP/1.1` or `HTTP/2.0`), `status_text` (initial upstream reason phrase; automatically updated to standard text if `code` changes), and `content_type`.
-- **`response.request`:** Read-only semantic snapshot of the request handed to transport (`method`, `url`, `scheme`, `host`, `port`, `path`, `queries`, `content_type`, `headers`, `body`). It never exposes FlowLens storage internals or managed temporary-file paths.
+- **`response.request`:** Read-only semantic snapshot of the request handed to transport (`method`, `url`, `scheme`, `host`, `port`, `path`, `queries`, `content_type`, `headers`, `body`), as the request hooks left it: generated headers, query encoding, and fragment removal are not applied. It never exposes FlowLens storage internals or managed temporary-file paths.
 
 ### `Headers`
 

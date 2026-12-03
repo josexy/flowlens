@@ -829,7 +829,7 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 	return func(ctx context.Context, req *http.Request, invoker mitmproxy.HTTPDelegatedInvoker) (*http.Response, error) {
 		matches := s.matchRewriteRequest(req)
 		breakpoints := s.matchBreakpointRequest(req)
-		originalURL := req.URL.String()
+		originalMethod, originalURL := req.Method, req.URL.String()
 		transforms := len(matches) > 0 || len(breakpoints) > 0
 		var abortCancel context.CancelFunc
 		if transforms {
@@ -879,7 +879,7 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 			}
 			if rewriteErr == nil && len(breakpoints) > 0 {
 				message := effectiveHTTPMessage{result: rewriteResult, req: req}
-				_, rewriteErr = s.runBreakpoints(req.Context(), &message, breakpoints, originalURL, exchange)
+				_, rewriteErr = s.runBreakpoints(req.Context(), &message, breakpoints, originalMethod, originalURL, exchange)
 				req, rewriteResult = message.req, message.result
 			}
 			if exchange != nil && rewriteResult.changed {
@@ -925,7 +925,7 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 			responseActuallyPaused := false
 			if rewriteErr == nil && len(breakpoints) > 0 {
 				message := effectiveHTTPMessage{result: result, req: req, resp: resp}
-				responseActuallyPaused, rewriteErr = s.runBreakpoints(req.Context(), &message, breakpoints, originalURL, exchange)
+				responseActuallyPaused, rewriteErr = s.runBreakpoints(req.Context(), &message, breakpoints, originalMethod, originalURL, exchange)
 				result = message.result
 			}
 			downstream := result.changed || responseActuallyPaused
@@ -2616,8 +2616,11 @@ func (s *ProxyService) SendHTTPRequest(
 		if err != nil {
 			return httpRequestPluginRequestValidationFailure(pluginSession.Execution(), err), nil
 		}
-		targetURL = parsedURL.String()
 	}
+	// Preserve draft and hook-matching input, but encode the final query before
+	// generating the request target and authoritative HTTP/2 pseudo-headers.
+	parsedURL.RawQuery = encodeSyntheticQuery(parsedURL.RawQuery)
+	targetURL = parsedURL.String()
 	logTarget := formatURLLogTarget(parsedURL)
 
 	proxyConfig, err := s.getProxyConfig()
@@ -2713,6 +2716,7 @@ func (s *ProxyService) SendHTTPRequest(
 			}
 			return http.ErrUseLastResponse
 		}
+		req.URL.RawQuery = encodeSyntheticQuery(req.URL.RawQuery)
 		if http2Fingerprint != nil && protocol == SendRequestProtocolHTTP2 {
 			rebuilt, rebuildErr := rebuildSyntheticHTTP2FingerprintRedirectRequest(
 				req,

@@ -211,8 +211,15 @@ func TestQueryRows(t *testing.T) {
 	if len(rows) != 2 || rows[1].Value != "a b!" {
 		t.Fatalf("%+v", rows)
 	}
-	if got := ReplaceRequestURLQuery("https://a.test/p?old=1#frag", []EditableRow{{Key: " k ", Value: "a b~*", Enabled: true}, {Key: "off", Value: "x"}}); got != "https://a.test/p?k=a+b%7E*#frag" {
+	if got := ReplaceRequestURLQuery("https://a.test/p?old=1#frag", []EditableRow{{Key: " k ", Value: "a b~*", Enabled: true}, {Key: "off", Value: "x"}}); got != "https://a.test/p?k=a%20b%7E*#frag" {
 		t.Fatal(got)
+	}
+	query := SerializeRequestQueryRows([]EditableRow{{Key: "a b+", Value: " c +中%20", Enabled: true}})
+	if query != "a%20b%2B=%20c%20%2B%E4%B8%AD%2520" {
+		t.Fatal("query must distinguish spaces, plus signs, and literal escapes", query)
+	}
+	if decoded := DecodeQuery(query); len(decoded) != 1 || decoded[0].Name != "a b+" || decoded[0].Value != " c +中%20" {
+		t.Fatalf("query value changed during encoding: %+v", decoded)
 	}
 	if got := ReplaceRequestURLQuery("https://a.test/p?old=1", nil); got != "https://a.test/p" {
 		t.Fatal(got)

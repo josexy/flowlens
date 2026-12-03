@@ -3,11 +3,14 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
 	"github.com/josexy/flowlens/internal/pkg/database"
 	"github.com/josexy/flowlens/internal/serviceruntime"
@@ -93,14 +96,18 @@ func TestBreakpointRulesNeedAPhaseAndDisableExecutesAll(t *testing.T) {
 }
 
 type breakpointQueueFake struct {
-	read func(context.Context, uint64) ([]byte, error)
+	read    func(context.Context, uint64) ([]byte, error)
+	resolve func(uint64, breakpointservice.Decision) error
 }
 
 func (*breakpointQueueFake) List() (uint64, []breakpointservice.Pending) { return 0, nil }
 func (f *breakpointQueueFake) ReadBody(ctx context.Context, id uint64) ([]byte, error) {
 	return f.read(ctx, id)
 }
-func (*breakpointQueueFake) Resolve(uint64, breakpointservice.Decision) error {
+func (f *breakpointQueueFake) Resolve(id uint64, d breakpointservice.Decision) error {
+	if f.resolve != nil {
+		return f.resolve(id, d)
+	}
 	return errors.New("invalid header")
 }
 func (*breakpointQueueFake) ResolveAll(breakpointservice.Action) error { return nil }
@@ -303,21 +310,273 @@ func TestBreakpointBlankAddedQueryPreservesOriginalSegments(t *testing.T) {
 		{RowID: 4, Key: "flag", RawSegment: "flag"},
 		{RowID: 5, Value: "v", RawSegment: "=v", HasEquals: true},
 	}
-	d := &BreakpointMessageDraft{Original: breakpointservice.Pending{Phase: breakpointservice.Request, Query: original}}
+	d := &BreakpointMessageDraft{Original: breakpointservice.Pending{Phase: breakpointservice.Request, Method: "GET", Path: "/p", Query: original}}
 	d.Restore()
+	if d.Target != "/p?a=1&&b=2&flag&=v" {
+		t.Fatal(d.Target)
+	}
 	d.AddQuery()
-	if decision := d.Decision(breakpointservice.Execute); decision.Query != nil {
-		t.Fatalf("blank added row altered query: %+v", *decision.Query)
+	d.SyncTarget()
+	if decision := d.Decision(breakpointservice.Execute); decision.Query != nil || d.Target != "/p?a=1&&b=2&flag&=v" {
+		t.Fatalf("blank added row altered query: %+v %q", decision.Query, d.Target)
 	}
 	d.QueryRows[0].Value = "edited"
+	d.SyncTarget()
 	decision := d.Decision(breakpointservice.Execute)
-	if decision.Query == nil || len(*decision.Query) != len(original) || !slices.Equal((*decision.Query)[1:], original[1:]) {
-		t.Fatalf("untouched empty segments and bare flags lost: %+v", decision.Query)
+	if decision.Query == nil || len(*decision.Query) != len(original) || !slices.Equal((*decision.Query)[1:], original[1:]) || d.Target != "/p?a=edited&&b=2&flag&=v" {
+		t.Fatalf("untouched empty segments and bare flags lost: %+v %q", decision.Query, d.Target)
 	}
 	d.QueryRows[len(d.QueryRows)-1].Value = "new"
+	d.SyncTarget()
 	decision = d.Decision(breakpointservice.Execute)
-	if len(*decision.Query) != len(original)+1 || (*decision.Query)[len(original)].RowID <= 5 {
-		t.Fatal("nonempty added row was discarded or reused an original ID")
+	if len(*decision.Query) != len(original)+1 || (*decision.Query)[len(original)].RowID <= 5 || d.Target != "/p?a=edited&&b=2&flag&=v&=new" {
+		t.Fatal("nonempty added row was discarded or reused an original ID", d.Target)
+	}
+}
+
+func TestBreakpointTargetAndQueryRowsSync(t *testing.T) {
+	original := breakpointservice.ParseQuery("keep=%2f&dup=1&dup=1&flag&q=old")
+	newDraft := func() *BreakpointMessageDraft {
+		d := &BreakpointMessageDraft{Original: breakpointservice.Pending{Phase: breakpointservice.Request, Method: "GET", Path: "/a%2Fb", Query: original}}
+		d.Restore()
+		d.SyncTarget()
+		return d
+	}
+	sent := func(d *BreakpointMessageDraft) string {
+		t.Helper()
+		decision := d.Decision(breakpointservice.Execute)
+		query := original
+		if decision.Query != nil {
+			query = *decision.Query
+		}
+		raw, err := breakpointservice.FormatQuery(original, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := d.Original.Path
+		if decision.Path != nil {
+			path = *decision.Path
+		}
+		if raw == "" {
+			return path
+		}
+		return path + "?" + raw
+	}
+	d := newDraft()
+	if d.Target != "/a%2Fb?keep=%2f&dup=1&dup=1&flag&q=old" || d.HasChanges() {
+		t.Fatal("initial target", d.Target)
+	}
+	// Typing a new segment keeps untouched raw segments, duplicates, and flags.
+	d.Target = "/a%2Fb?keep=%2f&dup=1&dup=1&flag&q=old&new=a%20b"
+	d.SyncTarget()
+	if len(d.QueryRows) != 6 || d.QueryRows[5].Key != "new" || d.QueryRows[5].Value != "a b" || d.QueryRows[5].RowID <= 5 || sent(d) != d.Target {
+		t.Fatalf("typed segment: %+v %q", d.QueryRows, sent(d))
+	}
+	for i, row := range d.QueryRows[:5] {
+		if row.QueryParam != original[i] {
+			t.Fatal("untouched row lost its identity", row)
+		}
+	}
+	// Removing one duplicate keeps the other's identity.
+	d.Target = "/a%2Fb?keep=%2f&dup=1&flag&q=old&new=a%20b"
+	d.SyncTarget()
+	if len(d.QueryRows) != 5 || d.QueryRows[1].RowID != 2 || sent(d) != d.Target {
+		t.Fatal("duplicate removal", d.QueryRows, sent(d))
+	}
+	// Editing a row re-renders the field and re-encodes only that row.
+	d.QueryRows[3].Value = "a&b"
+	d.SyncTarget()
+	if d.Target != "/a%2Fb?keep=%2f&dup=1&flag&q=a%26b&new=a%20b" || sent(d) != d.Target {
+		t.Fatal("row edit", d.Target, sent(d))
+	}
+	// Disabled rows stay in the table after the typed ones; blank added rows are not shown.
+	d.QueryRows[0].Enabled = false
+	d.AddQuery()
+	d.SyncTarget()
+	if d.Target != "/a%2Fb?dup=1&flag&q=a%26b&new=a%20b" {
+		t.Fatal("disabled or blank row shown", d.Target)
+	}
+	d.Target = "/a%2Fb?dup=1&flag&q=a%26b&new=a%20b&x"
+	d.SyncTarget()
+	last := d.QueryRows[len(d.QueryRows)-2:]
+	if len(d.QueryRows) != 7 || d.QueryRows[4].Key != "x" || last[0].Enabled || last[0].Key != "keep" || !last[1].Added || sent(d) != d.Target {
+		t.Fatal("disabled or blank rows lost", d.QueryRows)
+	}
+	// A path-only edit changes only the path.
+	d = newDraft()
+	d.Target = "/c%2Fd?keep=%2f&dup=1&dup=1&flag&q=old"
+	d.SyncTarget()
+	decision := d.Decision(breakpointservice.Execute)
+	if decision.Path == nil || *decision.Path != "/c%2Fd" || decision.Query != nil || !d.HasChanges() {
+		t.Fatal("path edit", decision)
+	}
+	// Removing the query leaves no "?" and sends an empty query.
+	d.Target = "/c%2Fd"
+	d.SyncTarget()
+	if decision := d.Decision(breakpointservice.Execute); len(d.QueryRows) != 0 || decision.Query == nil || len(*decision.Query) != 0 {
+		t.Fatal("cleared query", decision)
+	}
+	d.Restore()
+	if d.Target != "/a%2Fb?keep=%2f&dup=1&dup=1&flag&q=old" || d.Path != "/a%2Fb" || d.HasChanges() {
+		t.Fatal("restore", d.Target)
+	}
+	// Editing only the path preserves the full table, including edited rows,
+	// disabled rows in place, and added rows with their existing identities.
+	d.QueryRows[0].Enabled = false
+	d.QueryRows[4].Value = "a b"
+	d.AddQuery()
+	d.AddQuery()
+	d.QueryRows[len(d.QueryRows)-1].Key = "new"
+	d.SyncTarget()
+	before, nextID := slices.Clone(d.QueryRows), d.nextRowID
+	d.Target = "/other" + strings.TrimPrefix(d.Target, d.Path)
+	d.SyncTarget()
+	if !slices.Equal(d.QueryRows, before) || d.nextRowID != nextID || sent(d) != d.Target {
+		t.Fatal("path-only edit rebuilt query rows", d.QueryRows, d.Target)
+	}
+	// A row edit made before the same sync still reaches the new target.
+	d.QueryRows[4].Value = "changed again"
+	d.Target = "/next" + strings.TrimPrefix(d.Target, d.Path)
+	d.SyncTarget()
+	if d.Path != "/next" || !strings.Contains(d.Target, "q=changed+again") || sent(d) != d.Target {
+		t.Fatal("path-only edit lost a pending row edit", d.Target)
+	}
+	// Resolve syncs a Target edit even if no frame called SyncTarget first.
+	rt, await := breakpointRuntime(t)
+	var resolved breakpointservice.Decision
+	backend := &breakpointQueueFake{resolve: func(_ uint64, decision breakpointservice.Decision) error {
+		resolved = decision
+		return nil
+	}}
+	s := NewBreakpointQueueStore(rt, backend, nil, nil)
+	defer s.Cleanup()
+	s.apply(1, []breakpointservice.Pending{{PauseID: 1, Phase: breakpointservice.Request, Method: "GET", Path: "/a%2Fb", Query: original, Body: breakpointservice.BodyInfo{Availability: "available"}}})
+	s.Selected().Target = "/synced?k=v"
+	s.Resolve(breakpointservice.Execute)
+	await(func() bool { return !s.Selected().Resolving })
+	if resolved.Path == nil || *resolved.Path != "/synced" || resolved.Query == nil || len(*resolved.Query) != 1 || (*resolved.Query)[0].Key != "k" {
+		t.Fatalf("Resolve did not sync Target: %+v", resolved)
+	}
+}
+
+func TestBreakpointTargetSyncRepeatedQueryRows(t *testing.T) {
+	const count = 4096
+	original := breakpointservice.ParseQuery(strings.Repeat("x&", count-1) + "x")
+	d := &BreakpointMessageDraft{Original: breakpointservice.Pending{Phase: breakpointservice.Request, Method: "GET", Path: "/", Query: original}}
+	d.Restore()
+	d.QueryRows[1].Enabled = false
+	d.AddQuery()
+	d.SyncTarget()
+	d.Target += "&new=1&x&x"
+	d.SyncTarget()
+	if len(d.QueryRows) != count+4 {
+		t.Fatal("query rows lost", len(d.QueryRows))
+	}
+	for i := range count - 1 {
+		want := original[i]
+		if i >= 1 {
+			want = original[i+1]
+		}
+		if d.QueryRows[i].QueryParam != want {
+			t.Fatalf("duplicate row %d lost its ordered identity", i)
+		}
+	}
+	for i := count - 1; i < count+2; i++ {
+		if d.QueryRows[i].RowID <= uint64(count+1) || i > count-1 && d.QueryRows[i].RowID <= d.QueryRows[i-1].RowID {
+			t.Fatal("new rows reused an old identity", d.QueryRows[i])
+		}
+	}
+	last := d.QueryRows[count+2:]
+	if last[0].Enabled || last[0].QueryParam != original[1] || !last[1].Added || last[1].Key != "" || last[1].Value != "" {
+		t.Fatal("disabled or blank added row lost", last)
+	}
+	decision := d.Decision(breakpointservice.Execute)
+	raw, err := breakpointservice.FormatQuery(original, *decision.Query)
+	if err != nil || d.Target != "/?"+raw {
+		t.Fatal("target and sent query differ", err)
+	}
+}
+
+func BenchmarkBreakpointTargetSync(b *testing.B) {
+	for _, count := range []int{1000, 10000, 20000} {
+		for _, edit := range []string{"path", "query"} {
+			b.Run(fmt.Sprintf("%s/%d", edit, count), func(b *testing.B) {
+				raw := strings.Repeat("x&", count-1) + "x"
+				d := &BreakpointMessageDraft{Original: breakpointservice.Pending{Phase: breakpointservice.Request, Method: "GET", Path: "/", Query: breakpointservice.ParseQuery(raw)}}
+				d.Restore()
+				targets := [2]string{"/first?" + raw, "/second?" + raw}
+				if edit == "query" {
+					targets = [2]string{"/?" + raw + "&a=1", "/?" + raw + "&a=2"}
+				}
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; b.Loop(); i++ {
+					d.Target = targets[i%2]
+					d.SyncTarget()
+				}
+			})
+		}
+	}
+}
+
+func TestBreakpointInitialBodyTypes(t *testing.T) {
+	var reads []uint64
+	rt, await := breakpointRuntime(t)
+	backend := &breakpointQueueFake{read: func(ctx context.Context, id uint64) ([]byte, error) {
+		reads = append(reads, id)
+		return []byte("text"), ctx.Err()
+	}}
+	s := NewBreakpointQueueStore(rt, backend, nil, nil)
+	defer s.Cleanup()
+	available := func(size int64, editable bool) breakpointservice.BodyInfo {
+		return breakpointservice.BodyInfo{Availability: "available", Size: size, Editable: editable}
+	}
+	for _, tt := range []struct {
+		name    string
+		pending breakpointservice.Pending
+		initial breakpointservice.BodyKind
+		locked  bool
+		read    bool
+	}{
+		{"empty", breakpointservice.Pending{Phase: breakpointservice.Request, Body: available(0, true)}, breakpointservice.BodyNone, false, false},
+		{"text", breakpointservice.Pending{Phase: breakpointservice.Request, Body: available(4, true)}, breakpointservice.BodyText, false, true},
+		{"binary", breakpointservice.Pending{Phase: breakpointservice.Response, StatusCode: 200, Body: available(4, false)}, breakpointservice.BodyFile, false, false},
+		{"streaming", breakpointservice.Pending{Phase: breakpointservice.Response, StatusCode: 200, Body: breakpointservice.BodyInfo{Availability: "streaming"}}, breakpointservice.BodyFile, true, false},
+		{"oversized", breakpointservice.Pending{Phase: breakpointservice.Response, StatusCode: 200, Body: breakpointservice.BodyInfo{Availability: "too_large", Truncated: true, Size: 9 << 20}}, breakpointservice.BodyFile, true, false},
+		{"bodyless editable", breakpointservice.Pending{Phase: breakpointservice.Response, StatusCode: 204, Body: available(0, true)}, breakpointservice.BodyNone, true, false},
+		{"bodyless", breakpointservice.Pending{Phase: breakpointservice.Response, StatusCode: 204, Body: available(0, false)}, breakpointservice.BodyNone, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reads = nil
+			tt.pending.PauseID = 1
+			s.apply(s.Revision+1, nil)
+			s.apply(s.Revision+1, []breakpointservice.Pending{tt.pending})
+			await(func() bool { return s.Selected().BodyLoaded })
+			d := s.Selected()
+			if d.InitialBodyType() != tt.initial || d.BodyType != tt.initial || d.BodyLocked() != tt.locked || (len(reads) != 0) != tt.read {
+				t.Fatalf("type=%s locked=%v reads=%v", d.BodyType, d.BodyLocked(), reads)
+			}
+			if !tt.read && d.BodyText != "" {
+				t.Fatal("non-text body copied into the interface")
+			}
+			if d.Decision(breakpointservice.Execute).Body != nil || d.HasChanges() {
+				t.Fatal("fresh body is dirty")
+			}
+		})
+	}
+	// 204 to 200 unlocks an empty None body; 200 to 204 locks it again.
+	d := s.Selected()
+	d.StatusCode = 200
+	if d.BodyLocked() || d.BodyType != breakpointservice.BodyNone || d.Decision(breakpointservice.Execute).Body != nil {
+		t.Fatal("204 to 200 did not start as None")
+	}
+	d.BodyType, d.BodyText = breakpointservice.BodyText, "new"
+	if body := d.Decision(breakpointservice.Execute).Body; body == nil || body.Kind != breakpointservice.BodyText || body.Text != "new" {
+		t.Fatal("new body not sent", body)
+	}
+	d.Original.StatusCode, d.StatusCode = 200, 204
+	if !d.BodyLocked() || d.Decision(breakpointservice.Execute).Body != nil {
+		t.Fatal("200 to 204 did not lock the body")
 	}
 }
 
@@ -326,39 +585,90 @@ func TestBreakpointRestoreSnapshotAndBodyEligibility(t *testing.T) {
 	backend := &breakpointQueueFake{read: func(ctx context.Context, id uint64) ([]byte, error) { return []byte("original body"), ctx.Err() }}
 	s := NewBreakpointQueueStore(rt, backend, nil, nil)
 	defer s.Cleanup()
-	s.apply(1, []breakpointservice.Pending{{PauseID: 1, Phase: breakpointservice.Response, StatusCode: 200, Body: breakpointservice.BodyInfo{Editable: true}, Query: []breakpointservice.QueryParam{{RowID: 1, Key: "flag", RawSegment: "flag"}}, Headers: []breakpointservice.HeaderField{{Name: "X-Test", Value: "original"}}}})
+	s.apply(1, []breakpointservice.Pending{
+		{PauseID: 1, Phase: breakpointservice.Response, StatusCode: 200, Method: "GET", Body: breakpointservice.BodyInfo{Editable: true, Availability: "available", Size: 13}, Query: []breakpointservice.QueryParam{{RowID: 1, Key: "flag", RawSegment: "flag"}}, Headers: []breakpointservice.HeaderField{{Name: "X-Test", Value: "original"}}},
+		{PauseID: 2, Phase: breakpointservice.Request, Method: "POST", Path: "/p", Body: breakpointservice.BodyInfo{Availability: "available", Size: 8}},
+	})
 	await(func() bool { return s.Selected().BodyLoaded })
 	d := s.Selected()
-	if d.HasChanges() {
+	if d.HasChanges() || d.BodyType != breakpointservice.BodyText {
 		t.Fatal("fresh snapshot is dirty")
 	}
 	d.QueryRows[0].Enabled = false
 	d.AddQuery()
 	d.HeaderRows[0].Value = "edited"
 	d.StatusCode, d.BodyText, d.BodyEdited, d.Error = 204, "edited body", true, "validation error"
-	if !d.HasChanges() || d.BodyEditable() || d.Decision(breakpointservice.Execute).BodyText != nil {
+	if !d.HasChanges() || !d.BodyLocked() || d.Decision(breakpointservice.Execute).Body != nil {
 		t.Fatal("bodyless draft eligibility is incorrect")
+	}
+	d.StatusCode = 200
+	if body := d.Decision(breakpointservice.Execute).Body; body == nil || body.Kind != breakpointservice.BodyText || body.Text != "edited body" {
+		t.Fatal("edited text not sent", body)
+	}
+	// Switching types keeps the text and sends only the selected type.
+	d.BodyType = breakpointservice.BodyNone
+	if body := d.Decision(breakpointservice.Execute).Body; body == nil || body.Kind != breakpointservice.BodyNone || d.BodyText != "edited body" {
+		t.Fatal("None", body)
+	}
+	d.BodyType = breakpointservice.BodyFile
+	if body := d.Decision(breakpointservice.Execute).Body; body == nil || body.Kind != breakpointservice.BodyFile || body.FilePath != "" {
+		t.Fatal("File without a choice over a text original", body)
+	}
+	fresh := d.BeginFileChoice()
+	d.BodyFile = &logic.RequestFileValue{Path: "/tmp/body.bin", Name: "body.bin", Size: 3}
+	if body := d.Decision(breakpointservice.Execute).Body; body == nil || body.FilePath != "/tmp/body.bin" || !fresh() {
+		t.Fatal("chosen file", body)
 	}
 	revision := d.BodyRevision
 	d.Restore()
-	if d.HasChanges() || d.BodyEdited || d.Error != "" || d.StatusCode != 200 || d.BodyText != "original body" || d.BodyRevision <= revision || !d.BodyEditable() {
+	if fresh() || d.HasChanges() || d.BodyEdited || d.Error != "" || d.StatusCode != 200 || d.BodyText != "original body" || d.BodyType != breakpointservice.BodyText || d.BodyFile != nil || d.BodyRevision <= revision || d.BodyLocked() {
 		t.Fatalf("restore lost original snapshot: %+v", d)
 	}
 	if !d.BodyLoaded || len(d.QueryRows) != 1 || d.HeaderRows[0].Value != "original" {
 		t.Fatal("restore failed to restore rows or retained body")
 	}
+	if d.Decision(breakpointservice.Execute).Body != nil {
+		t.Fatal("unchanged text sent")
+	}
+	// An original File body forwards unless a file is chosen. A choice still
+	// pending when the item is deselected is discarded.
+	pending := d.BeginFileChoice()
+	s.Select(2)
+	await(func() bool { return s.Selected().BodyLoaded })
+	if pending() {
+		t.Fatal("deselecting did not discard a pending choice")
+	}
+	r := s.Selected()
+	if r.BodyType != breakpointservice.BodyFile || r.Decision(breakpointservice.Execute).Body != nil {
+		t.Fatal("original File body sent")
+	}
+	r.Method, r.Target = "PUT", "/q"
+	r.SyncTarget()
+	r.BodyFile = &logic.RequestFileValue{Path: "/tmp/body.bin"}
+	decision := r.Decision(breakpointservice.Execute)
+	if !r.HasChanges() || decision.Method == nil || *decision.Method != "PUT" || decision.Path == nil || *decision.Path != "/q" || decision.Body == nil || decision.Body.FilePath != "/tmp/body.bin" {
+		t.Fatal("request line or file not sent", decision)
+	}
+	r.ClearFile()
+	if r.Decision(breakpointservice.Execute).Body != nil {
+		t.Fatal("cleared file sent")
+	}
+	r.Restore()
+	if r.Method != "POST" || r.Path != "/p" || r.Target != "/p" || r.HasChanges() {
+		t.Fatal("restore lost request line", r.Method, r.Target)
+	}
 	for _, code := range []int{204, 304} {
-		d.Original.StatusCode, d.Original.Body.Editable, d.StatusCode = code, false, code
-		if d.BodyEditable() {
-			t.Fatal("original bodyless response editable")
+		d.Original.StatusCode, d.Original.Body, d.StatusCode = code, breakpointservice.BodyInfo{Availability: "available"}, code
+		if !d.BodyLocked() {
+			t.Fatal("original bodyless response unlocked")
 		}
 		d.StatusCode = 200
-		if !d.BodyEditable() {
-			t.Fatal("new body is not editable")
+		if d.BodyLocked() {
+			t.Fatal("new body is locked")
 		}
 		d.Original.Method = "HEAD"
-		if d.BodyEditable() {
-			t.Fatal("HEAD body became editable")
+		if !d.BodyLocked() {
+			t.Fatal("HEAD body unlocked")
 		}
 		d.Original.Method = "GET"
 	}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	"github.com/josexy/mitmproxy-go/v2"
@@ -27,12 +28,13 @@ type effectiveHTTPMessage struct {
 }
 
 type preparedBreakpointDecision struct {
-	fields               []HTTPHeaderField
-	rawQuery, host       string
-	status               int
-	body                 io.ReadCloser
-	length               int64
-	changed, bodyChanged bool
+	fields                []HTTPHeaderField
+	method, path, rawPath string
+	rawQuery, host        string
+	status                int
+	body                  io.ReadCloser
+	length                int64
+	changed, bodyChanged  bool
 }
 
 func (p *preparedBreakpointDecision) Close() error {
@@ -44,49 +46,78 @@ func (p *preparedBreakpointDecision) Close() error {
 	return err
 }
 
-func breakpointQuery(raw string) []breakpointservice.QueryParam {
-	if raw == "" {
+// validateBreakpointMethod accepts the paused method unchanged, or a change to
+// one of the editable methods that does not involve HEAD.
+func validateBreakpointMethod(paused, method string) error {
+	if method == paused {
 		return nil
 	}
-	parts := strings.Split(raw, "&")
-	rows := make([]breakpointservice.QueryParam, len(parts))
-	for i, part := range parts {
-		key, value, equals := strings.Cut(part, "=")
-		decodedKey, err := url.QueryUnescape(key)
-		if err != nil {
-			decodedKey = key
-		}
-		decodedValue, err := url.QueryUnescape(value)
-		if err != nil {
-			decodedValue = value
-		}
-		rows[i] = breakpointservice.QueryParam{RowID: uint64(i + 1), Key: decodedKey, Value: decodedValue, RawSegment: part, HasEquals: equals}
+	switch {
+	case !httpguts.ValidHeaderFieldName(method):
+		return fmt.Errorf("invalid request method %q", method)
+	case method == http.MethodConnect:
+		return errors.New("a paused request cannot change to CONNECT")
+	case breakpointservice.IsHEADChange(paused, method):
+		return errors.New("a paused request cannot change to or from HEAD")
+	case !slices.Contains(breakpointservice.EditableMethods, method):
+		return fmt.Errorf("unsupported request method %q", method)
 	}
-	return rows
+	return nil
 }
-func breakpointRawQuery(original, edited []breakpointservice.QueryParam) (string, error) {
-	byID := make(map[uint64]breakpointservice.QueryParam, len(original))
-	for _, row := range original {
-		byID[row.RowID] = row
+
+// breakpointPathByte reports whether b may stay unescaped in a RawPath:
+// unreserved characters, sub-delimiters, ':', '@', '/', and the brackets that
+// url.URL also leaves alone.
+func breakpointPathByte(b byte) bool {
+	return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' ||
+		strings.IndexByte("-._~!$&'()*+,;=:@/[]", b) >= 0
+}
+
+// breakpointPath validates an origin-form path, escaping literal characters
+// while preserving existing percent-encoding. RawPath is needed only when the
+// result differs from the default encoding of the decoded path.
+func breakpointPath(raw string) (path, rawPath string, err error) {
+	if !strings.HasPrefix(raw, "/") {
+		return "", "", errors.New("request path must start with /")
 	}
-	seen := make(map[uint64]bool, len(edited))
-	parts := make([]string, 0, len(edited))
-	for _, row := range edited {
-		if row.RowID == 0 || seen[row.RowID] {
-			return "", errors.New("query row IDs must be unique and nonzero")
+	for _, r := range raw {
+		if r <= ' ' || r == 0x7f || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return "", "", errors.New("request path cannot contain whitespace or control characters")
 		}
-		seen[row.RowID] = true
-		if old, ok := byID[row.RowID]; ok && old.Key == row.Key && old.Value == row.Value && old.HasEquals == row.HasEquals {
-			parts = append(parts, old.RawSegment)
-			continue
+		if r == '?' || r == '#' {
+			return "", "", fmt.Errorf("request path cannot contain %q", r)
 		}
-		part := url.QueryEscape(row.Key)
-		if row.HasEquals || row.Value != "" {
-			part += "=" + url.QueryEscape(row.Value)
-		}
-		parts = append(parts, part)
 	}
-	return strings.Join(parts, "&"), nil
+	if path, err = url.PathUnescape(raw); err != nil {
+		return "", "", errors.New("request path has invalid percent-encoding")
+	}
+	if (&url.URL{Path: path, RawPath: raw}).EscapedPath() != raw {
+		// RawPath must itself be escaped. Escape only the bytes it cannot hold,
+		// so an existing %2F never becomes a path separator when mixed with
+		// Unicode, and escapes and sub-delimiters such as "(" stay as typed.
+		const hex = "0123456789ABCDEF"
+		var encoded strings.Builder
+		encoded.Grow(len(raw))
+		for i := 0; i < len(raw); i++ {
+			switch b := raw[i]; {
+			case b == '%':
+				// PathUnescape above already validated every escape.
+				encoded.WriteString(raw[i : i+3])
+				i += 2
+			case breakpointPathByte(b):
+				encoded.WriteByte(b)
+			default:
+				encoded.WriteByte('%')
+				encoded.WriteByte(hex[b>>4])
+				encoded.WriteByte(hex[b&0xf])
+			}
+		}
+		raw = encoded.String()
+	}
+	if (&url.URL{Path: path}).EscapedPath() != raw {
+		rawPath = raw
+	}
+	return path, rawPath, nil
 }
 func breakpointOrdinaryHeaders(fields []HTTPHeaderField) []breakpointservice.HeaderField {
 	result := make([]breakpointservice.HeaderField, 0, len(fields))
@@ -139,16 +170,29 @@ func validateBreakpointHeaders(fields []breakpointservice.HeaderField, request b
 
 func (m effectiveHTTPMessage) validate(ctx context.Context, d breakpointservice.Decision) (breakpointservice.PreparedDecision, error) {
 	request := m.resp == nil
-	p := &preparedBreakpointDecision{fields: slices.Clone(m.result.fields), host: m.req.Host, rawQuery: m.req.URL.RawQuery}
+	p := &preparedBreakpointDecision{fields: slices.Clone(m.result.fields), host: m.req.Host, method: m.req.Method, path: m.req.URL.Path, rawPath: m.req.URL.RawPath, rawQuery: m.req.URL.RawQuery}
 	if !request {
 		p.status = m.resp.StatusCode
 	}
 	fail := func(err error) (breakpointservice.PreparedDecision, error) { _ = p.Close(); return nil, err }
-	if d.Query != nil {
-		if !request {
-			return fail(errors.New("response query is read-only"))
+	if !request && (d.Method != nil || d.Path != nil || d.Query != nil) {
+		return fail(errors.New("the request line of a response is read-only"))
+	}
+	if d.Method != nil {
+		if err := validateBreakpointMethod(m.req.Method, *d.Method); err != nil {
+			return fail(err)
 		}
-		raw, err := breakpointRawQuery(m.query, *d.Query)
+		p.method = *d.Method
+	}
+	if d.Path != nil {
+		path, rawPath, err := breakpointPath(*d.Path)
+		if err != nil {
+			return fail(err)
+		}
+		p.path, p.rawPath = path, rawPath
+	}
+	if d.Query != nil {
+		raw, err := breakpointservice.FormatQuery(m.query, *d.Query)
 		if err != nil {
 			return fail(err)
 		}
@@ -159,8 +203,8 @@ func (m effectiveHTTPMessage) validate(ctx context.Context, d breakpointservice.
 			return fail(errors.New("request status is not editable"))
 		}
 		p.status = *d.StatusCode
-		if p.status != m.resp.StatusCode && (p.status < 200 || p.status > 599) {
-			return fail(errors.New("new response status must be 200–599"))
+		if p.status != m.resp.StatusCode && !breakpointservice.IsEditableStatus(p.status) {
+			return fail(errors.New("new response status must be a registered code from 200 to 599"))
 		}
 	}
 	statusChanged := !request && p.status != m.resp.StatusCode
@@ -185,49 +229,29 @@ func (m effectiveHTTPMessage) validate(ctx context.Context, d breakpointservice.
 		}
 		// Framing remains transport-owned when no entity edit replaces it.
 		for _, name := range []string{"Content-Length", "Transfer-Encoding", "Trailer"} {
-			if !slices.Equal(headerValues(p.fields, name), headerValues(m.result.fields, name)) && d.BodyText == nil && (!statusChanged || !bodyless) {
+			if !slices.Equal(headerValues(p.fields, name), headerValues(m.result.fields, name)) && d.Body == nil && (!statusChanged || !bodyless) {
 				return fail(fmt.Errorf("%s is managed by the transport", name))
 			}
 		}
 	}
-	originalEncoding, finalEncoding := breakpointEncoding(m.result.fields), breakpointEncoding(p.fields)
-	encodingChanged := !slices.Equal(normalizedContentEncodingTokens(originalEncoding), normalizedContentEncodingTokens(finalEncoding))
-	if bodyless && d.BodyText != nil && *d.BodyText != "" {
-		return fail(errors.New("this response status/method does not allow an entity body"))
-	}
+	finalEncoding := breakpointEncoding(p.fields)
+	encodingChanged := !slices.Equal(normalizedContentEncodingTokens(breakpointEncoding(m.result.fields)), normalizedContentEncodingTokens(finalEncoding))
 	// A bodyless response has nothing to re-encode, so Content-Encoding is an
-	// ordinary header there.
-	if d.BodyText != nil || encodingChanged && !bodyless {
+	// ordinary header there. An empty original is sent empty, like None.
+	empty := m.body.buffered && m.body.info.Size == 0
+	reencode := d.Body == nil && encodingChanged && !bodyless && !newBody && !empty
+	if d.Body != nil || reencode {
 		if bodyless {
-			return fail(errors.New("this response body is read-only"))
+			return fail(errors.New("this response status/method does not allow an entity body"))
 		}
-		if !newBody && !m.body.info.Editable {
-			return fail(errors.New("this body is read-only: " + m.body.info.Reason))
-		}
-		if !newBody {
-			if err := validateBreakpointTextType(m.body.info.ContentType); err != nil {
-				return fail(err)
-			}
-		}
-		if err := validateBreakpointTextType(firstHeaderFieldValue(p.fields, "Content-Type")); err != nil {
-			return fail(err)
-		}
-		text := ""
-		if d.BodyText != nil {
-			text = *d.BodyText
-		} else {
-			data, err := rewritePayloadBytes(m.body.decoded)
-			if err != nil {
-				return fail(err)
-			}
-			text = string(data)
+		if !newBody && m.body.info.Availability != "available" {
+			return fail(errors.New("this body is not buffered: " + m.body.info.Reason))
 		}
 		if !request && p.status == 206 {
-			return fail(errors.New("change status to 200 before editing a partial-content body"))
+			return fail(errors.New("change status to 200 before replacing a partial-content body"))
 		}
 		var err error
-		p.body, p.length, err = prepareBreakpointText(ctx, text, finalEncoding)
-		if err != nil {
+		if p.body, p.length, err = m.prepareBody(ctx, d.Body, p.fields, finalEncoding); err != nil {
 			return fail(err)
 		}
 		p.bodyChanged = true
@@ -243,9 +267,21 @@ func (m effectiveHTTPMessage) validate(ctx context.Context, d breakpointservice.
 	if statusChanged && m.resp.StatusCode == 206 && p.status == 200 {
 		p.fields = removeBreakpointHeader(p.fields, "Content-Range")
 	}
+	if request && p.method == http.MethodTrace && (p.method != m.req.Method || p.bodyChanged) {
+		size := m.body.info.Size
+		if p.bodyChanged {
+			size = p.length
+		}
+		if size != 0 {
+			return fail(errors.New("a TRACE request cannot carry a body"))
+		}
+	}
+	var requestURI string
 	if request {
 		copyReq := m.req.Clone(m.req.Context())
-		copyReq.Host, copyReq.URL.RawQuery = p.host, p.rawQuery
+		copyReq.Method, copyReq.Host = p.method, p.host
+		copyReq.URL.Path, copyReq.URL.RawPath, copyReq.URL.RawQuery = p.path, p.rawPath, p.rawQuery
+		requestURI = copyReq.URL.RequestURI()
 		p.fields = rewriteRequestFields(copyReq, p.fields)
 		// Validate layout on a detached request; retain routing from its context.
 		if _, err := mitmproxy.WithRequestHeaderBlock(copyReq, rewriteBlock(p.fields, copyReq.Proto)); err != nil {
@@ -261,9 +297,7 @@ func (m effectiveHTTPMessage) validate(ctx context.Context, d breakpointservice.
 	if m.req.ProtoMajor < 2 {
 		var start string
 		if request {
-			u := *m.req.URL
-			u.RawQuery = p.rawQuery
-			start = m.req.Method + " " + u.RequestURI() + " HTTP/1.1\r\n"
+			start = p.method + " " + requestURI + " HTTP/1.1\r\n"
 		} else {
 			status := m.resp.Status
 			if statusChanged || status == "" {
@@ -281,7 +315,7 @@ func (m effectiveHTTPMessage) validate(ctx context.Context, d breakpointservice.
 			return fail(errors.New("HTTP/1 header block exceeds 64 KiB"))
 		}
 	}
-	p.changed = p.bodyChanged || p.rawQuery != m.req.URL.RawQuery || p.host != m.req.Host || statusChanged || !slices.Equal(p.fields, m.result.fields)
+	p.changed = p.bodyChanged || p.method != m.req.Method || p.path != m.req.URL.Path || p.rawPath != m.req.URL.RawPath || p.rawQuery != m.req.URL.RawQuery || p.host != m.req.Host || statusChanged || !slices.Equal(p.fields, m.result.fields)
 	if err := ctx.Err(); err != nil {
 		return fail(err)
 	}

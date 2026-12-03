@@ -6,6 +6,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/josexy/flowlens/internal/desktop/theme"
+	"github.com/josexy/flowlens/locales"
+	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
@@ -179,4 +181,15 @@ func (v *CodeView) BuildUnframed(c *ui.Context, font ui.Font) ui.Element {
 		}
 	}
 	return element
+}
+
+// WordWrapButton toggles soft wrapping of view, highlighted while on.
+func WordWrapButton(c *ui.Context, theme nui.Theme, view *CodeView) {
+	color := nui.Neutral
+	if view.WordWrap() {
+		color = nui.Primary
+	}
+	button := nui.Button(c.Key("wrap"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: color, Size: nui.SM, Square: true, Leading: lucide.TextWrap(), AccessibleLabel: locales.CommonWordWrap()})
+	button.OnClick(func() { view.SetWordWrap(!view.WordWrap()) })
+	nui.Tooltip(c, theme, button, locales.CommonWordWrap(), nui.TooltipOptions{})
 }

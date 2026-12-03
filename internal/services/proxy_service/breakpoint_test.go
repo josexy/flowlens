@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	cryptorand "crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -409,16 +411,27 @@ func TestBreakpointUpstreamTruncatedHeadersReturnBadGateway(t *testing.T) {
 }
 
 func TestBreakpointResponseStatusValidation(t *testing.T) {
+	var registered []int
+	for code := 200; code <= 599; code++ {
+		if http.StatusText(code) != "" {
+			registered = append(registered, code)
+		}
+	}
+	if !slices.Equal(registered, breakpointservice.EditableStatusCodes) {
+		t.Fatalf("editable status codes drifted from xhttp: %v", registered)
+	}
 	for _, tt := range []struct {
 		method         string
 		original, next int
-		body           *string
+		body           *breakpointservice.BodyReplacement
 		valid          bool
 	}{
-		{"HEAD", 200, 200, nil, true}, {"GET", 304, 304, nil, true}, {"GET", 600, 600, nil, true},
-		{"GET", 200, 103, nil, false}, {"GET", 200, 600, nil, false}, {"GET", 200, 204, nil, true}, {"GET", 200, 304, nil, true},
-		{"GET", 204, 200, new("text"), true}, {"GET", 304, 200, new("text"), true},
-		{"GET", 206, 206, new("text"), false}, {"GET", 206, 200, new("text"), true},
+		{"HEAD", 200, 200, nil, true}, {"GET", 304, 304, nil, true}, {"GET", 600, 600, nil, true}, {"GET", 209, 209, nil, true},
+		{"GET", 200, 103, nil, false}, {"GET", 200, 600, nil, false}, {"GET", 200, 209, nil, false}, {"GET", 200, 306, nil, false},
+		{"GET", 200, 204, nil, true}, {"GET", 200, 304, nil, true}, {"GET", 200, 226, nil, true}, {"GET", 209, 200, nil, true},
+		{"GET", 204, 200, textReplacement("text"), true}, {"GET", 304, 200, textReplacement("text"), true},
+		{"GET", 206, 206, textReplacement("text"), false}, {"GET", 206, 206, &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyNone}, false},
+		{"GET", 206, 200, textReplacement("text"), true},
 	} {
 		t.Run(fmt.Sprintf("%s/%d/%d", tt.method, tt.original, tt.next), func(t *testing.T) {
 			req, _ := http.NewRequest(tt.method, "http://example.com/", nil)
@@ -433,7 +446,7 @@ func TestBreakpointResponseStatusValidation(t *testing.T) {
 			}
 			defer owner.Close()
 			m := effectiveHTTPMessage{req: req, resp: resp, result: rewriteResult{fields: fields}, body: owner}
-			p, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &tt.next, BodyText: tt.body})
+			p, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &tt.next, Body: tt.body})
 			if (err == nil) != tt.valid {
 				t.Fatal(err)
 			}
@@ -467,6 +480,7 @@ func TestBreakpointResponseBodyStatusAndHeaderEdits(t *testing.T) {
 		body               *string
 	}{
 		{"new-json-body", 304, 200, "image/png", "application/json", new(`{"ok":true}`)},
+		{"text-over-binary", 200, 200, "image/png", "application/json", new(`{"ok":true}`)},
 		{"remove-content-length", 200, 204, "text/plain", "text/plain", nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -483,7 +497,11 @@ func TestBreakpointResponseBodyStatusAndHeaderEdits(t *testing.T) {
 			defer owner.Close()
 			m := effectiveHTTPMessage{req: req, resp: resp, result: rewriteResult{fields: fields}, body: owner}
 			headers := []breakpointservice.HeaderField{{Name: "Content-Type", Value: test.finalType}}
-			p, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &test.next, Headers: &headers, BodyText: test.body})
+			var body *breakpointservice.BodyReplacement
+			if test.body != nil {
+				body = textReplacement(*test.body)
+			}
+			p, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &test.next, Headers: &headers, Body: body})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -515,7 +533,7 @@ func TestBreakpointBodylessResponseEditsContentEncoding(t *testing.T) {
 	for _, tt := range []struct {
 		method         string
 		original, next int
-	}{{"HEAD", 200, 200}, {"GET", 304, 304}, {"GET", 200, 204}} {
+	}{{"HEAD", 200, 200}, {"GET", 304, 304}, {"GET", 200, 204}, {"GET", 204, 200}} {
 		t.Run(fmt.Sprintf("%s/%d/%d", tt.method, tt.original, tt.next), func(t *testing.T) {
 			req, _ := http.NewRequest(tt.method, "http://example.com/", nil)
 			fields := []HTTPHeaderField{{"Content-Type", "text/plain"}, {"Content-Encoding", "gzip"}}
@@ -542,7 +560,238 @@ func TestBreakpointBodylessResponseEditsContentEncoding(t *testing.T) {
 			if resp.StatusCode != tt.next || resp.Header.Get("Content-Encoding") != "" {
 				t.Fatal(resp.StatusCode, resp.Header)
 			}
+			// A new body after a bodyless status starts as None: empty, not encoded.
+			if data, err := io.ReadAll(resp.Body); err != nil || len(data) != 0 || tt.original == 204 && resp.ContentLength != 0 {
+				t.Fatal("bodyless transition produced a body", data, err)
+			}
 		})
+	}
+}
+
+// breakpointBodyMessage prepares a paused request or response carrying body.
+func breakpointBodyMessage(t *testing.T, method string, status int, fields []HTTPHeaderField, body []byte) *effectiveHTTPMessage {
+	t.Helper()
+	req, _ := http.NewRequest(method, "http://example.com/", nil)
+	var stream io.ReadCloser = http.NoBody
+	if len(body) > 0 {
+		stream = io.NopCloser(bytes.NewReader(body))
+	}
+	m := &effectiveHTTPMessage{req: req, result: rewriteResult{fields: fields}}
+	if status == 0 {
+		req.Body, req.ContentLength = stream, int64(len(body))
+	} else {
+		m.resp = &http.Response{StatusCode: status, Body: stream, ContentLength: int64(len(body)), Header: rewriteHeaderMap(fields)}
+	}
+	owner, _, err := prepareBreakpointBody(t.Context(), req, stream, int64(len(body)), fields, status == 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { owner.Close() })
+	m.body = owner
+	return m
+}
+
+// executeBreakpointBody validates and applies d, then reads and closes the
+// forwarded body.
+func executeBreakpointBody(t *testing.T, m *effectiveHTTPMessage, d breakpointservice.Decision) ([]byte, http.Header, int64, error) {
+	t.Helper()
+	d.Action = breakpointservice.Execute
+	p, err := m.validate(t.Context(), d)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	defer p.Close()
+	if err := m.apply(p.(*preparedBreakpointDecision)); err != nil {
+		t.Fatal(err)
+	}
+	body, header, length := m.req.Body, m.req.Header, m.req.ContentLength
+	if m.resp != nil {
+		body, header, length = m.resp.Body, m.resp.Header, m.resp.ContentLength
+	}
+	defer body.Close()
+	data, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data, header, length, nil
+}
+
+func TestBreakpointBodyReplacementKinds(t *testing.T) {
+	files := t.TempDir()
+	root := t.TempDir()
+	t.Setenv("TMP", root)
+	t.Setenv("TEMP", root)
+	t.Setenv("TMPDIR", root)
+	// Registered first, so it runs after every message owner closes.
+	t.Cleanup(func() {
+		if leaked, _ := os.ReadDir(root); len(leaked) != 0 {
+			t.Error("spool leaked", leaked)
+		}
+	})
+	binary := make([]byte, 256)
+	for i := range binary {
+		binary[i] = byte(i)
+	}
+	chosen := filepath.Join(files, "body.png")
+	if err := os.WriteFile(chosen, binary, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	none := &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyNone}
+	file := func(path string) *breakpointservice.BodyReplacement {
+		return &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyFile, FilePath: path}
+	}
+	for _, status := range []int{0, 200} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			fields := func(encoding ...string) []HTTPHeaderField {
+				f := []HTTPHeaderField{{"Content-Type", "text/plain"}, {"Content-Length", "8"}, {"ETag", `"x"`}, {"Digest", "sha-256=abc"}}
+				for _, e := range encoding {
+					f = append(f, HTTPHeaderField{"Content-Encoding", e})
+				}
+				return f
+			}
+			plain := func() *effectiveHTTPMessage {
+				return breakpointBodyMessage(t, "POST", status, fields(), []byte("original"))
+			}
+			encoded := func(encoding ...string) *effectiveHTTPMessage {
+				data, err := encodeDecodedBodyForContentEncoding([]byte("original"), strings.Join(encoding, ", "))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return breakpointBodyMessage(t, "POST", status, fields(encoding...), data)
+			}
+
+			data, header, length, err := executeBreakpointBody(t, encoded("gzip"), breakpointservice.Decision{Body: none})
+			if err != nil || len(data) != 0 || length != 0 || header.Get("Content-Length") != "0" || header.Get("Content-Type") != "text/plain" || header.Get("Content-Encoding") != "gzip" || header.Get("ETag") != "" || header.Get("Digest") != "" {
+				t.Fatal("None", data, header, length, err)
+			}
+			data, header, length, err = executeBreakpointBody(t, plain(), breakpointservice.Decision{Body: textReplacement("replaced text")})
+			if err != nil || string(data) != "replaced text" || length != 13 || header.Get("Content-Length") != "13" || header.Get("ETag") != "" {
+				t.Fatal("Text", string(data), header, length, err)
+			}
+			for _, encoding := range [][]string{{"gzip"}, {"gzip", "br"}, {"zstd"}} {
+				data, header, length, err = executeBreakpointBody(t, encoded(encoding...), breakpointservice.Decision{Body: file(chosen)})
+				if err != nil || length != int64(len(data)) || header.Get("Content-Length") != fmt.Sprint(len(data)) || header.Get("Content-Type") != "text/plain" {
+					t.Fatal("File", encoding, header, length, err)
+				}
+				decoded, err := getDecodedReader(io.NopCloser(bytes.NewReader(data)), strings.Join(encoding, ", "))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, err := io.ReadAll(decoded); err != nil || !bytes.Equal(got, binary) {
+					t.Fatal("File bytes were not encoded as decoded content", encoding, err)
+				}
+				decoded.Close()
+			}
+
+			// A file is read at Execute, so a later change is what is sent.
+			changing := filepath.Join(files, "changing.txt")
+			if err := os.WriteFile(changing, []byte("first"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			decision := breakpointservice.Decision{Body: file(changing)}
+			if err := os.WriteFile(changing, []byte("second version"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if data, _, _, err := executeBreakpointBody(t, plain(), decision); err != nil || string(data) != "second version" {
+				t.Fatal("file read before Execute", string(data), err)
+			}
+			if err := os.Truncate(changing, breakpointservice.MaxBodyBytes+1); err != nil {
+				t.Fatal(err)
+			}
+
+			png := []breakpointservice.HeaderField{{Name: "Content-Type", Value: "image/png"}, {Name: "Content-Length", Value: "8"}, {Name: "ETag", Value: `"x"`}, {Name: "Digest", Value: "sha-256=abc"}}
+			for name, d := range map[string]breakpointservice.Decision{
+				"empty path":           {Body: file("")},
+				"missing file":         {Body: file(filepath.Join(files, "missing"))},
+				"directory":            {Body: file(files)},
+				"grown after choice":   {Body: file(changing)},
+				"binary final type":    {Headers: &png, Body: textReplacement("text")},
+				"invalid UTF-8":        {Body: textReplacement("\xff")},
+				"NUL byte":             {Body: textReplacement("a\x00b")},
+				"unknown body kind":    {Body: &breakpointservice.BodyReplacement{Kind: "form"}},
+				"unsupported encoding": {Headers: &[]breakpointservice.HeaderField{{Name: "Content-Type", Value: "text/plain"}, {Name: "Content-Length", Value: "8"}, {Name: "Content-Encoding", Value: "compress"}}, Body: textReplacement("text")},
+			} {
+				m := plain()
+				if _, _, _, err := executeBreakpointBody(t, m, d); err == nil {
+					t.Fatal("invalid replacement accepted:", name)
+				}
+				if forward, err := io.ReadAll(m.body.forward); err != nil || string(forward) != "original" {
+					t.Fatal("rejected replacement changed the paused body", name, string(forward), err)
+				}
+			}
+
+			// Text needs only a text final Content-Type, whatever the original was.
+			json := []breakpointservice.HeaderField{{Name: "Content-Type", Value: "application/json"}, {Name: "Content-Length", Value: "8"}}
+			binaryOriginal := breakpointBodyMessage(t, "POST", status, []HTTPHeaderField{{"Content-Type", "image/png"}, {"Content-Length", "8"}}, binary[:8])
+			if binaryOriginal.body.info.Editable || binaryOriginal.body.info.Availability != "available" {
+				t.Fatal(binaryOriginal.body.info)
+			}
+			if data, header, _, err := executeBreakpointBody(t, binaryOriginal, breakpointservice.Decision{Headers: &json, Body: textReplacement(`{"ok":true}`)}); err != nil || string(data) != `{"ok":true}` || header.Get("Content-Type") != "application/json" {
+				t.Fatal("Text over binary original", string(data), err)
+			}
+			binaryOriginal = breakpointBodyMessage(t, "POST", status, []HTTPHeaderField{{"Content-Type", "image/png"}, {"Content-Length", "8"}}, binary[:8])
+			if _, _, _, err := executeBreakpointBody(t, binaryOriginal, breakpointservice.Decision{Body: textReplacement("text")}); err == nil {
+				t.Fatal("Text accepted with a binary final Content-Type")
+			}
+		})
+	}
+
+	// Oversized files are refused before reading, and oversized output after encoding.
+	large := filepath.Join(files, "large.bin")
+	if err := os.WriteFile(large, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(large, breakpointservice.MaxBodyBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := executeBreakpointBody(t, breakpointBodyMessage(t, "POST", 0, nil, []byte("x")), breakpointservice.Decision{Body: file(large)}); err == nil || !strings.Contains(err.Error(), "8 MiB") {
+		t.Fatal("oversized file accepted", err)
+	}
+	random := make([]byte, breakpointservice.MaxBodyBytes)
+	_, _ = cryptorand.Read(random)
+	incompressible := filepath.Join(files, "random.bin")
+	if err := os.WriteFile(incompressible, random, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gzipped := breakpointBodyMessage(t, "POST", 0, []HTTPHeaderField{{"Content-Encoding", "gzip"}}, []byte("x"))
+	if _, _, _, err := executeBreakpointBody(t, gzipped, breakpointservice.Decision{Body: file(incompressible)}); err == nil || !strings.Contains(err.Error(), "encoded body exceeds 8 MiB") {
+		t.Fatal("oversized encoded output accepted", err)
+	}
+	if data, _, length, err := executeBreakpointBody(t, breakpointBodyMessage(t, "POST", 0, nil, []byte("x")), breakpointservice.Decision{Body: file(incompressible)}); err != nil || length != breakpointservice.MaxBodyBytes || !bytes.Equal(data, random) {
+		t.Fatal("8 MiB file rejected", length, err)
+	}
+
+	// Unbuffered and bodyless messages cannot be replaced; TRACE carries no body.
+	stream := breakpointBodyMessage(t, "GET", 200, []HTTPHeaderField{{"Content-Type", "text/event-stream"}}, []byte("data: x\n\n"))
+	if _, _, _, err := executeBreakpointBody(t, stream, breakpointservice.Decision{Body: none}); err == nil {
+		t.Fatal("streaming body replaced")
+	}
+	head := breakpointBodyMessage(t, "HEAD", 200, []HTTPHeaderField{{"Content-Type", "text/plain"}}, nil)
+	if _, _, _, err := executeBreakpointBody(t, head, breakpointservice.Decision{Body: textReplacement("x")}); err == nil {
+		t.Fatal("HEAD response body replaced")
+	}
+	trace := "TRACE"
+	for _, tt := range []struct {
+		method string
+		body   string
+		d      breakpointservice.Decision
+		valid  bool
+	}{
+		{"POST", "body", breakpointservice.Decision{Method: &trace}, false},
+		{"POST", "body", breakpointservice.Decision{Method: &trace, Body: none}, true},
+		{"GET", "", breakpointservice.Decision{Method: &trace}, true},
+		{"TRACE", "", breakpointservice.Decision{Body: textReplacement("x")}, false},
+		{"TRACE", "", breakpointservice.Decision{Body: file(chosen)}, false},
+		{"TRACE", "client body", breakpointservice.Decision{}, true},
+	} {
+		m := breakpointBodyMessage(t, tt.method, 0, []HTTPHeaderField{{"Content-Type", "text/plain"}}, []byte(tt.body))
+		if _, _, _, err := executeBreakpointBody(t, m, tt.d); (err == nil) != tt.valid {
+			t.Fatal("TRACE body rule", tt.method, tt.body, err)
+		}
+	}
+
+	if data, err := os.ReadFile(chosen); err != nil || !bytes.Equal(data, binary) {
+		t.Fatal("chosen file changed", err)
 	}
 }
 
@@ -590,7 +839,7 @@ func TestBreakpointPreparingDrainDoesNotPause(t *testing.T) {
 					t.Errorf("preparing drain published Paused: %s", entry.BreakpointState)
 				}
 			}
-			paused, err := s.runBreakpoints(t.Context(), &m, b.Snapshot().Match(req.Method, req.URL.String()), req.URL.String(), x)
+			paused, err := s.runBreakpoints(t.Context(), &m, b.Snapshot().Match(req.Method, req.URL.String()), req.Method, req.URL.String(), x)
 			if err != nil || paused {
 				t.Fatalf("preparing drain reported paused=%v: %v", paused, err)
 			}
@@ -621,6 +870,10 @@ func TestBreakpointTrafficPatchIncludesStateAndExecutions(t *testing.T) {
 	if cleared.BreakpointState == nil || *cleared.BreakpointState != "" {
 		t.Fatal("patch cannot clear paused state")
 	}
+}
+
+func textReplacement(text string) *breakpointservice.BodyReplacement {
+	return &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyText, Text: text}
 }
 
 func attachBreakpointRules(t *testing.T, s *ProxyService, rules ...breakpointservice.Rule) *breakpointservice.BreakpointService {
@@ -675,6 +928,7 @@ func waitBreakpoint(t *testing.T, b *breakpointservice.Broker, after uint64) bre
 }
 
 func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
+	const escapedPath = "/caf%C3%A9/edited%2Fpath"
 	for _, secure := range []bool{false, true} {
 		t.Run(fmt.Sprint(secure), func(t *testing.T) {
 			setTestConfigDir(t)
@@ -690,6 +944,10 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 				data, err := io.ReadAll(r.Body)
 				if err != nil || string(data) != "edited request" || r.URL.RawQuery != "keep=%2f&bare&&q=a+b" || r.Header.Get("X-Test") != "second" {
 					t.Errorf("upstream: %s %q %v %v", r.URL, data, r.Header, err)
+				}
+				// The edited method and typed raw path reach the rewrite target with its Host.
+				if r.Method != "PUT" || r.URL.EscapedPath() != escapedPath || r.Host != r.Context().Value(http.LocalAddrContextKey).(net.Addr).String() || secure != (r.ProtoMajor == 2) {
+					t.Errorf("upstream request line: %s %s %s host=%s", r.Proto, r.Method, r.URL.EscapedPath(), r.Host)
 				}
 				w.Header().Set("Content-Type", "text/plain")
 				w.Header().Set("Etag", "old")
@@ -732,20 +990,23 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 				done <- err
 			}()
 			first := waitBreakpoint(t, b.Broker, 0)
-			if first.OriginalURL == first.URL || !strings.HasPrefix(first.URL, target.URL) || first.RuleIndex != 1 || first.RuleCount != 2 {
+			if first.OriginalURL == first.URL || !strings.HasPrefix(first.URL, target.URL) || first.RuleIndex != 1 || first.RuleCount != 2 || first.Method != "POST" || first.OriginalMethod != "POST" || first.Path != "/path" {
 				t.Fatal(first)
 			}
 			rows := first.Query
 			rows[3].Value = "a b"
 			headers := append(first.Headers, breakpointservice.HeaderField{Name: "X-Test", Value: "first"})
-			body := "edited request"
-			if err := b.Broker.Resolve(first.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute, Query: &rows, Headers: &headers, BodyText: &body}); err != nil {
+			body, method, path := "edited request", "PUT", "/caf\u00e9/edited%2Fpath"
+			if err := b.Broker.Resolve(first.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute, Method: &method, Path: &path, Query: &rows, Headers: &headers, Body: textReplacement(body)}); err != nil {
 				t.Fatal(err)
 			}
 			second := waitBreakpoint(t, b.Broker, first.PauseID)
 			loaded, err := b.Broker.ReadBody(t.Context(), second.PauseID)
-			if err != nil || string(loaded) != body || !strings.Contains(second.URL, "q=a+b") {
+			if err != nil || string(loaded) != body || second.URL != target.URL+escapedPath+"?keep=%2f&bare&&q=a+b" || second.Method != "PUT" || second.OriginalMethod != "POST" || second.Path != escapedPath {
 				t.Fatal(second, string(loaded), err)
+			}
+			if entries := s.GetTraffic(); len(entries) != 1 || entries[0].Method != "PUT" || entries[0].URL != second.URL {
+				t.Fatal("traffic entry missed the edited request line", entries[0].Method, entries[0].URL)
 			}
 			headers = second.Headers
 			for i := range headers {
@@ -758,7 +1019,7 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 			}
 			res := waitBreakpoint(t, b.Broker, second.PauseID)
 			loaded, err = b.Broker.ReadBody(t.Context(), res.PauseID)
-			if err != nil || string(loaded) != "rewritten response" || res.Phase != breakpointservice.Response {
+			if err != nil || string(loaded) != "rewritten response" || res.Phase != breakpointservice.Response || res.Method != "PUT" || res.OriginalMethod != "POST" {
 				t.Fatal(res, string(loaded), err)
 			}
 			entries := s.GetTraffic()
@@ -767,7 +1028,7 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 			}
 			status := 201
 			body = "edited response"
-			if err := b.Broker.Resolve(res.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &status, BodyText: &body}); err != nil {
+			if err := b.Broker.Resolve(res.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &status, Body: textReplacement(body)}); err != nil {
 				t.Fatal(err)
 			}
 			if err := <-done; err != nil {
@@ -782,7 +1043,7 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 			entry := entries[0]
-			if entry.BreakpointState != "" || len(entry.BreakpointExecutions) != 3 || entry.ResponseMetricsSource != "downstream" || entry.Response.Metrics.State != HTTPMessageStateCompleted {
+			if entry.BreakpointState != "" || len(entry.BreakpointExecutions) != 3 || entry.ResponseMetricsSource != "downstream" || entry.Response.Metrics.State != HTTPMessageStateCompleted || entry.Method != "PUT" || entry.Path != "/caf\u00e9/edited/path" {
 				t.Fatalf("final capture: %+v", entry)
 			}
 		})
@@ -837,7 +1098,7 @@ func TestBreakpointBodyBoundsAndSpoolOwnership(t *testing.T) {
 			t.Fatal(encoding, string(decoded), err)
 		}
 		owner.Close()
-		result, _, err := prepareBreakpointText(t.Context(), "edited", encoding)
+		result, _, err := prepareBreakpointReplacement(t.Context(), strings.NewReader("edited"), encoding)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -852,9 +1113,154 @@ func TestBreakpointBodyBoundsAndSpoolOwnership(t *testing.T) {
 			t.Fatal(encoding, string(decoded), err)
 		}
 	}
+	// Changing Content-Encoding re-encodes any decoded original, binary included.
+	binary := []byte{0x89, 'P', 'N', 'G', 0, 1, 2, 0xff}
+	gzipped, err := encodeDecodedBodyForContentEncoding(binary, "gzip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := func(encoding string) []HTTPHeaderField {
+		return []HTTPHeaderField{{"Content-Type", "application/octet-stream"}, {"Content-Encoding", encoding}, {"Content-Length", fmt.Sprint(len(gzipped))}}
+	}
+	headers := func(encoding string) *[]breakpointservice.HeaderField {
+		h := []breakpointservice.HeaderField{{Name: "Content-Type", Value: "application/octet-stream"}, {Name: "Content-Length", Value: fmt.Sprint(len(gzipped))}}
+		if encoding != "" {
+			h = append(h, breakpointservice.HeaderField{Name: "Content-Encoding", Value: encoding})
+		}
+		return &h
+	}
+	for _, status := range []int{0, 200} {
+		for _, encoding := range []string{"", "br"} {
+			m := breakpointBodyMessage(t, "POST", status, fields("gzip"), gzipped)
+			if m.body.info.Editable || !m.body.decodedOK {
+				t.Fatal("binary body was not decoded", m.body.info)
+			}
+			data, header, length, err := executeBreakpointBody(t, m, breakpointservice.Decision{Headers: headers(encoding)})
+			if err != nil || length != int64(len(data)) || header.Get("Content-Encoding") != encoding {
+				t.Fatal("binary re-encode", encoding, header, err)
+			}
+			decoded, err := getDecodedReader(io.NopCloser(bytes.NewReader(data)), encoding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := io.ReadAll(decoded); err != nil || !bytes.Equal(got, binary) {
+				t.Fatal("binary payload changed", got, err)
+			}
+			decoded.Close()
+		}
+		// Undecodable, unsupported, and unbuffered originals keep their encoding.
+		for name, m := range map[string]*effectiveHTTPMessage{
+			"undecodable": breakpointBodyMessage(t, "POST", status, fields("gzip"), []byte("not gzip")),
+			"unsupported": breakpointBodyMessage(t, "POST", status, fields("compress"), []byte("compressed")),
+		} {
+			if m.body.decodedOK || m.body.info.Availability != "available" {
+				t.Fatal(name, m.body.info)
+			}
+			if _, _, _, err := executeBreakpointBody(t, m, breakpointservice.Decision{Headers: headers("")}); err == nil {
+				t.Fatal("encoding change accepted for", name)
+			}
+			// A replacement does not need the original decoded.
+			text := breakpointservice.BodyReplacement{Kind: breakpointservice.BodyText, Text: "replaced"}
+			plain := []breakpointservice.HeaderField{{Name: "Content-Type", Value: "text/plain"}}
+			if data, _, _, err := executeBreakpointBody(t, m, breakpointservice.Decision{Headers: &plain, Body: &text}); err != nil || string(data) != "replaced" {
+				t.Fatal("replacement of", name, string(data), err)
+			}
+		}
+		// An empty original stays empty, like None.
+		if data, header, _, err := executeBreakpointBody(t, breakpointBodyMessage(t, "POST", status, fields("gzip")[:2], nil), breakpointservice.Decision{Headers: &[]breakpointservice.HeaderField{{Name: "Content-Type", Value: "application/octet-stream"}}}); err != nil || len(data) != 0 || header.Get("Content-Encoding") != "" {
+			t.Fatal("empty body re-encoded", data, err)
+		}
+	}
+	stream := breakpointBodyMessage(t, "GET", 200, []HTTPHeaderField{{"Content-Type", "text/event-stream"}, {"Content-Encoding", "gzip"}}, gzipped)
+	if _, _, _, err := executeBreakpointBody(t, stream, breakpointservice.Decision{Headers: &[]breakpointservice.HeaderField{{Name: "Content-Type", Value: "text/event-stream"}}}); err == nil {
+		t.Fatal("encoding change accepted for an unbuffered body")
+	}
+	stream.body.Close()
 	files, _ := os.ReadDir(root)
 	if len(files) != 0 {
 		t.Fatal("spool leaked", files)
+	}
+
+	// A File preparation spools above 4 MiB. Every discarded preparation and
+	// every outcome deletes that spool and never touches the chosen file.
+	chosen := filepath.Join(t.TempDir(), "large.txt")
+	content := bytes.Repeat([]byte("0123456789abcdef"), 5<<20/16)
+	if err := os.WriteFile(chosen, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileBody := &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyFile, FilePath: chosen}
+	trace := "TRACE"
+	direct := breakpointBodyMessage(t, "POST", 0, []HTTPHeaderField{{"Content-Type", "text/plain"}}, []byte("body"))
+	prepared, err := direct.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, Body: fileBody})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spooled, _ := os.ReadDir(root); !slices.ContainsFunc(spooled, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), "flowlens-breakpoint-edited-") }) {
+		t.Fatal("large File body was not spooled", spooled)
+	}
+	// The broker closes a preparation that lost to cancellation, a bulk action, or shutdown.
+	prepared.Close()
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := direct.validate(canceled, breakpointservice.Decision{Action: breakpointservice.Execute, Body: fileBody}); err == nil {
+		t.Fatal("canceled File preparation succeeded")
+	}
+	direct.body.Close()
+	if leaked, _ := os.ReadDir(root); len(leaked) != 0 {
+		t.Fatal("discarded File preparation leaked", leaked)
+	}
+	s := newTestProxyService(t, nil)
+	b := attachBreakpointRules(t, s, breakpointservice.Rule{Name: "pause", URLPattern: "*", BreakRequest: true})
+	var last uint64
+	for _, outcome := range []string{"execute", "abort", "disconnect", "stop"} {
+		ctx, cancel := context.WithCancel(t.Context())
+		req, _ := http.NewRequestWithContext(ctx, "POST", "http://example.com/", strings.NewReader("body"))
+		m := &effectiveHTTPMessage{req: req, result: rewriteResult{fields: []HTTPHeaderField{{"Content-Type", "text/plain"}, {"Content-Length", "4"}}}}
+		done := make(chan error, 1)
+		go func() {
+			_, err := s.runBreakpoints(ctx, m, b.Snapshot().Match(req.Method, req.URL.String()), req.Method, req.URL.String(), nil)
+			done <- err
+		}()
+		item := waitBreakpoint(t, b.Broker, last)
+		last = item.PauseID
+		// A rejected preparation is superseded by the next Execute.
+		if err := b.Broker.Resolve(item.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute, Method: &trace, Body: fileBody}); err == nil {
+			t.Fatal("TRACE with a File body accepted")
+		}
+		if spooled, _ := os.ReadDir(root); slices.ContainsFunc(spooled, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), "flowlens-breakpoint-edited-") }) {
+			t.Fatal("rejected File preparation kept its spool", spooled)
+		}
+		switch outcome {
+		case "execute":
+			if err := b.Broker.Resolve(item.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute, Body: fileBody}); err != nil {
+				t.Fatal(err)
+			}
+		case "abort":
+			if err := b.Broker.Resolve(item.PauseID, breakpointservice.Decision{Action: breakpointservice.Abort}); err != nil {
+				t.Fatal(err)
+			}
+		case "disconnect":
+			cancel()
+		case "stop":
+			b.Broker.Shutdown()
+		}
+		if err := <-done; (err == nil) != (outcome == "execute") {
+			t.Fatal(outcome, err)
+		}
+		if outcome == "execute" {
+			data, err := io.ReadAll(m.req.Body)
+			m.req.Body.Close()
+			if err != nil || !bytes.Equal(data, content) || m.req.ContentLength != int64(len(content)) {
+				t.Fatal("File body not forwarded", len(data), err)
+			}
+		}
+		cancel()
+		if leaked, _ := os.ReadDir(root); len(leaked) != 0 {
+			t.Fatal(outcome, "leaked spool", leaked)
+		}
+	}
+	if data, err := os.ReadFile(chosen); err != nil || !bytes.Equal(data, content) {
+		t.Fatal("chosen file changed or deleted", err)
 	}
 }
 
@@ -866,7 +1272,7 @@ func TestBreakpointValidationDoesNotMutateRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer owner.Close()
-	m := effectiveHTTPMessage{req: req, result: rewriteResult{fields: fields}, body: owner, query: breakpointQuery(req.URL.RawQuery)}
+	m := effectiveHTTPMessage{req: req, result: rewriteResult{fields: fields}, body: owner, query: breakpointservice.ParseQuery(req.URL.RawQuery)}
 	for _, headers := range [][]breakpointservice.HeaderField{
 		{{Name: ":path", Value: "/bad"}}, {{Name: "Bad Name", Value: "x"}}, {{Name: "X", Value: "x\r\ny"}}, {{Name: "Host", Value: "evil/path"}}, {{Name: "Host", Value: "x:99999"}},
 	} {
@@ -877,7 +1283,28 @@ func TestBreakpointValidationDoesNotMutateRequest(t *testing.T) {
 			t.Fatal("validation mutated request")
 		}
 	}
-	rows := breakpointQuery(req.URL.RawQuery)
+	chosen := filepath.Join(t.TempDir(), "body.txt")
+	if err := os.WriteFile(chosen, []byte("file body"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []breakpointservice.Decision{
+		{Body: &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyFile, FilePath: filepath.Join(filepath.Dir(chosen), "missing")}},
+		{Body: &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyFile, FilePath: filepath.Dir(chosen)}},
+		{Headers: &[]breakpointservice.HeaderField{{Name: "Bad Name", Value: "x"}}, Body: &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyFile, FilePath: chosen}},
+		{Method: new("TRACE"), Body: &breakpointservice.BodyReplacement{Kind: breakpointservice.BodyFile, FilePath: chosen}},
+	} {
+		d.Action = breakpointservice.Execute
+		if _, err := m.validate(t.Context(), d); err == nil {
+			t.Fatal("invalid File decision accepted")
+		}
+		if req.Method != "POST" || req.URL.RawQuery != "keep=%2f&bare&&x=1" || req.ContentLength != 4 {
+			t.Fatal("File validation mutated request")
+		}
+	}
+	if data, err := os.ReadFile(chosen); err != nil || string(data) != "file body" {
+		t.Fatal("chosen file changed", err)
+	}
+	rows := breakpointservice.ParseQuery(req.URL.RawQuery)
 	rows[3].Value = "two words"
 	prepared, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, Query: &rows})
 	if err != nil {
@@ -889,6 +1316,147 @@ func TestBreakpointValidationDoesNotMutateRequest(t *testing.T) {
 	}
 	if req.URL.RawQuery != "keep=%2f&bare&&x=1" {
 		t.Fatal("validation committed early")
+	}
+	if forward, err := io.ReadAll(owner.forward); err != nil || string(forward) != "body" {
+		t.Fatal("validation consumed the paused body", string(forward), err)
+	}
+}
+
+func TestBreakpointRequestLineValidation(t *testing.T) {
+	for _, major := range []int{1, 2} {
+		t.Run(fmt.Sprintf("HTTP/%d", major), func(t *testing.T) {
+			message := func(t *testing.T, method string) effectiveHTTPMessage {
+				t.Helper()
+				req, _ := http.NewRequest(method, "https://example.com/old%2Fpath?keep=%2f&x=1", nil)
+				req.Proto, req.ProtoMajor, req.ProtoMinor = "HTTP/1.1", 1, 1
+				fields := []HTTPHeaderField{{"Host", "example.com"}, {"Accept", "*/*"}}
+				if major == 2 {
+					req.Proto, req.ProtoMajor, req.ProtoMinor = "HTTP/2.0", 2, 0
+					fields = []HTTPHeaderField{{":method", method}, {":scheme", "https"}, {":authority", "example.com"}, {":path", req.URL.RequestURI()}, {"accept", "*/*"}}
+				}
+				owner, _, err := prepareBreakpointBody(t.Context(), req, req.Body, 0, fields, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { owner.Close() })
+				return effectiveHTTPMessage{req: req, result: rewriteResult{fields: fields}, body: owner, query: breakpointservice.ParseQuery(req.URL.RawQuery)}
+			}
+			pseudo := func(m effectiveHTTPMessage, name string) string {
+				for _, f := range m.result.fields {
+					if f.Name == name {
+						return f.Value
+					}
+				}
+				return ""
+			}
+
+			m := message(t, "GET")
+			method, path := "POST", "/new%2Fpath"
+			rows := slices.Clone(m.query)
+			rows[1].Value = "2"
+			p, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, Method: &method, Path: &path, Query: &rows})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.req.Method != "GET" || m.req.URL.EscapedPath() != "/old%2Fpath" {
+				t.Fatal("validation committed early")
+			}
+			if err := m.apply(p.(*preparedBreakpointDecision)); err != nil {
+				t.Fatal(err)
+			}
+			if m.req.Method != "POST" || m.req.URL.RequestURI() != "/new%2Fpath?keep=%2f&x=2" || m.req.URL.Path != "/new/path" || m.req.Host != "example.com" {
+				t.Fatal("request line not applied", m.req.Method, m.req.URL)
+			}
+			if major == 2 && (pseudo(m, ":method") != "POST" || pseudo(m, ":path") != "/new%2Fpath?keep=%2f&x=2" || pseudo(m, ":authority") != "example.com") {
+				t.Fatal("pseudo-headers not regenerated", m.result.fields)
+			}
+
+			for _, tt := range []struct{ path, want string }{
+				{"/caf\u00e9/a%2Fb/%7e", "/caf%C3%A9/a%2Fb/%7e"},
+				{"/\u4e2d/a%2fb/%25", "/%E4%B8%AD/a%2fb/%25"},
+				{"/caf\u00e9/%252F/%25", "/caf%C3%A9/%252F/%25"},
+				{"/a{b}/%2f/%25", "/a%7Bb%7D/%2f/%25"},
+				{"/caf%c3%a9/a%2fb/%7e", "/caf%c3%a9/a%2fb/%7e"},
+				// Characters valid in a path stay as typed beside ones that need escaping.
+				{"/café/a(1)/it's!*/[x]/$&+,;=:@-._~", "/caf%C3%A9/a(1)/it's!*/[x]/$&+,;=:@-._~"},
+				{"/a(1)/it's!*/[x]", "/a(1)/it's!*/[x]"},
+				{"/中|/%2F^", "/%E4%B8%AD%7C/%2F%5E"},
+			} {
+				t.Run(tt.path, func(t *testing.T) {
+					m := message(t, "GET")
+					prepared, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, Path: &tt.path})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer prepared.Close()
+					if err := m.apply(prepared.(*preparedBreakpointDecision)); err != nil {
+						t.Fatal(err)
+					}
+					defer m.req.Body.Close()
+					want := tt.want + "?keep=%2f&x=1"
+					if got := m.req.URL.RequestURI(); got != want {
+						t.Fatalf("typed %q: request target = %q, want %q", tt.path, got, want)
+					}
+					if major == 2 && pseudo(m, ":path") != want {
+						t.Fatalf("HTTP/2 :path = %q, want %q", pseudo(m, ":path"), want)
+					}
+				})
+			}
+
+			for _, tt := range []struct{ from, to, path string }{
+				{"PROPFIND", "PROPFIND", ""}, {"HEAD", "HEAD", ""}, {"GET", "TRACE", ""}, {"DELETE", "OPTIONS", "/caf\u00e9/x%20y"},
+			} {
+				m := message(t, tt.from)
+				d := breakpointservice.Decision{Action: breakpointservice.Execute, Method: &tt.to}
+				if tt.path != "" {
+					d.Path = &tt.path
+				}
+				p, err := m.validate(t.Context(), d)
+				if err != nil {
+					t.Fatal(tt, err)
+				}
+				prepared := p.(*preparedBreakpointDecision)
+				if tt.from == tt.to && prepared.changed {
+					t.Fatal("kept method changed request", tt)
+				}
+				if tt.path != "" {
+					if err := m.apply(prepared); err != nil || m.req.URL.EscapedPath() != "/caf%C3%A9/x%20y" {
+						t.Fatal(m.req.URL.EscapedPath(), err)
+					}
+				}
+			}
+
+			for _, tt := range []struct {
+				from   string
+				method *string
+				path   *string
+			}{
+				{"GET", new("CONNECT"), nil}, {"GET", new("BAD METHOD"), nil}, {"GET", new(""), nil}, {"GET", new("HEAD"), nil},
+				{"HEAD", new("GET"), nil}, {"GET", new("PROPFIND"), nil}, {"PROPFIND", new("HEAD"), nil},
+				{"GET", nil, new("")}, {"GET", nil, new("relative")}, {"GET", nil, new("/a b")}, {"GET", nil, new("/a\tb")},
+				{"GET", nil, new("/a#b")}, {"GET", nil, new("/a?b")}, {"GET", nil, new("/a%zz")}, {"GET", nil, new("/a%2")}, {"GET", nil, new("/a\u3000b")},
+			} {
+				m := message(t, tt.from)
+				if _, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, Method: tt.method, Path: tt.path}); err == nil {
+					t.Fatal("invalid request line accepted", tt.from, tt.method, tt.path)
+				}
+				if m.req.Method != tt.from || m.req.URL.String() != "https://example.com/old%2Fpath?keep=%2f&x=1" || len(m.result.fields) == 0 || m.result.fields[0].Value != map[int]string{1: "example.com", 2: tt.from}[major] {
+					t.Fatal("rejected decision mutated request", m.req.Method, m.req.URL)
+				}
+			}
+
+			if major == 1 {
+				long := "/" + strings.Repeat("a", 64*1024)
+				if _, err := message(t, "GET").validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, Path: &long}); err == nil || !strings.Contains(err.Error(), "64 KiB") {
+					t.Fatal("HTTP/1 head size ignored the edited request target", err)
+				}
+			}
+			res := message(t, "GET")
+			res.resp = &http.Response{StatusCode: 200, Body: http.NoBody, Header: http.Header{}}
+			if _, err := res.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, Method: &method}); err == nil {
+				t.Fatal("response phase changed the request method")
+			}
+		})
 	}
 }
 

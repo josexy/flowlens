@@ -141,7 +141,7 @@
   },
   {
    "title": "URL 与自动生成的请求头",
-   "text": "request.url 决定路由。给 url 赋值会重新解析 path 和 queries；修改 path 或 queries 会重建 url。请求方法必须保持大写。Host、伪头、消息分帧和自动请求头由后端管理。content_type 为只读；非空请求 Body 决定发送的 Content-Type，清空 Body 不会自动移除已有 Content-Type。响应的 Content-Type 通过 response.headers 修改。"
+   "text": "request.url 决定路由。给 url 赋值会重新解析 path 和 queries；修改 path 或 queries 会重建 url。请求方法必须保持大写。Host、伪头、消息分帧和自动请求头由后端管理。发送时会对最终查询串中的非 ASCII 字节、空格和孤立的 % 进行百分号编码，并省略 #片段；response.request 保留钩子处理后的 URL。content_type 为只读；非空请求 Body 决定发送的 Content-Type，清空 Body 不会自动移除已有 Content-Type。响应的 Content-Type 通过 response.headers 修改。"
   },
   {
    "title": "Body 类型与替换",
