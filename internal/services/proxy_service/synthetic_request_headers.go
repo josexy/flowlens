@@ -22,6 +22,38 @@ func normalizeSendRequestProtocol(protocol SendRequestProtocol) (SendRequestProt
 	}
 }
 
+// encodeSyntheticQuery escapes non-ASCII UTF-8 bytes, spaces, and literal percent
+// signs at the send boundary. Keep valid escapes and all other ASCII bytes intact,
+// including separators, duplicate/empty parameters, bare flags, and + versus %20.
+func encodeSyntheticQuery(raw string) string {
+	isHexDigit := func(b byte) bool {
+		return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F'
+	}
+	const hex = "0123456789ABCDEF"
+	var encoded strings.Builder
+	start := 0
+	for i := 0; i < len(raw); i++ {
+		b := raw[i]
+		literalPercent := b == '%' && (i+2 >= len(raw) || !isHexDigit(raw[i+1]) || !isHexDigit(raw[i+2]))
+		if b <= 0x7f && b != ' ' && !literalPercent {
+			continue
+		}
+		if start == 0 {
+			encoded.Grow(len(raw))
+		}
+		encoded.WriteString(raw[start:i])
+		encoded.WriteByte('%')
+		encoded.WriteByte(hex[b>>4])
+		encoded.WriteByte(hex[b&0xf])
+		start = i + 1
+	}
+	if start == 0 {
+		return raw
+	}
+	encoded.WriteString(raw[start:])
+	return encoded.String()
+}
+
 func normalizeSyntheticHeaderFields(
 	method string,
 	targetURL *url.URL,

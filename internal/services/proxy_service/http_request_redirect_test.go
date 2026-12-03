@@ -102,6 +102,59 @@ func TestSendHTTPRequestRedirectLimit(t *testing.T) {
 	}
 }
 
+func TestSendHTTPRequestRedirectQueryEncoding(t *testing.T) {
+	const fingerprint = "1:65536;3:1000;4:6291456;6:262144|15663105|0|m,a,s,p"
+	for _, transport := range []struct {
+		name        string
+		protocol    SendRequestProtocol
+		fingerprint string
+	}{
+		{"auto", SendRequestProtocolAuto, ""},
+		{"http1", SendRequestProtocolHTTP1, ""},
+		{"http2", SendRequestProtocolHTTP2, ""},
+		{"http2-fingerprint", SendRequestProtocolHTTP2, fingerprint},
+		{"auto-fingerprint", SendRequestProtocolAuto, fingerprint},
+	} {
+		t.Run(transport.name, func(t *testing.T) {
+			const location = "/next?中文=你好&keep=%2f&dup=1&&dup=2&flag&literal=%%20%GG%&sp=a b&hash=a%23b#ignored?hidden=1"
+			const want = "/next?%E4%B8%AD%E6%96%87=%E4%BD%A0%E5%A5%BD&keep=%2f&dup=1&&dup=2&flag&literal=%25%20%25GG%25&sp=a%20b&hash=a%23b"
+			seen := make(chan string, 1)
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if transport.fingerprint != "" {
+					got, ok := http.RequestFingerprint(req)
+					if !ok || got.String() != fingerprint {
+						t.Errorf("redirect lost fingerprint: %v", got)
+					}
+				}
+				if req.URL.Path == "/start" {
+					w.Header().Set("Location", location)
+					w.WriteHeader(http.StatusFound)
+					return
+				}
+				seen <- req.RequestURI
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			server.EnableHTTP2 = true
+			server.StartTLS()
+			defer server.Close()
+			svc := newTestProxyService(t, &settingservice.ProxyConfig{})
+			response, err := svc.SendHTTPRequest(t.Context(), SendRequestConfig{
+				ProxyMode: SendRequestProxyModeNone, Protocol: transport.protocol, HTTP2Fingerprint: transport.fingerprint,
+				SkipVerifyTLS: true, MaxRedirects: 1, TimeoutMs: 3000, DisablePlugins: true,
+			}, http.MethodGet, server.URL+"/start", nil, SendRequestBody{BodyType: SendRequestBodyTypeNone}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.StatusCode != http.StatusNoContent {
+				t.Fatal("redirect not followed", response.StatusCode)
+			}
+			if got := <-seen; got != want {
+				t.Fatalf("redirect target = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestSendHTTPRequestRedirectMethodsAndFileCleanup(t *testing.T) {
 	for _, status := range []int{301, 302, 303, 307, 308} {
 		for _, limit := range []int{0, 1, 2} {

@@ -418,29 +418,38 @@ func TestQuerySynchronizesWithURL(t *testing.T) {
 	f := newFake(t)
 	tab := f.newHTTP()
 	state := tab.HTTP
-	state.URL = "https://example.com/a?x=1&y=2"
+	const typedURL = "https://example.com/a?x=a b&y=c%2Bd+e#frag"
+	state.URL = typedURL
 	f.settle()
 	if len(state.Params) != 2 && len(state.Params) != 3 {
 		t.Fatalf("%+v", state.Params)
 	}
-	if state.Params[0].Key != "x" || state.Params[1].Value != "2" {
+	if state.Params[0].Key != "x" || state.Params[0].Value != "a b" || state.Params[1].Value != "c+d e" {
 		t.Fatalf("%+v", state.Params)
 	}
 	state.ActiveRequestTab = logic.RequestTabQuery
 	f.settle()
+	if state.URL != typedURL {
+		t.Fatal("displaying query rows rewrote the typed URL", state.URL)
+	}
 	f.click(locales.WorkspaceHttpRequestQueryValuePlaceholder() + " 1")
 	f.tester.Key(ui.Cmd, ui.KeyA)
-	f.tester.Type("9")
+	f.tester.Type("hello world+!")
 	f.settle()
-	if state.URL != "https://example.com/a?x=9&y=2" {
+	const wantURL = "https://example.com/a?x=hello%20world%2B%21&y=c%2Bd%20e#frag"
+	if state.URL != wantURL {
 		t.Fatal(state.URL)
 	}
 	if err := f.tester.Click(locales.WorkspaceHttpRequestAddQueryParameter()); err != nil {
 		t.Fatal(err)
 	}
 	f.settle()
-	if state.URL != "https://example.com/a?x=9&y=2" {
+	if state.URL != wantURL {
 		t.Fatal("an empty row leaves the URL alone", state.URL)
+	}
+	f.click(locales.WorkspaceHttpRequestSend())
+	if got := f.requests.last().url; got != wantURL {
+		t.Fatal("send changed the query encoding", got)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -119,6 +120,85 @@ func TestSendHTTPRequestTextBodies(t *testing.T) {
 			}
 			if resp.BodyBinary {
 				t.Fatal("response body binary = true, want false")
+			}
+		})
+	}
+}
+
+func TestSendHTTPRequestQueryEncoding(t *testing.T) {
+	const fingerprint = "1:65536;3:1000;4:6291456;6:262144|15663105|0|m,a,s,p"
+	type receivedQuery struct {
+		target string
+		args   url.Values
+	}
+	for _, transport := range []struct {
+		name        string
+		protocol    SendRequestProtocol
+		fingerprint string
+		http1Only   bool
+	}{
+		{name: "auto", protocol: SendRequestProtocolAuto},
+		{name: "auto-http1", protocol: SendRequestProtocolAuto, http1Only: true},
+		{name: "http1", protocol: SendRequestProtocolHTTP1},
+		{name: "http2", protocol: SendRequestProtocolHTTP2},
+		{name: "auto-fingerprint", protocol: SendRequestProtocolAuto, fingerprint: fingerprint},
+		{name: "http2-fingerprint", protocol: SendRequestProtocolHTTP2, fingerprint: fingerprint},
+	} {
+		t.Run(transport.name, func(t *testing.T) {
+			seen := make(chan receivedQuery, 1)
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				wantProtocol := "HTTP/2.0"
+				if transport.protocol == SendRequestProtocolHTTP1 || transport.http1Only {
+					wantProtocol = "HTTP/1.1"
+				}
+				if r.Proto != wantProtocol {
+					t.Errorf("protocol = %s, want %s", r.Proto, wantProtocol)
+				}
+				if transport.fingerprint != "" {
+					if got, ok := http.RequestFingerprint(r); !ok || got.String() != fingerprint {
+						t.Errorf("request lost fingerprint: %v", got)
+					}
+				}
+				args, err := url.ParseQuery(r.URL.RawQuery)
+				if err != nil {
+					t.Errorf("server could not parse query: %v", err)
+				}
+				seen <- receivedQuery{target: r.RequestURI, args: args}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			server.EnableHTTP2 = !transport.http1Only
+			server.StartTLS()
+			defer server.Close()
+			svc := newTestProxyService(t, &settingservice.ProxyConfig{})
+			for _, tc := range []struct {
+				name, target, want string
+				wantArgs           url.Values
+			}{
+				{"unicode and percents", "/get?lang=zh&城市=北京&emoji=🚀/50%%?unit=km", "/get?lang=zh&%E5%9F%8E%E5%B8%82=%E5%8C%97%E4%BA%AC&emoji=%F0%9F%9A%80/50%25%25?unit=km", url.Values{"lang": {"zh"}, "城市": {"北京"}, "emoji": {"🚀/50%%?unit=km"}}},
+				{"mixed encoding", "/a%2fb%23part?q=中 文 &keep=%2f+a&dup=1&&dup=2&flag#ignored?hidden=1", "/a%2fb%23part?q=%E4%B8%AD%20%E6%96%87%20&keep=%2f+a&dup=1&&dup=2&flag", nil},
+				{"query fragment", "/get?q=a#b&x=1", "/get?q=a", url.Values{"q": {"a"}}},
+				{"path fragment", "/get#frag?q=1", "/get", nil},
+				{"empty query fragment", "/get?#frag", "/get?", nil},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					response, err := svc.SendHTTPRequest(t.Context(), SendRequestConfig{
+						ProxyMode: SendRequestProxyModeNone, Protocol: transport.protocol, HTTP2Fingerprint: transport.fingerprint,
+						SkipVerifyTLS: true, TimeoutMs: 3000, DisablePlugins: true,
+					}, http.MethodGet, server.URL+tc.target, nil, SendRequestBody{BodyType: SendRequestBodyTypeNone}, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if response.StatusCode != http.StatusNoContent {
+						t.Fatal("unexpected status", response.StatusCode)
+					}
+					got := <-seen
+					if got.target != tc.want {
+						t.Fatalf("request target = %q, want %q", got.target, tc.want)
+					}
+					if tc.wantArgs != nil && !reflect.DeepEqual(got.args, tc.wantArgs) {
+						t.Fatalf("server args = %#v, want %#v", got.args, tc.wantArgs)
+					}
+				})
 			}
 		})
 	}

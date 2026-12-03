@@ -119,6 +119,74 @@ func TestSendHTTPRequestRunsRequestPluginBeforeSyntheticNormalization(t *testing
 	}
 }
 
+func TestSendHTTPRequestPluginQueryEncoding(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprint(changed), func(t *testing.T) {
+			seen := make(chan string, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				seen <- request.RequestURI
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer server.Close()
+			original := server.URL + "/original?q=中文&keep=%2f&literal=%&sp=a b&hash=a%23b#original-fragment"
+			session := &fakeHTTPRequestPluginSession{}
+			want := "/original?q=%E4%B8%AD%E6%96%87&keep=%2f&literal=%25&sp=a%20b&hash=a%23b"
+			if changed {
+				session.requestResult.Request = HTTPRequestPluginRequest{
+					Method: http.MethodGet, URL: server.URL + "/changed?q=你好&keep=%2f&literal=%%GG&sp=c d&hash=c%23d#hook-fragment",
+					Body: SendRequestBody{BodyType: SendRequestBodyTypeNone},
+				}
+				want = "/changed?q=%E4%BD%A0%E5%A5%BD&keep=%2f&literal=%25%25GG&sp=c%20d&hash=c%23d"
+			}
+			runner := &fakeHTTPRequestPluginRunner{session: session}
+			svc := newTestProxyService(t, &settingservice.ProxyConfig{})
+			svc.SetHTTPRequestPluginRunner(runner)
+			_, err := svc.SendHTTPRequest(t.Context(), SendRequestConfig{ProxyMode: SendRequestProxyModeNone},
+				http.MethodGet, original, nil, SendRequestBody{BodyType: SendRequestBodyTypeNone}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if runner.begin.OriginalURL != original || !changed && session.requestResult.Request.URL != original {
+				t.Fatal("encoding changed hook matching or hook input", runner.begin.OriginalURL, session.requestResult.Request.URL)
+			}
+			if got := <-seen; got != want {
+				t.Fatalf("hook request target = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestValidateHTTPRequestPluginRequestURL(t *testing.T) {
+	for _, tc := range []struct {
+		name, target string
+		invalid      bool
+	}{
+		{"fragment and raw query", "https://example.test/path%23part?q=a b&literal=%#frag?hidden=1", false},
+		{"missing host", "https:path?q=1", true},
+		{"non HTTP", "ftp://example.test/path", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := HTTPRequestPluginRequest{
+				Method: http.MethodGet, URL: tc.target,
+				Body: SendRequestBody{BodyType: SendRequestBodyTypeNone},
+			}
+			validated, err := ValidateHTTPRequestPluginRequest(request)
+			if tc.invalid {
+				if err == nil {
+					t.Fatal("invalid URL accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if validated.URL != tc.target {
+				t.Fatalf("validation changed hook URL: %q, want %q", validated.URL, tc.target)
+			}
+		})
+	}
+}
+
 func TestSendHTTPRequestWritesPluginMultipartFilename(t *testing.T) {
 	payload := []byte("plugin-file-payload")
 	path := filepath.Join(t.TempDir(), "source.dat")

@@ -348,7 +348,10 @@ func normalizeSyntheticMethodAndURL(method, targetURL string) (string, *url.URL,
 	if targetURL == "" {
 		return "", nil, fmt.Errorf("url is required")
 	}
-	parsedURL, err := url.ParseRequestURI(targetURL)
+	// Editor and hook URLs can contain fragments. ParseRequestURI assumes the
+	// fragment was already stripped and can mistake it for path or query data.
+	// Keep it in the URL for hook inputs; RequestURI omits it from wire targets.
+	parsedURL, err := url.Parse(targetURL)
 	if err != nil {
 		return "", nil, fmt.Errorf("invalid url: %w", err)
 	}

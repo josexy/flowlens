@@ -2616,8 +2616,11 @@ func (s *ProxyService) SendHTTPRequest(
 		if err != nil {
 			return httpRequestPluginRequestValidationFailure(pluginSession.Execution(), err), nil
 		}
-		targetURL = parsedURL.String()
 	}
+	// Preserve draft and hook-matching input, but encode the final query before
+	// generating the request target and authoritative HTTP/2 pseudo-headers.
+	parsedURL.RawQuery = encodeSyntheticQuery(parsedURL.RawQuery)
+	targetURL = parsedURL.String()
 	logTarget := formatURLLogTarget(parsedURL)
 
 	proxyConfig, err := s.getProxyConfig()
@@ -2713,6 +2716,7 @@ func (s *ProxyService) SendHTTPRequest(
 			}
 			return http.ErrUseLastResponse
 		}
+		req.URL.RawQuery = encodeSyntheticQuery(req.URL.RawQuery)
 		if http2Fingerprint != nil && protocol == SendRequestProtocolHTTP2 {
 			rebuilt, rebuildErr := rebuildSyntheticHTTP2FingerprintRedirectRequest(
 				req,

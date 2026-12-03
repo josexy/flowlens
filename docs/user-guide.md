@@ -180,6 +180,9 @@ Open a new **HTTP Request Editor** or **WebSocket Client** tab using the **+** b
 
 ### Request Transport Settings
 
+- **HTTP query encoding:** Type Unicode and spaces directly in query names and values. Sending percent-encodes Unicode, converts spaces to `%20`, and converts `%` without two following hex digits to `%25`. Valid escapes and query structure are preserved. The same rules apply after scripts and on redirects. The input stays unchanged; capture shows the sent URL. Whitespace around the URL is trimmed; use `%20` for an intended trailing space.
+- **Query table:** Editing or copying rows encodes spaces as `%20` and literal `+` as `%2B`. To send the literal text `%2F`, enter it in the table or type `%252F` in the URL. Viewing rows does not re-encode the URL.
+- **Fragments:** `#` and its suffix are not sent: `/get?q=a#section` sends `/get?q=a`. Use `%23` for a literal `#` in a path or query value. The input retains its fragment.
 - **Proxy:** `No Proxy`, `System Proxy`, `MITM Proxy`, or `Custom Proxy`.
 - **Protocol:** Automatic negotiation, or forced `HTTP/1.1` or `HTTP/2`.
 - **Max Redirects** (**Settings** tab): Defaults to `0` (do not follow redirects). The initial request does not count—`1` follows `A → B` and returns `B`'s response even if `B` redirects again. Reaching the limit returns the last response without an error, and the request timeout covers the entire redirect chain.
