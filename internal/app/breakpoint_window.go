@@ -20,6 +20,24 @@ type breakpointWindowController struct {
 	asking            bool
 }
 
+func bringBreakpointWindowToFront(w *mygo.Window) {
+	if w == nil {
+		return
+	}
+	if w.IsMinimized() {
+		w.Restore()
+	}
+	w.Show()
+	// Windows blocks background processes from raising windows via
+	// SetForegroundWindow alone. Briefly toggling AlwaysOnTop lifts the
+	// executor above other apps without keeping it permanently pinned.
+	if !w.IsAlwaysOnTop() {
+		w.SetAlwaysOnTop(true)
+		w.SetAlwaysOnTop(false)
+	}
+	w.Focus()
+}
+
 func (s *breakpointWindowController) open(id uint64) {
 	if s.blocked != nil && s.blocked() {
 		return
@@ -28,8 +46,7 @@ func (s *breakpointWindowController) open(id uint64) {
 		s.data.BreakpointQueue.Select(id)
 	}
 	if s.window != nil {
-		s.window.Show()
-		s.window.Focus()
+		bringBreakpointWindowToFront(s.window)
 		s.updateTicker()
 		return
 	}
@@ -69,8 +86,7 @@ func (s *breakpointWindowController) open(id uint64) {
 	})
 	window.OnShow(s.updateTicker)
 	window.OnHide(s.updateTicker)
-	window.Show()
-	window.Focus()
+	bringBreakpointWindowToFront(window)
 	s.updateTicker()
 }
 func (s *breakpointWindowController) updateTicker() {
