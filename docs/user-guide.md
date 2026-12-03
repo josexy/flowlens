@@ -239,7 +239,7 @@ Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS prox
 ### Inspect and Edit a Paused Exchange
 
 - Select an item in the queue on the left; drag the divider to resize the queue. The right side shows the method or status, the URL, and the actions.
-- Requests have **Query parameters**, **Request headers**, and **Request body** tabs. Responses have **Response headers**, **Response body**, and **Original request**, which compares the original and final URL.
+- Requests have **Query**, **Headers**, and **Body** tabs. Responses have **Headers**, **Body**, and **Original Request**, which compares the original and final URL.
 - Use the pane toolbar to add, clear, or revert query and header rows. An added blank query row leaves the URL unchanged. **Revert changes** in the bottom bar undoes every edit to the selected item.
 - Changing a non-HEAD response from **204/304 to 200** opens an empty body editor; set a matching `Content-Type` for the new text. Changing to **204/304** removes the body when you execute.
 - Streaming, oversized, slow, and binary bodies are read-only. Buffered ones can still be viewed as Text or Hex.

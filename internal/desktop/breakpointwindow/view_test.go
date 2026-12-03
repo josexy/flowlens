@@ -441,3 +441,42 @@ func TestExecutorCompactLayoutAndResizableQueue(t *testing.T) {
 	// The warning is available on demand and does not consume editor space.
 	rendertest.RequireTooltip(t, f.tester, locales.BreakpointsHTTP1Note(), locales.BreakpointsHTTP1Note())
 }
+
+func TestExecutorTabLabelsMatchDetailStyle(t *testing.T) {
+	cases := []struct {
+		lang     string
+		request  []string
+		response []string
+	}{
+		{
+			lang:     "en",
+			request:  []string{"Query(1)", "Headers(1)", "Body •"},
+			response: []string{"Headers(0)", "Body •", "Original Request"},
+		},
+		{
+			lang:     "zh-Hans",
+			request:  []string{"Query(1)", "请求头(1)", "请求体 •"},
+			response: []string{"响应头(0)", "响应体 •", "原始请求"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.lang, func(t *testing.T) {
+			f := newFixture(t)
+			i18n.SetLocaleFunc(func() string { return tc.lang })
+			f.tester.SetLocale(tc.lang)
+			f.tester.Frame()
+			for _, label := range tc.request {
+				if _, ok := f.tester.AccessByRole(ui.RoleTab, label); !ok {
+					t.Errorf("request tab %q not found", label)
+				}
+			}
+			f.data.BreakpointQueue.Select(2)
+			f.await(t, func() bool { return f.data.BreakpointQueue.Selected().BodyLoaded })
+			for _, label := range tc.response {
+				if _, ok := f.tester.AccessByRole(ui.RoleTab, label); !ok {
+					t.Errorf("response tab %q not found", label)
+				}
+			}
+		})
+	}
+}

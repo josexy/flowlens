@@ -204,16 +204,16 @@ func (v *View) editor(c *ui.Context, theme nui.Theme) {
 			}
 		})
 	}
-	headerTitle, bodyTitle := locales.RewriteRulesRequestHeaders(), locales.BreakpointsRequestBody()
+	headerTitle, headerTab, bodyTitle := locales.RewriteRulesRequestHeaders(), locales.DetailRequestHeaders(), locales.DetailRequestBody()
 	if d.Original.Phase == breakpointservice.Response {
-		headerTitle, bodyTitle = locales.RewriteRulesResponseHeaders(), locales.BreakpointsResponseBody()
+		headerTitle, headerTab, bodyTitle = locales.RewriteRulesResponseHeaders(), locales.DetailResponseHeaders(), locales.DetailResponseBody()
 	}
 	if !d.Bodyless() && (len(d.BodyText) > 0 || len(d.BodyData) > 0 || (!d.BodyLoaded && d.Original.Body.Size > 0)) {
 		bodyTitle += " •"
 	}
-	tabs := []nui.TabItem{{ID: "headers", Label: fmt.Sprintf("%s (%d)", headerTitle, len(d.HeaderRows))}, {ID: "body", Label: bodyTitle}}
+	tabs := []nui.TabItem{{ID: "headers", Label: fmt.Sprintf("%s(%d)", headerTab, len(d.HeaderRows))}, {ID: "body", Label: bodyTitle}}
 	if d.Original.Phase == breakpointservice.Request {
-		tabs = append([]nui.TabItem{{ID: "query", Label: fmt.Sprintf("%s (%d)", locales.RewriteRulesQuery(), len(d.QueryRows))}}, tabs...)
+		tabs = append([]nui.TabItem{{ID: "query", Label: fmt.Sprintf("%s(%d)", locales.DetailQuery(), len(d.QueryRows))}}, tabs...)
 	} else {
 		tabs = append(tabs, nui.TabItem{ID: "original", Label: locales.BreakpointsOriginalRequest()})
 	}
@@ -303,7 +303,7 @@ func statusOptions(original int) []nui.Option[int] {
 }
 
 func (v *View) query(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft) {
-	widgets.PaneTitle(c, theme, locales.RewriteRulesQuery(), func() {
+	widgets.PaneTitle(c, theme, locales.DetailQueryList(), func() {
 		iconAction(c, theme, "add", lucide.Plus(), locales.CommonAdd(), false, d.AddQuery)
 		iconAction(c, theme, "clear", lucide.Trash(), locales.CommonClear(), len(d.QueryRows) == 0, func() { d.QueryRows = nil })
 		iconAction(c, theme, "restore-tab", lucide.RotateCcw(), locales.BreakpointsRestoreTab(), !d.QueryChanged(), d.RestoreQuery)

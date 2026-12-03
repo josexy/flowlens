@@ -710,11 +710,11 @@ func (msgs Messages) BreakpointsOpenExecutor() string {
 	return Catalog.Format(msgs.locale, "breakpointsOpenExecutor", nil)
 }
 
-// BreakpointsOriginalRequest says "Original request"
+// BreakpointsOriginalRequest says "Original Request"
 // in the language the app shows.
 func BreakpointsOriginalRequest() string { return In(i18n.Locale()).BreakpointsOriginalRequest() }
 
-// BreakpointsOriginalRequest says "Original request"
+// BreakpointsOriginalRequest says "Original Request"
 // in the language of msgs.
 func (msgs Messages) BreakpointsOriginalRequest() string {
 	return Catalog.Format(msgs.locale, "breakpointsOriginalRequest", nil)
@@ -844,26 +844,6 @@ func BreakpointsReasonRequestTooLarge() string {
 // in the language of msgs.
 func (msgs Messages) BreakpointsReasonRequestTooLarge() string {
 	return Catalog.Format(msgs.locale, "breakpointsReasonRequestTooLarge", nil)
-}
-
-// BreakpointsRequestBody says "Request body"
-// in the language the app shows.
-func BreakpointsRequestBody() string { return In(i18n.Locale()).BreakpointsRequestBody() }
-
-// BreakpointsRequestBody says "Request body"
-// in the language of msgs.
-func (msgs Messages) BreakpointsRequestBody() string {
-	return Catalog.Format(msgs.locale, "breakpointsRequestBody", nil)
-}
-
-// BreakpointsResponseBody says "Response body"
-// in the language the app shows.
-func BreakpointsResponseBody() string { return In(i18n.Locale()).BreakpointsResponseBody() }
-
-// BreakpointsResponseBody says "Response body"
-// in the language of msgs.
-func (msgs Messages) BreakpointsResponseBody() string {
-	return Catalog.Format(msgs.locale, "breakpointsResponseBody", nil)
 }
 
 // BreakpointsRestore says "Revert changes"

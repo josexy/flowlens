@@ -76,8 +76,6 @@
   "breakpointsReasonQueueFull": "队列已满",
   "breakpointsReasonRequestTimedOut": "请求体读取超时",
   "breakpointsReasonRequestTooLarge": "请求体过大",
-  "breakpointsRequestBody": "请求体",
-  "breakpointsResponseBody": "响应体",
   "breakpointsRestore": "还原修改",
   "breakpointsRestoreTab": "还原当前页签",
   "breakpointsRewritten": "已重写",
