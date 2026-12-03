@@ -23,7 +23,7 @@ func newReorderFixture() *reorderFixture {
 	f := &reorderFixture{ids: []string{"a", "b", "c"}, revision: "1", enabled: true}
 	config := nui.DefaultApp()
 	f.tester = ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, config)
+		nui.App(c, config)
 		ids := slices.Clone(f.ids)
 		f.state.Build(c.Key("list"), ids, f.revision, f.enabled, len(ids), func(ids []string) {
 			f.ids = ids
@@ -37,7 +37,6 @@ func newReorderFixture() *reorderFixture {
 			}
 			ui.ButtonBase(item.Context).Role(ui.RoleGroup).Label(id).FillWidth().Height(height).Gap(8).
 				OnClick(func() { f.clicks++ }).Children(func() {
-				ReorderGrip(item.Context.Key("grip"), theme, "drag "+id, f.enabled)
 				ui.Text(item.Context, id)
 			})
 		})
@@ -47,11 +46,11 @@ func newReorderFixture() *reorderFixture {
 
 func (f *reorderFixture) start(t *testing.T) (float32, float32) {
 	t.Helper()
-	grip, ok := f.tester.Find("drag a")
+	row, ok := f.tester.Find("a")
 	if !ok {
-		t.Fatal("missing drag handle")
+		t.Fatal("missing row")
 	}
-	x, y := grip.X+grip.W/2, grip.Y+grip.H/2
+	x, y := row.X+row.W/2, row.Y+row.H/2
 	f.tester.Press(x, y)
 	f.tester.Move(x, y+8)
 	f.tester.Frame()

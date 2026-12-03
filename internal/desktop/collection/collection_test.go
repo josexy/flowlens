@@ -175,15 +175,9 @@ func (f *fixture) menu(row string, path ...string) {
 	f.settle()
 }
 
-// grip locates the affordance independently of Tree's indentation and row size.
-func (f *fixture) grip(label string, _ int) (float32, float32) {
+func (f *fixture) drag(from string, x, y float32) {
 	f.t.Helper()
-	return f.center("drag " + label)
-}
-
-func (f *fixture) drag(from string, depth int, x, y float32) {
-	f.t.Helper()
-	startX, startY := f.grip(from, depth)
+	startX, startY := f.center(from)
 	f.tester.Press(startX, startY)
 	f.tester.Frame()
 	const steps = 8
@@ -390,7 +384,7 @@ func TestDragMovesRequestIntoFolder(t *testing.T) {
 	f.data.Collection.Expanded[source] = true
 	f.settle()
 	x, y := f.center("B-Target")
-	f.drag("Moved", 1, x, y)
+	f.drag("Moved", x, y)
 	if got := f.data.Collection.ParentOf(request); got != target {
 		t.Fatalf("parent %q", got)
 	}
@@ -405,7 +399,7 @@ func TestDragRejectsMoveIntoDescendant(t *testing.T) {
 	f.settle()
 	x, y := f.center("Child")
 	before := f.data.Collection.Version
-	f.drag("Parent", 0, x, y)
+	f.drag("Parent", x, y)
 	if f.data.Collection.ParentOf(parent) != "" || f.data.Collection.ParentOf(child) != parent {
 		t.Fatal("tree changed")
 	}
@@ -426,7 +420,7 @@ func TestDragFolderToRoot(t *testing.T) {
 	f.data.Collection.Expanded[parent] = true
 	f.settle()
 	x, y := f.center("Parent")
-	f.drag("Child", 1, x, y-14)
+	f.drag("Child", x, y-14)
 	if got := f.data.Collection.ParentOf(child); got != "" {
 		t.Fatalf("parent %q", got)
 	}
@@ -454,7 +448,7 @@ func TestHoveringFolderOpensIt(t *testing.T) {
 	f.reload()
 	f.data.Collection.Expanded[source] = true
 	f.settle()
-	startX, startY := f.grip("Moved", 1)
+	startX, startY := f.center("Moved")
 	x, y := f.center("B-Target")
 	f.tester.Press(startX, startY)
 	f.tester.Frame()

@@ -102,18 +102,17 @@ func (r *rulesPane) build(c *ui.Context, theme nui.Theme, v *View, plugin *store
 		})
 	}).FillWidth().Grow(1).Basis(0).MinHeight(0).
 		ItemKey(func(index int) any { return drafts[index].id }).Rows(func(item ui.ListRow) {
-		r.row(item.Context, theme, v, plugin, item.Index, drafts[item.Index], usable)
+		r.row(item.Context, theme, v, plugin, item.Index, drafts[item.Index])
 	})
 }
 
-func (r *rulesPane) row(c *ui.Context, theme nui.Theme, v *View, plugin *store.Plugin, index int, draft *ruleDraft, reorderable bool) {
+func (r *rulesPane) row(c *ui.Context, theme nui.Theme, v *View, plugin *store.Plugin, index int, draft *ruleDraft) {
 	plugins := v.Data.Plugins
 	number := strconv.Itoa(index + 1)
 	busy := plugins.IsMutating("rule:update:" + plugin.ID + ":" + draft.id)
 	line := ui.Row(c.Key(draft.id)).FillWidth().Height(ruleRowHeight).AlignItems(ui.Center).Gap(6).PaddingX(10).BorderWidth(0, 0, 1, 0).BorderColor(theme.BorderMuted)
 	line.Background(theme.Background)
 	line.Children(func() {
-		widgets.ReorderGrip(c.Key("grip"), theme, "drag rule "+number, reorderable)
 		method := draft.method
 		methodBox := ui.Box(c.Key("method")).Width(100).Shrink(0).Children(func() {
 			nui.Input(c, theme, &draft.method, nui.InputOptions{Label: "Method " + number, Size: nui.SM, Disabled: busy, OnSubmit: func(string) { r.save(v, plugin, draft) }}).DimDisabled(false).FillWidth()

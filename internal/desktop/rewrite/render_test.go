@@ -105,7 +105,7 @@ func TestRenderRewriteDrag(t *testing.T) {
 		f.tester.CancelPress()
 		setRenderTheme(t, f.data, dark)
 		f.settle()
-		x, y := f.center("drag Redirect API")
+		x, y := f.center("Redirect API")
 		f.tester.Press(x, y)
 		f.tester.Move(x+32, y+ruleview.RowHeight*1.6)
 		f.tester.Frame()
@@ -133,7 +133,7 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 					f.settle()
 					f.tester.Advance(time.Second)
 					before := f.tester.Image()
-					labels := []string{locales.RewriteRulesEnableRule("b"), locales.RewriteRulesRefresh(), locales.RewriteRulesNewRule(), locales.RewriteRulesRevert(), locales.RewriteRulesDelete(), "drag b"}
+					labels := []string{locales.RewriteRulesEnableRule("b"), locales.RewriteRulesRefresh(), locales.RewriteRulesNewRule(), locales.RewriteRulesRevert(), locales.RewriteRulesDelete()}
 					if kind != store.RuleMutationEnabled {
 						labels = append(labels, locales.RewriteRulesEnableAll())
 					}
@@ -256,11 +256,11 @@ func TestLargeFontDragFollowsVisibleRowPitch(t *testing.T) {
 	pitch := b.Y - a.Y
 	// Less than half the enlarged row stays in place. Using the old fixed
 	// pitch would incorrectly reorder this drag.
-	dragGrip(f, "a", pitch*0.4)
+	dragRow(f, "a", pitch*0.4)
 	f.settle()
 	if f.ids() != "a,b" {
 		t.Fatalf("short drag crossed the wrong row: %s", f.ids())
 	}
-	dragGrip(f, "a", pitch*1.6)
+	dragRow(f, "a", pitch*1.6)
 	f.await("reordered large rows", func() bool { return f.ids() == "b,a" })
 }

@@ -173,7 +173,7 @@ func (v *View[R, P]) Sidebar(c *ui.Context, theme nui.Theme) {
 			rules.Reorder(ids, func(bool) { v.localOrder = nil })
 		}).FillWidth().Grow(1).Basis(0).MinHeight(0).PaddingY(6).
 			ItemKey(func(index int) any { return rows[index].Key }).Rows(func(item ui.ListRow) {
-			v.row(item.Context, theme, rows[item.Index], reorderable)
+			v.row(item.Context, theme, rows[item.Index])
 		})
 	})
 }
@@ -205,7 +205,7 @@ func (v *View[R, P]) selectRule(key string) {
 	}
 }
 
-func (v *View[R, P]) row(c *ui.Context, theme nui.Theme, row store.RuleRow[R], reorderable bool) {
+func (v *View[R, P]) row(c *ui.Context, theme nui.Theme, row store.RuleRow[R]) {
 	rules := v.Store()
 	rule := P(row.Rule).RuleMeta()
 	selected := rules.SelectedID == row.Key
@@ -228,9 +228,6 @@ func (v *View[R, P]) row(c *ui.Context, theme nui.Theme, row store.RuleRow[R], r
 	box.OnClick(func() { v.selectRule(row.Key) })
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Box(c.Key("grip")).Shrink(0).Disabled(rules.Busy()).DimDisabled(false).Children(func() {
-				widgets.ReorderGrip(c, theme, "drag "+rule.Name, reorderable && row.Saved != nil)
-			})
 			ui.Row(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Text(c, name).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).FontWeight(500).TextColor(theme.Highlighted).MinWidth(0)
 				if rules.IsDirty(row.Key) {

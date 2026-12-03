@@ -21,7 +21,7 @@ func TestNativeDragRejectsCanceledOutsideAndStaleDrops(t *testing.T) {
 			f.reload()
 			f.data.Collection.Expanded[source] = true
 			f.settle()
-			x, y := f.grip("Request", 1)
+			x, y := f.center("Request")
 			targetX, targetY := f.center("Target")
 			f.tester.Press(x, y)
 			f.tester.Move(targetX, targetY)
@@ -72,7 +72,7 @@ func TestNativeDragFailureKeepsSavedParentAndCanRetry(t *testing.T) {
 	f.settle()
 	f.backend.moveErr = errors.New("disk full")
 	x, y := f.center("Target")
-	f.drag("Request", 1, x, y)
+	f.drag("Request", x, y)
 	request, err := f.service.GetRequest(id)
 	if err != nil || request.ParentID != source || f.data.Collection.ParentOf(id) != source {
 		t.Fatal("failed move changed saved data", err)
@@ -81,7 +81,7 @@ func TestNativeDragFailureKeepsSavedParentAndCanRetry(t *testing.T) {
 		t.Fatal("failed move did not report and clear the drag")
 	}
 	f.backend.moveErr = nil
-	f.drag("Request", 1, x, y)
+	f.drag("Request", x, y)
 	if f.backend.moveCalls != 2 || f.data.Collection.ParentOf(id) != target {
 		t.Fatal("retry did not save exactly once")
 	}
@@ -98,7 +98,7 @@ func TestNativeDragScrollsAndMovesToHiddenFolder(t *testing.T) {
 	f.reload()
 	f.data.Collection.Expanded[source] = true
 	f.settle()
-	x, y := f.grip("Request", 1)
+	x, y := f.center("Request")
 	f.tester.Press(x, y)
 	f.tester.Move(x, 696)
 	for range 70 {
@@ -131,7 +131,7 @@ func TestNativeFolderDragScrollsBelowRootTarget(t *testing.T) {
 	f.settle()
 	f.view.treeState.Outline.List.ScrollToEnd()
 	f.settle()
-	x, y := f.grip("Child 34", 1)
+	x, y := f.center("Child 34")
 	f.tester.Press(x, y)
 	f.tester.Move(x, y-8)
 	f.tester.Frame()
@@ -167,7 +167,7 @@ func TestRootTargetLeavesFirstFolderVisibleAndDroppable(t *testing.T) {
 	before, _ := f.tester.Find("First folder")
 	startDrag := func() {
 		t.Helper()
-		x, y := f.grip("Nested folder", 1)
+		x, y := f.center("Nested folder")
 		f.tester.Press(x, y)
 		f.tester.Move(x, y+8)
 		f.tester.Frame()
@@ -216,7 +216,7 @@ func TestRenderNativeCollectionDrag(t *testing.T) {
 	rendertest.ShootThemes(t, f.tester, "collection-native-drag", func(dark bool) {
 		f.tester.CancelPress()
 		f.setDark(dark)
-		x, y := f.grip("Headers", 1)
+		x, y := f.center("Headers")
 		f.tester.Press(x, y)
 		f.tester.Move(x, y+8)
 		f.tester.Frame()

@@ -4,8 +4,6 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/josexy/nuxt-ui-go/icons/lucide"
-	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
 // ReorderListState keeps native list drags tied to the order and revision at
@@ -56,18 +54,5 @@ func (s *ReorderListState) observe(event ui.InputEvent) {
 	}
 	if event.Kind == ui.InputPointerUp && event.Canceled {
 		s.armed = false
-	}
-}
-
-// ReorderGrip is the common affordance for native list reordering. MyGo
-// transfers a moving press from this control to its enclosing list row.
-func ReorderGrip(c *ui.Context, theme nui.Theme, label string, enabled bool) {
-	grip := ui.Icon(c, lucide.GripVertical()).Size(14, 14).Shrink(0).TextColor(theme.Dimmed).Label(label).OnClick(func() {})
-	if enabled {
-		grip.Cursor(ui.CursorGrab)
-	} else {
-		grip.Opacity(0.4)
-		// Keep a disabled grip's pointer moves out of the enclosing row.
-		grip.Dragged()
 	}
 }

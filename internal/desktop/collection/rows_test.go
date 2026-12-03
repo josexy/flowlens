@@ -70,7 +70,7 @@ func TestRowDragDoesNotOpenRequest(t *testing.T) {
 	}
 }
 
-func TestGripDragDimsSourceAndMoves(t *testing.T) {
+func TestRowDragDimsSourceAndMoves(t *testing.T) {
 	f := newFixture(t)
 	source := f.folder("", "A-Source")
 	target := f.folder("", "B-Target")
@@ -78,7 +78,7 @@ func TestGripDragDimsSourceAndMoves(t *testing.T) {
 	f.reload()
 	f.data.Collection.Expanded[source] = true
 	f.settle()
-	startX, startY := f.grip("Moved", 1)
+	startX, startY := f.center("Moved")
 	x, y := f.center("B-Target")
 	f.tester.Press(startX, startY)
 	f.tester.Frame()

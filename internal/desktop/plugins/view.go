@@ -188,7 +188,7 @@ func (v *View) Sidebar(c *ui.Context, theme nui.Theme) {
 			})
 		}).FillWidth().Grow(1).Basis(0).MinHeight(0).PaddingY(6).
 			ItemKey(func(index int) any { return visible[index].ID }).Rows(func(item ui.ListRow) {
-			v.pluginRow(item.Context, theme, visible[item.Index], usable)
+			v.pluginRow(item.Context, theme, visible[item.Index])
 		})
 		if plugins.Error != "" {
 			ui.Text(c.Key("error"), plugins.Error).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Error).FillWidth().Padding(8)
@@ -224,7 +224,7 @@ func (v *View) selectPlugin(id string) {
 	})
 }
 
-func (v *View) pluginRow(c *ui.Context, theme nui.Theme, plugin *store.Plugin, reorderable bool) {
+func (v *View) pluginRow(c *ui.Context, theme nui.Theme, plugin *store.Plugin) {
 	plugins := v.Data.Plugins
 	selected := plugins.SelectedPluginID == plugin.ID
 	row := ui.ButtonBase(c.Key(plugin.ID)).Role(ui.RoleGroup).FillWidth().MinHeight(pluginRowHeight).Justify(ui.Start).Gap(6).Padding(5, 6, 5, 4).FocusRing(true).AccessSelected(selected).Label(plugin.Name)
@@ -238,7 +238,6 @@ func (v *View) pluginRow(c *ui.Context, theme nui.Theme, plugin *store.Plugin, r
 	}
 	row.OnClick(func() { v.selectPlugin(plugin.ID) })
 	row.Children(func() {
-		widgets.ReorderGrip(c.Key("grip"), theme, "drag "+plugin.Name, reorderable)
 		ui.Box(c.Key("icon")).Size(16, 16).Shrink(0).Children(func() {
 			ui.Icon(c, lucide.FileCode()).Size(16, 16).TextColor(theme.Muted)
 			dot := ui.Box(c.Key("status")).Absolute().Right(-2).Bottom(-2).Size(7, 7).Radius(3.5).Border(2, theme.Background).

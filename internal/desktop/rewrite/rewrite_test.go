@@ -439,16 +439,16 @@ func TestSidebarReordersByDragWithoutArrows(t *testing.T) {
 			t.Fatalf("sidebar still shows %q", label)
 		}
 	}
-	dragGrip(f, "a", ruleview.RowHeight*1.6)
+	dragRow(f, "a", ruleview.RowHeight*1.6)
 	f.idle()
 	if f.ids() != "b,a" || f.backend.count("reorder") != 1 {
 		t.Fatal(f.ids(), f.backend.log())
 	}
 }
 
-func dragGrip(f *fixture, name string, dy float32) {
+func dragRow(f *fixture, name string, dy float32) {
 	f.t.Helper()
-	x, y := f.center("drag " + name)
+	x, y := f.center(name)
 	f.tester.Press(x, y)
 	f.tester.Frame()
 	const steps = 10
@@ -474,7 +474,7 @@ func TestDragUsesLocalOrderAndExcludesDrafts(t *testing.T) {
 		<-release
 		return f.backend.applyOrder(ids)
 	}
-	dragGrip(f, "a", ruleview.RowHeight*1.6)
+	dragRow(f, "a", ruleview.RowHeight*1.6)
 	f.await("reorder call", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -508,7 +508,7 @@ func TestDragRestoresOnFailureAndIgnoresFilteredOrStale(t *testing.T) {
 	f.backend.reorder = func([]string, int64) (store.RewriteState, error) {
 		return store.RewriteState{}, errors.New("disk full")
 	}
-	dragGrip(f, "Alpha", ruleview.RowHeight*1.6)
+	dragRow(f, "Alpha", ruleview.RowHeight*1.6)
 	f.await("failure", func() bool { return f.data.Rewrite.Error != "" })
 	f.idle()
 	if rows := f.view.Rows(); rows[0].Key != "a" || rows[1].Key != "b" || !strings.Contains(f.data.Rewrite.Error, "disk full") {
@@ -520,21 +520,13 @@ func TestDragRestoresOnFailureAndIgnoresFilteredOrStale(t *testing.T) {
 		return store.RewriteState{}, errors.New("must not write")
 	}
 	f.search("Alpha")
-	if _, ok := f.tester.Find("drag Alpha"); ok {
-		x, y := f.center("drag Alpha")
-		f.tester.Press(x, y)
-		f.tester.Frame()
-		f.tester.Move(x, y+80)
-		f.tester.Frame()
-		f.tester.Release(x, y+80)
-		f.tester.Frame()
-	}
+	dragRow(f, "Alpha", 80)
 	f.settle()
 	if len(f.view.Rows()) != 1 || writes != 0 {
 		t.Fatal(writes)
 	}
 	f.search("")
-	x, y := f.center("drag Alpha")
+	x, y := f.center("Alpha")
 	f.tester.Press(x, y)
 	f.tester.Frame()
 	f.tester.Move(x, y+60)
@@ -1230,7 +1222,7 @@ func TestUnsupportedRuleStaysVisibleAndLocked(t *testing.T) {
 // only on drop. Passing the end and returning still uses the drop position.
 func TestNativeDragCommitsAtTheInsertionLine(t *testing.T) {
 	f := newFixture(t, store.RewriteState{Revision: 1, Rules: []store.RewriteRule{testRule("a"), testRule("b"), testRule("c")}})
-	x, y := f.center("drag a")
+	x, y := f.center("a")
 	start, _ := f.tester.Find("a")
 	f.tester.Press(x, y)
 	f.tester.Frame()
@@ -1262,7 +1254,7 @@ func TestCanceledDragRestoresTheRows(t *testing.T) {
 		writes++
 		return f.backend.applyOrder(ids)
 	}
-	x, y := f.center("drag a")
+	x, y := f.center("a")
 	f.tester.Press(x, y)
 	f.tester.Frame()
 	for step := 1; step <= 6; step++ {

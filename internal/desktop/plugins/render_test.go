@@ -33,11 +33,17 @@ func TestRenderPluginDrag(t *testing.T) {
 	f.create("Header signer", "Signs requests")
 	f.create("Response formatter", "Formats responses")
 	f.create("Request logger", "")
+	f.click(locales.PythonPluginsAddRule())
+	f.click(locales.PythonPluginsAddRule())
+	rendertest.ShootThemes(t, f.tester, "plugins", func(dark bool) {
+		setRenderTheme(t, f.data, dark)
+		f.settle()
+	})
 	rendertest.ShootThemes(t, f.tester, "plugins-drag", func(dark bool) {
 		f.tester.CancelPress()
 		setRenderTheme(t, f.data, dark)
 		f.settle()
-		x, y := f.center("drag Header signer")
+		x, y := f.center("Header signer")
 		f.tester.Press(x, y)
 		f.tester.Move(x+32, y+pluginRowHeight*1.3)
 		f.tester.Frame()

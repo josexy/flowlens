@@ -227,6 +227,11 @@ func (f *fixture) center(label string) (float32, float32) {
 func (f *fixture) drag(label string, dy float32) {
 	f.t.Helper()
 	x, y := f.center(label)
+	f.dragFrom(x, y, dy)
+}
+
+func (f *fixture) dragFrom(x, y, dy float32) {
+	f.t.Helper()
 	f.tester.Press(x, y)
 	f.tester.Frame()
 	const steps = 10
@@ -285,7 +290,7 @@ func TestDragSavesPluginOrder(t *testing.T) {
 	f := newFixture(t)
 	first := f.create("First", "")
 	second := f.create("Second", "")
-	f.drag("drag First", pluginRowHeight*1.2)
+	f.drag("First", pluginRowHeight*1.2)
 	listed, err := f.backend.ListPlugins()
 	if err != nil {
 		t.Fatal(err)
@@ -314,7 +319,7 @@ func TestPluginDragKeepsOrderUntilDropAndRestoresOnFailure(t *testing.T) {
 		}
 		return errors.New("disk full")
 	}
-	x, y := f.center("drag First")
+	x, y := f.center("First")
 	f.tester.Press(x, y)
 	f.tester.Move(x, y+pluginRowHeight*1.2)
 	f.tester.Frame()
@@ -327,13 +332,13 @@ func TestPluginDragKeepsOrderUntilDropAndRestoresOnFailure(t *testing.T) {
 	if writes != 0 || f.data.Plugins.SelectedPluginID != second.ID {
 		t.Fatal("canceling a drag saved or selected the dragged plugin")
 	}
-	f.drag("drag First", pluginRowHeight*1.2)
+	f.drag("First", pluginRowHeight*1.2)
 	if writes != 1 || f.data.Plugins.Plugins[0].ID != first.ID || !f.has(locales.PythonPluginsReorderFailed("disk full")) {
 		t.Fatal("failed reorder did not restore the saved order", writes)
 	}
 	f.view.search = "First"
 	f.settle()
-	f.drag("drag First", pluginRowHeight*1.2)
+	f.drag("First", pluginRowHeight*1.2)
 	if writes != 1 {
 		t.Fatal("filtered list reordered")
 	}
@@ -563,7 +568,17 @@ func TestRulesAddEditReorderDelete(t *testing.T) {
 		t.Fatalf("saved on leaving the field: %+v", rules()[1])
 	}
 	first := rules()[0].ID
-	f.drag("drag rule 1", ruleRowHeight*1.2)
+	// Text selection must not turn into a row drag when crossing another row.
+	f.drag("URL pattern 1", ruleRowHeight*1.2)
+	if rules()[0].ID != first {
+		t.Fatal("dragging inside a text input reordered its rule")
+	}
+	method, ok := f.tester.Find("Method 1")
+	if !ok {
+		t.Fatal("missing rule method field")
+	}
+	// Start in the row padding, outside the text input's selection area.
+	f.dragFrom(method.X-5, method.Y+method.H/2, ruleRowHeight*1.2)
 	if got := rules(); got[1].ID != first {
 		t.Fatalf("%+v", got)
 	}
