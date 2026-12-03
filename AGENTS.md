@@ -1,15 +1,15 @@
 # AGENTS.md
 
-Engineering rules for FlowLens: where code belongs, contracts that are easy to break, and how to verify changes. Usage lives in [README.md](README.md) and the [user guide](docs/user-guide.md), specified behavior in `openspec/specs/`, and protocol, limit, and format details in `docs/technical/`.
+Engineering rules for FlowLens: ownership, critical contracts, and verification. Usage lives in [README.md](README.md) and the [user guide](docs/user-guide.md), specified behavior in `openspec/specs/`, and technical details in `docs/technical/`. Read the specs and technical references for the area being changed.
 
 ## Workflow
 
 Stack: Go (version in `go.mod`), MyGo native UI, `nuxt-ui-go` (`nui`), Task, SQLite, `mitmproxy-go`, and `xhttp`. Python hooks use an external CPython 3, with no embedded interpreter or Python cgo.
 
-- Before multi-step work, define the change, its verification, and completion criteria. Check effects on persistence/files, networking/models, Python Workers, process attribution, events/shortcuts, windows, copy, and docs.
-- If more than two plausible interpretations would materially change the result, explain them first; otherwise follow existing behavior.
-- Stay within the owning module and reuse `internal/desktop/store` state and `nui` controls. Preserve unrelated edits; no incidental formatting, parallel implementations, or one-off abstractions.
-- Views run on the main thread and rebuild every frame from Go state: never store a `*ui.Context` or `Element`. Background work uses `runtime.Run` and never touches view state.
+- For multi-step changes, identify scope and completion checks. Scale planning and verification to the actual risk and affected boundaries; unrelated areas need no checklist.
+- Clarify ambiguities that materially affect scope, compatibility, or user-visible behavior when existing code and specs do not resolve them; otherwise follow established behavior.
+- Work in the owning modules and reuse existing state and controls. Preserve unrelated edits; avoid incidental formatting, duplicate implementations, and unnecessary abstractions.
+- Views run on the main thread and rebuild every frame from Go state: never store a `*ui.Context` or `Element`. UI-initiated background jobs use `internal/desktop/runtime.Run`: work callbacks never touch view state; completion callbacks apply results on the main thread. Service-internal concurrency stays service-owned.
 
 ## Module Ownership
 
@@ -22,21 +22,15 @@ Stack: Go (version in `go.mod`), MyGo native UI, `nuxt-ui-go` (`nui`), Task, SQL
 | `internal/services/history_service` | History reads/deletion/resend and import/export entry points, reusing proxy codecs and writers |
 | `internal/services/python_plugin_service` | Plugin registry/revisions/rules, Workers, protocol, SDK, hooks, execution output |
 | `internal/services/api_collection_service` | SQLite repository, tree transactions, managed request-body files |
-| `internal/services/rewrite_service` | Rewrite-rule fields and actions, validation, compiled matchers |
-| `internal/services/breakpoint_service` | Breakpoint rules, pause reservations/decisions, body-reader leases, and shutdown draining |
-| `internal/pkg/urlpattern` | Shared anchored URL wildcard matching and exact captures for rewrites and breakpoints |
-| `internal/pkg/ruleset` | Shared ordered-rule persistence for rewrites and breakpoints: background loading, revisioned SQLite mutations, published snapshots |
+| `internal/services/{rewrite,breakpoint}_service` | Rewrite validation/actions; breakpoint pauses, decisions, body-reader leases, and shutdown draining |
+| `internal/pkg/{urlpattern,ruleset}` | Shared anchored URL matching/exact captures; ordered-rule persistence, revisioned mutations, and snapshots |
 | `internal/services/{setting,logging,shortcut,mem_stats}_service` | Settings and CA trust, logging, system shortcuts, and memory sampling, respectively |
-| `internal/pkg/` | `process_attribution`, `systemproxy`, `body_cache`, `body_spool` (temporary body spool files), `database`, `logger` |
-| `internal/desktop/store` | Shared interface state on the main thread |
+| `internal/desktop/{store,runtime}` | Shared main-thread interface state; dispatch and cancelable background jobs |
 | `internal/desktop/logic` | Pure rules: formatting, headers, cookies, filters, hex, table state |
-| `internal/desktop/runtime` | Main-thread dispatcher and cancelable background jobs |
-| `internal/desktop/widgets` | Shared controls, including `ProcessIcon` and its cache |
+| `internal/desktop/{widgets,theme,locale}`, `locales/` | Shared controls, appearance, and message catalogs |
 | `internal/desktop/shortcuts` | Command catalog, bindings/conflicts, recording, per-window dispatch |
-| `internal/desktop/pythonapi` | Python API help, its copy, and copied system prompts |
-| `internal/desktop/theme`, `internal/desktop/locale`, `locales/` | Appearance, language, message catalogs |
-| Other `internal/desktop/*` | `shell` (main window frame), `ruleview` (rule list, page, and quit prompt shared by rewrite and breakpoint rules), and one package per surface or window |
-| `_website/` | Optional Astro/TypeScript homepage and download navigation; the leading underscore keeps it out of Go's `./...`, and it is outside `task verify` |
+| Other `internal/desktop/*` | One package per surface/window; `shell` owns the main frame, `ruleview` shares rewrite/breakpoint views and quit prompts, `pythonapi` owns API help and copied prompts |
+| `_website/` | Optional Astro/TypeScript site, excluded from Go's `./...` and `task verify` |
 
 ## High-Risk Contracts
 
@@ -49,7 +43,7 @@ Timing, size, HAR, and HBIN semantics are defined in [traffic-metrics-and-har.md
 - `synthetic_request_headers.go` owns request normalization: the URL controls routing, and the proxy service owns pseudo-headers, `Host`, framing, generated content type, and fallback UA. Reject a HeaderOrder the transport cannot represent losslessly.
 - `synthetic_transport.go` owns synthetic transport and TLS dialing: no HTTP/2 fingerprints on explicit HTTP/1.1, fingerprints survive redirects, and protocol/proxy/fingerprint settings round-trip through API Collection.
 - Metrics come only from transport-boundary events, isolated per retry and capture generation. Unknown values are `-1`; never fabricate completion values. Traffic and certificate timestamps are Unix microseconds.
-- Write HBIN v3, read v1–v3, and skip unknown versions without deleting them. Traffic-model changes update the codec, history/HAR tests, and `internal/desktop/logic`/views together.
+- Preserve the documented HBIN read/write compatibility; skip unknown versions without deleting them. For traffic-model changes (including `ProcessInfo`), check affected codecs, history/HAR, and desktop logic/views for consistency.
 - Exports reuse the proxy service's `HARFileWriter` and traffic-export writers (streamed, atomic), keep empty and missing bodies distinct, report skipped counts, and never redact. Interface export goes through `internal/desktop/capture/export.go`, which owns source, ordering, capture generation, and concurrency guards.
 - API Collection transactions and managed body files stay consistent through rollback, orphan cleanup, and startup validation.
 
@@ -69,7 +63,6 @@ Scopes, ordering, failure handling, limits, and security are specified in [pytho
 - Lookup is asynchronous, never blocks proxy connections, and covers only direct local connections; mark and skip remote clients.
 - Identify processes by PID + `StartToken` with a bounded queue, TTL, capacity, and timeout. Late results revalidate the connection and record.
 - Icon cleanup coordinates Manager rotation/shutdown, pending-task cancellation, stale `IconKey` invalidation, disk deletion, and the interface cache; missing files stay recoverable. Views use only `widgets.ProcessIcon`.
-- `ProcessInfo` changes update proxy models, the HBIN codec and tests, history, and the interface together.
 
 ### Settings, Certificates, and Lifecycle
 
@@ -89,16 +82,16 @@ Scopes, ordering, failure handling, limits, and security are specified in [pytho
 ### Interface and Copy
 
 - Prefer `nui` components, theme colors, and `lucide` icons. Select values cannot be empty strings; use a local sentinel.
-- Reuse `internal/desktop/logic` for header editing/copying, dates, times, durations, and sizes, and `internal/desktop/theme` plus the settings store for fonts, colors, and layout. Check light and dark themes in every affected window.
+- Reuse `internal/desktop/logic` for formatting and header editing/copying, and `internal/desktop/theme` plus the settings store for appearance. For visual changes, check affected views in light and dark themes.
 - Window roots call `theme.Begin`, which applies Windows text scaling once; never scale text again.
 - Page, pane, grid, card, tab, and window-frame borders use `nui.Theme.Border`, not MyGo's `Theme.Border`; controls and selection/focus/error/drop indicators keep semantic colors.
-- Tray, title-bar, and visibility changes update `internal/app`, `internal/desktop/shell`, settings, and locales together.
+- For tray, title-bar, and visibility changes, check the affected app lifecycle, shell, settings, and localization paths; update only what the change requires.
 - Hex viewing stays in `internal/desktop/inspect/hex.go` and `internal/desktop/logic/hexdump.go`: byte-based and bounded for large bodies.
 - Add copy to both `locales/{en,zh-Hans}.json` with matching keys and placeholders, then run `task i18n:generate`; accessor arguments follow alphabetical placeholder order. Keep copy short and preserve delete/overwrite/cancel/restart/truncation/order-degradation semantics.
 
 ## Verification
 
-Run the smallest checks that match the risk; `task verify` is the full check and needs no display. The Taskfile sets `CGO_ENABLED=0` for ordinary checks on every platform. Optional race checks have separate toolchain requirements.
+Run the smallest checks that match the risk. Use this table as a dependency guide: select affected packages and include affected consumers of shared contracts. `task verify` is the full check and needs no display. Ordinary builds/checks use `CGO_ENABLED=0` (set by Task); optional race checks have separate toolchain requirements.
 
 | Scope | `go test` packages |
 | --- | --- |
@@ -114,17 +107,17 @@ Run the smallest checks that match the risk; `task verify` is the full check and
 | HTTP breakpoints | `./internal/pkg/urlpattern ./internal/pkg/ruleset ./internal/services/breakpoint_service ./internal/services/proxy_service ./internal/desktop/breakpoint ./internal/desktop/breakpointwindow ./internal/desktop/store ./internal/app` |
 | Shared rule code (`ruleset`, `store.RuleStore`, `ruleview`) | Both rows above |
 
-- Add tests to the existing file for the same feature; create a test file only for a distinct feature, shared fixture or benchmark set, or platform build constraint.
-- Worker/SDK/interpreter changes run the Python 3 integration tests without skips.
-- View changes run `task vet:ui`. To inspect renders, run `FLOWLENS_RENDER_DIR=/tmp/flowlens-renders go test ./internal/desktop/... -run TestRender -count=1`.
-- Website changes run `task website:check website:build` (Node.js 24). The application's checks never need Node.js.
+- Reuse existing tests and fixtures; organize tests by feature and avoid duplicate infrastructure.
+- Changes to Worker/SDK/interpreter behavior run the relevant Python 3 integration tests without skips.
+- View code changes run `task vet:ui`. For render inspection, set `FLOWLENS_RENDER_DIR` and run `go test <affected-package> -run TestRender -count=1`.
+- Website code/build changes run `task website:check website:build`; prerequisites are in the [website guide](_website/README.md). Application checks never need Node.js.
+- Documentation-only changes need content, link, and diff checks, not application test suites.
 
 ## Docs, Releases, and Completion
 
-- Update docs with behavior: the user guide stays task-oriented, and details go in `docs/technical/` (such as `traffic-metrics-and-har.md`, `http-rewrite-rules.md`, and `http-breakpoints.md`). Python hook/scope/order/limit/security/console changes also update both plugin guides, the examples, README, and `internal/desktop/pythonapi/data`.
-- Change specified behavior through an OpenSpec change, archived once implemented.
-- Commits are English Conventional Commits, `<type>(<scope>): <summary>`, one class of change each, with only verified in-scope files.
-- Every `git commit` message should describe the actual changes as concretely as possible. For fixes, explain the problem and how the change resolves it; use the commit body when the summary cannot capture the relevant details.
-- The version lives only in `mygo.json`; releases need a matching tag and a `## <version>` section in `CHANGELOG.md`. All ordinary builds keep `CGO_ENABLED=0`. macOS packaging keeps the 13.0 bundle and Mach-O deployment metadata (`MYGO_LDFLAGS=-macos=13.0`); runtime acceptance still requires native tests on both architectures. See [Building and Packaging](docs/technical/building.md).
-- `_website/src/lib/release.ts` and its tests match release asset names exactly as the `check-assets` job requires them; change both together.
-- Report the result, checks run, and unresolved risks. If verification was unavailable, say why; feasibility alone is not completion.
+- Update documentation whose content is affected. Keep the user guide task-oriented and details in `docs/technical/`. For Python behavior changes, check both plugin guides, examples, README, and `internal/desktop/pythonapi/data`; update the affected descriptions and examples consistently.
+- Use an OpenSpec change for new capabilities, protocol/storage contract changes, and substantial interaction changes; archive after implementation and verification. Low-risk copy or presentation changes may directly update existing specs and docs. Fixes restoring specified behavior, behavior-preserving refactors, and documentation corrections need no new change.
+- Commits use English Conventional Commits (`<type>(<scope>): <summary>`), one logical change with verified in-scope files. Describe the concrete change; for fixes, explain the problem and resolution in the summary or body.
+- The version lives only in `mygo.json`; releases need a matching tag and a `## <version>` section in `CHANGELOG.md`. Follow [Building and Packaging](docs/technical/building.md) for platform metadata and native acceptance requirements.
+- When release assets change, keep `_website/src/lib/release.ts`, its tests, and the `check-assets` job consistent.
+- Report results, checks run, and unresolved risks; explain unavailable verification rather than claiming it passed.

@@ -1,7 +1,8 @@
 schema: spec-driven
 
 context: |
-  Follow AGENTS.md for module ownership, engineering contracts, and verification.
+  Follow AGENTS.md for workflow selection, ownership, contracts, and verification.
+  Scale artifact detail to risk and affected scope; omit unrelated checklists.
   Read affected openspec/specs/ and docs/technical/ documents before drafting;
   report discrepancies with code instead of silently redefining behavior.
   Write artifacts in English and follow the existing flat capability layout.
@@ -10,9 +11,8 @@ context: |
 rules:
   proposal:
     - >-
-      State scope, non-goals, and completion criteria. Assess affected owners,
-      Windows/macOS/Linux behavior, persistence, protocols, and documentation;
-      group unaffected areas briefly.
+      State scope, completion criteria, and actual impact. Include non-goals or
+      platform differences only when relevant.
 
   specs:
     - >-
@@ -27,17 +27,17 @@ rules:
       Assign responsibilities to existing owners. For asynchronous work, explain
       thread/state ownership, cancellation, stale-result rejection, and cleanup.
     - >-
-      Trace data changes through storage/codecs, services, and views; state
-      compatibility, migration needs, rollback, and failure recovery.
+      Trace changes through affected data paths. For persistence or protocol
+      changes, explain compatibility and any required migration, rollback, and recovery.
     - >-
-      For UI changes, cover affected windows, interaction states, focus/shortcuts,
-      light/dark themes, and both UI languages using existing MyGo/nui conventions.
+      Use existing MyGo/nui conventions. Cover light/dark themes and layout for
+      visual changes, both languages for copy changes, and affected states,
+      focus, and shortcuts for interaction changes.
 
   tasks:
     - >-
-      Select scope-appropriate checks from AGENTS.md with exact commands, including
-      required UI/Python/native checks and documentation/localization updates.
-      Use CGO_ENABLED=0 for ordinary checks; distinguish compilation from runtime acceptance.
+      Select checks from AGENTS.md for the affected scope and record exact commands.
+      Identify required runtime checks; compilation alone does not establish runtime acceptance.
     - >-
       Include openspec validate <change-name> --strict --no-interactive and a final
       comparison of implementation, specs, and acceptance evidence.
