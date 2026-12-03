@@ -451,6 +451,14 @@ func TestQuerySynchronizesWithURL(t *testing.T) {
 	if got := f.requests.last().url; got != wantURL {
 		t.Fatal("send changed the query encoding", got)
 	}
+	// The fragment is never sent, so it need not be valid percent-encoding.
+	const fragmentURL = "https://example.com/a?x=1#100%"
+	state.URL = fragmentURL
+	f.settle()
+	f.click(locales.WorkspaceHttpRequestSend())
+	if got := f.requests.last().url; got != fragmentURL {
+		t.Fatal("a literal percent sign in the fragment blocked sending", got, f.tester.Texts())
+	}
 }
 
 func TestHeaderOrderReachesSend(t *testing.T) {

@@ -43,7 +43,9 @@ const (
 
 // ValidateRequestURL returns why a URL cannot be sent, or "".
 func ValidateRequestURL(raw string) string {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
+	// The fragment is never sent, so its text does not need to be valid.
+	target, _, _ := strings.Cut(strings.TrimSpace(raw), "#")
+	parsed, err := url.Parse(target)
 	if err != nil || parsed.Scheme == "" {
 		return locales.WorkspaceHttpRequestInvalidUrl()
 	}

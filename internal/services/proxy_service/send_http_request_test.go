@@ -179,6 +179,8 @@ func TestSendHTTPRequestQueryEncoding(t *testing.T) {
 				{"query fragment", "/get?q=a#b&x=1", "/get?q=a", url.Values{"q": {"a"}}},
 				{"path fragment", "/get#frag?q=1", "/get", nil},
 				{"empty query fragment", "/get?#frag", "/get?", nil},
+				{"invalid fragment escape", "/get?q=1#100%", "/get?q=1", url.Values{"q": {"1"}}},
+				{"space before fragment", "/get?q=a #frag", "/get?q=a%20", url.Values{"q": {"a "}}},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					response, err := svc.SendHTTPRequest(t.Context(), SendRequestConfig{

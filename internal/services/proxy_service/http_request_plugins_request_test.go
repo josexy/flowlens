@@ -158,12 +158,15 @@ func TestSendHTTPRequestPluginQueryEncoding(t *testing.T) {
 
 func TestValidateHTTPRequestPluginRequestURL(t *testing.T) {
 	for _, tc := range []struct {
-		name, target string
-		invalid      bool
+		name, target, want string
+		invalid            bool
 	}{
-		{"fragment and raw query", "https://example.test/path%23part?q=a b&literal=%#frag?hidden=1", false},
-		{"missing host", "https:path?q=1", true},
-		{"non HTTP", "ftp://example.test/path", true},
+		{"fragment and raw query", "https://example.test/path%23part?q=a b&literal=%#frag?hidden=1", "", false},
+		// The fragment is never sent, so its literal percent sign is escaped, not rejected.
+		{"invalid fragment escape", "https://example.test/get?q=1#100%", "https://example.test/get?q=1#100%25", false},
+		{"invalid path escape before fragment", "https://example.test/50%#frag", "", true},
+		{"missing host", "https:path?q=1", "", true},
+		{"non HTTP", "ftp://example.test/path", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request := HTTPRequestPluginRequest{
@@ -180,8 +183,12 @@ func TestValidateHTTPRequestPluginRequestURL(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if validated.URL != tc.target {
-				t.Fatalf("validation changed hook URL: %q, want %q", validated.URL, tc.target)
+			want := tc.want
+			if want == "" {
+				want = tc.target
+			}
+			if validated.URL != want {
+				t.Fatalf("validated hook URL = %q, want %q", validated.URL, want)
 			}
 		})
 	}

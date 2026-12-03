@@ -353,6 +353,15 @@ func normalizeSyntheticMethodAndURL(method, targetURL string) (string, *url.URL,
 	// Keep it in the URL for hook inputs; RequestURI omits it from wire targets.
 	parsedURL, err := url.Parse(targetURL)
 	if err != nil {
+		// The fragment is never sent, so text in it that is not valid
+		// percent-encoding must not reject the request; String escapes it.
+		if beforeFragment, fragment, ok := strings.Cut(targetURL, "#"); ok {
+			if parsedURL, err = url.Parse(beforeFragment); err == nil {
+				parsedURL.Fragment = fragment
+			}
+		}
+	}
+	if err != nil {
 		return "", nil, fmt.Errorf("invalid url: %w", err)
 	}
 	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
