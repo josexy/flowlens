@@ -70,13 +70,19 @@ func actionLabel(rule *store.RewriteRule) string {
 	}
 }
 
+func actionColor(rule *store.RewriteRule) nui.Color {
+	if rule.UnavailableReason != "" {
+		return nui.Error
+	}
+	if rule.Action.Type == rewriteservice.ActionResponse {
+		return nui.Info
+	}
+	return nui.Primary
+}
+
 func badges(c *ui.Context, theme nui.Theme, rule *store.RewriteRule) {
 	nui.Badge(c.Key("method"), theme, rule.Method, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Subtle, Size: nui.SM})
-	color := nui.Neutral
-	if rule.UnavailableReason != "" {
-		color = nui.Error
-	}
-	nui.Badge(c.Key("action"), theme, actionLabel(rule), nui.BadgeOptions{Color: color, Variant: nui.Subtle, Size: nui.SM})
+	nui.Badge(c.Key("action"), theme, actionLabel(rule), nui.BadgeOptions{Color: actionColor(rule), Variant: nui.Subtle, Size: nui.SM})
 }
 
 // form builds a draft's editor, which keeps its state per editor key.
