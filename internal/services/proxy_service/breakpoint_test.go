@@ -1377,6 +1377,10 @@ func TestBreakpointRequestLineValidation(t *testing.T) {
 				{"/caf\u00e9/%252F/%25", "/caf%C3%A9/%252F/%25"},
 				{"/a{b}/%2f/%25", "/a%7Bb%7D/%2f/%25"},
 				{"/caf%c3%a9/a%2fb/%7e", "/caf%c3%a9/a%2fb/%7e"},
+				// Characters valid in a path stay as typed beside ones that need escaping.
+				{"/café/a(1)/it's!*/[x]/$&+,;=:@-._~", "/caf%C3%A9/a(1)/it's!*/[x]/$&+,;=:@-._~"},
+				{"/a(1)/it's!*/[x]", "/a(1)/it's!*/[x]"},
+				{"/中|/%2F^", "/%E4%B8%AD%7C/%2F%5E"},
 			} {
 				t.Run(tt.path, func(t *testing.T) {
 					m := message(t, "GET")

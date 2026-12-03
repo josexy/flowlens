@@ -171,7 +171,7 @@ In a request-phase breakpoint, the executor SHALL display the request without HT
 
 #### Scenario: Literal path characters mixed with percent-encoding
 - **WHEN** the user types a path containing both literal non-ASCII characters and valid escapes, such as `/café/a%2Fb/%7e`
-- **THEN** only the literal characters needing encoding are escaped, producing `/caf%C3%A9/a%2Fb/%7e` while preserving the encoded slash and the casing of existing escapes
+- **THEN** only the literal characters needing encoding are escaped, producing `/caf%C3%A9/a%2Fb/%7e` while preserving the encoded slash, the casing of existing escapes, and characters valid in a path such as `(`, `)`, `'`, `!`, and `*`
 
 #### Scenario: Path-only edits preserve query rows
 - **WHEN** the user changes only the path of a target with existing query rows

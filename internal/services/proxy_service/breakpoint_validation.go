@@ -65,6 +65,14 @@ func validateBreakpointMethod(paused, method string) error {
 	return nil
 }
 
+// breakpointPathByte reports whether b may stay unescaped in a RawPath:
+// unreserved characters, sub-delimiters, ':', '@', '/', and the brackets that
+// url.URL also leaves alone.
+func breakpointPathByte(b byte) bool {
+	return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' ||
+		strings.IndexByte("-._~!$&'()*+,;=:@/[]", b) >= 0
+}
+
 // breakpointPath validates an origin-form path, escaping literal characters
 // while preserving existing percent-encoding. RawPath is needed only when the
 // result differs from the default encoding of the decoded path.
@@ -84,20 +92,25 @@ func breakpointPath(raw string) (path, rawPath string, err error) {
 		return "", "", errors.New("request path has invalid percent-encoding")
 	}
 	if (&url.URL{Path: path, RawPath: raw}).EscapedPath() != raw {
-		// RawPath must itself be escaped. Encode only literal spans so an
-		// existing %2F never becomes a path separator when mixed with Unicode.
+		// RawPath must itself be escaped. Escape only the bytes it cannot hold,
+		// so an existing %2F never becomes a path separator when mixed with
+		// Unicode, and escapes and sub-delimiters such as "(" stay as typed.
+		const hex = "0123456789ABCDEF"
 		var encoded strings.Builder
 		encoded.Grow(len(raw))
-		for rest := raw; ; {
-			index := strings.IndexByte(rest, '%')
-			if index < 0 {
-				encoded.WriteString((&url.URL{Path: rest}).EscapedPath())
-				break
+		for i := 0; i < len(raw); i++ {
+			switch b := raw[i]; {
+			case b == '%':
+				// PathUnescape above already validated every escape.
+				encoded.WriteString(raw[i : i+3])
+				i += 2
+			case breakpointPathByte(b):
+				encoded.WriteByte(b)
+			default:
+				encoded.WriteByte('%')
+				encoded.WriteByte(hex[b>>4])
+				encoded.WriteByte(hex[b&0xf])
 			}
-			encoded.WriteString((&url.URL{Path: rest[:index]}).EscapedPath())
-			// PathUnescape above already validated every escape.
-			encoded.WriteString(rest[index : index+3])
-			rest = rest[index+3:]
 		}
 		raw = encoded.String()
 	}
