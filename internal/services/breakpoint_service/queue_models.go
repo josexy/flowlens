@@ -6,7 +6,7 @@ import (
 	"slices"
 )
 
-const MaxPausedExchanges = 3
+const MaxPausedExchanges = 64
 const MaxBodyBytes = 8 * 1024 * 1024
 
 type Phase string
