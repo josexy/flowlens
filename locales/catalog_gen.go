@@ -752,16 +752,6 @@ func (msgs Messages) BreakpointsOriginalBody() string {
 	return Catalog.Format(msgs.locale, "breakpointsOriginalBody", nil)
 }
 
-// BreakpointsOriginalBodyHint says "Sent unchanged unless you choose a file."
-// in the language the app shows.
-func BreakpointsOriginalBodyHint() string { return In(i18n.Locale()).BreakpointsOriginalBodyHint() }
-
-// BreakpointsOriginalBodyHint says "Sent unchanged unless you choose a file."
-// in the language of msgs.
-func (msgs Messages) BreakpointsOriginalBodyHint() string {
-	return Catalog.Format(msgs.locale, "breakpointsOriginalBodyHint", nil)
-}
-
 // BreakpointsOriginalMethod says "Original method"
 // in the language the app shows.
 func BreakpointsOriginalMethod() string { return In(i18n.Locale()).BreakpointsOriginalMethod() }

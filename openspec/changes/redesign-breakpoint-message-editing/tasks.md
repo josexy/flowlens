@@ -41,8 +41,8 @@ All Go commands run with `CGO_ENABLED=0` unless noted. "HTTP breakpoints checks"
 - [x] 6.3 Add `PickFile`/`ResolveFile` to the view with `runtime.Run` jobs and the `fileGuard` stale check (select, revert, clear, and new pick discard late results), reject files over 8 MiB at resolution, and make drops use the first path. Wire `mygo.Dialog.Open` (parent: executor window) and `proxy.ResolveRequestDraftFile` in `internal/app/breakpoint_window.go`, removing the hex-save wiring. Verify with view tests for stale pick results and oversize rejection, and `CGO_ENABLED=0 go test ./internal/app`.
 - [x] 6.4 Update the body tab dot (None: none, Text: nonempty, File: chosen or nonempty original) and the Original Request tab (Original/Final method rows when they differ). Verify by extending `TestExecutorTabLabelsMatchDetailStyle`.
 - [x] 6.5 Add copy to `locales/en.json` and `locales/zh-Hans.json` with matching keys and placeholders (path-and-query label/placeholder, no-body message, original body summary, file-too-large error, Original/Final method), remove keys that are no longer referenced from both catalogs, and run `task i18n:generate`. Verify with `CGO_ENABLED=0 go test ./locales` and no unused-key failures in `task verify`'s catalog check.
-- [ ] 6.6 Run `task vet:ui` and `CGO_ENABLED=0 FLOWLENS_RENDER_DIR=/tmp/flowlens-renders go test ./internal/desktop/... -run TestRender -count=1`, then inspect executor renders (request with method/target, response with status, None/Text/File/locked bodies) in light and dark themes and in English and Simplified Chinese. Verify that borders use `nui.Theme.Border` and nothing is clipped.
-  - Open: `task vet:ui` and the render run pass, and the English renders were inspected in light and dark (request line with method and target, status selector, None/Text/File/chosen-file/locked/loading/bodyless bodies, Original Request). The Simplified Chinese renders could not be judged: this Linux host has no CJK font (`fc-list :lang=zh` is empty), so every window renders CJK text blank. Re-run the render command on a host with CJK fonts and check the zh-Hans shots.
+- [x] 6.6 Run `task vet:ui` and `CGO_ENABLED=0 FLOWLENS_RENDER_DIR=/tmp/flowlens-renders go test ./internal/desktop/... -run TestRender -count=1`, then inspect executor renders (request with method/target, response with status, None/Text/File/locked bodies) in light and dark themes and in English and Simplified Chinese. Verify that borders use `nui.Theme.Border` and nothing is clipped.
+  - Verified in English on Linux and in Simplified Chinese (and English) on Windows with CJK fonts (request line with method and target, status selector, None/Text/File/chosen-file/locked/loading/bodyless bodies, Original Request). Borders use `nui.Theme.Border` and nothing is clipped.
 - [x] 6.7 Update the `docs/technical/http-breakpoints.md` "Desktop" section (request line, body pane, no Hex, revert scope) and the `docs/user-guide.md` Breakpoints section (editing the method/path/query, None/Text/File, binary replacement, 8 MiB file limit, decoded-content encoding, setting `Content-Type` yourself). Verify that the user guide stays task-oriented and links to the technical doc.
 
 ## 7. Integration and acceptance
@@ -64,7 +64,7 @@ Platform: Linux 6.12 arm64 (Debian 13), Go 1.27.4, `CGO_ENABLED=0`, 2026-12-02.
 
 | Requirement / scenario | Evidence |
 | --- | --- |
-| Typed body replacement: initial type | `TestBreakpointInitialBodyTypes` (empty → None, text → Text, binary → File without `ReadBody`, streaming/oversized locked, 204 → None); `TestExecutorBodyTypesAndNoHexView` (File summary: size, `Content-Type`, reason) |
+| Typed body replacement: initial type | `TestBreakpointInitialBodyTypes` (empty → None without `ReadBody`, text → Text, binary → File without `ReadBody`, streaming/oversized locked, 204 → None); `TestExecutorBodyTypesAndNoHexView` (File summary: size and `Content-Type`) |
 | Unchanged draft forwards original bytes | Store `body()` returns nil for an unchanged type/text or an unchosen original File (`TestBreakpointInitialBodyTypes`, `TestBreakpointRestoreSnapshotAndBodyEligibility`); backend re-encodes only on a `Content-Encoding` change |
 | None / Text / Text final `Content-Type` | `TestBreakpointBodyReplacementKinds` (zero length, `Content-Length: 0`, CT/CE kept, validators removed; Text over a binary original accepted with a JSON final type, rejected with `image/png`; invalid UTF-8, NUL rejected) |
 | Switching types keeps the draft; headers untouched | `TestExecutorBodyTypesAndNoHexView` (Text → None → Text keeps the editor and text); store decision sends only the selected type; body type never edits header rows |
@@ -87,7 +87,7 @@ Interpretations to confirm in review:
 - **Typed query text:** non-ASCII typed segments are percent-encoded, as they are not valid raw request-target text.
 - **Blank added rows** survive typing in the path-and-query field and stay after the typed rows.
 
-Remaining risks: a path swapped for a FIFO between `stat` and `open` can still block validation briefly; an already compressed file is compressed again unless the user removes or changes `Content-Encoding`; binary bodies cannot be inspected in the executor (the traffic detail still offers Hex after release); zh-Hans render inspection and native acceptance (6.6, 7.3) remain open.
+Remaining risks: a path swapped for a FIFO between `stat` and `open` can still block validation briefly; an already compressed file is compressed again unless the user removes or changes `Content-Encoding`; binary bodies cannot be inspected in the executor (the traffic detail still offers Hex after release); native acceptance (7.3) remains open.
 
 ## Workflow follow-up
 

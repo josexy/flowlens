@@ -67,7 +67,6 @@
   "breakpointsNoBody": "将不带 Body 发送。",
   "breakpointsOpenExecutor": "打开断点",
   "breakpointsOriginalBody": "原始 Body",
-  "breakpointsOriginalBodyHint": "未选择文件时按原样发送。",
   "breakpointsOriginalMethod": "原始方法",
   "breakpointsOriginalRequest": "原始请求",
   "breakpointsOriginalURL": "原始 URL",

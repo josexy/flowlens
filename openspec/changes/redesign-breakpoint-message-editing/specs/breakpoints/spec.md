@@ -7,7 +7,7 @@ For each request or response body whose bytes are buffered and whose method or s
 
 #### Scenario: Initial body type reflects the paused body
 - **WHEN** a paused body is empty, can be edited as text, or is buffered but cannot be edited as text
-- **THEN** the body type starts as None, as Text containing the original text, or as File showing the original body's size, `Content-Type`, and reason, respectively
+- **THEN** the body type starts as None, as Text containing the original text, or as File showing the original body's size and `Content-Type`, respectively
 
 #### Scenario: Unchanged draft forwards original bytes
 - **WHEN** the user executes without changing the body type, the text, the chosen file, or `Content-Encoding`
@@ -77,7 +77,7 @@ Body buffering for breakpoints SHALL enforce an 8 MiB bound on both encoded and 
 
 #### Scenario: Buffered non-text body is replaceable
 - **WHEN** a buffered body is binary, invalid UTF-8, contains NUL bytes, declares a non-UTF-8/non-ASCII charset or a binary or streaming `Content-Type`, or uses an unsupported or undecodable `Content-Encoding`
-- **THEN** it starts as body type File showing its size, `Content-Type`, and reason, forwards unchanged unless replaced, is not copied into the interface, and can be replaced with None, Text, or File while headers remain editable
+- **THEN** it starts as body type File showing its size and `Content-Type`, forwards unchanged unless replaced, is not copied into the interface, and can be replaced with None, Text, or File while headers remain editable
 
 #### Scenario: Content-Encoding consistency and multi-encoding chains
 - **WHEN** a message carries one or more supported encodings (`gzip`, `deflate`, `br`, `zstd`, `snappy`) and the user replaces the body with Text or File or changes `Content-Encoding` without replacing the body
@@ -190,7 +190,7 @@ In a request-phase breakpoint, the executor SHALL display the request without HT
 - **THEN** the selector keeps `HEAD` fixed for a `HEAD` request and does not offer it for other methods, and validation rejects any change to or from `HEAD` so the item stays paused
 
 #### Scenario: TRACE carries no body
-- **WHEN** an edit leaves a `TRACE` request with a nonempty body
+- **WHEN** a decision changes the method to `TRACE` or replaces the body of a `TRACE` request and leaves it with a nonempty body
 - **THEN** validation fails and the item stays paused until the user selects None or another method
 
 #### Scenario: Request headers validated and normalized by backend

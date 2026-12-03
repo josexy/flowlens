@@ -943,7 +943,6 @@
   "breakpointsNoBody": "Sent without a body.",
   "breakpointsOpenExecutor": "Open breakpoint",
   "breakpointsOriginalBody": "Original body",
-  "breakpointsOriginalBodyHint": "Sent unchanged unless you choose a file.",
   "breakpointsOriginalMethod": "Original method",
   "breakpointsOriginalRequest": "Original Request",
   "breakpointsOriginalURL": "Original URL",

@@ -427,8 +427,8 @@ func (s *BreakpointQueueStore) Select(id uint64) {
 	if d.BodyLoaded || d.BodyLoading {
 		return
 	}
-	// Only text bodies are read; other bytes never enter the interface.
-	if !d.Original.Body.Editable {
+	// Only nonempty text bodies are read; empty and non-text bytes never enter the interface.
+	if d.InitialBodyType() != breakpointservice.BodyText {
 		d.BodyLoaded = true
 		return
 	}
@@ -453,6 +453,7 @@ func (s *BreakpointQueueStore) Resolve(action breakpointservice.Action) {
 	if d == nil || d.Resolving || s.BulkBusy {
 		return
 	}
+	d.SyncTarget()
 	decision, backend := d.Decision(action), s.backend
 	d.Error, d.Resolving = "", true
 	runtime.Run(s.rt.Jobs, fmt.Sprintf("breakpoint-queue:resolve:%d", id), func(context.Context) (bool, error) { return true, backend.Resolve(id, decision) }, func(_ bool, err error) {

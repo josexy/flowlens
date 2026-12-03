@@ -3,7 +3,6 @@ package breakpointwindow
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -406,11 +405,13 @@ func (v *View) body(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDr
 		v.code = widgets.NewCodeView("plaintext", false)
 		v.code.SetText(d.BodyText)
 		v.code.SetWordWrap(!widgets.RequiresPlainText(d.BodyText))
-		v.configureCode(d.BodyText, d.Original.Body.ContentType)
+		v.configureCode(d.BodyText, draftContentType(d))
 		v.code.OnChange = func(text string) {
 			d.BodyText, d.BodyEdited = text, true
-			v.configureCode(text, d.Original.Body.ContentType)
+			v.configureCode(text, draftContentType(d))
 		}
+	} else if text {
+		v.code.SetLanguage(codeLanguage(d.BodyText, draftContentType(d)))
 	}
 	widgets.PaneToolbar(c.Key("body-type"), func() {
 		label := locales.WorkspaceHttpRequestBodyType()
@@ -453,43 +454,42 @@ func (v *View) body(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDr
 			v.code.Build(c, theme, v.Data.Settings.CodeFont())
 		})
 	default:
-		widgets.PaneContent(c.Key("file"), func() { v.fileBody(c, theme, d) })
+		widgets.PaneContent(c.Key("file"), func() { v.fileBody(c, theme, d, busy) })
 	}
 }
 
-func (v *View) fileBody(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft) {
+func (v *View) fileBody(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft, busy bool) {
 	var summary func()
 	if d.InitialBodyType() == breakpointservice.BodyFile {
 		body := d.Original.Body
 		summary = func() {
 			ui.Icon(c, lucide.FileBox()).Size(28, 28).TextColor(theme.Muted)
 			ui.Text(c, locales.BreakpointsOriginalBody()).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Text)
-			details := []string{locales.WorkspaceHttpRequestFileSize() + ": " + logic.FormatFileSize(body.Size)}
+			details := []string{locales.DetailMessageSize() + ": " + logic.FormatFileSize(body.Size)}
 			if body.ContentType != "" {
 				details = append(details, "Content-Type: "+body.ContentType)
-			}
-			if body.Reason != "" {
-				details = append(details, logic.BreakpointBodyReason(body.Reason))
 			}
 			for i, line := range details {
 				ui.Text(c.Key(i), line).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted).Selectable()
 			}
-			ui.Text(c, locales.BreakpointsOriginalBodyHint()).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
 		}
 	}
-	widgets.FileDropArea(c, theme, "file-drop", widgets.FileDropOptions{
-		File:     d.BodyFile,
-		Summary:  summary,
-		OnChoose: func() { v.chooseFile(d, "") },
-		OnDrop: func(paths []string) {
+	options := widgets.FileDropOptions{
+		File:    d.BodyFile,
+		Summary: summary,
+	}
+	if !busy {
+		options.OnChoose = func() { v.chooseFile(d, "") }
+		options.OnDrop = func(paths []string) {
 			if path := strings.TrimSpace(paths[0]); path != "" {
 				v.chooseFile(d, path)
 			} else {
 				v.Notifier.Error(locales.WorkspaceHttpRequestFilePathUnresolved())
 			}
-		},
-		OnClear: d.ClearFile,
-	})
+		}
+		options.OnClear = d.ClearFile
+	}
+	widgets.FileDropArea(c, theme, "file-drop", options)
 }
 
 // chooseFile picks a file when path is empty, then resolves it in the
@@ -509,14 +509,7 @@ func (v *View) chooseFile(d *store.BreakpointMessageDraft, path string) {
 			}
 			path = picked
 		}
-		file, err := resolve(path)
-		if err != nil || file == nil {
-			return nil, err
-		}
-		if file.Size > breakpointservice.MaxBodyBytes {
-			return nil, errors.New(locales.BreakpointsFileTooLarge(file.Name))
-		}
-		return file, nil
+		return resolve(path)
 	}, func(file *logic.RequestFileValue, err error) {
 		if queue.Selected() != d || !fresh() {
 			return
@@ -525,20 +518,39 @@ func (v *View) chooseFile(d *store.BreakpointMessageDraft, path string) {
 			v.Notifier.Error(err.Error())
 			return
 		}
-		if file != nil {
-			d.BodyFile = file
+		if file == nil {
+			return
 		}
+		if file.Size > breakpointservice.MaxBodyBytes {
+			v.Notifier.Error(locales.BreakpointsFileTooLarge(file.Name))
+			return
+		}
+		d.BodyFile = file
 	})
 }
 
-func (v *View) configureCode(text, contentType string) {
-	large := widgets.RequiresPlainText(text)
-	language := "plaintext"
-	if !large {
-		language = logic.EditorLanguage(logic.ClassifyBody(contentType, false))
+func draftContentType(d *store.BreakpointMessageDraft) string {
+	for _, row := range d.HeaderRows {
+		if row.Enabled && strings.EqualFold(row.Key, "Content-Type") {
+			return row.Value
+		}
 	}
-	v.code.SetLanguage(language)
-	if large {
+	if d.HeadersChanged() {
+		return ""
+	}
+	return d.Original.Body.ContentType
+}
+
+func codeLanguage(text, contentType string) string {
+	if widgets.RequiresPlainText(text) {
+		return "plaintext"
+	}
+	return logic.EditorLanguage(logic.ClassifyBody(contentType, false))
+}
+
+func (v *View) configureCode(text, contentType string) {
+	v.code.SetLanguage(codeLanguage(text, contentType))
+	if widgets.RequiresPlainText(text) {
 		v.code.SetWordWrap(false)
 	}
 }

@@ -94,14 +94,18 @@ func TestBreakpointRulesNeedAPhaseAndDisableExecutesAll(t *testing.T) {
 }
 
 type breakpointQueueFake struct {
-	read func(context.Context, uint64) ([]byte, error)
+	read    func(context.Context, uint64) ([]byte, error)
+	resolve func(uint64, breakpointservice.Decision) error
 }
 
 func (*breakpointQueueFake) List() (uint64, []breakpointservice.Pending) { return 0, nil }
 func (f *breakpointQueueFake) ReadBody(ctx context.Context, id uint64) ([]byte, error) {
 	return f.read(ctx, id)
 }
-func (*breakpointQueueFake) Resolve(uint64, breakpointservice.Decision) error {
+func (f *breakpointQueueFake) Resolve(id uint64, d breakpointservice.Decision) error {
+	if f.resolve != nil {
+		return f.resolve(id, d)
+	}
 	return errors.New("invalid header")
 }
 func (*breakpointQueueFake) ResolveAll(breakpointservice.Action) error { return nil }
@@ -414,6 +418,22 @@ func TestBreakpointTargetAndQueryRowsSync(t *testing.T) {
 	if d.Target != "/a%2Fb?keep=%2f&dup=1&dup=1&flag&q=old" || d.Path != "/a%2Fb" || d.HasChanges() {
 		t.Fatal("restore", d.Target)
 	}
+	// Resolve syncs a Target edit even if no frame called SyncTarget first.
+	rt, await := breakpointRuntime(t)
+	var resolved breakpointservice.Decision
+	backend := &breakpointQueueFake{resolve: func(_ uint64, decision breakpointservice.Decision) error {
+		resolved = decision
+		return nil
+	}}
+	s := NewBreakpointQueueStore(rt, backend, nil, nil)
+	defer s.Cleanup()
+	s.apply(1, []breakpointservice.Pending{{PauseID: 1, Phase: breakpointservice.Request, Method: "GET", Path: "/a%2Fb", Query: original, Body: breakpointservice.BodyInfo{Availability: "available"}}})
+	s.Selected().Target = "/synced?k=v"
+	s.Resolve(breakpointservice.Execute)
+	await(func() bool { return !s.Selected().Resolving })
+	if resolved.Path == nil || *resolved.Path != "/synced" || resolved.Query == nil || len(*resolved.Query) != 1 || (*resolved.Query)[0].Key != "k" {
+		t.Fatalf("Resolve did not sync Target: %+v", resolved)
+	}
 }
 
 func TestBreakpointInitialBodyTypes(t *testing.T) {
@@ -435,11 +455,12 @@ func TestBreakpointInitialBodyTypes(t *testing.T) {
 		locked  bool
 		read    bool
 	}{
-		{"empty", breakpointservice.Pending{Phase: breakpointservice.Request, Body: available(0, true)}, breakpointservice.BodyNone, false, true},
+		{"empty", breakpointservice.Pending{Phase: breakpointservice.Request, Body: available(0, true)}, breakpointservice.BodyNone, false, false},
 		{"text", breakpointservice.Pending{Phase: breakpointservice.Request, Body: available(4, true)}, breakpointservice.BodyText, false, true},
 		{"binary", breakpointservice.Pending{Phase: breakpointservice.Response, StatusCode: 200, Body: available(4, false)}, breakpointservice.BodyFile, false, false},
 		{"streaming", breakpointservice.Pending{Phase: breakpointservice.Response, StatusCode: 200, Body: breakpointservice.BodyInfo{Availability: "streaming"}}, breakpointservice.BodyFile, true, false},
 		{"oversized", breakpointservice.Pending{Phase: breakpointservice.Response, StatusCode: 200, Body: breakpointservice.BodyInfo{Availability: "too_large", Truncated: true, Size: 9 << 20}}, breakpointservice.BodyFile, true, false},
+		{"bodyless editable", breakpointservice.Pending{Phase: breakpointservice.Response, StatusCode: 204, Body: available(0, true)}, breakpointservice.BodyNone, true, false},
 		{"bodyless", breakpointservice.Pending{Phase: breakpointservice.Response, StatusCode: 204, Body: available(0, false)}, breakpointservice.BodyNone, true, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

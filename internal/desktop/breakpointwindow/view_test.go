@@ -668,14 +668,14 @@ func TestExecutorBodyTypesAndNoHexView(t *testing.T) {
 			t.Fatal("body sub-tab remains", label)
 		}
 	}
-	// A binary original starts as File with its summary and is never read.
+	// A binary original starts as File with its size and Content-Type and is never read.
 	q.Select(2)
 	f.await(t, func() bool { return q.Selected().BodyLoaded })
 	f.view.tab = "body"
 	f.tester.Frame()
 	d := q.Selected()
-	if d.BodyType != breakpointservice.BodyFile || d.BodyText != "" || !f.tester.HasText(locales.BreakpointsOriginalBody()) || !f.tester.HasText("Content-Type: image/png") || !f.tester.HasText(locales.BreakpointsBodyReasonBinary()) {
-		t.Fatal("original File summary missing", f.tester.Texts())
+	if d.BodyType != breakpointservice.BodyFile || d.BodyText != "" || !f.tester.HasText(locales.BreakpointsOriginalBody()) || !f.tester.HasText(locales.DetailMessageSize()+": 2 KB") || !f.tester.HasText("Content-Type: image/png") || f.tester.HasText(locales.BreakpointsBodyReasonBinary()) {
+		t.Fatal("original File summary mismatch", f.tester.Texts())
 	}
 	for _, label := range []string{locales.DetailHex(), locales.FilterText()} {
 		if _, ok := f.tester.AccessByRole(ui.RoleTab, label); ok {
@@ -686,6 +686,16 @@ func TestExecutorBodyTypesAndNoHexView(t *testing.T) {
 	chooseBodyType(t, f, breakpointservice.BodyText)
 	if d.BodyType != breakpointservice.BodyText || f.view.code == nil || f.view.code.Text() != "" {
 		t.Fatal("Text over a binary body is not an empty editor")
+	}
+	// Syntax highlighting follows the draft's edited Content-Type header.
+	d.HeaderRows = []logic.EditableRow{{Enabled: true, Key: "Content-Type", Value: "application/json"}}
+	f.tester.Frame()
+	if got := codeLanguage(d.BodyText, draftContentType(d)); got != "json" {
+		t.Fatal("draft Content-Type did not update language", got)
+	}
+	d.HeaderRows = nil
+	if got := codeLanguage(d.BodyText, draftContentType(d)); got != "plaintext" {
+		t.Fatal("removed Content-Type kept old language", got)
 	}
 	code := f.view.code
 	code.State().Buffer.Edit(codeeditor.Edit{Start: 0, End: 0, Text: "replacement"})
@@ -698,7 +708,7 @@ func TestExecutorBodyTypesAndNoHexView(t *testing.T) {
 	if f.view.code != code || d.BodyText != "replacement" {
 		t.Fatal("type switch dropped the text editor")
 	}
-	// Dropping several files uses the first.
+	// Dropping several files uses the first, and drops are ignored while busy.
 	chooseBodyType(t, f, breakpointservice.BodyFile)
 	var resolved []string
 	f.view.ResolveFile = func(path string) (*logic.RequestFileValue, error) {
@@ -709,6 +719,15 @@ func TestExecutorBodyTypesAndNoHexView(t *testing.T) {
 	if !ok {
 		t.Fatal("drop area missing")
 	}
+	d.Resolving = true
+	f.tester.Frame()
+	f.tester.DropFiles(area.X+area.W/2, area.Y+area.H/2, "/tmp/ignored.json")
+	f.tester.Frame()
+	if d.BodyFile != nil || len(resolved) != 0 {
+		t.Fatal("drop accepted while busy", d.BodyFile, resolved)
+	}
+	d.Resolving = false
+	f.tester.Frame()
 	f.tester.DropFiles(area.X+area.W/2, area.Y+area.H/2, "/tmp/first.json", "/tmp/second.json")
 	f.await(t, func() bool { return d.BodyFile != nil })
 	if d.BodyFile.Path != "/tmp/first.json" || !slices.Equal(resolved, []string{"/tmp/first.json"}) || !f.tester.HasText("first.json") {

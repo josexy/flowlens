@@ -62,7 +62,7 @@ type Decision struct {
 `validate` runs entirely on the detached copy, in this order. The first failure closes any prepared spool and returns the error. The item stays paused.
 
 1. **Method** (request only): token syntax via `httpguts.ValidHeaderFieldName`, not `CONNECT`, in `EditableMethods` or equal to the paused method, and no change to or from HEAD.
-2. **Path** (request only): non-empty, starts with `/`, no whitespace, control bytes, `?`, or `#`, and valid percent-encoding. Set `URL.Path` from `url.PathUnescape` and `URL.RawPath` to the typed text. `EscapedPath()` then reproduces the typed form when it is a valid encoding.
+2. **Path** (request only): non-empty, starts with `/`, no whitespace, control bytes, `?`, or `#`, and valid percent-encoding. Set `URL.Path` from `url.PathUnescape` and set `URL.RawPath` to the typed text only when `(&url.URL{Path: path}).EscapedPath() != raw`, matching `net/url`. `EscapedPath()` then reproduces the typed form when it is a valid encoding.
 3. **Query** via `breakpointservice.FormatQuery`. **Status** via `IsEditableStatus` or equal to the original.
 4. **Headers**: unchanged rules.
 5. **Body replacement**: see Decision 4. **TRACE**: a final TRACE with a nonempty final body fails. **206**: any replacement while the final status is 206 fails, as today.
@@ -90,7 +90,7 @@ All state lives on the main thread. Background work goes through `runtime.Run`.
 
 - **New fields:** `Method`, `Path`, `Target` (the path-and-query text bound to the input), `BodyType` (`none|text|file`), `initialBodyType`, `BodyFile *logic.RequestFileValue`, and `fileGuard uint64`. `BodyData` is removed, and `originalBodyText` stays.
 - **Initial body type, set in `Restore`:** none if the body is bodyless or buffered and empty. Text if `Body.Editable`. File (the original) if the body is buffered and not text. Unbuffered bodies are locked, and `BodyLocked()` reports `Bodyless() || Availability != "available"`. A status change from 204/304 to 200 unlocks the body with initial None.
-- **Loading:** `Select` calls `ReadBody` only for `Editable` bodies. Binary bytes never enter the UI, which also removes `BodyData` retention.
+- **Loading:** `Select` calls `ReadBody` only when `InitialBodyType() == BodyText` (nonempty editable text bodies). Empty and non-text bytes never enter the UI, which also removes `BodyData` retention.
 - **Target and row sync:** `SyncTarget()` is called once per frame before the request line builds, and compares the last-seen target and row signatures, following the Request Editor's `syncQuery` pattern. When the target changes, split at the first `?`. The path goes to `Path`, and the query is re-parsed with `breakpointservice.ParseQuery`. Each typed segment reuses the `RowID` of the first unused existing enabled row with the same `RawSegment`, and otherwise gets a new ID with `RawSegment` set to the typed text. Disabled rows are kept after the enabled ones. When the rows change, re-render `Target` as `Path + "?" + FormatQuery(...)`, with no `?` when nothing is enabled. A row edited in the table keeps its stale `RawSegment`, and `FormatQuery` re-encodes it because the segment no longer decodes to the row.
 - **`Decision`:** `Method` and `Path` are set when they differ from the original. `Body` is nil when the body is locked, when the type equals the initial type with unchanged text and no chosen file, or when the initial type is File and no file was chosen. Otherwise it is set to `{Kind, Text}` or `{Kind: file, FilePath}`. File with no choice over a non-File original sends an empty path, so validation reports it in the usual place.
 - **`HasChanges` and `Restore`:** cover method, path, body type, text, and file. `Restore` increments `fileGuard` and `BodyRevision`.
@@ -111,12 +111,12 @@ These move out of `internal/desktop/editor`, and the editor calls them with iden
   - **Loading.**
   - **None:** a centered "sent without a body" message.
   - **Text:** the existing `CodeView`, recreated on `BodyRevision` or eligibility changes and kept across type switches.
-  - **File:** `FileDropArea` showing the chosen file, or the original summary (size via `logic.FormatFileSize`, `Content-Type`, localized reason).
+  - **File:** `FileDropArea` showing the chosen file, or the original summary (size via `logic.FormatFileSize` and `Content-Type`).
 - **Removed:** the Text/Hex sub-tabs, `bodyTab`, `hex`, `Inspect` dependencies, and the `BodyData` paths.
 - **Picking files:** `View.PickFile` and `View.ResolveFile` run as `runtime.Run` jobs keyed `breakpoint-window:file`. A result applies only if the same draft is still selected and `fileGuard` is unchanged. Selecting another item, Revert, Clear, a new pick, and resolution all bump or check the guard. Files over 8 MiB are rejected at resolution with a notifier error.
 - **Tab dot:** based on the draft. None has no dot. Text shows a dot when the text is nonempty. File shows a dot when a file is chosen or the original has a size.
 - **Original Request tab:** shows Original method and Final method rows when they differ, and otherwise one Method row.
-- **App wiring:** `internal/app/breakpoint_window.go` drops `Inspect.SaveBody` and `PickSavePath`, and sets `PickFile` to `mygo.Dialog.Open` with `Parent: s.window` and `ResolveFile` to `proxy.ResolveRequestDraftFile`.
+- **App wiring:** `internal/app/breakpoint_window.go` drops `Inspect.SaveBody` and `PickSavePath`, and sets `PickFile` to `mygo.Dialog.Open` (capturing the local `window` variable) and `ResolveFile` to `proxy.ResolveRequestDraftFile`.
 - **Focus and shortcuts:** the window still registers no application shortcuts. Text inputs and the code editor keep their keys.
 - **Themes:** borders use `nui.Theme.Border`, and the drop-zone highlight uses semantic colors. Check light and dark.
 - **Copy:** new keys go in both `en` and `zh-Hans`: path-and-query label and placeholder, no-body message, original-body summary title, file-too-large error, and Original/Final method. Keys that become unused, such as the read-only body banner if no longer referenced, are removed from both catalogs. Then run `task i18n:generate`.
