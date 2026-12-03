@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"slices"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -133,7 +132,7 @@ func (p *httpPane) requestLine(c *ui.Context, theme nui.Theme) {
 	requestLine(c, theme, "request-line", func() {
 		urlField{
 			url: &state.URL, label: locales.WorkspaceHttpRequestUrlPlaceholder(), placeholder: locales.WorkspaceHttpRequestUrlPlaceholder(),
-			method: func() { methodSelect(c, theme, &state.Method, &p.methodChoice) },
+			method: func() { widgets.MethodSelect(c, theme, &state.Method, &p.methodChoice, requestMethods, false) },
 			mitm:   state.Settings.ProxyMode == logic.ProxyModeMITM,
 			toggleMITM: func() {
 				state.Settings.ProxyMode = logic.ToggleMITMProxyMode(state.Settings.ProxyMode, &p.restoreProxy)
@@ -158,7 +157,7 @@ func (p *httpPane) pluginsSwitch(c *ui.Context, theme nui.Theme) {
 	} else if enabled {
 		tooltip = locales.WorkspaceHttpRequestPluginsBypassed()
 	}
-	box := requestLineBox(c, theme, "plugins").Gap(8).PaddingX(10)
+	box := widgets.RequestLineBox(c, theme, "plugins").Gap(8).PaddingX(10)
 	box.Children(func() {
 		color := theme.Muted
 		if enabled && state.PluginsEnabled {
@@ -183,10 +182,6 @@ func (p *httpPane) primaryButton(c *ui.Context, theme nui.Theme) {
 		kbds = p.editor.kbds(shortcuts.RequestEditorSend)
 	}
 	primaryAction(c, theme, label, tooltip, icon, color, kbds, run)
-}
-
-func containsString(values []string, value string) bool {
-	return slices.Contains(values, value)
 }
 
 func (p *httpPane) requestPanel(c *ui.Context, theme nui.Theme) {
@@ -226,16 +221,6 @@ func (p *httpPane) requestPanel(c *ui.Context, theme nui.Theme) {
 	})
 }
 
-func wordWrapButton(c *ui.Context, theme nui.Theme, view *widgets.CodeView) {
-	color := nui.Neutral
-	if view.WordWrap() {
-		color = nui.Primary
-	}
-	button := nui.Button(c.Key("wrap"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: color, Size: nui.SM, Square: true, Leading: lucide.TextWrap(), AccessibleLabel: locales.CommonWordWrap()})
-	button.OnClick(func() { view.SetWordWrap(!view.WordWrap()) })
-	nui.Tooltip(c, theme, button, locales.CommonWordWrap(), nui.TooltipOptions{})
-}
-
 func (p *httpPane) bodyPane(c *ui.Context, theme nui.Theme) {
 	state := p.state
 	options := func() []nui.Option[string] {
@@ -255,7 +240,7 @@ func (p *httpPane) bodyPane(c *ui.Context, theme nui.Theme) {
 	}, func() {
 		switch {
 		case text:
-			wordWrapButton(c, theme, p.body)
+			widgets.WordWrapButton(c, theme, p.body)
 		case state.RequestBodyType == logic.BodyTypeFormData:
 			iconAction(c, theme, "clear", lucide.Trash(), locales.WorkspaceHttpRequestFormDataClearAll(), false, func() {
 				p.formData.guards = nil
@@ -301,7 +286,7 @@ func (p *httpPane) scriptPane(c *ui.Context, theme nui.Theme) {
 		if p.editor.Host.ShowPythonHelp != nil {
 			iconAction(c, theme, "help", lucide.BookOpen(), locales.PythonPluginHelpTitle(), false, p.editor.Host.ShowPythonHelp)
 		}
-		wordWrapButton(c, theme, p.script)
+		widgets.WordWrapButton(c, theme, p.script)
 	})
 	widgets.PaneContent(c.Key("script-editor"), func() {
 		p.script.Build(c, theme, p.editor.Data.Settings.CodeFont())

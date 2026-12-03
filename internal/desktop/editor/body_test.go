@@ -61,7 +61,14 @@ func TestFileChooseShowsTooltip(t *testing.T) {
 	tab.HTTP.ActiveRequestTab = logic.RequestTabBody
 	tab.HTTP.RequestBodyType = logic.BodyTypeFile
 	f.settle()
+	rendertest.ShootThemes(t, f.tester, "http-file-body-empty", f.setDark)
 	rendertest.RequireTooltip(t, f.tester, locales.WorkspaceHttpRequestFileChoose(), locales.WorkspaceHttpRequestFileChoose())
+	tab.HTTP.RequestBodyFile = &logic.RequestFileValue{Path: "/tmp/upload/body.bin", Name: "body.bin", Size: 2048}
+	f.settle()
+	rendertest.ShootThemes(t, f.tester, "http-file-body-chosen", f.setDark)
+	if !f.tester.HasText("body.bin") || !f.tester.HasText(locales.WorkspaceHttpRequestFileClear()) {
+		t.Fatal("chosen file card missing", f.tester.Texts())
+	}
 }
 
 func (f *fixture) keyboardCell(label, value string, finish ui.Key) {

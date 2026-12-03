@@ -208,37 +208,13 @@ func (e *Editor) fileControl(c *ui.Context, theme nui.Theme, job string, file **
 		seen := *guard
 		return func() bool { return *guard == seen }
 	}
-	area := ui.Column(c.Key("file-control")).Fill().Center().Gap(10).Padding(16)
-	dragOver := area.FileDragOver()
-	if dragOver {
-		area.Background(theme.Accented).Border(2, theme.Primary).Radius(theme.Radius)
-	}
-	if dropped := area.DroppedFiles(); len(dropped) > 0 {
-		e.useDroppedFile(job, dropped, begin(), apply)
-	}
-	area.Children(func() {
-		if *file == nil {
-			ui.Icon(c, lucide.FileText()).Size(28, 28).TextColor(theme.Muted)
-			ui.Text(c, locales.WorkspaceHttpRequestFileDropHint()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-			choose := nui.Button(c.Key("choose"), theme, locales.WorkspaceHttpRequestFileChoose(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Size: nui.SM}).
-				OnClick(func() { e.pickFile(job, begin(), apply) })
-			nui.Tooltip(c, theme, choose, locales.WorkspaceHttpRequestFileChoose(), nui.TooltipOptions{})
-			return
-		}
-		chosen := *file
-		ui.Icon(c, lucide.FileText()).Size(28, 28).TextColor(theme.Primary)
-		ui.Text(c, chosen.Name).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Text).Selectable()
-		ui.Text(c, locales.WorkspaceHttpRequestFilePath()+": "+chosen.Path).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted).Selectable()
-		ui.Text(c, locales.WorkspaceHttpRequestFileSize()+": "+logic.FormatFileSize(chosen.Size)).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
-		ui.Row(c).Gap(8).Children(func() {
-			choose := nui.Button(c.Key("choose"), theme, locales.WorkspaceHttpRequestFileChoose(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Size: nui.SM}).
-				OnClick(func() { e.pickFile(job, begin(), apply) })
-			nui.Tooltip(c, theme, choose, locales.WorkspaceHttpRequestFileChoose(), nui.TooltipOptions{})
-			nui.Button(c.Key("clear"), theme, locales.WorkspaceHttpRequestFileClear(), nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM}).
-				OnClick(func() {
-					*guard++
-					*file = nil
-				})
-		})
+	widgets.FileDropArea(c, theme, "file-control", widgets.FileDropOptions{
+		File:     *file,
+		OnChoose: func() { e.pickFile(job, begin(), apply) },
+		OnDrop:   func(paths []string) { e.useDroppedFile(job, paths, begin(), apply) },
+		OnClear: func() {
+			*guard++
+			*file = nil
+		},
 	})
 }
