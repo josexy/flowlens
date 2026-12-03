@@ -24,7 +24,7 @@ context.params 和 context.transport 为深层只读映射，JSON 数组表现�
 Headers 保留顺序、重复名称、原始大小写和空值，查找不区分大小写。Queries 保留顺序、重复项和空值，名称区分大小写。两者支持迭代和 len()；可变对象迭代得到 HeaderField 或 QueryField，只读视图迭代得到 (name, value) 元组。查询修改后使用标准 URL 编码，空格编码为 +。 Headers[index] 读取字段；Queries[index] 读取字段，Queries[name] 读取首个值，Queries[name] = value 等同于 set()。FrozenQueries[index] 返回元组，FrozenQueries[name] 返回首个值。
 
 ### URL 与自动生成的请求头
-request.url 决定路由。给 url 赋值会重新解析 path 和 queries；修改 path 或 queries 会重建 url。请求方法必须保持大写。Host、伪头、消息分帧和自动请求头由后端管理。content_type 为只读；非空请求 Body 决定发送的 Content-Type，清空 Body 不会自动移除已有 Content-Type。响应的 Content-Type 通过 response.headers 修改。
+request.url 决定路由。给 url 赋值会重新解析 path 和 queries；修改 path 或 queries 会重建 url。请求方法必须保持大写。Host、伪头、消息分帧和自动请求头由后端管理。发送时会对最终查询串中的非 ASCII 字节、空格和孤立的 % 进行百分号编码，并省略 #片段；response.request 保留钩子处理后的 URL。content_type 为只读；非空请求 Body 决定发送的 Content-Type，清空 Body 不会自动移除已有 Content-Type。响应的 Content-Type 通过 response.headers 修改。
 
 ### Body 类型与替换
 Body.kind 和 Body.value 不可重新赋值。类型为 none → None；text/xml → str；json → 解码后的 JSON；binary → bytes；file → FileDescriptor；urlencoded → list[URLEncodedField]；multipart → list[MultipartPart]；unavailable → 读取抛出 ValueError。替换 request.body 或 response.body：None 清空，str 为 UTF-8 文本，bytes/bytearray/memoryview 为二进制，dict/list 为 JSON，或显式使用 Body(kind, value)。其他直接赋值类型抛出 TypeError。修改 JSON 后应重新赋回 Body；结构化表单项仍可修改。
