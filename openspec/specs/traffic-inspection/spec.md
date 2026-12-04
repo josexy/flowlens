@@ -81,6 +81,15 @@ The viewer SHALL distinguish an empty body from a body that is unavailable.
 - **WHEN** a body's stored payload is missing
 - **THEN** the viewer states that the body is unavailable and does not show it as empty
 
+#### Scenario: Breakpoint abort before body capture
+- **WHEN** a request or response breakpoint is aborted before that phase's body is captured
+- **THEN** both live inspection and the saved history show that body as unavailable
+- **AND** any body already captured for the other phase remains available
+
+#### Scenario: Completed empty body
+- **WHEN** a message completes with an observed body size of zero and no captured payload
+- **THEN** both live inspection and the saved history show an empty body rather than an unavailable body
+
 ### Requirement: Hex view
 The Hex view SHALL show offset, hexadecimal, and text columns with byte-based selection, copy, and export, and keep rendering bounded for large bodies.
 

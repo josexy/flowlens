@@ -24,6 +24,8 @@ FlowLens captures request-attempt start, request-write end, response first-byte,
 
 Captured bodies are decoded for inspection while the original encoded bytes are forwarded unchanged. If a `gzip` or `zstd` checksum fails, capture keeps the bytes decoded before the error, including the final decoded `zstd` block, and drains the remaining encoded stream. HTTP Request Editor sends and body rewrite rules still report decoding failures.
 
+Live inspection, HBIN history, and exports distinguish a missing capture from an empty body using the same rule: a readable captured payload is available (including empty or partial captures); without one, only a completed message with an observed body size of `0` is known to be empty. Aborting a breakpoint before body capture starts leaves that phase's body unavailable in both live traffic and history; the breakpoint's temporary pre-read buffer is not a captured payload.
+
 ## HAR Export
 
 HAR exports stream to a temporary file in the destination directory and atomically rename into place upon completion. Entries whose cached body is missing still export without a body and increment the skipped/unavailable body count in the result.

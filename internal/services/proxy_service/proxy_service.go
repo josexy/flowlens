@@ -2068,6 +2068,12 @@ func (s *ProxyService) getTrafficBodyViewInner(id uint64) (trafficBodyViewInner,
 			bodyErr = errors.Join(bodyErr, fmt.Errorf("read response body: %w", respErr))
 		}
 	}
+	if entry.Type != "tcp" {
+		// An exchange can fail before body capture starts, including breakpoint
+		// Abort. Use the same missing-versus-empty rule as HBIN and exports.
+		result.RequestBodyUnavailable = result.RequestBodyUnavailable || !harCurrentBodyAvailable(entry.Request, result.RequestBodyReader != nil)
+		result.ResponseBodyUnavailable = result.ResponseBodyUnavailable || !harCurrentBodyAvailable(entry.Response, result.ResponseBodyReader != nil)
+	}
 	if wsMsgsValue, ok := s.trafficWsMsgs.Load(id); ok {
 		wsMsgs := wsMsgsValue.(*TrafficWsMsgs)
 		wsMsgs.lock.RLock()

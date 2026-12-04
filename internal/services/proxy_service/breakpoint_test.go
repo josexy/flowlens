@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/josexy/flowlens/internal/pkg/database"
+	"github.com/josexy/flowlens/internal/pkg/fs"
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	rewriteservice "github.com/josexy/flowlens/internal/services/rewrite_service"
 	http "github.com/josexy/xhttp"
@@ -91,6 +92,87 @@ func TestBreakpointRecordingPauseGenerationAndStop(t *testing.T) {
 			if mode == "clear" || mode == "restart-capture" {
 				if len(entries) != 1 || entries[0].URL != "http://fresh.test/" || entries[0].BreakpointState != "" {
 					t.Fatal("late result resurrected old traffic", entries)
+				}
+			}
+		})
+	}
+}
+
+func TestBreakpointAbortBodyAvailabilitySurvivesHistory(t *testing.T) {
+	for _, phase := range []string{"request", "response"} {
+		t.Run(phase, func(t *testing.T) {
+			setTestConfigDir(t)
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
+				io.WriteString(w, "response body")
+			}))
+			defer origin.Close()
+			s := newTestProxyService(t, nil)
+			b := attachBreakpointRules(t, s, breakpointservice.Rule{
+				Name: "pause", URLPattern: origin.URL + "/*",
+				BreakRequest: phase == "request", BreakResponse: phase == "response",
+			})
+			client := startRecordingTestProxy(t, s)
+			t.Cleanup(func() { b.Broker.ResolveAll(breakpointservice.Abort) })
+			payload := strings.Repeat("x", 23942)
+			done := make(chan error, 1)
+			go func() {
+				resp, err := client.Post(origin.URL+"/pause", "application/octet-stream", strings.NewReader(payload))
+				if err == nil {
+					resp.Body.Close()
+				}
+				done <- err
+			}()
+			item := waitBreakpoint(t, b.Broker, 0)
+			if err := b.Broker.Resolve(item.PauseID, breakpointservice.Decision{Action: breakpointservice.Abort}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("aborted exchange succeeded")
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("aborted exchange did not finish")
+			}
+			entry := s.GetTraffic()[0]
+			if entry.Error == nil || entry.BreakpointState != "" {
+				t.Fatalf("aborted capture = %+v", entry)
+			}
+			live, err := s.GetTrafficBodyView(entry.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.flushHistoryToDisk(true); err != nil {
+				t.Fatal(err)
+			}
+			historyDir, err := getHistoryStoragePath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(filepath.Join(historyDir, fs.GetHBinFileName(s.CurrentHistoryKey())))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			metadata, err := DecodeHistoryMetadata(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := DecodeTrafficEntryWithVersion(file, metadata.FormatVersion); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := DecodeTrafficBodyWithVersion(file, metadata.FormatVersion)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, view := range []*TrafficBodyView{live, saved} {
+				if view.RequestBodyUnavailable != (phase == "request") || !view.ResponseBodyUnavailable {
+					t.Fatalf("%s abort: live unavailable = %t/%t, saved unavailable = %t/%t", phase,
+						live.RequestBodyUnavailable, live.ResponseBodyUnavailable, saved.RequestBodyUnavailable, saved.ResponseBodyUnavailable)
+				}
+				if phase == "response" && view.RequestBody != payload {
+					t.Fatal("response abort lost the captured request body")
 				}
 			}
 		})

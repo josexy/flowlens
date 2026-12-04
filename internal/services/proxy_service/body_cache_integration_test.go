@@ -30,6 +30,50 @@ func testCapturedBodyFromBytes(t *testing.T, flowID uint64, kind string, data []
 	return body
 }
 
+func TestGetTrafficBodyViewDistinguishesMissingAndEmptyBodies(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		state       HTTPMessageState
+		size        int64
+		captured    bool
+		payload     string
+		unavailable bool
+	}{
+		{name: "failed before capture", state: HTTPMessageStateFailed, size: -1, unavailable: true},
+		{name: "pending before capture", state: HTTPMessageStatePending, size: -1, unavailable: true},
+		{name: "completed payload missing", state: HTTPMessageStateCompleted, size: 7, unavailable: true},
+		{name: "completed empty body", state: HTTPMessageStateCompleted, size: 0},
+		{name: "captured empty body", state: HTTPMessageStateFailed, size: -1, captured: true},
+		{name: "captured partial body", state: HTTPMessageStateFailed, size: -1, captured: true, payload: "partial"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := newTestProxyService(t, nil)
+			entry := &TrafficEntry{
+				ID: 1, Type: "http",
+				Request:  &HTTPMessage{Metrics: &HTTPMessageMetrics{State: tt.state, BodySize: tt.size}},
+				Response: &HTTPMessage{Metrics: &HTTPMessageMetrics{State: tt.state, BodySize: tt.size}},
+			}
+			svc.storeTrafficEntry(entry)
+			if tt.captured {
+				svc.trafficBodies.Store(entry.ID, &TrafficBodies{
+					requestBody:  testCapturedBodyFromBytes(t, entry.ID, bodycache.KindRequest, []byte(tt.payload)),
+					responseBody: testCapturedBodyFromBytes(t, entry.ID, bodycache.KindResponse, []byte(tt.payload)),
+				})
+			}
+			view, err := svc.GetTrafficBodyView(entry.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if view.RequestBodyUnavailable != tt.unavailable || view.ResponseBodyUnavailable != tt.unavailable {
+				t.Fatalf("body availability = %+v, want unavailable %t", view, tt.unavailable)
+			}
+			if view.RequestBody != tt.payload || view.ResponseBody != tt.payload {
+				t.Fatalf("captured bodies = %+v, want %q", view, tt.payload)
+			}
+		})
+	}
+}
+
 func TestGetTrafficBodyViewFallsBackToDiskCache(t *testing.T) {
 	t.Parallel()
 
