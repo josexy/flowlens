@@ -174,8 +174,9 @@ In a request-phase breakpoint, the executor SHALL display the request without HT
 - **THEN** validation fails and the item stays paused until the user selects None or another method
 
 #### Scenario: Request headers validated and normalized by backend
-- **WHEN** the user submits invalid header syntax, a `:` pseudo-header, an HTTP/2 connection-specific header on HTTP/2, or an invalid `Host` value
+- **WHEN** the user submits invalid header syntax, a `:` pseudo-header, an unmanaged HTTP/2 connection-specific header such as `Connection` on HTTP/2, or an invalid `Host` value
 - **THEN** validation fails synchronously, the item remains paused with the error displayed and the underlying request untouched, and the user can fix and retry
+- **AND** syntactically valid draft `Content-Length`, `Transfer-Encoding`, and `Trailer` fields are normalized by the backend rather than rejected for their requested framing values or presence
 
 #### Scenario: Valid request edits take effect on the wire
 - **WHEN** the user modifies the method, path, query parameters, ordinary headers, and body and chooses Execute
@@ -391,3 +392,49 @@ Stopping a streamed response after executing a breakpoint SHALL preserve its cap
 #### Scenario: Truncation or timeout is not a normal stop
 - **WHEN** a released streaming response ends with unexpected EOF or a deadline error
 - **THEN** the capture reports the error even if cancellation also occurs, and never fabricates successful completion
+
+### Requirement: Backend-owned breakpoint framing headers
+For request and response breakpoints, the backend SHALL control `Content-Length`, `Transfer-Encoding`, and `Trailer`, matching names case-insensitively. Syntactically valid draft edits SHALL be ignored; effective framing SHALL follow the current message, body, protocol, method, and status.
+
+#### Scenario: Managed draft edits
+- **WHEN** Execute or Skip Remaining submits added, changed, disabled, deleted, or duplicate managed fields, including empty or nonnumeric lengths
+- **THEN** execution succeeds if other edits are valid, including direct backend calls, without forwarding draft framing values or fabricated trailers
+
+#### Scenario: Ordered ordinary edits and managed-only no-ops
+- **WHEN** a decision clears all headers or combines managed and ordinary edits
+- **THEN** ordinary edits retain submitted order, casing, duplicates, and empty values, while managed fields are restored independently
+- **AND** managed-only edits reproduce the original effective layout and absent fields without marking the body changed; pseudo-header layout, sensitivity, truncation, and order-availability metadata are preserved
+
+#### Scenario: Unchanged streams and representation lengths
+- **WHEN** managed fields change without a body, encoding, or framing-semantic change
+- **THEN** the original reader, bytes, unknown length, and actual trailers remain intact without reading further bytes to compute length
+- **AND** HTTP/1.1 chunking and HTTP/2 trailer delivery remain valid, and original HEAD/304 representation lengths or their absence are preserved
+
+#### Scenario: HTTP2 draft framing
+- **WHEN** a valid HTTP/2 decision includes `Transfer-Encoding: chunked`
+- **THEN** execution succeeds without sending Transfer-Encoding; other HTTP/2 restrictions remain, including TE permitting only `trailers`
+
+#### Scenario: Body replacement or re-encoding
+- **WHEN** managed fields are edited alongside Text/File replacement, None, or a supported Content-Encoding change
+- **THEN** framing uses the final encoded body size; None replacing a nonempty body sends an unencoded empty body with length zero
+- **AND** existing eligibility, size, encoding, and file checks apply, and body changes clear old transfer encoding, trailer declarations and values, validators, digests, and range metadata
+
+#### Scenario: Bodyless status transitions
+- **WHEN** managed edits accompany a transition to 204/304 or from 204/304 to a body-bearing status on a non-HEAD request
+- **THEN** entering a bodyless status removes body and framing; leaving it starts empty unless a valid replacement is supplied, regardless of draft framing
+
+#### Scenario: Atomic validation and cancellation
+- **WHEN** any submitted field has invalid syntax, including CR/LF in managed fields, or another method, path, status, header, or body edit is invalid
+- **THEN** the message and trailers remain untouched and the pause can be corrected and retried
+- **AND** cancellation, bulk resolution, or shutdown winning over validation prevents commit and releases prepared resources
+
+#### Scenario: Later pauses and capture
+- **WHEN** a normalized decision reaches another breakpoint or Capture
+- **THEN** it shows the effective headers, while transport observers alone supply timing and sizes; paused messages are not marked complete and stale capture entries are not revived
+
+### Requirement: Executor header validation feedback
+The executor SHALL retain existing header-row controls and distinguish accepted managed draft names from invalid names.
+
+#### Scenario: HTTP2 feedback agrees with normalization
+- **WHEN** an HTTP/2 draft contains Transfer-Encoding, a pseudo-header, an invalid name, or an unmanaged forbidden name
+- **THEN** Transfer-Encoding is accepted while the invalid names retain their existing feedback

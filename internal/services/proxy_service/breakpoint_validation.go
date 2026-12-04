@@ -129,7 +129,45 @@ func breakpointOrdinaryHeaders(fields []HTTPHeaderField) []breakpointservice.Hea
 	return result
 }
 
-func validateBreakpointHeaders(fields []breakpointservice.HeaderField, request bool, proto int) error {
+func breakpointManagedHeader(name string) bool {
+	switch strings.ToLower(name) {
+	case "content-length", "transfer-encoding", "trailer":
+		return true
+	}
+	return false
+}
+
+// normalizeBreakpointHeaders fills the effective ordinary-header slots from the
+// draft, retaining transport-owned slots verbatim. Draft framing never creates,
+// removes, or moves a managed field; entity changes normalize it separately.
+func normalizeBreakpointHeaders(original []HTTPHeaderField, draft []breakpointservice.HeaderField) []HTTPHeaderField {
+	ordinary := make([]HTTPHeaderField, 0, len(draft))
+	for _, f := range draft {
+		if !breakpointManagedHeader(f.Name) {
+			ordinary = append(ordinary, HTTPHeaderField{Name: f.Name, Value: f.Value})
+		}
+	}
+	fields := make([]HTTPHeaderField, 0, len(original)+len(ordinary))
+	// Internal pseudo-header order is retained, never exposed to the editor.
+	for _, f := range original {
+		if strings.HasPrefix(f.Name, ":") {
+			fields = append(fields, f)
+		}
+	}
+	for _, f := range original {
+		switch {
+		case strings.HasPrefix(f.Name, ":"):
+		case breakpointManagedHeader(f.Name):
+			fields = append(fields, f)
+		case len(ordinary) > 0:
+			fields = append(fields, ordinary[0])
+			ordinary = ordinary[1:]
+		}
+	}
+	return append(fields, ordinary...)
+}
+
+func validateBreakpointHeaders(fields []breakpointservice.HeaderField, request bool, proto int, draft bool) error {
 	hosts := 0
 	for _, f := range fields {
 		if !httpguts.ValidHeaderFieldName(f.Name) || strings.HasPrefix(f.Name, ":") {
@@ -137,6 +175,9 @@ func validateBreakpointHeaders(fields []breakpointservice.HeaderField, request b
 		}
 		if !httpguts.ValidHeaderFieldValue(f.Value) {
 			return fmt.Errorf("invalid header value for %s", f.Name)
+		}
+		if draft && breakpointManagedHeader(f.Name) {
+			continue
 		}
 		name := strings.ToLower(f.Name)
 		if proto >= 2 {
@@ -211,26 +252,13 @@ func (m effectiveHTTPMessage) validate(ctx context.Context, d breakpointservice.
 	bodyless := !request && (m.req.Method == http.MethodHead || p.status == 204 || p.status == 304 || p.status < 200)
 	newBody := !request && m.req.Method != http.MethodHead && (m.resp.StatusCode == 204 || m.resp.StatusCode == 304) && !bodyless
 	if d.Headers != nil {
-		if err := validateBreakpointHeaders(*d.Headers, request, m.req.ProtoMajor); err != nil {
+		if err := validateBreakpointHeaders(*d.Headers, request, m.req.ProtoMajor, true); err != nil {
 			return fail(err)
 		}
-		p.fields = nil
-		// Internal pseudo-header order is retained, never exposed to the editor.
-		for _, f := range m.result.fields {
-			if strings.HasPrefix(f.Name, ":") {
-				p.fields = append(p.fields, f)
-			}
-		}
-		for _, f := range *d.Headers {
-			p.fields = append(p.fields, HTTPHeaderField{Name: f.Name, Value: f.Value})
+		p.fields = normalizeBreakpointHeaders(m.result.fields, *d.Headers)
+		for _, f := range p.fields {
 			if strings.EqualFold(f.Name, "Host") {
 				p.host = f.Value
-			}
-		}
-		// Framing remains transport-owned when no entity edit replaces it.
-		for _, name := range []string{"Content-Length", "Transfer-Encoding", "Trailer"} {
-			if !slices.Equal(headerValues(p.fields, name), headerValues(m.result.fields, name)) && d.Body == nil && (!statusChanged || !bodyless) {
-				return fail(fmt.Errorf("%s is managed by the transport", name))
 			}
 		}
 	}
@@ -275,6 +303,11 @@ func (m effectiveHTTPMessage) validate(ctx context.Context, d breakpointservice.
 		if size != 0 {
 			return fail(errors.New("a TRACE request cannot carry a body"))
 		}
+	}
+	// Draft framing has been discarded and entity changes have settled. Outgoing
+	// ordinary fields still obey the protocol, including HTTP/2's framing ban.
+	if err := validateBreakpointHeaders(breakpointOrdinaryHeaders(p.fields), request, m.req.ProtoMajor, false); err != nil {
+		return fail(err)
 	}
 	var requestURI string
 	if request {

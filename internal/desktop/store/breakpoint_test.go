@@ -112,6 +112,35 @@ func (f *breakpointQueueFake) Resolve(id uint64, d breakpointservice.Decision) e
 }
 func (*breakpointQueueFake) ResolveAll(breakpointservice.Action) error { return nil }
 
+func TestBreakpointManagedHeaderDraft(t *testing.T) {
+	for _, phase := range []breakpointservice.Phase{breakpointservice.Request, breakpointservice.Response} {
+		for _, edit := range []string{"disable", "delete", "clear"} {
+			t.Run(string(phase)+"/"+edit, func(t *testing.T) {
+				d := BreakpointMessageDraft{Original: breakpointservice.Pending{Phase: phase, Method: "POST", StatusCode: 200, Headers: []breakpointservice.HeaderField{{Name: "Content-Length", Value: "4"}, {Name: "Transfer-Encoding", Value: "chunked"}, {Name: "Trailer", Value: "X-End"}, {Name: "X-Keep", Value: ""}}}}
+				d.Restore()
+				switch edit {
+				case "disable":
+					for i := range 3 {
+						d.HeaderRows[i].Enabled = false
+					}
+				case "delete":
+					d.HeaderRows = d.HeaderRows[3:]
+				case "clear":
+					d.HeaderRows = nil
+				}
+				got := d.Decision(breakpointservice.ExecuteSkipRemaining)
+				want := []breakpointservice.HeaderField{{Name: "X-Keep", Value: ""}}
+				if edit == "clear" {
+					want = nil
+				}
+				if got.Headers == nil || !slices.Equal(*got.Headers, want) || got.Body != nil {
+					t.Fatalf("draft restored managed fields or changed body: %+v", got)
+				}
+			})
+		}
+	}
+}
+
 func TestBreakpointQueueRevisionsBodyReleaseAndQueryIdentity(t *testing.T) {
 	rt, await := breakpointRuntime(t)
 	backend := &breakpointQueueFake{read: func(ctx context.Context, id uint64) ([]byte, error) { return []byte("body"), ctx.Err() }}

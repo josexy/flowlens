@@ -148,8 +148,13 @@ func TestExecutorValidationRetryAndBodyIdentity(t *testing.T) {
 	if len(q.Items) != 2 || q.SelectedID != 1 {
 		t.Fatal("validation released item")
 	}
-	q.Select(2)
-	f.await(t, func() bool { return q.Selected().BodyLoaded })
+	f.backend.mu.Lock()
+	f.backend.err = nil
+	f.backend.mu.Unlock()
+	if err := f.tester.Click(locales.BreakpointsExecute()); err != nil {
+		t.Fatal(err)
+	}
+	f.await(t, func() bool { return q.SelectedID == 2 && q.Selected().BodyLoaded })
 	f.view.tab = "body"
 	f.tester.Frame()
 	if f.view.code == old {
@@ -454,12 +459,12 @@ func TestExecutorRestoreRebuildsEditorAndTabActions(t *testing.T) {
 }
 
 func TestExecutorHTTP2HeaderValidation(t *testing.T) {
-	for _, name := range []string{"Connection", "keep-alive", "Proxy-Connection", "Transfer-Encoding", "UPGRADE"} {
+	for _, name := range []string{"Connection", "keep-alive", "Proxy-Connection", "UPGRADE"} {
 		if validHeaderName(name, "HTTP/2.0") || !validHeaderName(name, "HTTP/1.1") {
 			t.Fatal("protocol name validation mismatch", name)
 		}
 	}
-	if !validHeaderName("TE", "HTTP/2.0") || validHeaderName(":path", "HTTP/2.0") || validHeaderName("Bad Name", "HTTP/1.1") {
+	if !validHeaderName("TE", "HTTP/2.0") || !validHeaderName("Transfer-Encoding", "HTTP/2.0") || !validHeaderName("tRaNsFeR-EnCoDiNg", "HTTP/2.0") || validHeaderName(":path", "HTTP/2.0") || validHeaderName("Bad Name", "HTTP/1.1") {
 		t.Fatal("ordinary header validation mismatch")
 	}
 	f := newFixture(t)
@@ -469,6 +474,11 @@ func TestExecutorHTTP2HeaderValidation(t *testing.T) {
 	f.tester.Frame()
 	if _, ok := f.tester.Find(locales.WorkspaceHttpRequestHeaderInvalidName("Connection")); !ok {
 		t.Fatal("HTTP/2 inline error missing")
+	}
+	f.data.BreakpointQueue.Selected().HeaderRows[0].Key = "Transfer-Encoding"
+	f.tester.Frame()
+	if f.tester.HasText(locales.WorkspaceHttpRequestHeaderInvalidName("Transfer-Encoding")) {
+		t.Fatal("managed draft still shows a protocol error")
 	}
 }
 
