@@ -95,7 +95,7 @@ Capture, Request Editor, resend, and WebSocket connections share up to 1,024 suc
 
 ### Traffic Tables
 
-- **Columns:** Drag dividers to resize. Widths, order, and visibility save automatically. Path initially fills available space; manually resized columns keep their widths, with horizontal scrolling when needed.
+- **Columns:** Click a header, or `Tab` to it and press `Enter`/`Space`, to sort ascending, descending, then unsorted. Drag dividers to resize. Widths, order, and visibility save automatically. Path initially fills available space; manually resized columns keep their widths, with horizontal scrolling when needed.
 - **Selection:** Click selects a row; `Ctrl`-click (`Cmd` on macOS) toggles it; `Shift`-click selects a range. With table focus, use arrows to move, `Shift`+arrows to extend, and `Primary+A` to select all.
 - **Details:** Double-click without modifiers to toggle details, or use `Enter` / **Show** to open them. Changing selection updates an open panel. **Close details** preserves selection and returns focus to the table; deselecting the last row closes details.
 - **Long values:** Shortened cells end in `…`. Copy or inspect the record for full values; search, sorting, and exports use the complete record.
