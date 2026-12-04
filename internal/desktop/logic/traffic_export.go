@@ -4,8 +4,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 )
 
 // TrafficExportFormat is a way to write entries to files.
@@ -53,13 +51,10 @@ func CanExportTraffic(entry *TrafficEntry, format TrafficExportFormat) bool {
 	if response && (entry.Response == nil || strings.TrimSpace(entry.Response.Proto) == "" || (entry.StatusCode <= 0 && strings.TrimSpace(entry.Status) == "")) {
 		return false
 	}
-	completed := func(message *proxyservice.HTTPMessage) bool {
-		return message != nil && message.Metrics != nil && message.Metrics.State == proxyservice.HTTPMessageStateCompleted
-	}
-	if body && request && !completed(entry.Request) {
+	if body && request && !isTerminalMessage(entry.Request) {
 		return false
 	}
-	if body && response && !completed(entry.Response) {
+	if body && response && !isTerminalMessage(entry.Response) {
 		return false
 	}
 	return true

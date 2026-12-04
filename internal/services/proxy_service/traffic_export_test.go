@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -150,11 +151,11 @@ func TestTrafficExportBatchOrderAndAvailability(t *testing.T) {
 	}
 	for range 2 {
 		result, err := WriteTrafficExport(context.Background(), TrafficExportRequest{Kind: TrafficExportRequestMessage, Path: directory, TargetType: "directory"}, len(entries), exportTestSource(entries...), load)
-		if err != nil || result.Exported != 2 || result.Skipped != 4 || !result.HeadersDegraded {
+		if err != nil || result.Exported != 3 || result.Skipped != 3 || !result.HeadersDegraded {
 			t.Fatalf("result = %+v, err = %v", result, err)
 		}
 		files, err := os.ReadDir(result.Path)
-		if err != nil || len(files) != 2 || files[0].Name() != "000001-23-request.http" || files[1].Name() != "000005-4-request.http" {
+		if err != nil || len(files) != 3 || files[0].Name() != "000001-23-request.http" || files[1].Name() != "000004-23-request.http" || files[2].Name() != "000005-4-request.http" {
 			t.Fatalf("files = %v, err = %v", files, err)
 		}
 	}
@@ -171,6 +172,32 @@ func TestTrafficExportBatchOrderAndAvailability(t *testing.T) {
 	files, _ = os.ReadDir(directory)
 	if len(files) != 2 {
 		t.Fatal("empty export left a directory")
+	}
+}
+
+func TestTrafficExportTerminalBodyAvailability(t *testing.T) {
+	for _, state := range []HTTPMessageState{HTTPMessageStateFailed, HTTPMessageStateCanceled} {
+		for _, available := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/available=%t", state, available), func(t *testing.T) {
+				entry := exportTestEntry()
+				entry.Response.Metrics.State = state
+				entry.Response.Metrics.BodySize = -1
+				target := filepath.Join(t.TempDir(), "body.bin")
+				result, err := WriteTrafficExport(t.Context(), TrafficExportRequest{
+					Kind: TrafficExportResponseBody, Path: target, TargetType: "file", TrafficIDs: []uint64{entry.ID},
+				}, 1, exportTestSource(entry), func(*TrafficEntry, string) (HARBody, HARBody, error) {
+					return HARBody{}, HARBody{Available: available, Data: []byte("retained")}, nil
+				})
+				if err != nil || (result.Exported == 1) != available || (result.Skipped == 1) == available {
+					t.Fatal("terminal body export", result, err)
+				}
+				if available {
+					if data, err := os.ReadFile(target); err != nil || string(data) != "retained" {
+						t.Fatal("terminal body changed", err)
+					}
+				}
+			})
+		}
 	}
 }
 
