@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,179 @@ import (
 	http "github.com/josexy/xhttp"
 	"github.com/josexy/xhttp/httptest"
 )
+
+func TestBreakpointManagedFramingTransmission(t *testing.T) {
+	for _, secure := range []bool{false, true} {
+		for _, tc := range []struct {
+			name                                          string
+			conflict, replace, trailers, stream, ordinary bool
+		}{
+			{name: "delete", ordinary: true},
+			{name: "conflict", conflict: true, ordinary: true},
+			{name: "replace-delete", replace: true, ordinary: true},
+			{name: "replace-conflict", conflict: true, replace: true, ordinary: true},
+			{name: "stream", conflict: true, trailers: true, stream: true},
+			{name: "stream-edited", conflict: true, trailers: true, stream: true, ordinary: true},
+			{name: "replace-trailers", conflict: true, replace: true, trailers: true, ordinary: true},
+		} {
+			t.Run(fmt.Sprintf("http2=%v/%s", secure, tc.name), func(t *testing.T) {
+				setTestConfigDir(t)
+				const prefix, suffix = "data: first\n\n", "data: final\n\n"
+				originalRequest := strings.Repeat("x", 388565)
+				wantRequest, wantResponse := originalRequest, prefix+suffix
+				if tc.replace {
+					wantRequest, wantResponse = "edited request", "edited response"
+				}
+				tail := make(chan struct{})
+				releaseTail := sync.OnceFunc(func() { close(tail) })
+				defer releaseTail()
+				check := func(data []byte, length int64, proto int, blocks []http.HeaderBlock, trailers http.Header, want string, stream bool) {
+					t.Helper()
+					fields, truncated := initialHeaderFields(blocks)
+					wantLength, lengths := int64(len(want)), []string{fmt.Sprint(len(want))}
+					var transfer []string
+					if stream {
+						wantLength, lengths = -1, nil
+						if !secure {
+							transfer = []string{"chunked"}
+						}
+					}
+					if string(data) != want || length != wantLength || secure != (proto == 2) || truncated || len(fields) == 0 {
+						t.Errorf("wire body=%d length=%d proto=%d fields=%v", len(data), length, proto, fields)
+					}
+					if !slices.Equal(headerValues(fields, "Content-Length"), lengths) || !slices.Equal(headerValues(fields, "Transfer-Encoding"), transfer) {
+						t.Errorf("wrong wire framing: %v", fields)
+					}
+					if tc.ordinary && firstHeaderFieldValue(fields, "X-Ordinary") != "edited" {
+						t.Error("ordinary edit lost")
+					}
+					if stream {
+						if len(trailers) != 1 || trailers.Get("X-End") != "final trailer" {
+							t.Errorf("live trailer changed: %v", trailers)
+						}
+					} else {
+						if len(trailers) != 0 || len(headerValues(fields, "Trailer")) != 0 {
+							t.Errorf("unexpected trailers: %v %v", fields, trailers)
+						}
+						for _, block := range blocks {
+							if block.Kind == http.HeaderBlockTrailer && len(block.Fields) != 0 {
+								t.Errorf("old wire trailer survived replacement: %v", block)
+							}
+						}
+					}
+				}
+				origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					data, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Error(err)
+					}
+					check(data, r.ContentLength, r.ProtoMajor, http.RequestHeaderBlocks(r), r.Trailer, wantRequest, false)
+					w.Header().Set("Content-Type", "text/plain")
+					if tc.stream {
+						w.Header().Set("Content-Type", "text/event-stream")
+					}
+					if tc.trailers {
+						w.Header().Set("Trailer", "X-End")
+					} else {
+						w.Header().Set("Content-Length", fmt.Sprint(len(prefix+suffix)))
+					}
+					_, _ = io.WriteString(w, prefix)
+					w.(http.Flusher).Flush()
+					if tc.stream {
+						select {
+						case <-tail:
+						case <-r.Context().Done():
+							return
+						}
+					}
+					_, _ = io.WriteString(w, suffix)
+					if tc.trailers {
+						w.Header().Set("X-End", "final trailer")
+					}
+				}))
+				origin.EnableHTTP2 = secure
+				if secure {
+					origin.StartTLS()
+				} else {
+					origin.Start()
+				}
+				t.Cleanup(origin.Close)
+				s := newTestProxyService(t, nil)
+				b := attachBreakpointRules(t, s, breakpointservice.Rule{Name: "framing", URLPattern: "*", BreakRequest: true, BreakResponse: true})
+				client := startRecordingTestProxy(t, s)
+				client.Transport.(*http.Transport).ForceAttemptHTTP2 = secure
+				t.Cleanup(func() { _ = b.Broker.ResolveAll(breakpointservice.Abort) })
+				type result struct {
+					response *http.Response
+					err      error
+				}
+				received := make(chan result, 1)
+				go func() {
+					req, _ := http.NewRequest("POST", origin.URL, strings.NewReader(originalRequest))
+					req.Header.Set("Content-Type", "text/plain")
+					resp, err := client.Do(req)
+					received <- result{resp, err}
+				}()
+				var after uint64
+				for _, want := range []string{wantRequest, wantResponse} {
+					item := waitBreakpoint(t, b.Broker, after)
+					after = item.PauseID
+					if item.Phase == breakpointservice.Response && tc.stream && (item.Body.Availability != "streaming" || item.Body.Size != -1) {
+						t.Fatalf("stream pre-read or assigned length: %+v", item.Body)
+					}
+					headers := slices.DeleteFunc(slices.Clone(item.Headers), func(f breakpointservice.HeaderField) bool { return breakpointManagedHeader(f.Name) })
+					if tc.conflict {
+						headers = conflictingBreakpointFraming(headers)
+					}
+					if tc.ordinary {
+						headers = append(headers, breakpointservice.HeaderField{Name: "X-Ordinary", Value: "edited"})
+					}
+					// Reject injection without releasing the pause; the corrected draft below succeeds.
+					if tc.name == "delete" {
+						bad := append(slices.Clone(headers), breakpointservice.HeaderField{Name: "Content-Length", Value: "4\r\nX: injected"})
+						if err := b.Broker.Resolve(item.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute, Headers: &bad}); err == nil {
+							t.Fatal("accepted injection")
+						}
+						_, items := b.Broker.List()
+						if len(items) != 1 || items[0].PauseID != item.PauseID {
+							t.Fatal("invalid decision released the pause")
+						}
+					}
+					d := breakpointservice.Decision{Action: breakpointservice.ExecuteSkipRemaining, Headers: &headers}
+					if tc.replace {
+						d.Body = textReplacement(want)
+					}
+					resolved := make(chan error, 1)
+					go func() { resolved <- b.Broker.Resolve(item.PauseID, d) }()
+					select {
+					case err := <-resolved:
+						if err != nil {
+							t.Fatal(err)
+						}
+					case <-time.After(time.Second):
+						t.Fatal("Execute waited for the withheld stream tail")
+					}
+				}
+				var got result
+				select {
+				case got = <-received:
+				case <-time.After(3 * time.Second):
+					t.Fatal("response headers waited for the withheld stream tail")
+				}
+				if got.err != nil {
+					t.Fatal(got.err)
+				}
+				defer got.response.Body.Close()
+				releaseTail()
+				data, err := io.ReadAll(got.response.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				check(data, got.response.ContentLength, got.response.ProtoMajor, http.ResponseHeaderBlocks(got.response), got.response.Trailer, wantResponse, tc.stream)
+			})
+		}
+	}
+}
 
 func TestBreakpointRecordingPauseGenerationAndStop(t *testing.T) {
 	for _, test := range []struct {
@@ -608,7 +782,8 @@ func TestBreakpointResponseStatusValidation(t *testing.T) {
 			}
 			defer owner.Close()
 			m := effectiveHTTPMessage{req: req, resp: resp, result: rewriteResult{fields: fields}, body: owner}
-			p, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &tt.next, Body: tt.body})
+			headers := conflictingBreakpointFraming(breakpointOrdinaryHeaders(fields))
+			p, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &tt.next, Headers: &headers, Body: tt.body})
 			if (err == nil) != tt.valid {
 				t.Fatal(err)
 			}
@@ -626,6 +801,9 @@ func TestBreakpointResponseStatusValidation(t *testing.T) {
 			defer resp.Body.Close()
 			if resp.StatusCode != tt.next {
 				t.Fatal(resp.StatusCode)
+			}
+			if tt.original == tt.next && tt.body == nil && (resp.ContentLength != 4 || resp.Header.Get("Content-Length") != "4") {
+				t.Fatal("representation length changed", resp.ContentLength, resp.Header)
 			}
 			if tt.next != tt.original && (tt.next == 204 || tt.next == 304) && (resp.Body != http.NoBody || resp.Header.Get("Content-Length") != "") {
 				t.Fatal("bodyless status retained framing")
@@ -658,7 +836,7 @@ func TestBreakpointResponseBodyStatusAndHeaderEdits(t *testing.T) {
 			}
 			defer owner.Close()
 			m := effectiveHTTPMessage{req: req, resp: resp, result: rewriteResult{fields: fields}, body: owner}
-			headers := []breakpointservice.HeaderField{{Name: "Content-Type", Value: test.finalType}}
+			headers := conflictingBreakpointFraming([]breakpointservice.HeaderField{{Name: "Content-Type", Value: test.finalType}})
 			var body *breakpointservice.BodyReplacement
 			if test.body != nil {
 				body = textReplacement(*test.body)
@@ -709,7 +887,7 @@ func TestBreakpointBodylessResponseEditsContentEncoding(t *testing.T) {
 			}
 			defer owner.Close()
 			m := effectiveHTTPMessage{req: req, resp: resp, result: rewriteResult{fields: fields}, body: owner}
-			headers := []breakpointservice.HeaderField{{Name: "Content-Type", Value: "text/plain"}}
+			headers := conflictingBreakpointFraming([]breakpointservice.HeaderField{{Name: "Content-Type", Value: "text/plain"}})
 			p, err := m.validate(t.Context(), breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &tt.next, Headers: &headers})
 			if err != nil {
 				t.Fatal(err)
@@ -719,7 +897,7 @@ func TestBreakpointBodylessResponseEditsContentEncoding(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer resp.Body.Close()
-			if resp.StatusCode != tt.next || resp.Header.Get("Content-Encoding") != "" {
+			if resp.StatusCode != tt.next || resp.Header.Get("Content-Encoding") != "" || tt.original == tt.next && resp.Header.Get("Content-Length") != "" {
 				t.Fatal(resp.StatusCode, resp.Header)
 			}
 			// A new body after a bodyless status starts as None: empty, not encoded.
@@ -740,9 +918,18 @@ func breakpointBodyMessage(t *testing.T, method string, status int, fields []HTT
 	}
 	m := &effectiveHTTPMessage{req: req, result: rewriteResult{fields: fields}}
 	if status == 0 {
-		req.Body, req.ContentLength = stream, int64(len(body))
+		req.Body, req.ContentLength, req.Header = stream, int64(len(body)), rewriteHeaderMap(fields)
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 	} else {
 		m.resp = &http.Response{StatusCode: status, Body: stream, ContentLength: int64(len(body)), Header: rewriteHeaderMap(fields)}
+	}
+	if len(headerValues(fields, "Trailer")) > 0 {
+		trailers := http.Header{"X-Old": {"old trailer"}}
+		if m.resp == nil {
+			req.Trailer = trailers
+		} else {
+			m.resp.Trailer = trailers
+		}
 	}
 	owner, _, err := prepareBreakpointBody(t.Context(), req, stream, int64(len(body)), fields, status == 0)
 	if err != nil {
@@ -765,6 +952,22 @@ func executeBreakpointBody(t *testing.T, m *effectiveHTTPMessage, d breakpointse
 	defer p.Close()
 	if err := m.apply(p.(*preparedBreakpointDecision)); err != nil {
 		t.Fatal(err)
+	}
+	if p.(*preparedBreakpointDecision).bodyChanged {
+		trailers, transfer := m.req.Trailer, m.req.TransferEncoding
+		if m.resp != nil {
+			trailers, transfer = m.resp.Trailer, m.resp.TransferEncoding
+		} else if m.req.GetBody != nil {
+			t.Fatal("replacement retained GetBody")
+		}
+		if len(trailers) != 0 || len(transfer) != 0 {
+			t.Fatal("replacement retained actual trailers or transfer encoding")
+		}
+		for _, name := range []string{"Trailer", "Transfer-Encoding", "ETag", "Digest", "Content-Range"} {
+			if len(headerValues(m.result.fields, name)) != 0 {
+				t.Fatal("replacement retained stale field", name)
+			}
+		}
 	}
 	body, header, length := m.req.Body, m.req.Header, m.req.ContentLength
 	if m.resp != nil {
@@ -805,7 +1008,7 @@ func TestBreakpointBodyReplacementKinds(t *testing.T) {
 	for _, status := range []int{0, 200} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			fields := func(encoding ...string) []HTTPHeaderField {
-				f := []HTTPHeaderField{{"Content-Type", "text/plain"}, {"Content-Length", "8"}, {"ETag", `"x"`}, {"Digest", "sha-256=abc"}}
+				f := []HTTPHeaderField{{"Content-Type", "text/plain"}, {"Content-Length", "8"}, {"ETag", `"x"`}, {"Digest", "sha-256=abc"}, {"Trailer", "X-Old"}}
 				for _, e := range encoding {
 					f = append(f, HTTPHeaderField{"Content-Encoding", e})
 				}
@@ -822,16 +1025,19 @@ func TestBreakpointBodyReplacementKinds(t *testing.T) {
 				return breakpointBodyMessage(t, "POST", status, fields(encoding...), data)
 			}
 
-			data, header, length, err := executeBreakpointBody(t, encoded("gzip"), breakpointservice.Decision{Body: none})
+			headers := conflictingBreakpointFraming(breakpointOrdinaryHeaders(fields("gzip")))
+			data, header, length, err := executeBreakpointBody(t, encoded("gzip"), breakpointservice.Decision{Headers: &headers, Body: none})
 			if err != nil || len(data) != 0 || length != 0 || header.Get("Content-Length") != "0" || header.Get("Content-Type") != "text/plain" || header.Get("Content-Encoding") != "gzip" || header.Get("ETag") != "" || header.Get("Digest") != "" {
 				t.Fatal("None", data, header, length, err)
 			}
-			data, header, length, err = executeBreakpointBody(t, plain(), breakpointservice.Decision{Body: textReplacement("replaced text")})
+			headers = conflictingBreakpointFraming(breakpointOrdinaryHeaders(fields()))
+			data, header, length, err = executeBreakpointBody(t, plain(), breakpointservice.Decision{Headers: &headers, Body: textReplacement("replaced text")})
 			if err != nil || string(data) != "replaced text" || length != 13 || header.Get("Content-Length") != "13" || header.Get("ETag") != "" {
 				t.Fatal("Text", string(data), header, length, err)
 			}
 			for _, encoding := range [][]string{{"gzip"}, {"gzip", "br"}, {"zstd"}} {
-				data, header, length, err = executeBreakpointBody(t, encoded(encoding...), breakpointservice.Decision{Body: file(chosen)})
+				headers = conflictingBreakpointFraming(breakpointOrdinaryHeaders(fields(encoding...)))
+				data, header, length, err = executeBreakpointBody(t, encoded(encoding...), breakpointservice.Decision{Headers: &headers, Body: file(chosen)})
 				if err != nil || length != int64(len(data)) || header.Get("Content-Length") != fmt.Sprint(len(data)) || header.Get("Content-Type") != "text/plain" {
 					t.Fatal("File", encoding, header, length, err)
 				}
@@ -1157,7 +1363,7 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 			}
 			rows := first.Query
 			rows[3].Value = "a b"
-			headers := append(first.Headers, breakpointservice.HeaderField{Name: "X-Test", Value: "first"})
+			headers := append(conflictingBreakpointFraming(first.Headers), breakpointservice.HeaderField{Name: "X-Test", Value: "first"}, breakpointservice.HeaderField{Name: "X-Repeat", Value: "one"}, breakpointservice.HeaderField{Name: "x-repeat", Value: ""})
 			body, method, path := "edited request", "PUT", "/caf\u00e9/edited%2Fpath"
 			if err := b.Broker.Resolve(first.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute, Method: &method, Path: &path, Query: &rows, Headers: &headers, Body: textReplacement(body)}); err != nil {
 				t.Fatal(err)
@@ -1170,7 +1376,12 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 			if entries := s.GetTraffic(); len(entries) != 1 || entries[0].Method != "PUT" || entries[0].URL != second.URL {
 				t.Fatal("traffic entry missed the edited request line", entries[0].Method, entries[0].URL)
 			}
-			headers = second.Headers
+			wantHeaders := slices.DeleteFunc(slices.Clone(first.Headers), func(f breakpointservice.HeaderField) bool { return breakpointManagedHeader(f.Name) })
+			wantHeaders = append(wantHeaders, breakpointservice.HeaderField{Name: "X-Test", Value: "first"}, breakpointservice.HeaderField{Name: "X-Repeat", Value: "one"}, breakpointservice.HeaderField{Name: "x-repeat", Value: ""}, breakpointservice.HeaderField{Name: "Content-Length", Value: fmt.Sprint(len(body))})
+			if !slices.Equal(second.Headers, wantHeaders) {
+				t.Fatalf("next pause did not retain effective layout: got %v want %v", second.Headers, wantHeaders)
+			}
+			headers = conflictingBreakpointFraming(second.Headers)
 			for i := range headers {
 				if strings.EqualFold(headers[i].Name, "X-Test") {
 					headers[i].Value = "second"
@@ -1190,7 +1401,8 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 			}
 			status := 201
 			body = "edited response"
-			if err := b.Broker.Resolve(res.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &status, Body: textReplacement(body)}); err != nil {
+			headers = conflictingBreakpointFraming(res.Headers)
+			if err := b.Broker.Resolve(res.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute, StatusCode: &status, Headers: &headers, Body: textReplacement(body)}); err != nil {
 				t.Fatal(err)
 			}
 			if err := <-done; err != nil {
@@ -1205,6 +1417,18 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 			entry := entries[0]
+			for _, message := range []*HTTPMessage{entry.Request, entry.Response} {
+				length := len("edited request")
+				if message == entry.Response {
+					length = len("edited response")
+				}
+				if message.HeadersTruncated || message.HeaderOrderUnavailable || len(headerValues(message.HeaderFields, "Transfer-Encoding")) != 0 || len(headerValues(message.HeaderFields, "Trailer")) != 0 || !slices.Equal(headerValues(message.HeaderFields, "Content-Length"), []string{fmt.Sprint(length)}) {
+					t.Fatal("capture retained draft framing or lost metadata", message.HeaderFields)
+				}
+			}
+			if !slices.Equal(headerValues(entry.Request.HeaderFields, "X-Repeat"), []string{"one", ""}) || firstHeaderFieldValue(entry.Request.HeaderFields, "X-Test") != "second" {
+				t.Fatal("capture lost ordinary edits", entry.Request.HeaderFields)
+			}
 			if entry.BreakpointState != "" || len(entry.BreakpointExecutions) != 3 || entry.ResponseMetricsSource != "downstream" || entry.Response.Metrics.State != HTTPMessageStateCompleted || entry.Method != "PUT" || entry.Path != "/caf\u00e9/edited/path" {
 				t.Fatalf("final capture: %+v", entry)
 			}
@@ -1282,13 +1506,14 @@ func TestBreakpointBodyBoundsAndSpoolOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	fields := func(encoding string) []HTTPHeaderField {
-		return []HTTPHeaderField{{"Content-Type", "application/octet-stream"}, {"Content-Encoding", encoding}, {"Content-Length", fmt.Sprint(len(gzipped))}}
+		return []HTTPHeaderField{{"Content-Type", "application/octet-stream"}, {"Content-Encoding", encoding}, {"Content-Length", fmt.Sprint(len(gzipped))}, {"Trailer", "X-Old"}, {"Digest", "old"}}
 	}
 	headers := func(encoding string) *[]breakpointservice.HeaderField {
 		h := []breakpointservice.HeaderField{{Name: "Content-Type", Value: "application/octet-stream"}, {Name: "Content-Length", Value: fmt.Sprint(len(gzipped))}}
 		if encoding != "" {
 			h = append(h, breakpointservice.HeaderField{Name: "Content-Encoding", Value: encoding})
 		}
+		h = conflictingBreakpointFraming(h)
 		return &h
 	}
 	for _, status := range []int{0, 200} {
@@ -1329,7 +1554,7 @@ func TestBreakpointBodyBoundsAndSpoolOwnership(t *testing.T) {
 			}
 		}
 		// An empty original stays empty, like None.
-		if data, header, _, err := executeBreakpointBody(t, breakpointBodyMessage(t, "POST", status, fields("gzip")[:2], nil), breakpointservice.Decision{Headers: &[]breakpointservice.HeaderField{{Name: "Content-Type", Value: "application/octet-stream"}}}); err != nil || len(data) != 0 || header.Get("Content-Encoding") != "" {
+		if data, header, _, err := executeBreakpointBody(t, breakpointBodyMessage(t, "POST", status, fields("gzip")[:2], nil), breakpointservice.Decision{Headers: headers("")}); err != nil || len(data) != 0 || header.Get("Content-Encoding") != "" {
 			t.Fatal("empty body re-encoded", data, err)
 		}
 	}

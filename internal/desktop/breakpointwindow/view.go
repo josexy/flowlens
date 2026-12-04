@@ -392,7 +392,7 @@ func validHeaderName(name, protocol string) bool {
 	}
 	if strings.HasPrefix(protocol, "HTTP/2") {
 		switch strings.ToLower(name) {
-		case "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade":
+		case "connection", "keep-alive", "proxy-connection", "upgrade":
 			return false
 		}
 	}
