@@ -237,7 +237,14 @@ func trafficExportEligible(entry *TrafficEntry, kind TrafficExportKind) bool {
 	}
 	if body {
 		for _, message := range messages {
-			if message.Metrics == nil || message.Metrics.State != HTTPMessageStateCompleted {
+			if message.Metrics == nil {
+				return false
+			}
+			// Aborted exchanges can retain a complete breakpoint snapshot.
+			// Payload availability is checked by writeTrafficExportEntry.
+			switch message.Metrics.State {
+			case HTTPMessageStateCompleted, HTTPMessageStateFailed, HTTPMessageStateCanceled:
+			default:
 				return false
 			}
 		}

@@ -187,6 +187,18 @@ func TestCanExportTraffic(t *testing.T) {
 	if CanExportTraffic(raw, ExportHAR) || !CanExportTraffic(raw, ExportCSV) {
 		t.Fatal("raw TCP")
 	}
+	for _, state := range []proxyservice.HTTPMessageState{
+		proxyservice.HTTPMessageStatePending, proxyservice.HTTPMessageStateCompleted,
+		proxyservice.HTTPMessageStateFailed, proxyservice.HTTPMessageStateCanceled,
+	} {
+		entry.Request.Metrics = &proxyservice.HTTPMessageMetrics{State: state}
+		entry.Response.Metrics = &proxyservice.HTTPMessageMetrics{State: state}
+		for _, format := range []TrafficExportFormat{ExportRequest, ExportRequestBody, ExportResponse, ExportResponseBody, ExportRequestResponse} {
+			if got := CanExportTraffic(entry, format); got != (state != proxyservice.HTTPMessageStatePending) {
+				t.Errorf("%s/%s: export eligibility = %t", state, format, got)
+			}
+		}
+	}
 }
 
 func TestExportNames(t *testing.T) {

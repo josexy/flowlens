@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/josexy/flowlens/internal/pkg/logger"
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	"github.com/josexy/mitmproxy-go/v2"
 	http "github.com/josexy/xhttp"
@@ -272,6 +273,11 @@ func (s *ProxyService) runBreakpoints(ctx context.Context, m *effectiveHTTPMessa
 				defer result.Prepared.Close()
 			}
 			if pauseErr != nil || result.Action == breakpointservice.Abort {
+				if pauseErr == nil && actuallyPaused && x != nil {
+					if err := s.retainBreakpointBody(x.entry, owner, m.resp == nil); err != nil {
+						logger.G().Warnf("[%d] retain aborted breakpoint body: %v", x.entry.ID, err)
+					}
+				}
 				summary.Outcome, summary.Reason = "aborted", "aborted by breakpoint"
 				if pauseErr != nil {
 					summary.Reason = pauseErr.Error()

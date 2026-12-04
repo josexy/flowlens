@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	cryptorand "crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,8 +27,19 @@ import (
 )
 
 func TestBreakpointRecordingPauseGenerationAndStop(t *testing.T) {
-	for _, mode := range []string{"recording-paused", "clear", "restart-capture", "stop"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, test := range []struct {
+		mode  string
+		abort bool
+	}{
+		{mode: "recording-paused"}, {mode: "clear"}, {mode: "restart-capture"}, {mode: "stop"},
+		{mode: "recording-paused", abort: true}, {mode: "clear", abort: true}, {mode: "restart-capture", abort: true},
+	} {
+		mode := test.mode
+		action := breakpointservice.Execute
+		if test.abort {
+			action = breakpointservice.Abort
+		}
+		t.Run(mode+"/"+string(action), func(t *testing.T) {
 			setTestConfigDir(t)
 			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
 			defer origin.Close()
@@ -70,12 +83,12 @@ func TestBreakpointRecordingPauseGenerationAndStop(t *testing.T) {
 				if _, err := s.Stop(); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := b.Broker.Resolve(item.PauseID, breakpointservice.Decision{Action: breakpointservice.Execute}); err != nil {
+			} else if err := b.Broker.Resolve(item.PauseID, breakpointservice.Decision{Action: action}); err != nil {
 				t.Fatal(err)
 			}
 			select {
 			case err := <-done:
-				if (err != nil) != (mode == "stop") {
+				if (err != nil) != (mode == "stop" || test.abort) {
 					t.Fatal(mode, err)
 				}
 			case <-time.After(3 * time.Second):
@@ -93,6 +106,9 @@ func TestBreakpointRecordingPauseGenerationAndStop(t *testing.T) {
 				if len(entries) != 1 || entries[0].URL != "http://fresh.test/" || entries[0].BreakpointState != "" {
 					t.Fatal("late result resurrected old traffic", entries)
 				}
+			}
+			if test.abort {
+				s.trafficBodies.Range(func(_, _ any) bool { t.Error("abort retained unrecorded or obsolete bodies"); return true })
 			}
 		})
 	}
@@ -159,21 +175,85 @@ func TestBreakpointAbortBodyAvailabilitySurvivesHistory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := DecodeTrafficEntryWithVersion(file, metadata.FormatVersion); err != nil {
+			savedEntry, err := DecodeTrafficEntryWithVersion(file, metadata.FormatVersion)
+			if err != nil {
 				t.Fatal(err)
+			}
+			if savedEntry.Error == nil || *savedEntry.Request.Metrics != *entry.Request.Metrics || *savedEntry.Response.Metrics != *entry.Response.Metrics {
+				t.Fatal("history changed abort error or transport metrics")
 			}
 			saved, err := DecodeTrafficBodyWithVersion(file, metadata.FormatVersion)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, view := range []*TrafficBodyView{live, saved} {
-				if view.RequestBodyUnavailable != (phase == "request") || !view.ResponseBodyUnavailable {
+				if view.RequestBodyUnavailable || view.ResponseBodyUnavailable != (phase == "request") {
 					t.Fatalf("%s abort: live unavailable = %t/%t, saved unavailable = %t/%t", phase,
 						live.RequestBodyUnavailable, live.ResponseBodyUnavailable, saved.RequestBodyUnavailable, saved.ResponseBodyUnavailable)
 				}
-				if phase == "response" && view.RequestBody != payload {
-					t.Fatal("response abort lost the captured request body")
+				if view.RequestBody != payload || !view.RequestBodyBinary {
+					t.Fatal("abort lost or reclassified the request body")
 				}
+				if phase == "response" && view.ResponseBody != "response body" {
+					t.Fatal("abort lost the response body")
+				}
+			}
+			kind, expected := TrafficExportRequestBody, payload
+			if phase == "response" {
+				kind, expected = TrafficExportResponseBody, "response body"
+			}
+			exportPath := filepath.Join(t.TempDir(), "body.bin")
+			result, err := s.ExportTraffic(t.Context(), TrafficExportRequest{Kind: kind, Path: exportPath, TargetType: "file", TrafficIDs: []uint64{entry.ID}})
+			if err != nil || result.Exported != 1 || result.Skipped != 0 {
+				t.Fatal("export retained body", result, err)
+			}
+			if data, err := os.ReadFile(exportPath); err != nil || string(data) != expected {
+				t.Fatal("exported payload changed", err)
+			}
+			harPath := filepath.Join(t.TempDir(), "abort.har")
+			if result, err := s.ExportHAR(HARExportRequest{Path: harPath, TrafficIDs: []uint64{entry.ID}}); err != nil || result.Exported != 1 {
+				t.Fatal("export retained HAR", result, err)
+			}
+			harData, err := os.ReadFile(harPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var document harEnvelope
+			if err := json.Unmarshal(harData, &document); err != nil {
+				t.Fatal(err)
+			}
+			if len(document.Log.Entries) != 1 || document.Log.Entries[0].Request.PostData == nil {
+				t.Fatal("HAR lost the retained request body")
+			}
+			harEntry := document.Log.Entries[0]
+			post := harEntry.Request.PostData
+			decoded, err := base64.StdEncoding.DecodeString(post.Text)
+			if err != nil || post.Encoding != "base64" || string(decoded) != payload {
+				t.Fatal("HAR changed the binary request snapshot", err)
+			}
+			if phase == "response" && (harEntry.Response.Content.Text == nil || *harEntry.Response.Content.Text != "response body") {
+				t.Fatal("HAR lost the retained response snapshot")
+			}
+			if phase == "request" && harEntry.Request.BodySize != -1 || harEntry.Response.BodySize != -1 {
+				t.Fatal("HAR fabricated transport body sizes")
+			}
+			// Exercise the same HBIN body writer and reader used when a settled
+			// live entry spills out of the in-memory window.
+			spill := newCaptureSpillStore(t.TempDir())
+			defer spill.Close()
+			inner, err := s.getTrafficBodyViewInner(entry.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = spill.Append(entry, &inner)
+			inner.closeReqBodyReaderSafely()
+			inner.closeRspBodyReaderSafely()
+			if err != nil {
+				t.Fatal(err)
+			}
+			spilled, err := spill.Body(entry.ID)
+			if err != nil || spilled.RequestBody != live.RequestBody || spilled.ResponseBody != live.ResponseBody || spilled.RequestBodyUnavailable != live.RequestBodyUnavailable || spilled.ResponseBodyUnavailable != live.ResponseBodyUnavailable {
+				t.Fatal("spilling changed retained body", err)
 			}
 		})
 	}

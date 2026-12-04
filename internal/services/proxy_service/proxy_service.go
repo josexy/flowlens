@@ -2046,13 +2046,13 @@ func (s *ProxyService) getTrafficBodyViewInner(id uint64) (trafficBodyViewInner,
 		reqCE := ""
 		if entry.Request != nil {
 			reqCT = firstHeaderFieldValue(entry.Request.HeaderFields, "Content-Type")
-			reqCE = firstHeaderFieldValue(entry.Request.HeaderFields, "Content-Encoding")
+			reqCE = strings.Join(headerValues(entry.Request.HeaderFields, "Content-Encoding"), ",")
 		}
 		respCT := ""
 		respCE := ""
 		if entry.Response != nil {
 			respCT = firstHeaderFieldValue(entry.Response.HeaderFields, "Content-Type")
-			respCE = firstHeaderFieldValue(entry.Response.HeaderFields, "Content-Encoding")
+			respCE = strings.Join(headerValues(entry.Response.HeaderFields, "Content-Encoding"), ",")
 		}
 
 		result.RequestBodyBinary = shouldShowBodyAsBinary(reqCT, reqCE, reqBodySize) || !requestBodyUTF8Valid
