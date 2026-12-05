@@ -524,9 +524,12 @@ func openMainWindow(started *launched, shown func()) {
 	data.BreakpointQueue.OnSkipped = func(event breakpointservice.Skipped) {
 		app.Notifier.Warning(locales.BreakpointsSkipped(logic.BreakpointReason(event.Execution.Reason), event.Execution.RuleName))
 	}
+	data.Rewrite.Initialize()
+	data.Breakpoint.Initialize()
 	data.BreakpointQueue.Initialize()
 	mygo.App.OnQuit(func() {
 		data.BreakpointQueue.Cleanup()
+		data.Rewrite.Cleanup()
 		data.Breakpoint.Cleanup()
 		if breakpointWindow.view != nil {
 			breakpointWindow.view.Cleanup()

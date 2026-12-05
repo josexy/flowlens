@@ -85,7 +85,7 @@ Canceling an individual read leaves the shared startup loader running. Database 
 
 ### UI Drafts and Editing Lifecycle
 
-- The UI loads rules on first open. Drafts share immutable strings, cache dirty comparisons per rule, and merge incoming snapshots in a single batch.
+- The UI loads rules when the main window opens. Drafts share immutable strings, cache dirty comparisons per rule, and merge incoming snapshots in a single batch.
 - Stale revisions are ignored; clean drafts refresh automatically, while dirty drafts stay intact with conflict flags.
 - Saved changes take effect for new requests immediately (including on reused connections).
 - Writes serialize while forms stay editable. Saving snapshots the submitted draft so subsequent edits remain dirty relative to the returned baseline. Metadata-only snapshots preserve rule objects, editor state, and previews.
