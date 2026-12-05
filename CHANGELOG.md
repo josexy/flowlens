@@ -2,6 +2,16 @@
 
 Each `## <version>` section becomes the release notes that the Software Update window shows for that version.
 
+## 2.0.3
+
+- Pause live HTTP/HTTPS requests and responses with breakpoint rules. Edit the request method, path, query, headers, and body, or the response status, headers, and body, then execute or abort. Bodies can be replaced with text or a file.
+- Aborting a breakpoint retains eligible, fully buffered bodies for inspection, history, and export. Unexecuted draft edits are not saved, and unavailable bodies stay distinct from empty bodies.
+- Breakpoints manage `Content-Length`, `Transfer-Encoding`, and `Trailer` automatically, so editing these fields no longer prevents execution or overrides outgoing framing.
+- Toggle Rewrite Rules and Breakpoints from the capture toolbar; right-click to enable or disable individual saved rules. Turning breakpoints off also releases waiting exchanges unchanged.
+- Optional background update checks run every 6 hours, 12 hours, day, or week and show a notification dot when a release is available. Checks default to off and never download or install automatically.
+- Fixed the Categories sidebar briefly jumping when switching back to it.
+- Memory statistics reuse sample buffers and avoid redrawing windows while the Memory page is inactive.
+
 ## 2.0.2
 
 - Capture and history tables, detail viewers, and window icons use less memory.
