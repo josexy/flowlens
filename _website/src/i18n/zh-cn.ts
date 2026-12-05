@@ -61,7 +61,7 @@ export const zhCn: Dictionary = {
       },
       rewrite: {
         title: '实时修改流量',
-        body: '通过重写规则，在流量经过时重定向 URL，修改请求头、查询参数和文本内容。',
+        body: '通过重写规则重定向 URL，修改请求头、查询参数和文本内容；也可以用断点暂停实时请求与响应，编辑后再放行或中止。',
       },
       organize: {
         title: '保存与分享',

@@ -60,7 +60,7 @@ export const en = {
       },
       rewrite: {
         title: 'Change traffic on the fly',
-        body: 'Rewrite rules redirect URLs and change headers, query parameters, and text as traffic passes through.',
+        body: 'Rewrite rules redirect URLs and edit headers, queries, or text. Breakpoints pause live requests and responses so you can edit or abort them.',
       },
       organize: {
         title: 'Save and share your work',
