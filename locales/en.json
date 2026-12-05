@@ -703,6 +703,46 @@
       }
     }
   },
+  "@toolbarRulesLoading": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "@toolbarRulesOff": {
+    "placeholders": {
+      "enabled": {
+        "type": "String"
+      },
+      "kind": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "@toolbarRulesOn": {
+    "placeholders": {
+      "enabled": {
+        "type": "String"
+      },
+      "kind": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "@toolbarRulesUnavailable": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
   "@toolbarSystemProxyEnabled": {
     "placeholders": {
       "address": {
@@ -1870,6 +1910,12 @@
   "toolbarQuickPort": "Proxy port: {port}",
   "toolbarQuickSettingsFailed": "Failed to update proxy settings: {error}",
   "toolbarResumeRecording": "Resume",
+  "toolbarRulesEnable": "Enable",
+  "toolbarRulesLoading": "{kind}: loading…",
+  "toolbarRulesOff": "{kind}: off ({enabled}/{total})",
+  "toolbarRulesOn": "{kind}: on ({enabled}/{total})",
+  "toolbarRulesOpen": "Open",
+  "toolbarRulesUnavailable": "{kind}: unavailable",
   "toolbarSkipVerifyTls": "Skip TLS Verification",
   "toolbarSkipVerifyTlsOff": "Skip TLS verify: off",
   "toolbarSkipVerifyTlsOn": "Skip TLS verify: on",

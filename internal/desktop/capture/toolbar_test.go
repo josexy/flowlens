@@ -1,14 +1,305 @@
 package capture
 
 import (
+	"errors"
+	"fmt"
+	"math"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/internal/keytest"
+	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
+	"github.com/josexy/flowlens/internal/desktop/store"
+	"github.com/josexy/flowlens/internal/pkg/database"
+	"github.com/josexy/flowlens/internal/pkg/ruleset"
+	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
+	rewriteservice "github.com/josexy/flowlens/internal/services/rewrite_service"
 	"github.com/josexy/flowlens/locales"
 )
+
+type toolbarRuleBackend[R any] struct {
+	store.RuleBackend[R]
+	mu    sync.Mutex
+	calls []string
+	err   error
+}
+
+func (b *toolbarRuleBackend[R]) record(call string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, call)
+	return b.err
+}
+
+func (b *toolbarRuleBackend[R]) fail(err error) { b.mu.Lock(); b.err = err; b.mu.Unlock() }
+func (b *toolbarRuleBackend[R]) log() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.calls)
+}
+
+func (b *toolbarRuleBackend[R]) SetEnabled(enabled bool, rev int64) (ruleset.State[R], error) {
+	if err := b.record(fmt.Sprint("master:", enabled)); err != nil {
+		return ruleset.State[R]{}, err
+	}
+	return b.RuleBackend.SetEnabled(enabled, rev)
+}
+
+func (b *toolbarRuleBackend[R]) SetRuleEnabled(id string, enabled bool, rev int64) (ruleset.State[R], error) {
+	if err := b.record("rule:" + id); err != nil {
+		return ruleset.State[R]{}, err
+	}
+	return b.RuleBackend.SetRuleEnabled(id, enabled, rev)
+}
+
+type toolbarBreakpointBackend struct {
+	*toolbarRuleBackend[store.BreakpointRule]
+	service *breakpointservice.BreakpointService
+}
+
+func (b *toolbarBreakpointBackend) DisableAndResolveAll(action breakpointservice.Action, rev int64) (store.BreakpointState, error) {
+	if err := b.record("drain:" + string(action)); err != nil {
+		return store.BreakpointState{}, err
+	}
+	return b.service.DisableAndResolveAll(action, rev)
+}
+
+type toolbarRuleFixture struct {
+	*fixture
+	rewrites    *toolbarRuleBackend[store.RewriteRule]
+	breakpoints *toolbarBreakpointBackend
+}
+
+func newToolbarRuleFixture(t *testing.T, width int, populated bool) *toolbarRuleFixture {
+	t.Helper()
+	f := newFixtureSized(t, nil, width, 800)
+	db, err := database.OpenAt(filepath.Join(t.TempDir(), "rules.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rewrites, breakpoints := rewriteservice.New(db), breakpointservice.New(db)
+	t.Cleanup(func() { _ = rewrites.Shutdown(); _ = breakpoints.Shutdown() })
+	if err := rewrites.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := breakpoints.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if populated {
+		for index, name := range []string{"First rule", "Second rule"} {
+			if _, err := rewrites.SaveRule(store.RewriteRule{Name: name, Method: "ALL", URLPattern: "https://example.com/*", Action: rewriteservice.Action{Version: 1, Type: "request", Body: rewriteservice.BodyAction{Mode: "none"}}}, int64(index)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := breakpoints.SaveRule(store.BreakpointRule{Name: name, Method: "ALL", URLPattern: "https://example.com/*", BreakRequest: true}, int64(index)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := rewrites.SetRuleEnabled(rewrites.Snapshot().State.Rules[0].ID, true, 2); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := breakpoints.SetRuleEnabled(breakpoints.Snapshot().State.Rules[0].ID, true, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rb := &toolbarRuleBackend[store.RewriteRule]{RuleBackend: rewrites}
+	bb := &toolbarBreakpointBackend{toolbarRuleBackend: &toolbarRuleBackend[store.BreakpointRule]{RuleBackend: breakpoints}, service: breakpoints}
+	f.data.Rewrite = store.NewRewriteStore(f.data.Runtime, rb, &rewrites.Events.Changed)
+	f.data.Breakpoint = store.NewBreakpointStore(f.data.Runtime, bb, &breakpoints.Events.Changed)
+	f.data.BreakpointQueue = store.NewBreakpointQueueStore(f.data.Runtime, breakpoints.Broker, &breakpoints.Events.Pending, nil)
+	t.Cleanup(func() { f.data.Rewrite.Cleanup(); f.data.Breakpoint.Cleanup(); f.data.BreakpointQueue.Cleanup() })
+	f.data.Rewrite.Initialize()
+	f.data.Breakpoint.Initialize()
+	f.data.BreakpointQueue.Initialize()
+	f.settle()
+	return &toolbarRuleFixture{fixture: f, rewrites: rb, breakpoints: bb}
+}
+
+func requireRuleMenuItem(t *testing.T, f *fixture, label string, checked, disabled bool) ui.AccessInfo {
+	t.Helper()
+	item, ok := menutest.Item(f.tester, label)
+	if !ok || item.Checked != checked || item.Disabled != disabled {
+		t.Fatalf("menu item %q = %+v (ok=%v), want checked=%v disabled=%v", label, item, ok, checked, disabled)
+	}
+	return item
+}
+
+func TestToolbarRuleTogglesAndMenus(t *testing.T) {
+	f := newToolbarRuleFixture(t, 1400, true)
+	rewriteLabel, bpLabel := locales.MenuRewriteRules(), locales.MenuBreakpoints()
+
+	// Tooltips reflect off/on counts, and left-click toggles master without disabling anchor.
+	if btn, ok := f.tester.AccessByRole(ui.RoleButton, rewriteLabel); !ok || btn.Description != locales.ToolbarRulesOff("1", rewriteLabel, "2") {
+		t.Fatalf("off tooltip = %q", btn.Description)
+	}
+	f.click(rewriteLabel)
+	if btn, ok := f.tester.AccessByRole(ui.RoleButton, rewriteLabel); !ok || !f.data.Rewrite.State.Enabled || btn.Description != locales.ToolbarRulesOn("1", rewriteLabel, "2") {
+		t.Fatalf("on tooltip = %q, enabled = %v", btn.Description, f.data.Rewrite.State.Enabled)
+	}
+	f.click(rewriteLabel) // back to off for master-off rule toggle test
+
+	// Open menu while master is off: multi-toggle stays open without dimming or jumping focus.
+	if err := menutest.Open(f.tester, f.settle, rewriteLabel); err != nil {
+		t.Fatal(err)
+	}
+	item := requireRuleMenuItem(t, f.fixture, "Second rule", false, false)
+	f.tester.Move(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	f.tester.Advance(time.Second)
+	f.tester.Frame()
+	item = requireRuleMenuItem(t, f.fixture, "Second rule", false, false)
+	before := f.tester.Image()
+	openItem := requireRuleMenuItem(t, f.fixture, locales.ToolbarRulesOpen(), false, false)
+
+	f.tester.ClickAt(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	f.tester.Frame()
+	after := f.tester.Image()
+	clicked := requireRuleMenuItem(t, f.fixture, "Second rule", true, false)
+	if !clicked.Focused || clicked.Bounds != item.Bounds {
+		t.Fatalf("pending write moved focus or bounds: %+v", clicked)
+	}
+	rendertest.RequireSamePixels(t, before, after, openItem.Bounds, "Open")
+	// Second click while busy is ignored; menu stays open after settle.
+	f.tester.ClickAt(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	f.settle()
+	if !menutest.Shown(f.tester) || !f.data.Rewrite.State.Rules[1].Enabled || f.data.Rewrite.State.Enabled {
+		t.Fatal("stay-open toggle failed or unexpectedly enabled master")
+	}
+
+	// Write failure rolls back and notifies without closing the menu.
+	f.rewrites.fail(errors.New("disk full"))
+	if err := menutest.Choose(f.tester, f.settle, locales.ToolbarRulesEnable()); err != nil {
+		t.Fatal(err)
+	}
+	requireRuleMenuItem(t, f.fixture, locales.ToolbarRulesEnable(), false, false)
+	if !menutest.Shown(f.tester) {
+		t.Fatal("failed write closed menu")
+	}
+	if _, ok := f.tester.Find(locales.ToolbarOperationFailed("disk full")); !ok {
+		t.Fatal("missing error toast")
+	}
+	f.rewrites.fail(nil)
+
+	// Navigation closes menu and opens section.
+	if err := menutest.Choose(f.tester, f.settle, locales.ToolbarRulesOpen()); err != nil {
+		t.Fatal(err)
+	}
+	if menutest.Shown(f.tester) || f.data.Workbench.ActiveSection != store.WorkspaceRewriteRules {
+		t.Fatal("Open did not navigate to Rewrite Rules")
+	}
+
+	// Unavailable rules are disabled, unsaved drafts are omitted, blank names fall back to URL pattern.
+	f.data.Breakpoint.State.Rules[0].UnavailableReason = "Unsupported"
+	f.data.Breakpoint.State.Rules[1].Name = ""
+	f.data.Breakpoint.Create("Unsaved draft")
+	if err := menutest.Open(f.tester, f.settle, bpLabel); err != nil {
+		t.Fatal(err)
+	}
+	requireRuleMenuItem(t, f.fixture, "First rule", true, true)
+	requireRuleMenuItem(t, f.fixture, "https://example.com/*", false, false)
+	if _, ok := menutest.Item(f.tester, "Unsaved draft"); ok {
+		t.Fatal("unsaved draft appeared in menu")
+	}
+	menutest.Close(f.tester, f.settle)
+
+	// Empty ruleset + keyboard context-menu key still opens menu with empty placeholder.
+	empty := newToolbarRuleFixture(t, 1400, false)
+	keytest.TabTo(t, empty.tester, bpLabel)
+	empty.tester.Key(ui.Shift, ui.KeyF10)
+	empty.settle()
+	requireRuleMenuItem(t, empty.fixture, locales.BreakpointRulesNoRules(), false, true)
+	requireRuleMenuItem(t, empty.fixture, locales.ToolbarRulesOpen(), false, false)
+}
+
+func TestToolbarBreakpointDisableExecutesWaiting(t *testing.T) {
+	for _, viaMenu := range []bool{false, true} {
+		t.Run(fmt.Sprint("menu=", viaMenu), func(t *testing.T) {
+			f := newToolbarRuleFixture(t, 1400, true)
+			f.click(locales.MenuBreakpoints())
+			if viaMenu {
+				if err := menutest.Open(f.tester, f.settle, locales.MenuBreakpoints()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reservation, err := f.breakpoints.service.Broker.Reserve(t.Context(), breakpointservice.Request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ready, done := make(chan struct{}), make(chan breakpointservice.Resolution, 1)
+			go func() {
+				defer reservation.Release()
+				res, _, _ := reservation.Pause(breakpointservice.Pending{RuleName: "First rule"}, nil, nil, func() { close(ready) })
+				done <- res
+			}()
+			<-ready
+			f.settle()
+			if viaMenu {
+				if err := menutest.Choose(f.tester, f.settle, locales.ToolbarRulesEnable()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.click(locales.MenuBreakpoints())
+			}
+			select {
+			case res := <-done:
+				if res.Action != breakpointservice.Execute || res.Prepared != nil {
+					t.Fatalf("unexpected resolution: %+v", res)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("waiting exchange was not released")
+			}
+			f.settle()
+			if f.data.Breakpoint.State.Enabled || !slices.Equal(f.breakpoints.log(), []string{"master:true", "drain:execute"}) {
+				t.Fatalf("expected atomic drain, got %v", f.breakpoints.log())
+			}
+		})
+	}
+}
+
+func TestRenderToolbarRules(t *testing.T) {
+	for _, tc := range []struct {
+		language string
+		dark     bool
+		width    int
+	}{{"zh-Hans", false, 900}, {"en", true, 1400}} {
+		t.Run(fmt.Sprintf("%s-dark=%v-width=%d", tc.language, tc.dark, tc.width), func(t *testing.T) {
+			f := newToolbarRuleFixture(t, tc.width, true)
+			i18n.SetLocaleFunc(func() string { return tc.language })
+			f.tester.SetLocale(tc.language)
+			f.setDark(tc.dark)
+			f.click(locales.MenuRewriteRules())
+			longName := strings.Repeat("超长规则-LongRule", 6)
+			f.data.Rewrite.State.Rules[0].Name = longName
+			for index := range 16 {
+				rule := f.data.Rewrite.State.Rules[0]
+				rule.ID, rule.Name = fmt.Sprint("r-", index), fmt.Sprint("Saved rule ", index+3)
+				f.data.Rewrite.State.Rules = append(f.data.Rewrite.State.Rules, rule)
+			}
+			if err := menutest.Open(f.tester, f.settle, locales.MenuRewriteRules()); err != nil {
+				t.Fatal(err)
+			}
+			f.tester.Advance(time.Second)
+			f.tester.Frame()
+			menu, ok := f.tester.AccessByRole(ui.RoleMenu, "")
+			if !ok || menu.Bounds.W > 150 || menu.Bounds.H > 360 {
+				t.Fatalf("unbounded menu %+v", menu)
+			}
+			long := requireRuleMenuItem(t, f.fixture, longName, true, false)
+			short := requireRuleMenuItem(t, f.fixture, "Second rule", false, false)
+			if math.Abs(float64(long.Bounds.H-short.Bounds.H)) > 0.01 {
+				t.Fatalf("long label wrapped: %+v vs %+v", long.Bounds, short.Bounds)
+			}
+			rendertest.Shoot(t, f.tester, "toolbar-rules-"+t.Name())
+		})
+	}
+}
 
 func TestQuickSettingSavesKeepProxyControlsStable(t *testing.T) {
 	for _, dark := range []bool{false, true} {

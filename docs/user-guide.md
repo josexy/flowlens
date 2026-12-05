@@ -209,6 +209,8 @@ Use a request tab’s menu to save it into an API Collection folder. The dialog 
 
 **Rewrite Rules** in the sidebar redirect URLs and modify headers, query parameters, and UTF-8 bodies on **live HTTP/HTTPS proxy traffic only**. The Request Editor, resend, imported history, WebSocket, `CONNECT` tunnels, and raw TCP bypass rewrite rules.
 
+From the capture toolbar, click **Rewrite Rules** to toggle the master switch (hover for the current state and enabled count), or right-click it (`Menu` / `Shift+F10` when focused) to check or uncheck saved rules without leaving your current tab. Each toggle saves immediately while keeping the menu open, works even when the master switch is off, omits unsaved drafts, and leaves unavailable rules disabled. Choose **Open** at the bottom of the menu to edit or reorder rules.
+
 ### Example: Redirect an Endpoint
 
 1. Create and name a new rule, and choose method `GET` or `ALL`.
@@ -231,6 +233,8 @@ Capture, history, and exports record rewritten traffic. See [HTTP Rewrite Rules]
 ## Breakpoints
 
 Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS proxy traffic**, inspect or edit it, and then forward or abort it. Request Editor sends, resends, WebSocket traffic, `CONNECT` and raw TCP tunnels, and passthrough hosts are never paused.
+
+From the capture toolbar, click **Breakpoints** to toggle breakpoints on or off; turning them off while requests are paused also releases every waiting exchange unchanged. Right-click the button (`Menu` / `Shift+F10` when focused) to toggle breakpoints or saved rules—even while the master switch is off—or choose **Open** to switch to the **Breakpoints** sidebar.
 
 ### Create and Run a Breakpoint
 

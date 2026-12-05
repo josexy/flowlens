@@ -10,8 +10,10 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
+	"github.com/josexy/flowlens/internal/desktop/store"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
+	"github.com/josexy/flowlens/internal/pkg/ruleset"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	"github.com/josexy/flowlens/locales"
@@ -30,12 +32,13 @@ const (
 var addressSchemePattern = regexp.MustCompile(`(?i)^[a-z][a-z\d+\-.]*://`)
 
 type toolbarState struct {
-	modeMenu, hostMenu nui.MenuState
-	proxyMenu          nui.MenuState
-	proxyAction        ui.Handle
-	focusProxyAction   bool
-	hostOptions        []settingservice.LocalIPAddress
-	hostRevision       uint64
+	modeMenu, hostMenu          nui.MenuState
+	proxyMenu                   nui.MenuState
+	rewriteMenu, breakpointMenu nui.MenuState
+	proxyAction                 ui.Handle
+	focusProxyAction            bool
+	hostOptions                 []settingservice.LocalIPAddress
+	hostRevision                uint64
 
 	portOpen    bool
 	portWasOpen bool
@@ -409,6 +412,123 @@ func (w *Workspace) quickSettings(c *ui.Context, theme nui.Theme, config *settin
 		key: "host-filter", icon: lucide.ListFilter(), tooltip: locales.ToolbarHostFilterTooltip(strconv.Itoa(count)), active: count > 0, quick: true,
 		run: func() { w.toolbar.hosts.show(config) },
 	})
+	if w.Data.Rewrite != nil {
+		ruleToolbarButton(c, theme, w, w.Data.Rewrite, &w.toolbar.rewriteMenu, ruleToolbarControl{
+			key: "rewrite-rules", icon: lucide.Repeat2(), label: locales.MenuRewriteRules(),
+			empty:   locales.RewriteRulesNoRules(),
+			section: store.WorkspaceRewriteRules,
+		})
+	}
+	if w.Data.Breakpoint != nil {
+		ruleToolbarButton(c, theme, w, w.Data.Breakpoint.RuleStore, &w.toolbar.breakpointMenu, ruleToolbarControl{
+			key: "breakpoints", icon: lucide.CirclePause(), label: locales.MenuBreakpoints(),
+			empty:   locales.BreakpointRulesNoRules(),
+			section: store.WorkspaceBreakpoints,
+			waiting: func() int {
+				if w.Data.BreakpointQueue != nil {
+					return len(w.Data.BreakpointQueue.Items)
+				}
+				return 0
+			},
+			disable: w.Data.Breakpoint.DisableAndExecuteAll,
+		})
+	}
+}
+
+type ruleToolbarControl struct {
+	key, label, empty string
+	icon              *ui.SVG
+	section           store.WorkspaceSection
+	waiting           func() int
+	disable           func(func(bool))
+}
+
+func ruleToolbarButton[R any, P ruleset.Ptr[R]](c *ui.Context, theme nui.Theme, w *Workspace, rules *store.RuleStore[R, P], menu *nui.MenuState, control ruleToolbarControl) {
+	enabled := rules.State.Enabled
+	pendingKind, pendingID, pendingEnabled := "", "", false
+	if pending := rules.Pending; pending != nil {
+		pendingKind, pendingID, pendingEnabled = pending.Kind, pending.ID, pending.Enabled
+		if pending.Kind == store.RuleMutationEnabled {
+			enabled = pending.Enabled
+		}
+	}
+	ruleEnabled := func(meta ruleset.Meta) bool {
+		if pendingKind == store.RuleMutationRuleEnabled && pendingID == meta.ID {
+			return pendingEnabled
+		}
+		return meta.Enabled
+	}
+	count := 0
+	for index := range rules.State.Rules {
+		if ruleEnabled(*P(&rules.State.Rules[index]).RuleMeta()) {
+			count++
+		}
+	}
+	tooltip := locales.ToolbarRulesOff(strconv.Itoa(count), control.label, strconv.Itoa(len(rules.State.Rules)))
+	if enabled {
+		tooltip = locales.ToolbarRulesOn(strconv.Itoa(count), control.label, strconv.Itoa(len(rules.State.Rules)))
+	}
+	if !rules.Ready() {
+		tooltip = locales.ToolbarRulesLoading(control.label)
+		if rules.Error != "" {
+			tooltip = locales.ToolbarRulesUnavailable(control.label)
+		}
+	}
+	done := func(ok bool) {
+		if !ok {
+			w.Notifier.Error(locales.ToolbarOperationFailed(rules.Error))
+		}
+	}
+	setEnabled := func(value bool) {
+		if !rules.Ready() || rules.Busy() {
+			return
+		}
+		if !value && control.waiting != nil && control.waiting() > 0 {
+			control.disable(done)
+			return
+		}
+		rules.SetEnabled(value, done)
+	}
+	// Disabling the anchor while writing would dismiss its stay-open menu.
+	anchor := toolbarButton(c, theme, toolButton{
+		key: control.key, icon: control.icon, label: control.label, tooltip: tooltip, active: enabled, quick: true,
+		run: func() { setEnabled(!rules.State.Enabled) },
+	})
+	_, height := c.Size()
+	widgets.ContextMenu(c.Key(control.key+"-menu"), theme, anchor, menu, func() []nui.MenuItem {
+		// Keep focus and opacity stable during writes; callbacks guard Busy().
+		disabled := !rules.Ready()
+		items := []nui.MenuItem{{
+			ID: "master", Label: locales.ToolbarRulesEnable(), Checked: nui.Set(enabled), Disabled: disabled,
+			Close: nui.Set(false), OnCheckedChange: setEnabled,
+		}, widgets.MenuSeparator("rules")}
+		for index := range rules.State.Rules {
+			meta := *P(&rules.State.Rules[index]).RuleMeta()
+			label := meta.Name
+			if strings.TrimSpace(label) == "" {
+				label = meta.URLPattern
+			}
+			items = append(items, nui.MenuItem{
+				ID: "rule:" + meta.ID, Label: label, Description: meta.UnavailableReason,
+				Checked: nui.Set(ruleEnabled(meta)), Disabled: disabled || meta.UnavailableReason != "",
+				Close: nui.Set(false), OnCheckedChange: func(value bool) {
+					if rules.Ready() && !rules.Busy() && meta.UnavailableReason == "" {
+						rules.SetRuleEnabled(meta.ID, value, done)
+					}
+				},
+			})
+		}
+		if len(rules.State.Rules) == 0 {
+			items = append(items, nui.MenuItem{ID: "empty", Label: control.empty, Disabled: true})
+		}
+		return append(items, widgets.MenuSeparator("navigation"), nui.MenuItem{
+			ID: "open", Label: locales.ToolbarRulesOpen(),
+			OnSelect: func() { w.Data.Workbench.ShowSection(control.section) },
+		})
+	}, nui.MenuOptions{
+		Label: control.label, Width: nui.Set[float32](150),
+		MaxHeight: nui.Set(min(max(float32(0), height-24), float32(360))),
+	}, rules, rules.Ready(), rules.State.Revision, rules.State.Enabled, pendingKind, pendingID, pendingEnabled)
 }
 
 func (w *Workspace) systemProxyButton(c *ui.Context, theme nui.Theme, config *settingservice.ProxyConfig) {

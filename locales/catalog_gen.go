@@ -10212,6 +10212,72 @@ func (msgs Messages) ToolbarResumeRecording() string {
 	return Catalog.Format(msgs.locale, "toolbarResumeRecording", nil)
 }
 
+// ToolbarRulesEnable says "Enable"
+// in the language the app shows.
+func ToolbarRulesEnable() string { return In(i18n.Locale()).ToolbarRulesEnable() }
+
+// ToolbarRulesEnable says "Enable"
+// in the language of msgs.
+func (msgs Messages) ToolbarRulesEnable() string {
+	return Catalog.Format(msgs.locale, "toolbarRulesEnable", nil)
+}
+
+// ToolbarRulesLoading says "{kind}: loading…"
+// in the language the app shows.
+func ToolbarRulesLoading(kind string) string { return In(i18n.Locale()).ToolbarRulesLoading(kind) }
+
+// ToolbarRulesLoading says "{kind}: loading…"
+// in the language of msgs.
+func (msgs Messages) ToolbarRulesLoading(kind string) string {
+	return Catalog.Format(msgs.locale, "toolbarRulesLoading", map[string]any{"kind": kind})
+}
+
+// ToolbarRulesOff says "{kind}: off ({enabled}/{total})"
+// in the language the app shows.
+func ToolbarRulesOff(enabled string, kind string, total string) string {
+	return In(i18n.Locale()).ToolbarRulesOff(enabled, kind, total)
+}
+
+// ToolbarRulesOff says "{kind}: off ({enabled}/{total})"
+// in the language of msgs.
+func (msgs Messages) ToolbarRulesOff(enabled string, kind string, total string) string {
+	return Catalog.Format(msgs.locale, "toolbarRulesOff", map[string]any{"enabled": enabled, "kind": kind, "total": total})
+}
+
+// ToolbarRulesOn says "{kind}: on ({enabled}/{total})"
+// in the language the app shows.
+func ToolbarRulesOn(enabled string, kind string, total string) string {
+	return In(i18n.Locale()).ToolbarRulesOn(enabled, kind, total)
+}
+
+// ToolbarRulesOn says "{kind}: on ({enabled}/{total})"
+// in the language of msgs.
+func (msgs Messages) ToolbarRulesOn(enabled string, kind string, total string) string {
+	return Catalog.Format(msgs.locale, "toolbarRulesOn", map[string]any{"enabled": enabled, "kind": kind, "total": total})
+}
+
+// ToolbarRulesOpen says "Open"
+// in the language the app shows.
+func ToolbarRulesOpen() string { return In(i18n.Locale()).ToolbarRulesOpen() }
+
+// ToolbarRulesOpen says "Open"
+// in the language of msgs.
+func (msgs Messages) ToolbarRulesOpen() string {
+	return Catalog.Format(msgs.locale, "toolbarRulesOpen", nil)
+}
+
+// ToolbarRulesUnavailable says "{kind}: unavailable"
+// in the language the app shows.
+func ToolbarRulesUnavailable(kind string) string {
+	return In(i18n.Locale()).ToolbarRulesUnavailable(kind)
+}
+
+// ToolbarRulesUnavailable says "{kind}: unavailable"
+// in the language of msgs.
+func (msgs Messages) ToolbarRulesUnavailable(kind string) string {
+	return Catalog.Format(msgs.locale, "toolbarRulesUnavailable", map[string]any{"kind": kind})
+}
+
 // ToolbarSkipVerifyTls says "Skip TLS Verification"
 // in the language the app shows.
 func ToolbarSkipVerifyTls() string { return In(i18n.Locale()).ToolbarSkipVerifyTls() }
