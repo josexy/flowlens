@@ -177,7 +177,7 @@ func (v *View) editor(c *ui.Context, theme nui.Theme) {
 		d.SyncTarget()
 	}
 	ui.Row(c.Key("request-line")).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(6).Padding(4, 8).Background(theme.MutedBackground).BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
-		ui.Row(c.Key("url-group")).Grow(1).Basis(0).MinWidth(0).Height(max(32, apptheme.TextSize(c, 14)*1.5+8)).AlignItems(ui.Center).Border(1, theme.Border).Radius(4).Background(theme.Background).Clip().Children(func() {
+		widgets.RequestLineBox(c, theme, "url-group").Grow(1).Basis(0).MinWidth(0).Height(max(32, apptheme.TextSize(c, 14)*1.5+8)).Children(func() {
 			if request {
 				widgets.MethodSelect(c, theme, &d.Method, &v.method, methodOptions(d.Original.Method), busy || d.Original.Method == "HEAD")
 				v.target(c, theme, d, busy)

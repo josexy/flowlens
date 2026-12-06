@@ -18,7 +18,11 @@ const RequestLineHeight float32 = 30
 
 // RequestLineBox is a bordered group of a request line.
 func RequestLineBox(c *ui.Context, theme nui.Theme, key string) ui.Element {
-	return ui.Row(c.Key(key)).Height(max(RequestLineHeight, apptheme.TextSize(c, 14)*1.5+8)).Shrink(0).AlignItems(ui.Center).Radius(4).Border(1, theme.Border).Background(theme.Background).Clip()
+	// Paint the outline over full-height children: rounding a layout border
+	// and its content separately can leave a pixel gap at fractional scales.
+	return ui.Row(c.Key(key)).Height(max(RequestLineHeight, apptheme.TextSize(c, 14)*1.5+8)).Shrink(0).AlignItems(ui.Center).Radius(4).Background(theme.Background).Clip().DrawOver(func(p *ui.Painter, r ui.Rect) {
+		p.Stroke(r, theme.Border, 4, 1)
+	})
 }
 
 // URLTextRanges colors the scheme, host, path, query and hash of a URL as it
@@ -73,7 +77,7 @@ func TargetTextRanges(origin, target string, theme nui.Theme) []ui.TextRange {
 // the method's color. A method outside methods is offered after them.
 func MethodSelect(c *ui.Context, theme nui.Theme, method *string, state *SelectState[string], methods []string, disabled bool) {
 	color := apptheme.MethodColor(*method)
-	box := ui.Row(c.Key("method")).Width(112).Shrink(0).AlignItems(ui.Center).Background(color.Alpha(0.05).Over(theme.Background))
+	box := ui.Row(c.Key("method")).Width(112).FillHeight().Shrink(0).AlignItems(ui.Center).Background(color.Alpha(0.05).Over(theme.Background))
 	box.BorderWidth(0, 1, 0, 0).BorderColor(color.Alpha(0.22).Over(theme.Border))
 	box.Children(func() {
 		extra := ""
