@@ -52,12 +52,12 @@ func TestMenusAreDrawnInTheWindowWith105Items(t *testing.T) {
 	if err := menutest.Open(f.tester, f.settle, "Capture"); err != nil {
 		t.Fatal(err)
 	}
-	f.requireMenu(f.workspace.captureMenuItems(), locales.TrafficExportTitle(), locales.CaptureSetAlias())
+	f.requireMenu(f.workspace.captureMenuItems(), locales.TrafficExportTitle(), locales.CaptureRename())
 
 	if err := menutest.Open(f.tester, f.settle, "session one"); err != nil {
 		t.Fatal(err)
 	}
-	f.requireMenu(f.workspace.historyMenuItems(f.history.list[0]), locales.TrafficExportTitle(), locales.CommonDelete())
+	f.requireMenu(f.workspace.historyMenuItems(f.history.list[0]), locales.TrafficExportTitle(), locales.HistoryRename(), locales.CommonDelete())
 
 	if err := menutest.Open(f.tester, f.settle, locales.TrafficMethod()); err != nil {
 		t.Fatal(err)

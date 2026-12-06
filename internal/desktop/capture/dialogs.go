@@ -152,34 +152,66 @@ func (d *hostFilterDialog) build(c *ui.Context, theme nui.Theme, w *Workspace, _
 }
 
 type aliasDialog struct {
-	open   bool
-	saving bool
-	draft  string
+	open       bool
+	saving     bool
+	draft      string
+	historyKey string // Empty targets the live capture; otherwise a saved key.
 }
 
 // ShowAliasDialog asks for a name for the current session.
 func (w *Workspace) ShowAliasDialog() {
-	w.alias.open, w.alias.draft = true, w.Data.Proxy.Status.CaptureAlias
+	if !w.alias.saving {
+		w.alias = aliasDialog{open: true, draft: w.Data.Proxy.Status.CaptureAlias}
+	}
+}
+
+func (w *Workspace) showHistoryAliasDialog(key string) {
+	if w.alias.saving || w.clearingHistory {
+		return
+	}
+	if metadata := w.Data.History.MetadataFor(key); metadata != nil {
+		w.alias = aliasDialog{open: true, draft: metadata.Alias, historyKey: key}
+	}
 }
 
 func (d *aliasDialog) save(w *Workspace) {
-	if d.saving {
+	if !d.open || d.saving {
 		return
 	}
 	alias := strings.TrimSpace(d.draft)
+	historyKey := d.historyKey
 	d.saving = true
-	w.Data.Proxy.UpdateHistoryAlias(alias, func(err error) {
+	finish := func(err error) {
 		d.saving = false
 		if err != nil {
-			w.Notifier.Error(locales.CaptureAliasSaveFailed(err.Error()))
+			if historyKey == "" {
+				w.Notifier.Error(locales.CaptureAliasSaveFailed(err.Error()))
+			} else {
+				w.Notifier.Error(locales.HistoryRenameFailed(err.Error()))
+			}
 			return
 		}
 		d.open = false
-		if alias == "" {
+		switch {
+		case historyKey != "" && alias == "":
+			w.Notifier.Success(locales.HistoryRenameCleared())
+		case historyKey != "":
+			w.Notifier.Success(locales.HistoryRenameSaved())
+		case alias == "":
 			w.Notifier.Success(locales.CaptureAliasCleared())
-			return
+		default:
+			w.Notifier.Success(locales.CaptureAliasSaved())
 		}
-		w.Notifier.Success(locales.CaptureAliasSaved())
+	}
+	if historyKey == "" {
+		w.Data.Proxy.UpdateHistoryAlias(alias, finish)
+		return
+	}
+	w.Data.History.Rename(historyKey, alias, func(metadata *proxyservice.HistoryMetadata, err error) {
+		if err == nil && w.Data.Workspace != nil && w.Data.History.MetadataFor(historyKey) != nil {
+			w.Data.Workspace.UpdateHistoryTabTitle(historyKey, historyTabTitle(metadata))
+		}
+		finish(err)
 	})
 }
 
@@ -189,8 +221,12 @@ func (d *aliasDialog) build(c *ui.Context, theme nui.Theme, w *Workspace) {
 	}
 	w.Dispatcher.NoteModal()
 	saving := d.saving
+	title, placeholder := locales.CaptureRename(), locales.CaptureAliasPlaceholder()
+	if d.historyKey != "" {
+		title, placeholder = locales.HistoryRename(), locales.HistoryRenamePlaceholder()
+	}
 	nui.ModalWithOptions(c.Key("alias-modal"), theme, &d.open, nui.ModalOptions{
-		Title: locales.CaptureSetAlias(), Dismissible: nui.Set(!saving), Close: &nui.ButtonOptions{Disabled: saving},
+		Title: title, Dismissible: nui.Set(!saving), Close: &nui.ButtonOptions{Disabled: saving},
 		Footer: func(c *ui.Context, palette nui.Theme) {
 			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
 				cancel := nui.Button(c.Key("alias-cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: saving}).DimDisabled(false)
@@ -205,7 +241,7 @@ func (d *aliasDialog) build(c *ui.Context, theme nui.Theme, w *Workspace) {
 		},
 	}, func(palette nui.Theme) {
 		nui.Input(c.Key("alias-input"), palette, &d.draft, nui.InputOptions{
-			Label: locales.CaptureSetAlias(), Placeholder: locales.CaptureAliasPlaceholder(), MaxLength: maxAliasLength, Disabled: saving,
+			Label: title, Placeholder: placeholder, MaxLength: maxAliasLength, Disabled: saving,
 			OnSubmit: func(string) { d.save(w) }, Style: widgets.AutoFocus(),
 		}).DimDisabled(false)
 	})

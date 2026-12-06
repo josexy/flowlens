@@ -176,7 +176,7 @@ func (w *Workspace) historySidebar(c *ui.Context, theme nui.Theme) {
 					return nil
 				}
 				return w.historyMenuItems(w.historyMenuTarget)
-			}, nui.MenuOptions{Label: locales.HistoryTitle()}, w.historyMenuTarget, history.ListVersion, w.exporter != nil && w.exporter.Exporting)
+			}, nui.MenuOptions{Label: locales.HistoryTitle()}, w.historyMenuTarget, history.ListVersion, w.clearingHistory, w.exporter != nil && w.exporter.Exporting)
 			if w.historyCursor >= 0 && w.historyCursor < len(metadata) {
 				w.historyCursorKey = metadata[w.historyCursor].Key
 			} else {
@@ -282,6 +282,9 @@ func (w *Workspace) resolveHistoryMenu(list ui.Element) {
 
 // historyMenuItems are the actions on a saved session.
 func (w *Workspace) historyMenuItems(metadata *proxyservice.HistoryMetadata) []nui.MenuItem {
+	if current := w.Data.History.MetadataFor(metadata.Key); current != nil {
+		metadata = current
+	}
 	disabled := w.exporter == nil || w.exporter.Exporting || !logic.IsHARExportableHistoryFormat(int(metadata.FormatVersion))
 	return []nui.MenuItem{
 		sessionExportItem(disabled, func(format logic.TrafficExportFormat) {
@@ -291,6 +294,7 @@ func (w *Workspace) historyMenuItems(metadata *proxyservice.HistoryMetadata) []n
 			}
 			w.exporter.Export(format, ExportOptions{HistoryKey: metadata.Key, FilenameHint: hint})
 		}),
+		{ID: "rename", Label: locales.HistoryRename(), Icon: lucide.Pencil(), Disabled: w.clearingHistory, OnSelect: func() { w.showHistoryAliasDialog(metadata.Key) }},
 		{ID: "delete", Label: locales.CommonDelete(), Icon: lucide.Trash(), Color: nui.Error, OnSelect: func() { w.askDeleteHistory(metadata) }},
 	}
 }

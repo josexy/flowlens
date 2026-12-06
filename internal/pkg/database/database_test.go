@@ -15,6 +15,7 @@ func TestOpenAtCreatesCurrentSchema(t *testing.T) {
 		"api_nodes", "api_request_payloads", "app_settings",
 		"python_plugins", "python_plugin_rules",
 		"breakpoint_state", "breakpoint_rules",
+		"history_aliases",
 	} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
@@ -44,6 +45,39 @@ func TestOpenAtCreatesCurrentSchema(t *testing.T) {
 		if count != 0 {
 			t.Fatalf("removed table %q still exists", table)
 		}
+	}
+}
+
+func TestHistoryAliasesSchemaMigratesExistingDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), databaseFileName)
+	db, err := OpenAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DROP TABLE history_aliases; UPDATE breakpoint_state SET revision=7`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = OpenAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var revision int
+	if err := db.QueryRow(`SELECT revision FROM breakpoint_state`).Scan(&revision); err != nil || revision != 7 {
+		t.Fatalf("existing state = %d, %v", revision, err)
+	}
+	if _, err := db.Exec(`INSERT INTO history_aliases(history_key, alias, updated_at) VALUES('legacy-key', '', 123)`); err != nil {
+		t.Fatalf("insert cleared alias: %v", err)
+	}
+	if err := createCurrentSchema(context.Background(), db); err != nil {
+		t.Fatal(err)
+	}
+	var alias string
+	if err := db.QueryRow(`SELECT alias FROM history_aliases WHERE history_key='legacy-key'`).Scan(&alias); err != nil || alias != "" {
+		t.Fatalf("preserved override = %q, %v", alias, err)
 	}
 }
 

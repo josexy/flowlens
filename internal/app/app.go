@@ -191,7 +191,7 @@ func newServices(db *sql.DB, invokeShortcut func(string), shortcutsChanged func(
 	}
 	proxySvc.SetHTTPRequestPluginRunner(pythonSvc)
 	memStatsSvc := memstatsservice.New()
-	historySvc := historyservice.New(settingSvc, proxySvc)
+	historySvc := historyservice.NewWithDB(db, settingSvc, proxySvc)
 	proxySvc.SetHistoryCleaner(historySvc)
 	apiCollectionSvc := apicollectionservice.New(db)
 	if err := apiCollectionSvc.Load(); err != nil {

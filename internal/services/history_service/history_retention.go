@@ -100,6 +100,10 @@ func (s *HistoryService) deleteExpiredHistories(now time.Time, config settingser
 		s.forgetHistoryLocked(key)
 		s.mu.Unlock()
 		stats.Deleted++
+		if err := s.deleteHistoryAlias(key); err != nil {
+			stats.Failed++
+			cleanupErrors = append(cleanupErrors, err)
+		}
 	}
 
 	return stats, errors.Join(cleanupErrors...)

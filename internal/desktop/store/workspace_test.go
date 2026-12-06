@@ -724,6 +724,30 @@ func TestHistoryTabIsSingleAndPruned(t *testing.T) {
 	}
 }
 
+func TestUpdateHistoryTabTitleKeepsIdentityAndActiveTab(t *testing.T) {
+	h := newWorkspaceHarness(t)
+	h.store.UpdateHistoryTabTitle("one", "One")
+	if len(h.store.Tabs) != 1 {
+		t.Fatal("rename opened a tab")
+	}
+	h.store.OpenHistoryTab("one", "One")
+	tab := h.store.FindTab(logic.HistoryTabKey)
+	h.store.ActivateCapture()
+	h.store.UpdateHistoryTabTitle("two", "Wrong")
+	if tab.Title != "One" {
+		t.Fatal("rename changed another history")
+	}
+	h.store.UpdateHistoryTabTitle("one", "Renamed")
+	if tab.Title != "Renamed" || tab.HistoryKey != "one" || h.store.ActiveKey != logic.CaptureTabKey || h.store.FindTab(logic.HistoryTabKey) != tab {
+		t.Fatal("rename changed tab identity or activated it")
+	}
+	h.store.CloseTab(logic.HistoryTabKey)
+	h.store.UpdateHistoryTabTitle("one", "Late")
+	if h.store.FindTab(logic.HistoryTabKey) != nil {
+		t.Fatal("rename reopened a closed tab")
+	}
+}
+
 func TestStreamBodySnapshotsSurviveAppendAndNextResponse(t *testing.T) {
 	for _, test := range []struct {
 		name   string

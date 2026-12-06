@@ -24,6 +24,7 @@ const (
 	jobHistoryBody   = "history:body"
 	jobHistoryAction = "history:action:"
 	jobHistoryDelete = "history:delete"
+	jobHistoryRename = "history:rename"
 	jobHistoryClear  = "history:clear"
 	jobHistoryImport = "history:import"
 )
@@ -39,6 +40,7 @@ type HistoryBackend interface {
 	GetHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error)
 	GetHistoryDetail(ctx context.Context, key string, id uint64) (historyservice.HistoryDetail, error)
 	DeleteHistory(key string) error
+	RenameHistory(ctx context.Context, key, alias string) (*proxyservice.HistoryMetadata, error)
 	ClearHistories() error
 	ImportHAR(ctx context.Context, request historyservice.HARImportRequest) (proxyservice.HARImportResult, error)
 }
@@ -432,6 +434,32 @@ func (s *HistoryStore) Select(key string) {
 		// Successful reads transfer their array. DeleteFunc compacts in place
 		// and clears the removed tail without cloning the full pointer list.
 		s.Traffic.Load(key, slices.DeleteFunc(entries, func(entry *logic.TrafficEntry) bool { return entry == nil }))
+	})
+}
+
+// Rename changes metadata without replacing the open history's entries or view.
+func (s *HistoryStore) Rename(key, alias string, done func(*proxyservice.HistoryMetadata, error)) {
+	backend := s.backend
+	runtime.Run(s.rt.Jobs, jobHistoryRename, func(ctx context.Context) (*proxyservice.HistoryMetadata, error) {
+		return backend.RenameHistory(ctx, key, alias)
+	}, func(metadata *proxyservice.HistoryMetadata, err error) {
+		if err == nil && (metadata == nil || metadata.Key != key) {
+			err = fmt.Errorf("renamed history %s was not returned", key)
+		}
+		if err == nil {
+			s.rt.Jobs.Cancel(jobHistoryList)
+			s.Loading = false
+			if index := slices.IndexFunc(s.Metadata, func(item *proxyservice.HistoryMetadata) bool { return item.Key == key }); index >= 0 {
+				s.Metadata = slices.Clone(s.Metadata)
+				s.Metadata[index] = metadata
+			}
+			// A deletion may already have removed the key while completion was
+			// queued. Updating a name must never add it back to the list.
+			s.ListVersion++
+		}
+		if done != nil {
+			done(metadata, err)
+		}
 	})
 }
 

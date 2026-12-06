@@ -268,6 +268,13 @@
       }
     }
   },
+  "@historyRenameFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "@memstatsLastGcValue": {
     "placeholders": {
       "pause": {
@@ -1030,10 +1037,11 @@
       }
     }
   },
-  "captureAliasCleared": "Alias cleared",
-  "captureAliasPlaceholder": "Enter an alias for the current session",
-  "captureAliasSaveFailed": "Failed to save alias: {error}",
-  "captureAliasSaved": "Alias saved",
+  "captureAliasCleared": "Name cleared",
+  "captureAliasPlaceholder": "Enter a name (leave empty to reset)",
+  "captureAliasSaveFailed": "Failed to rename: {error}",
+  "captureAliasSaved": "Name saved",
+  "captureRename": "Rename",
   "captureRestart": "Restart Capture",
   "captureRestartConfirm": "This capture has records. Save or discard them before restarting.",
   "captureRestartDiscard": "Discard and Restart",
@@ -1042,7 +1050,6 @@
   "captureRestartSave": "Save and Restart",
   "captureRestartSavedSuccess": "Saved the current capture and started a new session",
   "captureRestartSuccess": "Started a new capture session",
-  "captureSetAlias": "Set Alias",
   "categoryEmpty": "No traffic to categorize",
   "categoryEmptyFiltered": "No matching domains or processes",
   "categoryHost": "Host",
@@ -1331,6 +1338,11 @@
   "historyClearAllConfirm": "Clear all history records? This action cannot be undone.",
   "historyDeleteConfirm": "Delete this history record?",
   "historyEmpty": "No history records",
+  "historyRename": "Rename",
+  "historyRenameCleared": "Name cleared",
+  "historyRenameFailed": "Failed to rename: {error}",
+  "historyRenamePlaceholder": "Enter a name (leave empty to use date)",
+  "historyRenameSaved": "Name saved",
   "historySelectHint": "Select a history record to view traffic",
   "historyTitle": "History",
   "languageSwitch": "Switch Language",

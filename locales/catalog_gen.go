@@ -990,46 +990,56 @@ func (msgs Messages) BreakpointsWaiting(count string) string {
 	return Catalog.Format(msgs.locale, "breakpointsWaiting", map[string]any{"count": count})
 }
 
-// CaptureAliasCleared says "Alias cleared"
+// CaptureAliasCleared says "Name cleared"
 // in the language the app shows.
 func CaptureAliasCleared() string { return In(i18n.Locale()).CaptureAliasCleared() }
 
-// CaptureAliasCleared says "Alias cleared"
+// CaptureAliasCleared says "Name cleared"
 // in the language of msgs.
 func (msgs Messages) CaptureAliasCleared() string {
 	return Catalog.Format(msgs.locale, "captureAliasCleared", nil)
 }
 
-// CaptureAliasPlaceholder says "Enter an alias for the current session"
+// CaptureAliasPlaceholder says "Enter a name (leave empty to reset)"
 // in the language the app shows.
 func CaptureAliasPlaceholder() string { return In(i18n.Locale()).CaptureAliasPlaceholder() }
 
-// CaptureAliasPlaceholder says "Enter an alias for the current session"
+// CaptureAliasPlaceholder says "Enter a name (leave empty to reset)"
 // in the language of msgs.
 func (msgs Messages) CaptureAliasPlaceholder() string {
 	return Catalog.Format(msgs.locale, "captureAliasPlaceholder", nil)
 }
 
-// CaptureAliasSaveFailed says "Failed to save alias: {error}"
+// CaptureAliasSaveFailed says "Failed to rename: {error}"
 // in the language the app shows.
 func CaptureAliasSaveFailed(error string) string {
 	return In(i18n.Locale()).CaptureAliasSaveFailed(error)
 }
 
-// CaptureAliasSaveFailed says "Failed to save alias: {error}"
+// CaptureAliasSaveFailed says "Failed to rename: {error}"
 // in the language of msgs.
 func (msgs Messages) CaptureAliasSaveFailed(error string) string {
 	return Catalog.Format(msgs.locale, "captureAliasSaveFailed", map[string]any{"error": error})
 }
 
-// CaptureAliasSaved says "Alias saved"
+// CaptureAliasSaved says "Name saved"
 // in the language the app shows.
 func CaptureAliasSaved() string { return In(i18n.Locale()).CaptureAliasSaved() }
 
-// CaptureAliasSaved says "Alias saved"
+// CaptureAliasSaved says "Name saved"
 // in the language of msgs.
 func (msgs Messages) CaptureAliasSaved() string {
 	return Catalog.Format(msgs.locale, "captureAliasSaved", nil)
+}
+
+// CaptureRename says "Rename"
+// in the language the app shows.
+func CaptureRename() string { return In(i18n.Locale()).CaptureRename() }
+
+// CaptureRename says "Rename"
+// in the language of msgs.
+func (msgs Messages) CaptureRename() string {
+	return Catalog.Format(msgs.locale, "captureRename", nil)
 }
 
 // CaptureRestart says "Restart Capture"
@@ -1112,16 +1122,6 @@ func CaptureRestartSuccess() string { return In(i18n.Locale()).CaptureRestartSuc
 // in the language of msgs.
 func (msgs Messages) CaptureRestartSuccess() string {
 	return Catalog.Format(msgs.locale, "captureRestartSuccess", nil)
-}
-
-// CaptureSetAlias says "Set Alias"
-// in the language the app shows.
-func CaptureSetAlias() string { return In(i18n.Locale()).CaptureSetAlias() }
-
-// CaptureSetAlias says "Set Alias"
-// in the language of msgs.
-func (msgs Messages) CaptureSetAlias() string {
-	return Catalog.Format(msgs.locale, "captureSetAlias", nil)
 }
 
 // CategoryEmpty says "No traffic to categorize"
@@ -4108,6 +4108,56 @@ func HistoryEmpty() string { return In(i18n.Locale()).HistoryEmpty() }
 // in the language of msgs.
 func (msgs Messages) HistoryEmpty() string {
 	return Catalog.Format(msgs.locale, "historyEmpty", nil)
+}
+
+// HistoryRename says "Rename"
+// in the language the app shows.
+func HistoryRename() string { return In(i18n.Locale()).HistoryRename() }
+
+// HistoryRename says "Rename"
+// in the language of msgs.
+func (msgs Messages) HistoryRename() string {
+	return Catalog.Format(msgs.locale, "historyRename", nil)
+}
+
+// HistoryRenameCleared says "Name cleared"
+// in the language the app shows.
+func HistoryRenameCleared() string { return In(i18n.Locale()).HistoryRenameCleared() }
+
+// HistoryRenameCleared says "Name cleared"
+// in the language of msgs.
+func (msgs Messages) HistoryRenameCleared() string {
+	return Catalog.Format(msgs.locale, "historyRenameCleared", nil)
+}
+
+// HistoryRenameFailed says "Failed to rename: {error}"
+// in the language the app shows.
+func HistoryRenameFailed(error string) string { return In(i18n.Locale()).HistoryRenameFailed(error) }
+
+// HistoryRenameFailed says "Failed to rename: {error}"
+// in the language of msgs.
+func (msgs Messages) HistoryRenameFailed(error string) string {
+	return Catalog.Format(msgs.locale, "historyRenameFailed", map[string]any{"error": error})
+}
+
+// HistoryRenamePlaceholder says "Enter a name (leave empty to use date)"
+// in the language the app shows.
+func HistoryRenamePlaceholder() string { return In(i18n.Locale()).HistoryRenamePlaceholder() }
+
+// HistoryRenamePlaceholder says "Enter a name (leave empty to use date)"
+// in the language of msgs.
+func (msgs Messages) HistoryRenamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "historyRenamePlaceholder", nil)
+}
+
+// HistoryRenameSaved says "Name saved"
+// in the language the app shows.
+func HistoryRenameSaved() string { return In(i18n.Locale()).HistoryRenameSaved() }
+
+// HistoryRenameSaved says "Name saved"
+// in the language of msgs.
+func (msgs Messages) HistoryRenameSaved() string {
+	return Catalog.Format(msgs.locale, "historyRenameSaved", nil)
 }
 
 // HistorySelectHint says "Select a history record to view traffic"

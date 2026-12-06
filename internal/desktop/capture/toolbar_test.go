@@ -406,7 +406,7 @@ func TestQuickSettingSavesKeepFieldsStable(t *testing.T) {
 					f.workspace.ShowAliasDialog()
 					f.settle()
 					pending = func() { f.workspace.alias.saving = true }
-					controls = []control{{ui.RoleTextField, locales.CaptureSetAlias()}, {ui.RoleButton, locales.CommonCancel()}}
+					controls = []control{{ui.RoleTextField, locales.CaptureRename()}, {ui.RoleButton, locales.CommonCancel()}}
 				}
 				f.tester.Move(1, 1)
 				f.tester.SetFocused(false)
