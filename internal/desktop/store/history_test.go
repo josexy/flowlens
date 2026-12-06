@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,14 +16,15 @@ import (
 )
 
 type fakeHistory struct {
-	list     []*proxyservice.HistoryMetadata
-	entries  map[string][]*logic.TrafficEntry
-	getErr   error
-	deleted  []string
-	cleared  int
-	imports  []string
-	failures map[string]error
-	empty    map[string]bool
+	list      []*proxyservice.HistoryMetadata
+	entries   map[string][]*logic.TrafficEntry
+	getErr    error
+	renameErr error
+	deleted   []string
+	cleared   int
+	imports   []string
+	failures  map[string]error
+	empty     map[string]bool
 }
 
 func (f *fakeHistory) ListHistoryKeys() ([]*proxyservice.HistoryMetadata, error) {
@@ -50,6 +52,19 @@ func (f *fakeHistory) GetHistoryBody(ctx context.Context, key string, id uint64)
 func (f *fakeHistory) DeleteHistory(key string) error {
 	f.deleted = append(f.deleted, key)
 	return nil
+}
+func (f *fakeHistory) RenameHistory(_ context.Context, key, alias string) (*proxyservice.HistoryMetadata, error) {
+	if f.renameErr != nil {
+		return nil, f.renameErr
+	}
+	for _, metadata := range f.list {
+		if metadata != nil && metadata.Key == key {
+			renamed := *metadata
+			renamed.Alias = strings.TrimSpace(alias)
+			return &renamed, nil
+		}
+	}
+	return nil, errors.New("missing history")
 }
 func (f *fakeHistory) ClearHistories() error {
 	f.cleared++
@@ -91,6 +106,93 @@ func TestHistoryListIsNewestFirst(t *testing.T) {
 	settle()
 	if len(store.Metadata) != 2 || store.Metadata[0].Key != "new" || store.Loading {
 		t.Fatalf("%+v", store.Metadata)
+	}
+}
+
+func TestHistoryRenameUpdatesMetadataAndHandlesErrors(t *testing.T) {
+	s, backend, settle := newHistoryHarness(t)
+	s.LoadList()
+	settle()
+	s.Select("new")
+	settle()
+	s.Traffic.Select(s.Traffic.Entries[0])
+	s.Traffic.SetShowDetailPanel(true)
+	settle()
+	list, entries := s.Metadata, s.Traffic.Entries
+	selected, detail := s.Traffic.Selected, s.Traffic.DetailEntry
+	version, entriesVersion := s.ListVersion, s.Traffic.EntriesVersion
+
+	called := false
+	s.Rename("new", " renamed ", func(metadata *proxyservice.HistoryMetadata, err error) {
+		called = true
+		if err != nil || metadata.Alias != "renamed" || s.MetadataFor("new") != metadata {
+			t.Fatalf("rename callback = %+v, %v", metadata, err)
+		}
+	})
+	s.rt.Jobs.Wait()
+	if called || s.Metadata[0].Alias != "" {
+		t.Fatal("rename published outside the main-thread dispatcher")
+	}
+	settle()
+	if !called || s.Metadata[0].Key != "new" || list[0].Alias != "" || s.ListVersion != version+1 {
+		t.Fatalf("metadata changed order or mutated previous snapshot: %+v", s.Metadata)
+	}
+	if &s.Traffic.Entries[0] != &entries[0] || s.Traffic.EntriesVersion != entriesVersion || s.Traffic.Selected != selected || s.Traffic.DetailEntry != detail {
+		t.Fatal("rename replaced open history state")
+	}
+
+	// Failure leaves metadata untouched.
+	backend.renameErr = errors.New("database unavailable")
+	failedVersion := s.ListVersion
+	var gotErr error
+	s.Rename("new", "broken", func(_ *proxyservice.HistoryMetadata, err error) { gotErr = err })
+	settle()
+	if !errors.Is(gotErr, backend.renameErr) || s.MetadataFor("new").Alias != "renamed" || s.ListVersion != failedVersion {
+		t.Fatal("failed rename changed metadata", gotErr)
+	}
+
+	// Late completion must not resurrect a removed entry.
+	backend.renameErr = nil
+	s.Rename("new", "late", nil)
+	s.rt.Jobs.Wait()
+	s.forgetAll()
+	settle()
+	if len(s.Metadata) != 0 {
+		t.Fatal("late rename resurrected a deleted history")
+	}
+}
+
+func TestHistoryRenameDiscardsOlderListLoad(t *testing.T) {
+	h := newLocalDataHarness(t)
+	h.openHistory("new")
+	h.history.gate, h.history.started = make(chan struct{}), make(chan struct{}, 1)
+	defer func() {
+		if h.history.gate != nil {
+			close(h.history.gate)
+		}
+	}()
+	h.data.History.LoadList()
+	<-h.history.started
+	finished := false
+	h.data.History.Rename("new", "renamed", func(_ *proxyservice.HistoryMetadata, err error) {
+		if err != nil {
+			t.Error(err)
+		}
+		finished = true
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for !finished && time.Now().Before(deadline) {
+		h.window.Drain()
+		time.Sleep(time.Millisecond)
+	}
+	if !finished {
+		t.Fatal("rename did not finish")
+	}
+	close(h.history.gate)
+	h.settle()
+	h.history.gate = nil
+	if h.data.History.MetadataFor("new").Alias != "renamed" || h.data.History.Loading {
+		t.Fatal("old list overwrote the renamed metadata")
 	}
 }
 

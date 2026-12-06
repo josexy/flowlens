@@ -7,6 +7,12 @@ import (
 )
 
 const currentSchemaSQL = `
+CREATE TABLE IF NOT EXISTS history_aliases (
+    history_key TEXT PRIMARY KEY,
+    alias TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS breakpoint_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),

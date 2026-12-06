@@ -173,6 +173,13 @@ func (s *WorkspaceStore) OpenHistoryTab(key, title string) {
 	s.ActiveKey = logic.HistoryTabKey
 }
 
+// UpdateHistoryTabTitle changes only the tab still showing this history.
+func (s *WorkspaceStore) UpdateHistoryTabTitle(key, title string) {
+	if tab := s.FindTab(logic.HistoryTabKey); tab != nil && tab.HistoryKey == key {
+		tab.Title = title
+	}
+}
+
 func (s *WorkspaceStore) nextKey(prefix string) string {
 	s.seed++
 	return fmt.Sprintf("%s%d", prefix, s.seed)

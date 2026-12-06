@@ -3,6 +3,7 @@ package historyservice
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 )
 
 type HistoryService struct {
+	db             *sql.DB
 	settingService *settingservice.SettingService
 	proxyService   historyProxyService
 
@@ -59,7 +61,12 @@ func New(
 	settingService *settingservice.SettingService,
 	proxyService historyProxyService,
 ) *HistoryService {
+	return NewWithDB(nil, settingService, proxyService)
+}
+
+func NewWithDB(db *sql.DB, settingService *settingservice.SettingService, proxyService historyProxyService) *HistoryService {
 	return &HistoryService{
+		db:             db,
 		settingService: settingService,
 		proxyService:   proxyService,
 	}
@@ -148,6 +155,29 @@ func (s *HistoryService) refreshHistoriesStorageLocked() error {
 	dires, err := os.ReadDir(historyStorageDir)
 	if err != nil {
 		return errors.Join(errors.Join(storageErrors...), err)
+	}
+	if !recoveryFailed {
+		// Keep overrides for any surviving artifact, even an unsupported pair
+		// or an interrupted flush with only its fixed-name backup remaining.
+		keys := make([]string, 0, len(dires)+1)
+		for _, de := range dires {
+			if de.IsDir() {
+				continue
+			}
+			name := strings.TrimSuffix(de.Name(), ".bak")
+			for _, suffix := range []string{fs.HBIN_SUFFIX, fs.HIDX_SUFFIX} {
+				if strings.HasSuffix(name, suffix) {
+					keys = append(keys, strings.TrimSuffix(name, suffix))
+					break
+				}
+			}
+		}
+		if s.proxyService != nil {
+			keys = append(keys, s.proxyService.CurrentHistoryKey())
+		}
+		if err := s.pruneHistoryAliases(keys); err != nil {
+			storageErrors = append(storageErrors, err)
+		}
 	}
 	for _, de := range dires {
 		if de.IsDir() || !strings.HasSuffix(de.Name(), fs.HIDX_SUFFIX) {
@@ -532,6 +562,9 @@ func (s *HistoryService) DeleteHistory(key string) error {
 		return deleteErr
 	}
 	s.forgetHistoryLocked(key)
+	if err := s.deleteHistoryAlias(key); err != nil {
+		return err
+	}
 	logger.G().Infof("Delete history completed: key=%s files=%d", key, deletedFiles)
 	return nil
 }
@@ -628,6 +661,9 @@ func (s *HistoryService) ClearHistories() error {
 			continue
 		}
 		s.forgetHistoryLocked(key)
+		if err := s.deleteHistoryAlias(key); err != nil {
+			clearErrors = append(clearErrors, err)
+		}
 	}
 	clearErr := errors.Join(clearErrors...)
 	if clearErr != nil {
@@ -654,12 +690,19 @@ func (s *HistoryService) ListHistoryKeys() ([]*proxyservice.HistoryMetadata, err
 	keys := slices.Collect(maps.Keys(s.histories))
 	s.mu.RUnlock()
 
+	aliases, err := s.historyAliases()
+	if err != nil {
+		return nil, err
+	}
 	mds := make([]*proxyservice.HistoryMetadata, 0, len(keys))
 	for _, key := range keys {
 		md, err := loadHistoryMetadata(historyStorageDir, key)
 		if err != nil {
 			logger.G().Errorf("Failed to load history metadata for %s: %v", key, err)
 			continue
+		}
+		if alias, overridden := aliases[key]; overridden {
+			md.Alias = alias
 		}
 		mds = append(mds, md)
 	}

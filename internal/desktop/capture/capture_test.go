@@ -1444,14 +1444,14 @@ func TestSessionAlias(t *testing.T) {
 	f := newFixture(t)
 	f.workspace.ShowAliasDialog()
 	f.settle()
-	f.requireText("Set Alias")
+	f.requireText("Rename")
 	f.workspace.alias.draft = "  my session "
 	f.settle()
 	f.click("Save")
 	if f.backend.alias != "my session" || f.data.Proxy.Status.CaptureAlias != "my session" {
 		t.Fatalf("%q", f.backend.alias)
 	}
-	f.requireText("Alias saved")
+	f.requireText(locales.CaptureAliasSaved())
 }
 
 func TestRestartWithoutRecordsDoesNotAsk(t *testing.T) {
@@ -1492,11 +1492,11 @@ func TestSidebarRestartAndAlias(t *testing.T) {
 	if err := menutest.Open(f.tester, f.settle, "Capture"); err != nil {
 		t.Fatal(err)
 	}
-	f.choose("Set Alias")
+	f.choose("Rename")
 	if !f.workspace.alias.open {
 		t.Fatal("alias dialog should open")
 	}
-	f.requireText("Set Alias")
+	f.requireText("Rename")
 }
 
 func TestToggleProxyShortcut(t *testing.T) {
@@ -1649,6 +1649,7 @@ type fakeHistoryBackend struct {
 	entries map[string][]*logic.TrafficEntry
 	deleted []string
 	cleared int
+	rename  func(context.Context, string, string) (*proxyservice.HistoryMetadata, error)
 	import_ func(path string) (proxyservice.HARImportResult, error)
 	details map[uint64]historyservice.HistoryDetail
 }
@@ -1688,6 +1689,21 @@ func (b *fakeHistoryBackend) DeleteHistory(key string) error {
 	}
 	b.list = kept
 	return nil
+}
+func (b *fakeHistoryBackend) RenameHistory(ctx context.Context, key, alias string) (*proxyservice.HistoryMetadata, error) {
+	if b.rename != nil {
+		return b.rename(ctx, key, alias)
+	}
+	for index, metadata := range b.list {
+		if metadata.Key == key {
+			renamed := *metadata
+			renamed.Alias = strings.TrimSpace(alias)
+			b.list = slices.Clone(b.list)
+			b.list[index] = &renamed
+			return &renamed, nil
+		}
+	}
+	return nil, fmt.Errorf("missing history %s", key)
 }
 func (b *fakeHistoryBackend) ClearHistories() error {
 	b.cleared++

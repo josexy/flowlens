@@ -209,7 +209,7 @@ func (w *Workspace) captureMenuItems() []nui.MenuItem {
 			w.exporter.Export(format, ExportOptions{FilenameHint: alias})
 		}))
 	}
-	return append(items, nui.MenuItem{ID: "set-alias", Label: locales.CaptureSetAlias(), Icon: lucide.Tag(), OnSelect: w.ShowAliasDialog})
+	return append(items, nui.MenuItem{ID: "rename", Label: locales.CaptureRename(), Icon: lucide.Pencil(), OnSelect: w.ShowAliasDialog})
 }
 
 // selectionBackground tints the base surface shared by the sidebar and table.
@@ -273,6 +273,11 @@ func (w *Workspace) pruneHistoryTab() {
 	}
 	w.historyListSeen = w.Data.History.ListVersion
 	w.Data.Workspace.PruneHistoryTab(func(key string) bool { return w.Data.History.MetadataFor(key) != nil })
+	if tab := w.Data.Workspace.FindTab(logic.HistoryTabKey); tab != nil {
+		if metadata := w.Data.History.MetadataFor(tab.HistoryKey); metadata != nil {
+			w.Data.Workspace.UpdateHistoryTabTitle(metadata.Key, historyTabTitle(metadata))
+		}
+	}
 }
 
 // historyTitle names a saved session's tab.

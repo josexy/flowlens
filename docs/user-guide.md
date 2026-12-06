@@ -152,6 +152,10 @@ Process attribution is enabled by default under **Settings > Proxy** and applies
 
 Saved capture sessions appear under **History** and persist across restarts. Use `Tab` to reach the list, arrow keys or `Home`/`End` to move, and `Enter` to open a session. Right-click or `Menu`/`Shift+F10` opens its actions.
 
+Choose **Rename** from a saved session's menu, enter up to 120 characters, then press **Enter** or **Save**. Names are trimmed and saved across restarts. Leave the name empty to use its creation date, including for imported HAR files. The list, open history tab, Categories source, and subsequent export filename suggestions update without changing the session's rows, selection, or scroll position. Rename stays available during exports and is disabled while **Clear All** runs.
+
+The live **Capture** sidebar item also offers **Rename**. Its name carries into the saved session; an empty name restores the default **Capture** label.
+
 Right-click the **Capture** workspace tab and choose **Save** at the top of its menu to save the current session to History and immediately begin a new capture session. Save is unavailable when the session is empty or a capture restart is in progress.
 
 Only the open history stays in memory. Opening another history replaces it, and closing the history tab releases it and returns to live capture. If a history fails to load, the previous one stays open. Compact indexes of the four most recently opened histories are kept so reopening them is fast.
