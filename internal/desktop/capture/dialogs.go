@@ -211,27 +211,40 @@ func (d *aliasDialog) build(c *ui.Context, theme nui.Theme, w *Workspace) {
 	})
 }
 
+// CanSaveCapture reports whether the current capture can be saved now.
+func (w *Workspace) CanSaveCapture() bool {
+	return w.Data.Traffic.Statistics.Total > 0 && !w.Data.Proxy.Restarting
+}
+
+// SaveCapture saves the current capture to history and starts a new session.
+func (w *Workspace) SaveCapture() {
+	if w.CanSaveCapture() {
+		w.restartCapture(true, locales.CaptureRestartSavedSuccess())
+	}
+}
+
+func (w *Workspace) restartCapture(saveCurrent bool, success string) {
+	w.Data.Proxy.RestartCapture(saveCurrent, func(err error) {
+		if err != nil {
+			w.Notifier.Error(locales.CaptureRestartFailed(err.Error()))
+			return
+		}
+		w.Data.Workbench.SelectCaptureItem(store.CaptureItemLive)
+		w.Notifier.Success(success)
+	})
+}
+
 // Restart begins a new capture session, asking what to do with existing
 // records.
 func (w *Workspace) Restart() {
-	restart := func(saveCurrent bool, success string) {
-		w.Data.Proxy.RestartCapture(saveCurrent, func(err error) {
-			if err != nil {
-				w.Notifier.Error(locales.CaptureRestartFailed(err.Error()))
-				return
-			}
-			w.Data.Workbench.SelectCaptureItem(store.CaptureItemLive)
-			w.Notifier.Success(success)
-		})
-	}
 	if w.Data.Traffic.Statistics.Total == 0 {
-		restart(false, locales.CaptureRestartSuccess())
+		w.restartCapture(false, locales.CaptureRestartSuccess())
 		return
 	}
 	w.Confirm.Ask(widgets.ConfirmRequest{
 		Title: locales.CaptureRestart(), Message: locales.CaptureRestartConfirm(),
-		Confirm:     widgets.ConfirmAction{Label: locales.CaptureRestartSave(), Run: func() { restart(true, locales.CaptureRestartSavedSuccess()) }},
-		Secondary:   &widgets.ConfirmAction{Label: locales.CaptureRestartDiscard(), Color: nui.Error, Run: func() { restart(false, locales.CaptureRestartDiscardedSuccess()) }},
+		Confirm:     widgets.ConfirmAction{Label: locales.CaptureRestartSave(), Run: func() { w.restartCapture(true, locales.CaptureRestartSavedSuccess()) }},
+		Secondary:   &widgets.ConfirmAction{Label: locales.CaptureRestartDiscard(), Color: nui.Error, Run: func() { w.restartCapture(false, locales.CaptureRestartDiscardedSuccess()) }},
 		CancelLabel: locales.CommonCancel(),
 	})
 }

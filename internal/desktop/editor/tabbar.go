@@ -160,7 +160,7 @@ func (e *Editor) tab(c *ui.Context, theme nui.Theme, index int, tab *logic.Works
 			menuTabs.WriteByte(0)
 		}
 	}
-	widgets.ContextMenu(c.Key("menu:"+tab.Key), theme, box, menu, func() []nui.MenuItem { return e.tabMenuItems(index, tab) }, nui.MenuOptions{Label: title}, menuTabs.String(), tab, index, e.menuShortcut(shortcuts.AppSave), e.menuShortcut(shortcuts.WorkspaceCloseTab))
+	widgets.ContextMenu(c.Key("menu:"+tab.Key), theme, box, menu, func() []nui.MenuItem { return e.tabMenuItems(index, tab) }, nui.MenuOptions{Label: title}, menuTabs.String(), tab, index, e.canSaveCapture(), e.menuShortcut(shortcuts.AppSave), e.menuShortcut(shortcuts.WorkspaceCloseTab))
 }
 
 // revealTime bounds how long a newly active tab is brought into view.
@@ -358,11 +358,20 @@ func (e *Editor) closeSeveral(keys []string, title, message string) {
 	})
 }
 
-// tabMenuItems are the actions on a workspace tab, as 1.0.5's tab menu.
+func (e *Editor) canSaveCapture() bool {
+	return e.Host.SaveCapture != nil && e.Host.CanSaveCapture != nil && e.Host.CanSaveCapture()
+}
+
+// tabMenuItems are the actions on a workspace tab.
 func (e *Editor) tabMenuItems(index int, tab *logic.WorkspaceTab) []nui.MenuItem {
 	workspace := e.Data.Workspace
 	var items []nui.MenuItem
-	if tab.HTTP != nil || tab.WebSocket != nil {
+	if tab.Type == logic.TabTypeCapture {
+		items = append(items, nui.MenuItem{
+			ID: "save-capture", Label: locales.CommonSave(), Disabled: !e.canSaveCapture(),
+			OnSelect: e.Host.SaveCapture,
+		}, widgets.MenuSeparator("save-separator"))
+	} else if tab.HTTP != nil || tab.WebSocket != nil {
 		items = append(items, nui.MenuItem{
 			ID: "save-api", Label: locales.ApiCollectionSaveModalTitle(), Shortcut: e.menuShortcut(shortcuts.AppSave), Disabled: e.Host.SaveTab == nil,
 			OnSelect: func() { e.Host.SaveTab(tab.Key) },

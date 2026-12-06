@@ -439,6 +439,8 @@ func openMainWindow(started *launched, shown func()) {
 	collections := collection.New(data, &app.Notifier, &app.Confirm)
 	requestEditor := editor.New(data, editor.Host{
 		SaveTab:        collections.SaveTab,
+		SaveCapture:    captureWorkspace.SaveCapture,
+		CanSaveCapture: captureWorkspace.CanSaveCapture,
 		ShowPythonHelp: func() { data.Workbench.OpenPythonHelp(pythonapi.ScopeInline) },
 		Dialogs:        collections.Dialogs,
 		ResolveFile: func(path string) (*logic.RequestFileValue, error) {

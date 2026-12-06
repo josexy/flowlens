@@ -152,6 +152,8 @@ Process attribution is enabled by default under **Settings > Proxy** and applies
 
 Saved capture sessions appear under **History** and persist across restarts. Use `Tab` to reach the list, arrow keys or `Home`/`End` to move, and `Enter` to open a session. Right-click or `Menu`/`Shift+F10` opens its actions.
 
+Right-click the **Capture** workspace tab and choose **Save** at the top of its menu to save the current session to History and immediately begin a new capture session. Save is unavailable when the session is empty or a capture restart is in progress.
+
 Only the open history stays in memory. Opening another history replaces it, and closing the history tab releases it and returns to live capture. If a history fails to load, the previous one stays open. Compact indexes of the four most recently opened histories are kept so reopening them is fast.
 
 Details show headers and metadata first; bodies load only when you open **Raw**, **Body**, or **WebSocket**. When you switch rows, the previous view stays for up to 180 ms, with its content actions disabled, so fast reads do not flash a spinner. Slower reads show a loading indicator.

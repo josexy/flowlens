@@ -33,6 +33,10 @@ type Host struct {
 	ShowPythonHelp func()
 	// SaveTab saves a request tab, asking where when it is new.
 	SaveTab func(key string)
+	// SaveCapture saves the current capture to history and starts a new session.
+	SaveCapture func()
+	// CanSaveCapture reports whether the current capture can be saved now.
+	CanSaveCapture func() bool
 	// Dialogs, when set, builds dialogs of the tab strip.
 	Dialogs func(c *ui.Context, theme nui.Theme)
 	// Inspect is what the shared viewers need.
