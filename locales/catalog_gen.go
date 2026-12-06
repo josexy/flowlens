@@ -1700,13 +1700,13 @@ func (msgs Messages) ContextMenuTrafficTableResendN(n string) string {
 	return Catalog.Format(msgs.locale, "contextMenuTrafficTableResendN", map[string]any{"n": n})
 }
 
-// ContextMenuTrafficTableShowDetails says "View Details"
+// ContextMenuTrafficTableShowDetails says "View"
 // in the language the app shows.
 func ContextMenuTrafficTableShowDetails() string {
 	return In(i18n.Locale()).ContextMenuTrafficTableShowDetails()
 }
 
-// ContextMenuTrafficTableShowDetails says "View Details"
+// ContextMenuTrafficTableShowDetails says "View"
 // in the language of msgs.
 func (msgs Messages) ContextMenuTrafficTableShowDetails() string {
 	return Catalog.Format(msgs.locale, "contextMenuTrafficTableShowDetails", nil)

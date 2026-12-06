@@ -1096,7 +1096,7 @@
   "contextMenuTrafficTableHighlightYellow": "Yellow",
   "contextMenuTrafficTableResend": "Resend",
   "contextMenuTrafficTableResendN": "Resend {n} Time(s)",
-  "contextMenuTrafficTableShowDetails": "View Details",
+  "contextMenuTrafficTableShowDetails": "View",
   "detailAlpn": "ALPN",
   "detailBodyCopied": "Body copied",
   "detailBodyCopyFailed": "Failed to copy body: {error}",

@@ -156,7 +156,7 @@
   "contextMenuTrafficTableHighlightYellow": "黄色",
   "contextMenuTrafficTableResend": "重发",
   "contextMenuTrafficTableResendN": "重发 {n} 次",
-  "contextMenuTrafficTableShowDetails": "查看详情",
+  "contextMenuTrafficTableShowDetails": "查看",
   "detailAlpn": "ALPN 协议",
   "detailBodyCopied": "内容已复制",
   "detailBodyCopyFailed": "复制内容失败：{error}",

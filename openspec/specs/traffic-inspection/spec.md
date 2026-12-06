@@ -315,9 +315,9 @@ The panel SHALL show the focused entry with applicable request tabs Overview, Ra
 - **WHEN** the user Ctrl-clicks on Windows/Linux or Cmd-clicks on macOS to change selection
 - **THEN** the modifier changes selection without acting as a panel visibility toggle; an empty selection still closes details
 
-#### Scenario: Show item
-- **WHEN** one row is selected and the user chooses Show from its context menu
-- **THEN** the panel opens for that row; Show remains unavailable for multiple selection
+#### Scenario: View item
+- **WHEN** one row is selected and the user chooses View from its context menu
+- **THEN** the panel opens for that row; View remains unavailable for multiple selection
 
 #### Scenario: Closing explicitly
 - **WHEN** the user activates the panel's close action

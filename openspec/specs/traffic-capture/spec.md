@@ -138,7 +138,7 @@ Scrolling the traffic table SHALL stay responsive at the retained entry limit, i
 - **AND** this behavior is preserved in both themes and interface languages, including an empty table or a table with no visible data columns
 
 ### Requirement: Row actions
-The row context menu SHALL offer Show, Copy as cURL, Copy (Target, URL, Domain, Path, Server IP, Client IP, Server Address, Client Address, Row), Export, Edit, Resend, Resend N Times, Highlight (Red, Orange, Yellow, Green, Blue, Purple, Clear), and Delete.
+The row context menu SHALL offer View, Copy as cURL, Copy (Target, URL, Domain, Path, Server IP, Client IP, Server Address, Client Address, Row), Export, Edit, Resend, Resend N Times, Highlight (Red, Orange, Yellow, Green, Blue, Purple, Clear), and Delete.
 
 #### Scenario: Resend N times
 - **WHEN** the user resends an entry N times with N from 1 to 1000

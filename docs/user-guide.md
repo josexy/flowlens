@@ -97,7 +97,7 @@ Capture, Request Editor, resend, and WebSocket connections share up to 1,024 suc
 
 - **Columns:** Click a header, or `Tab` to it and press `Enter`/`Space`, to sort ascending, descending, then unsorted. Drag dividers to resize. Widths, order, and visibility save automatically. Path initially fills available space; manually resized columns keep their widths, with horizontal scrolling when needed.
 - **Selection:** Click selects a row; `Ctrl`-click (`Cmd` on macOS) toggles it; `Shift`-click selects a range. With table focus, use arrows to move, `Shift`+arrows to extend, and `Primary+A` to select all.
-- **Details:** Double-click without modifiers to toggle details, or use `Enter` / **Show** to open them. Changing selection updates an open panel. **Close details** preserves selection and returns focus to the table; deselecting the last row closes details.
+- **Details:** Double-click without modifiers to toggle details, or use `Enter` / **View** to open them. Changing selection updates an open panel. **Close details** preserves selection and returns focus to the table; deselecting the last row closes details.
 - **Long values:** Shortened cells end in `…`. Copy or inspect the record for full values; search, sorting, and exports use the complete record.
 - **Cleanup:** Clearing/restarting capture releases its view caches. Closing details or changing records releases the previous viewer; reopening reloads it. Stopping the proxy keeps captured records. See [memory use](#check-flowlens-memory-use) for delayed OS memory recovery.
 - **Exports:** Capture/history menus export all or selected entries as CSV/HAR. Row menus also save individual requests, responses, headers, bodies, or combined exchanges.
