@@ -752,7 +752,7 @@
   "settingsRemoveDomainFilter": "删除域名",
   "settingsRemoveRootCa": "删除 Root CA",
   "settingsReset": "恢复默认",
-  "settingsRedactHarLabel": "导出 HAR 时脱敏敏感数据",
+  "settingsRedactHarLabel": "HAR 导出脱敏",
   "settingsRestartReasonListenAddressChanged": "监听地址",
   "settingsRestartReasonMitmCaChanged": "MITM CA",
   "settingsRestartReasonProxyModeChanged": "代理模式",

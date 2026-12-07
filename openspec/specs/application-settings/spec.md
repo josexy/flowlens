@@ -152,7 +152,7 @@ Storage settings SHALL configure the body cache threshold, WebSocket message ret
 - **THEN** the error is shown, and windows still refresh the history list, request file references, and process icons for what was removed
 
 ### Requirement: HAR export redaction setting
-The Storage section SHALL include an Export group with a **Redact sensitive data in HAR exports** switch, which is off by default. The saved value SHALL persist across restarts and return to off when settings are reset to defaults. It SHALL apply to HAR exports started after it is saved; an unsaved change SHALL NOT affect exports.
+The Storage section SHALL include an Export group with a **Redact HAR Exports** switch, which is off by default. The saved value SHALL persist across restarts and return to off when settings are reset to defaults. It SHALL apply to HAR exports started after it is saved; an unsaved change SHALL NOT affect exports.
 
 #### Scenario: First launch and upgrade
 - **WHEN** FlowLens starts with no saved export settings, including after upgrading from a build without this setting

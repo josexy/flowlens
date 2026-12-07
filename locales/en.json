@@ -1712,7 +1712,7 @@
   "settingsRemoveDomainFilter": "Remove Domain",
   "settingsRemoveRootCa": "Remove Root CA",
   "settingsReset": "Restore Defaults",
-  "settingsRedactHarLabel": "Redact Sensitive Data in HAR Exports",
+  "settingsRedactHarLabel": "Redact HAR Exports",
   "settingsRestartReasonListenAddressChanged": "listen address",
   "settingsRestartReasonMitmCaChanged": "MITM CA",
   "settingsRestartReasonProxyModeChanged": "proxy mode",

@@ -7926,11 +7926,11 @@ func (msgs Messages) SettingsReset() string {
 	return Catalog.Format(msgs.locale, "settingsReset", nil)
 }
 
-// SettingsRedactHarLabel says "Redact Sensitive Data in HAR Exports"
+// SettingsRedactHarLabel says "Redact HAR Exports"
 // in the language the app shows.
 func SettingsRedactHarLabel() string { return In(i18n.Locale()).SettingsRedactHarLabel() }
 
-// SettingsRedactHarLabel says "Redact Sensitive Data in HAR Exports"
+// SettingsRedactHarLabel says "Redact HAR Exports"
 // in the language of msgs.
 func (msgs Messages) SettingsRedactHarLabel() string {
 	return Catalog.Format(msgs.locale, "settingsRedactHarLabel", nil)

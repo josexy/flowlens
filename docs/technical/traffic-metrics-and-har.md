@@ -50,7 +50,7 @@ HAR exports stream to a temporary file in the destination directory and atomical
 
 ### Redaction
 
-The **Redact Sensitive Data in HAR Exports** setting (**Settings > Storage > Export**) is off by default. When it is on, capture and saved-history HAR exports redact every exported entry. Each export reads the saved value once, when it starts. CSV, Request, Response, Headers, Body, and Request + Response exports are never redacted.
+The **Redact HAR Exports** setting (**Settings > Storage > Export**) is off by default. When it is on, capture and saved-history HAR exports redact every exported entry. Each export reads the saved value once, when it starts. CSV, Request, Response, Headers, Body, and Request + Response exports are never redacted.
 
 - **Names:** One fixed list, compared case-insensitively after removing `-`, `_`, and `.`. A name matches when it equals `auth`, `pwd`, `otp`, `session`, `csrf`, `xsrf`, `jwt`, `assertion`, `codeverifier`, or `cookie`, or ends with `authorization`, `token`, `secret`, `password`, `passwd`, `passcode`, `apikey`, `privatekey`, `signature`, `credential`, or `sessionid`. URL query, fragment, and form parameters also match `code`, `key`, and `sig`. For example, `access_token` and `X-Amz-Security-Token` match, while `token_type`, `Sec-WebSocket-Key`, and `Access-Control-Allow-Credentials` do not.
 - **Headers:** Matching header values become `[REDACTED]`. `Authorization`-style values keep their scheme word, as in `Bearer [REDACTED]`. `Cookie` and `Set-Cookie` keep cookie names and `Set-Cookie` attributes and replace only cookie values, so the `cookies` arrays agree with the headers. Header names, casing, order, duplicates, and empty values are unchanged.
