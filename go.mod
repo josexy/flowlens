@@ -14,7 +14,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/josexy/logx v0.0.0-20260618062928-f91144c33007
 	github.com/josexy/mitmproxy-go/v2 v2.0.5-0.20261202112248-ca39bd20eb2a
-	github.com/josexy/nuxt-ui-go v0.2.1-0.20261202065400-5d52a193a7d9
+	github.com/josexy/nuxt-ui-go v0.3.1-0.20261207114019-6d4e5efc5aa2
 	github.com/josexy/websocket v0.0.0-20260820071228-412d0f6b5891
 	github.com/josexy/xhttp v0.0.0-20261202071754-6de8a05fea2c
 	github.com/klauspost/compress v1.20.5

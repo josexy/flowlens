@@ -353,6 +353,52 @@ func TestWebSocketMessageDetailContent(t *testing.T) {
 	}
 }
 
+func TestRenderWebSocketMessageMenuHover(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dark=%v", dark), func(t *testing.T) {
+			f := wsFixture(t, &proxyservice.WebSocketMessage{Direction: "receive", MsgType: "binary", Data: "\x01\x02\x03", DataSize: 3})
+			mode := apptheme.ModeLight
+			if dark {
+				mode = apptheme.ModeDark
+			}
+			if err := f.settings.SetThemeMode(mode); err != nil {
+				t.Fatal(err)
+			}
+			f.openMessage(locales.WorkspaceWebsocketClientBinarySize("3"))
+			hex := f.panel.messages.hex
+			hex.anchor, hex.focus, hex.hasChoice = 0, 1, true
+			f.settle()
+			row, ok := f.tester.Find("01 02 03")
+			if !ok {
+				t.Fatal("missing hex row")
+			}
+			f.tester.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+			f.tester.Advance(time.Second)
+			f.settle()
+			item, ok := menutest.Item(f.tester, locales.DetailHexCopyHex())
+			if !ok || item.Disabled {
+				t.Fatal("missing enabled Copy HEX item")
+			}
+			x, y := item.Bounds.X+item.Bounds.W-8, item.Bounds.Y+item.Bounds.H/2
+			before := f.tester.Image().RGBAAt(int(x), int(y))
+			f.tester.Move(x, y)
+			f.tester.Advance(time.Second)
+			f.settle()
+			after := f.tester.Image().RGBAAt(int(x), int(y))
+			rendertest.Shoot(t, f.tester, fmt.Sprintf("websocket-menu-hover-dark-%v", dark))
+			item, _ = menutest.Item(f.tester, locales.DetailHexCopyHex())
+			if before == after || !item.Focused {
+				t.Fatalf("hover did not change menu background: %v; focused=%v", after, item.Focused)
+			}
+			f.tester.Key(0, ui.KeyEnter)
+			f.settle()
+			if f.tester.Clipboard() != "01 02" || hex.menu.Open || !f.panel.messages.open {
+				t.Fatal("keyboard copy did not close only the menu and copy the selected bytes")
+			}
+		})
+	}
+}
+
 func TestWebSocketMessageFileNames(t *testing.T) {
 	f := wsFixture(t,
 		&proxyservice.WebSocketMessage{Direction: "receive", MsgType: "text", Data: "hello", DataSize: 5},

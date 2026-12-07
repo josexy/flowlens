@@ -32,8 +32,8 @@ github.com/josexy/logx v0.0.0-20260618062928-f91144c33007 h1:53fOxCpLT4ZcWODKnTc
 github.com/josexy/logx v0.0.0-20260618062928-f91144c33007/go.mod h1:dZakDU2uhWtbYSWuMkekb3ZfJMTEVvYWc1SsP0SYaIM=
 github.com/josexy/mitmproxy-go/v2 v2.0.5-0.20261202112248-ca39bd20eb2a h1:/Sp7/2FMKbzr530s55VtP2KSVv/BWR/4n3/Gt7Y4qvQ=
 github.com/josexy/mitmproxy-go/v2 v2.0.5-0.20261202112248-ca39bd20eb2a/go.mod h1:RYsIVteGW4FXARx8v21mPKnxNgE3WeypGb4tBltp9cw=
-github.com/josexy/nuxt-ui-go v0.2.1-0.20261202065400-5d52a193a7d9 h1:zHLY4aZqAJ2YyXHdXZTPpita6SPava2Pa1xB922T51c=
-github.com/josexy/nuxt-ui-go v0.2.1-0.20261202065400-5d52a193a7d9/go.mod h1:am1U6/5EfnOchGYqJcn5bJx+cNHE897uV/OFzU8ok2Y=
+github.com/josexy/nuxt-ui-go v0.3.1-0.20261207114019-6d4e5efc5aa2 h1:3BBweV2luBr0u0aste4+tk6ZGNXFkDXvr5OwKN7gk/4=
+github.com/josexy/nuxt-ui-go v0.3.1-0.20261207114019-6d4e5efc5aa2/go.mod h1:am1U6/5EfnOchGYqJcn5bJx+cNHE897uV/OFzU8ok2Y=
 github.com/josexy/websocket v0.0.0-20260820071228-412d0f6b5891 h1:nPBBheHXDAwthl/Eatf8WXNzrqMnqIqFm5tU8uMT47o=
 github.com/josexy/websocket v0.0.0-20260820071228-412d0f6b5891/go.mod h1:e/m0+ie/tpugMyeeitiYrJTsa8gal1Xu7WNq6VMqqUQ=
 github.com/josexy/xhttp v0.0.0-20261202071754-6de8a05fea2c h1:Lc2g+LhyiKrSdPvytaUTri+zKTqHIv94FvmP4izHJkU=
