@@ -307,7 +307,6 @@ func (p *Panel) requestPane(c *ui.Context, theme nui.Theme, entry *logic.Traffic
 			case tabRequestHeaders:
 				p.headersPane(c, theme, headersPaneOptions{
 					title: locales.WorkspaceHttpRequestRequestHeaderList(), fields: headers, sort: &p.requestSort,
-					warning: truncatedHeaders(entry.Request), orderUnavailable: entry.Request != nil && entry.Request.HeaderOrderUnavailable,
 					jsonLabel: locales.DetailCopyRequestHeadersJson(), sortLabel: locales.DetailSortRequestHeaders(), textLabel: locales.DetailCopyRequestHeadersText(),
 					jsonCopied: locales.DetailRequestHeadersCopiedJson(), textCopied: locales.DetailRequestHeadersCopiedText(), sorted: locales.DetailRequestHeadersSortedState,
 				})
@@ -414,11 +413,11 @@ func (p *Panel) responsePane(c *ui.Context, theme nui.Theme, entry *logic.Traffi
 			case tabResponseRaw:
 				p.responseRawPane(c, theme, entry)
 			case tabResponseCookies:
-				p.responseCookiesPane(c, theme, headers, truncatedHeaders(entry.Response))
+				p.responseCookiesPane(c, theme, headers)
 			case tabResponseTrailer:
 				p.headersPane(c, theme, headersPaneOptions{
 					title: locales.DetailResponseTrailerList(), fields: trailers, sort: &p.trailerSort,
-					warning: truncatedTrailers(entry.Response), orderUnavailable: entry.Response != nil && entry.Response.TrailerOrderUnavailable,
+					warning:   truncatedTrailers(entry.Response),
 					jsonLabel: locales.DetailCopyResponseTrailersJson(), sortLabel: locales.DetailSortResponseTrailers(), textLabel: locales.DetailCopyResponseTrailersText(),
 					jsonCopied: locales.DetailResponseTrailersCopiedJson(), textCopied: locales.DetailResponseTrailersCopiedText(), sorted: locales.DetailResponseTrailersSortedState,
 				})
@@ -427,7 +426,6 @@ func (p *Panel) responsePane(c *ui.Context, theme nui.Theme, entry *logic.Traffi
 			default:
 				p.headersPane(c, theme, headersPaneOptions{
 					title: locales.WorkspaceHttpRequestResponseHeaderList(), fields: headers, sort: &p.responseSort,
-					warning: truncatedHeaders(entry.Response), orderUnavailable: entry.Response != nil && entry.Response.HeaderOrderUnavailable,
 					jsonLabel: locales.DetailCopyResponseHeadersJson(), sortLabel: locales.DetailSortResponseHeaders(), textLabel: locales.DetailCopyResponseHeadersText(),
 					jsonCopied: locales.DetailResponseHeadersCopiedJson(), textCopied: locales.DetailResponseHeadersCopiedText(), sorted: locales.DetailResponseHeadersSortedState,
 				})
@@ -453,13 +451,6 @@ func (p *Panel) errorPane(c *ui.Context, theme nui.Theme, entry *logic.TrafficEn
 		ui.Text(c, logic.FormatTimeRFC3339(entry.Error.Timestamp)).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
 		ui.Text(c, entry.Error.Error).Selectable().FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Error)
 	})
-}
-
-func truncatedHeaders(message *proxyservice.HTTPMessage) string {
-	if message != nil && message.HeadersTruncated {
-		return locales.DetailHeaderFieldsTruncated()
-	}
-	return ""
 }
 
 func truncatedTrailers(message *proxyservice.HTTPMessage) string {

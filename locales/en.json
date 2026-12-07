@@ -1178,8 +1178,6 @@
   "detailCopyResponseTrailersText": "Copy trailers as text",
   "detailCopySetCookieHeader": "Copy Set-Cookie headers",
   "detailFormatted": "Fmt",
-  "detailHeaderFieldsTruncated": "Header block truncated; fields or order may be incomplete.",
-  "detailHeaderOrderUnavailable": "Wire order was not recorded; normalized fields are shown.",
   "detailHeaderSortAsc": "ascending",
   "detailHeaderSortDefault": "original order",
   "detailHeaderSortDesc": "descending",

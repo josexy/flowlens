@@ -2330,26 +2330,6 @@ func (msgs Messages) DetailFormatted() string {
 	return Catalog.Format(msgs.locale, "detailFormatted", nil)
 }
 
-// DetailHeaderFieldsTruncated says "Header block truncated; fields or order may be incomplete."
-// in the language the app shows.
-func DetailHeaderFieldsTruncated() string { return In(i18n.Locale()).DetailHeaderFieldsTruncated() }
-
-// DetailHeaderFieldsTruncated says "Header block truncated; fields or order may be incomplete."
-// in the language of msgs.
-func (msgs Messages) DetailHeaderFieldsTruncated() string {
-	return Catalog.Format(msgs.locale, "detailHeaderFieldsTruncated", nil)
-}
-
-// DetailHeaderOrderUnavailable says "Wire order was not recorded; normalized fields are shown."
-// in the language the app shows.
-func DetailHeaderOrderUnavailable() string { return In(i18n.Locale()).DetailHeaderOrderUnavailable() }
-
-// DetailHeaderOrderUnavailable says "Wire order was not recorded; normalized fields are shown."
-// in the language of msgs.
-func (msgs Messages) DetailHeaderOrderUnavailable() string {
-	return Catalog.Format(msgs.locale, "detailHeaderOrderUnavailable", nil)
-}
-
 // DetailHeaderSortAsc says "ascending"
 // in the language the app shows.
 func DetailHeaderSortAsc() string { return In(i18n.Locale()).DetailHeaderSortAsc() }

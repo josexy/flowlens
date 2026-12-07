@@ -13,17 +13,16 @@ import (
 )
 
 type headersPaneOptions struct {
-	title            string
-	fields           []logic.HeaderField
-	sort             *logic.HeaderSortOrder
-	warning          string
-	orderUnavailable bool
-	jsonLabel        string
-	sortLabel        string
-	textLabel        string
-	jsonCopied       string
-	textCopied       string
-	sorted           func(string) string
+	title      string
+	fields     []logic.HeaderField
+	sort       *logic.HeaderSortOrder
+	warning    string
+	jsonLabel  string
+	sortLabel  string
+	textLabel  string
+	jsonCopied string
+	textCopied string
+	sorted     func(string) string
 }
 
 func nextHeaderSort(order logic.HeaderSortOrder) logic.HeaderSortOrder {
@@ -92,9 +91,6 @@ func (p *Panel) headersPane(c *ui.Context, theme nui.Theme, options headersPaneO
 			fieldsTable(c, theme, options.title, display, nil)
 		}
 		widgets.PaneWarning(c, theme, options.warning)
-		if options.orderUnavailable {
-			widgets.PaneWarning(c, theme, locales.DetailHeaderOrderUnavailable())
-		}
 	})
 }
 
@@ -130,7 +126,7 @@ func (p *Panel) requestCookiesPane(c *ui.Context, theme nui.Theme, headers []log
 	})
 }
 
-func (p *Panel) responseCookiesPane(c *ui.Context, theme nui.Theme, headers []logic.HeaderField, warning string) {
+func (p *Panel) responseCookiesPane(c *ui.Context, theme nui.Theme, headers []logic.HeaderField) {
 	cookies := logic.ParseResponseCookies(headers)
 	raw := logic.FormatHeaderFieldsAsText(logic.CookieHeaderFields(headers, "set-cookie"))
 	ui.Column(c).Fill().MinHeight(0).Children(func() {
@@ -148,7 +144,6 @@ func (p *Panel) responseCookiesPane(c *ui.Context, theme nui.Theme, headers []lo
 				p.cookieAttributes(c, theme, index, cookies[index])
 			})
 		}
-		widgets.PaneWarning(c, theme, warning)
 	})
 }
 
@@ -266,10 +261,10 @@ func NewCookieList(deps Dependencies) *CookieList {
 }
 
 // Build shows the cookies in headers.
-func (l *CookieList) Build(c *ui.Context, theme nui.Theme, headers []logic.HeaderField, warning string) {
+func (l *CookieList) Build(c *ui.Context, theme nui.Theme, headers []logic.HeaderField) {
 	if l.panel.clipboard != nil {
 		c.WriteClipboard(*l.panel.clipboard)
 		l.panel.clipboard = nil
 	}
-	l.panel.responseCookiesPane(c, theme, headers, warning)
+	l.panel.responseCookiesPane(c, theme, headers)
 }

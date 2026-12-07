@@ -513,15 +513,6 @@ func TestHeadersKeepOrderDuplicatesAndCase(t *testing.T) {
 	}
 }
 
-func TestHeaderNotices(t *testing.T) {
-	entry := httpEntry()
-	entry.Response.HeadersTruncated = true
-	entry.Response.HeaderOrderUnavailable = true
-	f := newFixture(t, entry, &proxyservice.TrafficBodyView{})
-	f.has(locales.DetailHeaderFieldsTruncated())
-	f.has(locales.DetailHeaderOrderUnavailable())
-}
-
 func TestQueryAndCookiePanes(t *testing.T) {
 	f := newFixture(t, httpEntry(), &proxyservice.TrafficBodyView{})
 	f.click("Query(1)")

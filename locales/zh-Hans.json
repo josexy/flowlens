@@ -218,8 +218,6 @@
   "detailCopyResponseTrailersText": "复制 Trailer 为文本",
   "detailCopySetCookieHeader": "复制 Set-Cookie Header",
   "detailFormatted": "Fmt",
-  "detailHeaderFieldsTruncated": "头部块已截断，字段或顺序可能不完整。",
-  "detailHeaderOrderUnavailable": "未记录原始头部顺序，当前显示规范化后的字段。",
   "detailHeaderSortAsc": "升序",
   "detailHeaderSortDefault": "原始顺序",
   "detailHeaderSortDesc": "降序",
