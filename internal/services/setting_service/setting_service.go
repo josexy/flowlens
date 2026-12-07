@@ -1035,6 +1035,9 @@ func (s *SettingService) setupDefaultSettingsLocked() {
 	} else {
 		sanitizePythonPluginConfig(s.settings.PythonPluginConfig)
 	}
+	if s.settings.ExportConfig == nil {
+		s.settings.ExportConfig = &ExportConfig{}
+	}
 	sanitizeShortcutSettings(s.settings)
 	s.publishProcessAttributionStateLocked()
 }

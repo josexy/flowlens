@@ -19,13 +19,13 @@ const (
 	harFormMaxParams = 1000
 )
 
-func writeHARPostData(w io.Writer, request harRequest, body HARBody) error {
+func writeHARPostData(w io.Writer, request harRequest, body HARBody, options HARWriteOptions) error {
 	contentType := firstHARHeaderValue(request.Headers, "Content-Type")
 	mediaType, attributes, err := mime.ParseMediaType(contentType)
 	if err == nil && request.Status == "completed" && body.size() <= harFormMaxBytes &&
 		(mediaType == "application/x-www-form-urlencoded" || mediaType == "multipart/form-data") {
 		var data []byte
-		data, body, err = inspectHARFormBody(body)
+		data, body, err = inspectHARBody(body, harFormMaxBytes)
 		if err != nil {
 			return fmt.Errorf("har: read form body: %w", err)
 		}
@@ -39,28 +39,38 @@ func writeHARPostData(w io.Writer, request harRequest, body HARBody) error {
 			}
 		}
 		if params != nil {
+			if options.Redact {
+				redactHARPostParams(params)
+			}
 			// HAR text and params are mutually exclusive. A binary part uses the
 			// same explicit _encoding extension as a raw binary request body.
 			return writeHARStructuredPostData(w, contentType, params)
 		}
 	}
+	if options.Redact && harJSONMediaType(contentType) {
+		if body, err = redactHARJSONBody(body); err != nil {
+			return fmt.Errorf("har: read JSON body: %w", err)
+		}
+	}
 	return writeHARBodyObject(w, contentType, body, "_encoding")
 }
 
-// The returned body can always replay the inspected prefix on fallback, even
-// when its original reader cannot seek. The caller still owns that reader.
-func inspectHARFormBody(body HARBody) ([]byte, HARBody, error) {
+// inspectHARBody returns the whole body when it is at most limit bytes, or
+// nil data otherwise. The returned body can always replay the inspected
+// prefix on fallback, even when its original reader cannot seek. The caller
+// still owns that reader.
+func inspectHARBody(body HARBody, limit int) ([]byte, HARBody, error) {
 	if body.Reader == nil {
-		if len(body.Data) > harFormMaxBytes {
+		if len(body.Data) > limit {
 			return nil, body, nil
 		}
 		return body.Data, body, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(body.Reader, harFormMaxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(body.Reader, int64(limit)+1))
 	if err != nil {
 		return nil, body, err
 	}
-	if len(data) > harFormMaxBytes {
+	if len(data) > limit {
 		body.Reader = io.NopCloser(io.MultiReader(bytes.NewReader(data), body.Reader))
 		return nil, body, nil
 	}

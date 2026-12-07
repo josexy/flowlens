@@ -350,7 +350,7 @@ func (p *socketPane) rightPanel(c *ui.Context, theme nui.Theme) {
 				}
 				errorCard(c, theme, p.editor, locales.WorkspaceWebsocketClientResponseErrorTitle(), locales.WorkspaceWebsocketClientResponseErrorDescription(), locales.WorkspaceWebsocketClientResponseErrorSummary(), details, locales.WorkspaceWebsocketClientCopyResponseErrorSummary(), locales.WorkspaceWebsocketClientResponseErrorSummaryCopied())
 			case socketTabResponseCookies:
-				p.cookiesView.Build(c, theme, fields, "")
+				p.cookiesView.Build(c, theme, fields)
 			case socketTabResponse:
 				p.stream.Build(c, theme, false)
 			default:

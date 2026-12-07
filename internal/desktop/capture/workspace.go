@@ -102,7 +102,7 @@ type Workspace struct {
 func New(data *store.Store, host Host, dispatcher *shortcuts.Dispatcher, notifier *widgets.Notifier, confirm *widgets.ConfirmDialog, icons *widgets.ProcessIcons) *Workspace {
 	w := &Workspace{Data: data, Host: host, Dispatcher: dispatcher, Notifier: notifier, Confirm: confirm, historyCursor: -1}
 	if host.Export != nil {
-		w.exporter = &Exporter{Host: *host.Export, Runtime: data.Runtime, Notifier: notifier}
+		w.exporter = &Exporter{Host: *host.Export, Runtime: data.Runtime, Notifier: notifier, RedactHAR: data.Settings.RedactHARExports}
 	}
 	deps := TableDependencies{
 		OpenBreakpoint: host.OpenBreakpoint,

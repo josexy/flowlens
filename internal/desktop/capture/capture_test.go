@@ -205,6 +205,7 @@ type fixture struct {
 	block          chan struct{}
 	opened         []uint64
 	exported       []string
+	harRedact      []bool
 	showCategories bool
 	pickedName     string
 	savePath       string
@@ -362,13 +363,15 @@ func (f *fixture) exportHost() *ExportHost {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.exported = append(f.exported, fmt.Sprintf("har:%s:%v", request.Path, request.TrafficIDs))
-			return proxyservice.HARWriteResult{Exported: 1}, nil
+			f.harRedact = append(f.harRedact, request.Redact)
+			return proxyservice.HARWriteResult{Exported: 1, Redacted: request.Redact}, nil
 		},
 		ExportHistoryHAR: func(request historyservice.HARExportRequest) (proxyservice.HARWriteResult, error) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.exported = append(f.exported, fmt.Sprintf("history-har:%s:%s", request.Key, request.Path))
-			return proxyservice.HARWriteResult{Exported: 1}, nil
+			f.harRedact = append(f.harRedact, request.Redact)
+			return proxyservice.HARWriteResult{Exported: 1, Redacted: request.Redact}, nil
 		},
 		PickSavePath: func(filename, _, _ string) (string, error) {
 			f.mu.Lock()

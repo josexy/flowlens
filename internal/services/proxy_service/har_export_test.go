@@ -16,83 +16,13 @@ import (
 )
 
 func TestWriteHARHTTP2TimingAndSizeGolden(t *testing.T) {
-	requestFields := []HTTPHeaderField{
-		{Name: ":method", Value: "GET"},
-		{Name: ":authority", Value: "ifconfig.co"},
-		{Name: ":path", Value: "/json"},
-		{Name: ":scheme", Value: "https"},
-		{Name: "user-agent", Value: "curl/8.10.1"},
-		{Name: "accept", Value: "*/*"},
-	}
-	responseFields := []HTTPHeaderField{
-		{Name: ":status", Value: "200"},
-		{Name: "date", Value: "Wed, 12 Aug 2026 09:56:02 GMT"},
-		{Name: "content-type", Value: "application/json"},
-		{Name: "content-length", Value: "425"},
-		{Name: "server", Value: "cloudflare"},
-		{Name: "nel", Value: `{"report_to":"cf-nel","success_fraction":0.0,"max_age":604800}`},
-		{Name: "cf-cache-status", Value: "DYNAMIC"},
-		{Name: "report-to", Value: `{"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=7pfuxztdjX027zNu%2B9SuWNezryy3CWUx2pDiA5B3hccBsyaV50VyZrPBmJUYguU2ZaAdi7wctnLvPTN%2FzZXE1S1FppyTYYxrmtoNVPFoHTxckPO5Sh%2BOIIW43MZrlg%3D%3D"}]}`},
-		{Name: "cf-ray", Value: "a29e9b9b8f94339e-AMS"},
-		{Name: "alt-svc", Value: `h3=":443"; ma=86400`},
-	}
-	requestStart := int64(1786528561341480)
-	responseEnd := int64(1786528562077416)
-	connectionTime := time.UnixMilli(1786528560782)
-	entry := &TrafficEntry{
-		ID:         42,
-		Type:       "https",
-		StartedAt:  time.UnixMicro(requestStart),
-		Method:     "GET",
-		URL:        "https://ifconfig.co/json",
-		Host:       "ifconfig.co",
-		Path:       "/json",
-		StatusCode: 200,
-		Status:     "200 OK",
-		Request: &HTTPMessage{
-			Proto:        "HTTP/2.0",
-			HeaderFields: requestFields,
-			Metrics: &HTTPMessageMetrics{
-				StartedAtMicros: requestStart,
-				EndedAtMicros:   1786528561342064,
-				HeaderSize:      79,
-				BodySize:        0,
-				State:           HTTPMessageStateCompleted,
-			},
-		},
-		Response: &HTTPMessage{
-			Proto:        "HTTP/2.0",
-			HeaderFields: responseFields,
-			Metrics: &HTTPMessageMetrics{
-				StartedAtMicros: 1786528562069874,
-				EndedAtMicros:   responseEnd,
-				HeaderSize:      533,
-				BodySize:        425,
-				State:           HTTPMessageStateCompleted,
-			},
-		},
-		Metadata: &Metadata{
-			LocalSourceAddr:               "127.0.0.1:63975",
-			LocalDestinationAddr:          "127.0.0.1:9080",
-			RemoteSourceAddr:              "192.0.2.20:55123",
-			RemoteDestinationAddr:         "104.21.54.91:443",
-			LocalConnectionEstablishedAt:  connectionTime,
-			RemoteConnectionEstablishedAt: connectionTime,
-			Process: &ProcessInfo{
-				PID:            25420,
-				DisplayName:    "curlx",
-				ProcessName:    "curlx.exe",
-				ExecutablePath: `D:\curl\curlx.exe`,
-			},
-		},
-	}
+	input := harHTTP2GoldenInput()
+	requestStart := harHTTP2GoldenRequestStart
+	responseEnd := input.Entry.Response.Metrics.EndedAtMicros
+	connectionTime := input.Entry.Metadata.LocalConnectionEstablishedAt
 
 	var output bytes.Buffer
-	result, err := WriteHAR(&output, "1.2.0-test", []HARExportEntry{{
-		Entry:        entry,
-		RequestBody:  HARBody{Available: true},
-		ResponseBody: HARBody{Data: bytes.Repeat([]byte("x"), 425), Available: true},
-	}})
+	result, err := WriteHAR(&output, "1.2.0-test", []HARExportEntry{input}, HARWriteOptions{})
 	if err != nil {
 		t.Fatalf("WriteHAR: %v", err)
 	}
@@ -149,62 +79,8 @@ func TestWriteHARHTTP2TimingAndSizeGolden(t *testing.T) {
 }
 
 func TestWriteHARBinaryAndIncompleteFallbacks(t *testing.T) {
-	requestFields := []HTTPHeaderField{
-		{Name: "Content-Type", Value: "application/octet-stream"},
-		{Name: "Cookie", Value: "a=1; empty="},
-		{Name: "Authorization", Value: "Bearer secret"},
-	}
-	responseFields := []HTTPHeaderField{
-		{Name: "Content-Type", Value: "application/octet-stream"},
-		{Name: "Set-Cookie", Value: "sid=abc; Path=/; HttpOnly; Secure"},
-	}
-	entry := &TrafficEntry{
-		Type:       "https",
-		Method:     "POST",
-		URL:        "https://example.test/upload?a=1&a=&plus=x+y&encoded=%2F",
-		StatusCode: 200,
-		Status:     "200 OK",
-		Request: &HTTPMessage{Proto: "HTTP/1.1", HeaderFields: requestFields, Metrics: &HTTPMessageMetrics{
-			StartedAtMicros: 1_000_000,
-			EndedAtMicros:   1_000_100,
-
-			BodySize: 2,
-			State:    HTTPMessageStateCompleted,
-		}},
-		Response: &HTTPMessage{Proto: "HTTP/1.1", HeaderFields: responseFields, Metrics: &HTTPMessageMetrics{
-			StartedAtMicros: 1_001_000,
-			EndedAtMicros:   -1,
-
-			BodySize: 2,
-			State:    HTTPMessageStatePending,
-		}},
-	}
-	entry.Request.Metrics.HeaderSize = logicalHTTPRequestHeaderSize(entry)
-	entry.Response.Metrics.HeaderSize = logicalHTTPResponseHeaderSize(entry)
-	missingEntry := &TrafficEntry{
-		Type:       "http",
-		Method:     "GET",
-		URL:        "http://example.test/missing",
-		StatusCode: 200,
-		Status:     "200 OK",
-		Request: &HTTPMessage{Proto: "HTTP/1.1", Metrics: &HTTPMessageMetrics{
-			StartedAtMicros: 2_000_000, EndedAtMicros: 2_000_010, HeaderSize: 0, BodySize: 0, State: HTTPMessageStateCompleted,
-		}},
-		Response: &HTTPMessage{Proto: "HTTP/1.1", Metrics: &HTTPMessageMetrics{
-			StartedAtMicros: 2_000_020, EndedAtMicros: 2_000_030, HeaderSize: 0, BodySize: 5, State: HTTPMessageStateCompleted,
-		}},
-	}
-
 	var output bytes.Buffer
-	result, err := WriteHAR(&output, "test", []HARExportEntry{
-		{
-			Entry:        entry,
-			RequestBody:  HARBody{Data: []byte{0xff, 0x00}, Encoding: "base64", Available: true},
-			ResponseBody: HARBody{Data: []byte{0xff, 0x7f}, Available: true},
-		},
-		{Entry: missingEntry, RequestBody: HARBody{Available: true}},
-		{Entry: &TrafficEntry{Type: "tcp"}},
-	})
+	result, err := WriteHAR(&output, "test", harBinaryFallbackInputs(), HARWriteOptions{})
 	if err != nil {
 		t.Fatalf("WriteHAR: %v", err)
 	}
@@ -265,7 +141,7 @@ func TestWriteHARStreamsReaderBodiesAndClosesThem(t *testing.T) {
 		Entry:        entry,
 		RequestBody:  HARBody{Available: true},
 		ResponseBody: HARBody{Reader: reader, Size: int64(len(bodyData)), Available: true},
-	}})
+	}}, HARWriteOptions{})
 	if err != nil {
 		t.Fatalf("WriteHAR: %v", err)
 	}
@@ -394,7 +270,7 @@ func benchmarkWriteHARLargeReaderBody(b *testing.B, encoding string) {
 				Encoding:  encoding,
 				Available: true,
 			},
-		}})
+		}}, HARWriteOptions{})
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -431,7 +307,7 @@ func TestWriteHARExportsWebSocketHandshakeAndSkipsRawTCP(t *testing.T) {
 	result, err := WriteHAR(&output, "test", []HARExportEntry{
 		{Entry: ws, RequestBody: HARBody{Available: true}, ResponseBody: HARBody{Available: true}},
 		{Entry: &TrafficEntry{Type: "tcp", RawTCP: &RawTCPTunnelInfo{HostPort: "example.test:443"}}},
-	})
+	}, HARWriteOptions{})
 	if err != nil {
 		t.Fatalf("WriteHAR: %v", err)
 	}
@@ -453,7 +329,7 @@ func TestWriteHARFileAtomicallyReplacesDestination(t *testing.T) {
 	if err := os.WriteFile(target, []byte("old contents"), 0o600); err != nil {
 		t.Fatalf("seed target: %v", err)
 	}
-	result, err := WriteHARFile(target, "test", nil)
+	result, err := WriteHARFile(target, "test", nil, HARWriteOptions{})
 	if err != nil {
 		t.Fatalf("WriteHARFile: %v", err)
 	}
@@ -486,7 +362,7 @@ func TestHARFileWriterStreamsAndCommitsOnlyOnClose(t *testing.T) {
 	if err := os.WriteFile(target, []byte("existing"), 0o600); err != nil {
 		t.Fatalf("seed target: %v", err)
 	}
-	writer, err := NewHARFileWriter(target, `version "quoted"`)
+	writer, err := NewHARFileWriter(target, `version "quoted"`, HARWriteOptions{})
 	if err != nil {
 		t.Fatalf("NewHARFileWriter: %v", err)
 	}
@@ -550,7 +426,7 @@ func TestHARFileWriterAbortAndWriteFailurePreserveDestination(t *testing.T) {
 		if err := os.WriteFile(target, []byte("existing"), 0o600); err != nil {
 			t.Fatalf("seed target: %v", err)
 		}
-		writer, err := NewHARFileWriter(target, "test")
+		writer, err := NewHARFileWriter(target, "test", HARWriteOptions{})
 		if err != nil {
 			t.Fatalf("NewHARFileWriter: %v", err)
 		}
@@ -760,12 +636,12 @@ func TestHARConnectionOwnershipDoesNotDependOnExportOrder(t *testing.T) {
 				inputs = []HARExportEntry{second, first}
 			}
 			var output bytes.Buffer
-			if _, err := WriteHAR(&output, "test", inputs); err != nil {
+			if _, err := WriteHAR(&output, "test", inputs, HARWriteOptions{}); err != nil {
 				t.Fatal(err)
 			}
 			assertHARConnectionOwner(t, output.Bytes())
 			target := filepath.Join(t.TempDir(), "connection.har")
-			if _, err := WriteHARFile(target, "test", inputs); err != nil {
+			if _, err := WriteHARFile(target, "test", inputs, HARWriteOptions{}); err != nil {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(target)

@@ -2330,26 +2330,6 @@ func (msgs Messages) DetailFormatted() string {
 	return Catalog.Format(msgs.locale, "detailFormatted", nil)
 }
 
-// DetailHeaderFieldsTruncated says "Header block truncated; fields or order may be incomplete."
-// in the language the app shows.
-func DetailHeaderFieldsTruncated() string { return In(i18n.Locale()).DetailHeaderFieldsTruncated() }
-
-// DetailHeaderFieldsTruncated says "Header block truncated; fields or order may be incomplete."
-// in the language of msgs.
-func (msgs Messages) DetailHeaderFieldsTruncated() string {
-	return Catalog.Format(msgs.locale, "detailHeaderFieldsTruncated", nil)
-}
-
-// DetailHeaderOrderUnavailable says "Wire order was not recorded; normalized fields are shown."
-// in the language the app shows.
-func DetailHeaderOrderUnavailable() string { return In(i18n.Locale()).DetailHeaderOrderUnavailable() }
-
-// DetailHeaderOrderUnavailable says "Wire order was not recorded; normalized fields are shown."
-// in the language of msgs.
-func (msgs Messages) DetailHeaderOrderUnavailable() string {
-	return Catalog.Format(msgs.locale, "detailHeaderOrderUnavailable", nil)
-}
-
 // DetailHeaderSortAsc says "ascending"
 // in the language the app shows.
 func DetailHeaderSortAsc() string { return In(i18n.Locale()).DetailHeaderSortAsc() }
@@ -3982,6 +3962,18 @@ func HarExportSuccess(exported string, missing string, skipped string) string {
 // in the language of msgs.
 func (msgs Messages) HarExportSuccess(exported string, missing string, skipped string) string {
 	return Catalog.Format(msgs.locale, "harExportSuccess", map[string]any{"exported": exported, "missing": missing, "skipped": skipped})
+}
+
+// HarExportSuccessRedacted says "{exported} exported; {skipped} skipped; {missing} bodies missing. Sensitive values were redacted."
+// in the language the app shows.
+func HarExportSuccessRedacted(exported string, missing string, skipped string) string {
+	return In(i18n.Locale()).HarExportSuccessRedacted(exported, missing, skipped)
+}
+
+// HarExportSuccessRedacted says "{exported} exported; {skipped} skipped; {missing} bodies missing. Sensitive values were redacted."
+// in the language of msgs.
+func (msgs Messages) HarExportSuccessRedacted(exported string, missing string, skipped string) string {
+	return Catalog.Format(msgs.locale, "harExportSuccessRedacted", map[string]any{"exported": exported, "missing": missing, "skipped": skipped})
 }
 
 // HarImportDropHint says "Drop to import HAR"
@@ -7914,6 +7906,16 @@ func (msgs Messages) SettingsReset() string {
 	return Catalog.Format(msgs.locale, "settingsReset", nil)
 }
 
+// SettingsRedactHarLabel says "Redact HAR Exports"
+// in the language the app shows.
+func SettingsRedactHarLabel() string { return In(i18n.Locale()).SettingsRedactHarLabel() }
+
+// SettingsRedactHarLabel says "Redact HAR Exports"
+// in the language of msgs.
+func (msgs Messages) SettingsRedactHarLabel() string {
+	return Catalog.Format(msgs.locale, "settingsRedactHarLabel", nil)
+}
+
 // SettingsRestartReasonListenAddressChanged says "listen address"
 // in the language the app shows.
 func SettingsRestartReasonListenAddressChanged() string {
@@ -8170,6 +8172,16 @@ func SettingsSectionDiskUsage() string { return In(i18n.Locale()).SettingsSectio
 // in the language of msgs.
 func (msgs Messages) SettingsSectionDiskUsage() string {
 	return Catalog.Format(msgs.locale, "settingsSectionDiskUsage", nil)
+}
+
+// SettingsSectionExport says "Export"
+// in the language the app shows.
+func SettingsSectionExport() string { return In(i18n.Locale()).SettingsSectionExport() }
+
+// SettingsSectionExport says "Export"
+// in the language of msgs.
+func (msgs Messages) SettingsSectionExport() string {
+	return Catalog.Format(msgs.locale, "settingsSectionExport", nil)
 }
 
 // SettingsSectionHistoryRetention says "History Retention"

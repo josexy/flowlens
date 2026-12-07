@@ -222,6 +222,19 @@
       }
     }
   },
+  "@harExportSuccessRedacted": {
+    "placeholders": {
+      "exported": {
+        "type": "String"
+      },
+      "missing": {
+        "type": "String"
+      },
+      "skipped": {
+        "type": "String"
+      }
+    }
+  },
   "@harImportFailed": {
     "placeholders": {
       "error": {
@@ -1165,8 +1178,6 @@
   "detailCopyResponseTrailersText": "Copy trailers as text",
   "detailCopySetCookieHeader": "Copy Set-Cookie headers",
   "detailFormatted": "Fmt",
-  "detailHeaderFieldsTruncated": "Header block truncated; fields or order may be incomplete.",
-  "detailHeaderOrderUnavailable": "Wire order was not recorded; normalized fields are shown.",
   "detailHeaderSortAsc": "ascending",
   "detailHeaderSortDefault": "original order",
   "detailHeaderSortDesc": "descending",
@@ -1326,6 +1337,7 @@
   "harExportFailed": "Failed to export HAR: {error}",
   "harExportFileFilter": "HTTP Archive Files",
   "harExportSuccess": "{exported} exported; {skipped} skipped; {missing} bodies missing.",
+  "harExportSuccessRedacted": "{exported} exported; {skipped} skipped; {missing} bodies missing. Sensitive values were redacted.",
   "harImportDropHint": "Drop to import HAR",
   "harImportFailed": "Import failed: {error}",
   "harImportFileFailed": "{file}: {error}",
@@ -1698,6 +1710,7 @@
   "settingsRemoveDomainFilter": "Remove Domain",
   "settingsRemoveRootCa": "Remove Root CA",
   "settingsReset": "Restore Defaults",
+  "settingsRedactHarLabel": "Redact HAR Exports",
   "settingsRestartReasonListenAddressChanged": "listen address",
   "settingsRestartReasonMitmCaChanged": "MITM CA",
   "settingsRestartReasonProxyModeChanged": "proxy mode",
@@ -1723,6 +1736,7 @@
   "settingsSectionConnection": "Connection",
   "settingsSectionDanger": "Danger Zone",
   "settingsSectionDiskUsage": "Disk Usage",
+  "settingsSectionExport": "Export",
   "settingsSectionHistoryRetention": "History Retention",
   "settingsSectionPythonPlugins": "Python Environment",
   "settingsSectionRootCas": "Trusted Upstream Root CAs",

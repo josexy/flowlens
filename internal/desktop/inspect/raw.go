@@ -68,7 +68,7 @@ func (p *Panel) requestRawPane(c *ui.Context, theme nui.Theme, entry *logic.Traf
 	body := p.loadedBody(entry)
 	p.requestRaw.set(requestRawText(entry, body))
 	unavailable := body != nil && body.RequestBodyUnavailable
-	p.buildRaw(c, theme, p.requestRaw, truncatedHeaders(entry.Request), unavailable, body == nil, false)
+	p.buildRaw(c, theme, p.requestRaw, unavailable, body == nil, false)
 }
 
 func (p *Panel) responseRawPane(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
@@ -78,10 +78,10 @@ func (p *Panel) responseRawPane(c *ui.Context, theme nui.Theme, entry *logic.Tra
 		p.responseRaw.set(responseRawText(entry, body))
 	}
 	unavailable := body != nil && body.ResponseBodyUnavailable
-	p.buildRaw(c, theme, p.responseRaw, truncatedHeaders(entry.Response), unavailable, body == nil, waiting)
+	p.buildRaw(c, theme, p.responseRaw, unavailable, body == nil, waiting)
 }
 
-func (p *Panel) buildRaw(c *ui.Context, theme nui.Theme, pane *rawPane, warning string, unavailable, copyDisabled, waiting bool) {
+func (p *Panel) buildRaw(c *ui.Context, theme nui.Theme, pane *rawPane, unavailable, copyDisabled, waiting bool) {
 	if waiting {
 		emptyState(c, theme, lucide.Clock3(), locales.DetailRawHttpWaiting())
 		return
@@ -107,7 +107,6 @@ func (p *Panel) buildRaw(c *ui.Context, theme nui.Theme, pane *rawPane, warning 
 		if unavailable {
 			widgets.PaneWarning(c, theme, locales.DetailBodyUnavailable())
 		}
-		widgets.PaneWarning(c, theme, warning)
 	})
 }
 

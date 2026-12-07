@@ -472,6 +472,11 @@ func (v *View) storagePage(c *ui.Context, palette nui.Theme, draft *settingservi
 			})
 		})
 	})
+	v.section(c, palette, "export", locales.SettingsSectionExport(), false, nil, func() {
+		row(c, palette, "redact-har", locales.SettingsRedactHarLabel(), "", func() {
+			nui.Switch(c.Key("switch"), palette, &draft.ExportConfig.RedactHAR, nui.SwitchOptions{}).Label(locales.SettingsRedactHarLabel())
+		})
+	})
 	v.section(c, palette, "disk", locales.SettingsSectionDiskUsage(), false, nil, func() {
 		// Compact tiles, each as wide as its content and at least 118 wide.
 		ui.Row(c.Key("grid")).FillWidth().Wrap().Gap(8).Children(func() {

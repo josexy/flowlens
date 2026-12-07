@@ -17,7 +17,7 @@ import (
 func decodeSingleHAR(t *testing.T, input HARExportEntry) (harEntry, []byte) {
 	t.Helper()
 	var output bytes.Buffer
-	if _, err := WriteHAR(&output, "test", []HARExportEntry{input}); err != nil {
+	if _, err := WriteHAR(&output, "test", []HARExportEntry{input}, HARWriteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var document harEnvelope
@@ -263,7 +263,7 @@ func TestHARFormReadFailurePreservesDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := &harFormReadCloser{Reader: io.MultiReader(strings.NewReader("a="), failingHARFormReader{})}
-	_, err := WriteHARFile(target, "test", []HARExportEntry{harFormInput("application/x-www-form-urlencoded", HARBody{Reader: reader, Size: 10, Available: true})})
+	_, err := WriteHARFile(target, "test", []HARExportEntry{harFormInput("application/x-www-form-urlencoded", HARBody{Reader: reader, Size: 10, Available: true})}, HARWriteOptions{})
 	if err == nil || !strings.Contains(err.Error(), "form read failed") {
 		t.Fatalf("error = %v", err)
 	}

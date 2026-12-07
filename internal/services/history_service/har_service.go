@@ -15,6 +15,8 @@ type HARExportRequest struct {
 	Key        string   `json:"key"`
 	Path       string   `json:"path"`
 	TrafficIDs []uint64 `json:"trafficIds,omitempty"`
+	// Redact writes the export with sensitive values redacted.
+	Redact bool `json:"redact,omitempty"`
 }
 
 // ExportHAR exports a supported HBIN history.
@@ -43,7 +45,7 @@ func (s *HistoryService) ExportHAR(request HARExportRequest) (proxyservice.HARWr
 	}
 	defer hbinFile.Close()
 
-	writer, err := proxyservice.NewHARFileWriter(request.Path, appservice.Version())
+	writer, err := proxyservice.NewHARFileWriter(request.Path, appservice.Version(), proxyservice.HARWriteOptions{Redact: request.Redact})
 	if err != nil {
 		return proxyservice.HARWriteResult{}, err
 	}

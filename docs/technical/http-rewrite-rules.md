@@ -108,7 +108,7 @@ Canceling an individual read leaves the shared startup loader running. Database 
 - **Recorded content:** Capture records final rewritten headers, bodies, URL, `Host`, and protocol.
 - **Metrics attribution:** Request metrics come from upstream transport events. Rewritten responses record downstream send events (`responseMetricsSource: downstream`), while unchanged responses (including regex no-ops) keep upstream metrics. Upstream EOF during body buffering never proves downstream delivery.
 - **Shared conventions:** Timing and sizes follow [Traffic Metrics and HAR](traffic-metrics-and-har.md). `BodySize` counts encoded entity bytes actually transmitted; failures and incomplete sends preserve unknown (`-1`) or incomplete metrics.
-- **Live summaries and HBIN:** Live rewrite summaries retain up to `64` recent actions per exchange, truncate reasons at `512` characters, and follow normal traffic retention. HBIN writes v3 (and reads v1–v3), storing final content and errors without live summaries or the `responseMetricsSource` label. Shared exports emit final fields, metrics, and missing-body counts without automatic redaction.
+- **Live summaries and HBIN:** Live rewrite summaries retain up to `64` recent actions per exchange, truncate reasons at `512` characters, and follow normal traffic retention. HBIN writes v3 (and reads v1–v3), storing final content and errors without live summaries or the `responseMetricsSource` label. Shared exports emit final fields, metrics, and missing-body counts. HAR exports redact only when the [saved HAR export redaction setting](traffic-metrics-and-har.md#redaction) is on; other export formats retain captured values.
 
 ## Transport Dependencies
 

@@ -45,6 +45,7 @@ func TestEditorContentEdgesStayAligned(t *testing.T) {
 		f.settle()
 		assertTop(t, f, top, ui.RoleTextField, false, 1)
 		assertTop(t, f, top, ui.RoleList, true, 0)
+		rendertest.ShootThemes(t, f.tester, "http-body-and-response-headers", f.setDark)
 		state.ActiveResponseTab = logic.ResponseTabConsole
 		for _, bodyType := range []string{logic.BodyTypeFormData, logic.BodyTypeURLEncoded} {
 			state.RequestBodyType = bodyType

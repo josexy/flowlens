@@ -21,11 +21,13 @@ Headers and trailers SHALL be shown in wire order, retaining duplicates, casing,
 
 #### Scenario: Wire order unavailable
 - **WHEN** raw header order was not recorded for an entry
-- **THEN** normalized fields are shown with a notice that wire order is unavailable
+- **THEN** the available fields are shown in their stored order without a wire-order warning
+- **AND** the underlying order-unavailable metadata is retained
 
 #### Scenario: Truncated headers
 - **WHEN** a header block was truncated during capture
-- **THEN** the panel shows that the headers are truncated
+- **THEN** the panel shows the available header fields without a header-truncation warning
+- **AND** the underlying truncation metadata is retained for metrics, persistence, and export
 
 ### Requirement: Body viewing modes
 The body viewer SHALL classify bodies as JSON, XML, HTML, JavaScript, CSS, text, image, SVG, or binary and offer the applicable Formatted, Image, Raw, SSE, and Hex views. Raw and Formatted SHALL be offered only for bodies available as text. An unavailable active mode SHALL fall back to an applicable mode, preferring Image for image bodies and Hex for ordinary binary bodies.

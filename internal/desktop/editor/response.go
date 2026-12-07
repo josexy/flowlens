@@ -179,11 +179,7 @@ func (r *responseView) content(c *ui.Context, theme nui.Theme, visible string, f
 	case logic.ResponseTabConsole:
 		r.console.build(c, theme)
 	case logic.ResponseTabCookies:
-		warning := ""
-		if state.Response != nil && state.Response.HeadersTruncated {
-			warning = locales.DetailHeaderFieldsTruncated()
-		}
-		r.cookies.Build(c, theme, fields, warning)
+		r.cookies.Build(c, theme, fields)
 	case logic.ResponseTabTrailers:
 		trailers := logic.EditableRowsToHeaderFields(state.Response.Trailers)
 		warning := ""
@@ -196,11 +192,7 @@ func (r *responseView) content(c *ui.Context, theme nui.Theme, visible string, f
 		content.ContentType, _ = logic.FirstHeaderValue(fields, "content-type")
 		r.body.Build(c, theme, content)
 	default:
-		warning := ""
-		if state.Response != nil && state.Response.HeadersTruncated {
-			warning = locales.DetailHeaderFieldsTruncated()
-		}
-		r.fieldsPane(c, theme, locales.WorkspaceHttpRequestResponseHeaderList(), fields, warning, locales.DetailCopyResponseHeadersJson(), locales.DetailCopyResponseHeadersText(), locales.DetailResponseHeadersCopiedJson(), locales.DetailResponseHeadersCopiedText())
+		r.fieldsPane(c, theme, locales.WorkspaceHttpRequestResponseHeaderList(), fields, "", locales.DetailCopyResponseHeadersJson(), locales.DetailCopyResponseHeadersText(), locales.DetailResponseHeadersCopiedJson(), locales.DetailResponseHeadersCopiedText())
 	}
 }
 

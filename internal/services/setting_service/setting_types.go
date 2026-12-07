@@ -159,6 +159,12 @@ type ProcessAttributionConfig struct {
 	Enabled bool `json:"enabled"`
 }
 
+// ExportConfig holds export preferences. RedactHAR applies to HAR exports
+// only; other export formats never redact.
+type ExportConfig struct {
+	RedactHAR bool `json:"redactHar"`
+}
+
 type TrafficTableConfig struct {
 	HiddenColumns []string `json:"hiddenColumns"`
 	// ColumnOrder lists columns in the order the user arranged them.
@@ -212,6 +218,7 @@ type Settings struct {
 	TrafficTableConfig       *TrafficTableConfig       `json:"trafficTableConfig"`
 	TrafficDetailConfig      *TrafficDetailConfig      `json:"trafficDetailConfig"`
 	PythonPluginConfig       *PythonPluginConfig       `json:"pythonPluginConfig"`
+	ExportConfig             *ExportConfig             `json:"exportConfig"`
 	Shortcuts                *ShortcutConfig           `json:"shortcuts"`
 }
 
