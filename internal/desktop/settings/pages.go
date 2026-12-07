@@ -473,7 +473,7 @@ func (v *View) storagePage(c *ui.Context, palette nui.Theme, draft *settingservi
 		})
 	})
 	v.section(c, palette, "export", locales.SettingsSectionExport(), false, nil, func() {
-		row(c, palette, "redact-har", locales.SettingsRedactHarLabel(), locales.SettingsRedactHarHint(), func() {
+		row(c, palette, "redact-har", locales.SettingsRedactHarLabel(), "", func() {
 			nui.Switch(c.Key("switch"), palette, &draft.ExportConfig.RedactHAR, nui.SwitchOptions{}).Label(locales.SettingsRedactHarLabel())
 		})
 	})

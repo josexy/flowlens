@@ -7926,16 +7926,6 @@ func (msgs Messages) SettingsReset() string {
 	return Catalog.Format(msgs.locale, "settingsReset", nil)
 }
 
-// SettingsRedactHarHint says "HAR only; some bodies stay unchanged"
-// in the language the app shows.
-func SettingsRedactHarHint() string { return In(i18n.Locale()).SettingsRedactHarHint() }
-
-// SettingsRedactHarHint says "HAR only; some bodies stay unchanged"
-// in the language of msgs.
-func (msgs Messages) SettingsRedactHarHint() string {
-	return Catalog.Format(msgs.locale, "settingsRedactHarHint", nil)
-}
-
 // SettingsRedactHarLabel says "Redact Sensitive Data in HAR Exports"
 // in the language the app shows.
 func SettingsRedactHarLabel() string { return In(i18n.Locale()).SettingsRedactHarLabel() }

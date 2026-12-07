@@ -1246,7 +1246,7 @@ func TestStorageExportSwitchEditsDraftAndResets(t *testing.T) {
 	f := newFixture(t)
 	f.open(locales.SettingsTabStorage())
 	label := locales.SettingsRedactHarLabel()
-	if !f.has(locales.SettingsSectionExport()) || !f.has(locales.SettingsRedactHarHint()) {
+	if !f.has(locales.SettingsSectionExport()) {
 		t.Fatalf("no export section in %v", f.tester.Texts())
 	}
 	control, ok := f.tester.AccessByRole(ui.RoleSwitch, label)

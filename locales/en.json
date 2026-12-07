@@ -1712,7 +1712,6 @@
   "settingsRemoveDomainFilter": "Remove Domain",
   "settingsRemoveRootCa": "Remove Root CA",
   "settingsReset": "Restore Defaults",
-  "settingsRedactHarHint": "HAR only; some bodies stay unchanged",
   "settingsRedactHarLabel": "Redact Sensitive Data in HAR Exports",
   "settingsRestartReasonListenAddressChanged": "listen address",
   "settingsRestartReasonMitmCaChanged": "MITM CA",
