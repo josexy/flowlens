@@ -40,8 +40,9 @@ var (
 	harSensitiveParameterNames = map[string]bool{"code": true, "key": true, "sig": true}
 )
 
-// harErrorURLPattern finds URLs in error text.
-var harErrorURLPattern = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"'<>]+`)
+// Apostrophes are valid URL characters, including inside query values. A
+// surrounding single quote is handled separately by redactHARText.
+var harErrorURLPattern = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"<>]+`)
 
 // harNormalizeName lowercases name and removes '-', '_', and '.'.
 func harNormalizeName(name string) string {
@@ -150,8 +151,13 @@ func redactHARCookiePair(item string) string {
 // values. It works on the raw string, so encoding, order, duplicates, and
 // anything url.Parse would reject stay byte-identical.
 func redactHARURL(raw string) string {
+	authorityStart := -1
 	if schemeEnd := strings.Index(raw, "://"); schemeEnd > 0 && harURLScheme(raw[:schemeEnd]) {
-		authorityStart := schemeEnd + len("://")
+		authorityStart = schemeEnd + len("://")
+	} else if strings.HasPrefix(raw, "//") {
+		authorityStart = len("//")
+	}
+	if authorityStart >= 0 {
 		authorityEnd := len(raw)
 		if index := strings.IndexAny(raw[authorityStart:], "/?#"); index >= 0 {
 			authorityEnd = authorityStart + index
@@ -213,7 +219,27 @@ func redactHARURLParameters(text string) string {
 
 // redactHARText redacts the URLs inside error text.
 func redactHARText(text string) string {
-	return harErrorURLPattern.ReplaceAllStringFunc(text, redactHARURL)
+	matches := harErrorURLPattern.FindAllStringIndex(text, -1)
+	if len(matches) == 0 {
+		return text
+	}
+	var builder strings.Builder
+	start := 0
+	for _, match := range matches {
+		end := match[1]
+		if match[0] > 0 && text[match[0]-1] == '\'' {
+			// Keep an enclosing quote and any following punctuation outside
+			// the URL. Use the last quote so interior apostrophes survive.
+			if closing := strings.LastIndexByte(text[match[0]:end], '\''); closing >= 0 {
+				end = match[0] + closing
+			}
+		}
+		builder.WriteString(text[start:match[0]])
+		builder.WriteString(redactHARURL(text[match[0]:end]))
+		start = end
+	}
+	builder.WriteString(text[start:])
+	return builder.String()
 }
 
 // omitHARLocalDetails removes the client address and the process path, which

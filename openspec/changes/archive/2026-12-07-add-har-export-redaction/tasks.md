@@ -47,7 +47,8 @@
 
 - [x] 5.1 Run the affected suites with `CGO_ENABLED=0`: `go test ./internal/pkg/database ./internal/services/setting_service ./internal/services/proxy_service ./internal/services/history_service ./internal/desktop/store ./internal/desktop/capture ./internal/desktop/logic ./internal/desktop/settings ./internal/desktop/theme ./locales/...` and `task vet:ui`. Record the results.
   - 2026-12-07, Linux 6.12 arm64 (Debian 13), go1.27.4: all ten packages `ok`; `task vet:ui` exit 0. `task verify` (fmt, golangci-lint, `vet:ui`, i18n check, `go test ./...`) also passed: 47 packages `ok`, no failures.
-- [ ] 5.2 Runtime acceptance in the app (needs a display; otherwise leave open with the reason). Capture or import traffic with `Authorization`, cookies, an OAuth `Location` redirect, a login form, and a JSON token response. Export HAR from the capture and from a saved history with the switch off, then on after Save. Confirm:
+  - 2026-12-07, Windows amd64, go1.27.4: after fixing scheme-relative user info and apostrophes in error URLs, `CGO_ENABLED=0 go test ./internal/services/proxy_service -run HAR -count=1` and `task verify` passed (formatting, lint with 0 issues, UI vet, catalogs, and all Go packages). The first verify attempt overlapped a MyGo build and lost its temporary `.syso`; the standalone rerun after packaging passed. Added raw-URL, quoted/unquoted error-text, and full-writer regression tests.
+- [x] 5.2 Runtime acceptance in the app (needs a display; otherwise leave open with the reason). Capture or import traffic with `Authorization`, cookies, an OAuth `Location` redirect, a login form, and a JSON token response. Export HAR from the capture and from a saved history with the switch off, then on after Save. Confirm:
   - the off file matches the previous behavior
   - the on file follows the spec and carries the marker
   - the notification states the redaction
@@ -57,11 +58,17 @@
   - importing the redacted HAR shows `[REDACTED]`
 
   Record the platform and evidence.
-  - Open: the implementation host (Linux arm64, TTY session) has no display server or Xvfb, so the app cannot run here. Automated tests cover each item at component level (golden off output, redacted capture/spilled/history exports, notification text, draft-only change, persistence, non-HAR exports, redacted import); run this check on a desktop platform before release.
+  - 2026-12-07, Windows amd64: passed with the native app built by `CGO_ENABLED=0 go tool mygo build -o .mygo/har-review -skip-installer -skip-dmg`, an isolated `APPDATA` profile, and synthetic local traffic only. System proxy and CA trust were not enabled.
+  - Captured two POST exchanges through the desktop-started proxy and a loopback fixture server: authorization, cookies, sensitive query values, a login form, a JSON request, a JSON response, and a scheme-relative OAuth redirect. Imported a separate four-entry HAR fixture containing the apostrophe error-URL regression into history.
+  - Native menus and save dialogs produced `capture-off.har`, `capture-draft.har`, `capture-on.har`, `history-off.har`, and `history-on.har`. The off/draft capture files are byte-identical (SHA-256 `37245e250dbb7fde10f0f0825208588b79a11268ac22997f910a68f0d1dd486e`). The on capture removes all 13 synthetic secret values; the on history removes both reviewed URL leaks, including the later password parameter in `_error`. Both on files carry the marker; all compared sizes, timings, timestamps, states, and entry counts stay unchanged, and local address/process-path extensions are omitted.
+  - Native notifications: capture `2 exported, 0 skipped, 0 missing` remains a success; history `4 exported, 0 skipped, 1 missing` remains a warning. Both on notifications state that sensitive values were redacted.
+  - With redaction saved on, `capture-on.csv` retains the captured table fields and `request-on.http` retains the original authorization, cookies, query, and form values. CSV has no query/header/body columns; its ordinary schema is unchanged.
+  - Re-imported `capture-on.har` through the native dialog: two entries, no failed imports or unavailable bodies. The inspector shows literal `Bearer [REDACTED]`, `sid=[REDACTED]`, and JSON token/nested-password values of `[REDACTED]`.
+  - Saved settings, exited through normal app shutdown, and relaunched with the same isolated profile. The Storage switch remains on with Save disabled, and the SQLite `export` row remains `{"redactHar":true}`. Local evidence is retained under `%TEMP%\flowlens-har-acceptance-20261207` (HAR/CSV/HTTP outputs, fixture server, verification script, and `restart-setting.png`).
 - [x] 5.3 Run `openspec validate add-har-export-redaction --strict --no-interactive`, then compare the implementation, specs, docs, and acceptance evidence, and note any remaining risks.
-  - Valid. Every spec scenario maps to a test; specs, design, and docs were updated for the `:path` and fragment decisions and the JSON fallback details. Remaining risks: 5.2 runtime acceptance is still open; name-only matching misses secrets under unlisted names, in URL paths, in non-JSON or fallback-form bodies, and in JSON over 4 MiB (documented); redacted bodies no longer match their `Content-Length` header and `bodySize`, so tools that replay a redacted HAR byte-for-byte may need to recompute framing.
+  - Valid, including the scheme-relative user-info and apostrophe error-URL scenarios added after review. Windows native acceptance is complete. Remaining limits: name-only matching misses secrets under unlisted names, in URL paths, in non-JSON or fallback-form bodies, and in JSON over 4 MiB (documented); redacted bodies no longer match their `Content-Length` header and `bodySize`, so tools that replay a redacted HAR byte-for-byte may need to recompute framing. Native macOS/Linux acceptance was not repeated in this follow-up.
 
-## Workflow follow-up
+## Completion
 
-- Archive the `add-har-export-redaction` change after implementation and verification.
-- Run `openspec validate --specs --strict --no-interactive` after archiving.
+- All 14 tasks completed; archived as `2026-12-07-add-har-export-redaction` after Windows native acceptance.
+- Synchronized `traffic-history` and `application-settings`, preserving unrelated requirements and scenarios. `openspec validate --specs --strict --no-interactive`: 19 specs passed, 0 failed.

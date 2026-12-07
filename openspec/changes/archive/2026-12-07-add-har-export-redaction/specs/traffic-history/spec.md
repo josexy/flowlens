@@ -95,6 +95,14 @@ A redacted HAR SHALL replace URL user info, and the values of query and fragment
 - **WHEN** an exchange failed with an error whose text contains the request URL including `?token=abc`
 - **THEN** the HAR `_error` text contains the URL with the `token` value redacted
 
+#### Scenario: Scheme-relative URL user info
+- **WHEN** a response has `Location: //user:pass@app.example/cb?code=abc`
+- **THEN** both `Location` and `redirectURL` redact the user info and the `code` value
+
+#### Scenario: Apostrophes in error URLs
+- **WHEN** an error contains a URL with `?q=O'Reilly&token=abc'def&password=secret`
+- **THEN** the HAR `_error` text keeps `q=O'Reilly` and redacts the complete `token` and `password` values, preserving surrounding quotes and error text
+
 ### Requirement: HAR body redaction
 A redacted HAR SHALL replace the values of matching URL-encoded and multipart form parameters. For JSON request and response bodies up to 4 MiB, it SHALL replace each non-null, non-empty scalar under a matching key, including inside nested objects and arrays, with `"[REDACTED]"`, keeping the other bytes. Other bodies SHALL be exported unchanged, and empty and missing bodies SHALL stay distinct.
 

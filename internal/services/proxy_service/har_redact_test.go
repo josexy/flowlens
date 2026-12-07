@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -193,6 +195,10 @@ func TestHARURLRedaction(t *testing.T) {
 	for _, test := range []struct{ raw, want string }{
 		{"https://alice:s3cret@auth.example/x", "https://%5BREDACTED%5D@auth.example/x"},
 		{"https://alice@auth.example", "https://%5BREDACTED%5D@auth.example"},
+		{"//alice:p%40ss@auth.example/cb?code=a#token=b", "//%5BREDACTED%5D@auth.example/cb?code=%5BREDACTED%5D#token=%5BREDACTED%5D"},
+		{"//alice@auth.example", "//%5BREDACTED%5D@auth.example"},
+		{"//auth.example/path@x?token=a", "//auth.example/path@x?token=%5BREDACTED%5D"},
+		{"//auth.example/path?q=1", "//auth.example/path?q=1"},
 		{"https://a@b@host/", "https://%5BREDACTED%5D@host/"},
 		{"https://host/path@x?token=a", "https://host/path@x?token=%5BREDACTED%5D"},
 		{"https://api.example/v1?key=secret&q=test", "https://api.example/v1?key=%5BREDACTED%5D&q=test"},
@@ -218,6 +224,47 @@ func TestHARURLRedaction(t *testing.T) {
 	want := `Get "https://api.example/v1?token=%5BREDACTED%5D&q=test": proxy wss://%5BREDACTED%5D@h/s?sig=%5BREDACTED%5D failed`
 	if got := redactHARText(text); got != want {
 		t.Fatalf("redactHARText = %q", got)
+	}
+}
+
+func TestHARTextRedactionWithApostrophes(t *testing.T) {
+	for _, test := range []struct{ input, want string }{
+		{`Get "https://h/?q=O'Reilly&token=secret": failed`, `Get "https://h/?q=O'Reilly&token=%5BREDACTED%5D": failed`},
+		{`Get "https://h/?token=abc'def&password=secret": failed`, `Get "https://h/?token=%5BREDACTED%5D&password=%5BREDACTED%5D": failed`},
+		{`Get "https://alice:p'ass@h/?token=secret": failed`, `Get "https://%5BREDACTED%5D@h/?token=%5BREDACTED%5D": failed`},
+		{`failed https://h/?q=O'Reilly&token=secret now`, `failed https://h/?q=O'Reilly&token=%5BREDACTED%5D now`},
+		{`failed 'https://h/?q=O'Reilly&token=secret': retry`, `failed 'https://h/?q=O'Reilly&token=%5BREDACTED%5D': retry`},
+		{`'https://h/?token=abc'def'; "wss://h/?sig=secret"`, `'https://h/?token=%5BREDACTED%5D'; "wss://h/?sig=%5BREDACTED%5D"`},
+		{`Get 'https://h/?q=O'Reilly': failed`, `Get 'https://h/?q=O'Reilly': failed`},
+		{`failed without a URL`, `failed without a URL`},
+	} {
+		if got := redactHARText(test.input); got != test.want {
+			t.Errorf("redactHARText(%q) = %q, want %q", test.input, got, test.want)
+		}
+	}
+}
+
+func TestRedactedHARURLBoundaryRegressions(t *testing.T) {
+	const rawURL = "https://auth.example/token?q=O'Reilly&token=abc'def&password=second-secret"
+	const location = "//alice:secret-password@auth.example/cb?code=oauth-secret"
+	input := harBodyInput("", HARBody{Available: true}, "", HARBody{Available: true})
+	input.Entry.URL = rawURL
+	input.Entry.Error = &TrafficError{Error: (&url.Error{Op: "Get", URL: rawURL, Err: errors.New("connection refused")}).Error()}
+	input.Entry.Request.HeaderFields = []HTTPHeaderField{{Name: "Referer", Value: location}}
+	input.Entry.Response.HeaderFields = []HTTPHeaderField{{Name: "Location", Value: location}, {Name: "Content-Location", Value: location}}
+	document, _, _ := writeTestHAR(t, []HARExportEntry{input}, HARWriteOptions{Redact: true})
+	entry := document.Log.Entries[0]
+	const wantURL = "https://auth.example/token?q=O'Reilly&token=%5BREDACTED%5D&password=%5BREDACTED%5D"
+	const wantLocation = "//%5BREDACTED%5D@auth.example/cb?code=%5BREDACTED%5D"
+	if entry.Request.URL != wantURL || entry.Error != `Get "`+wantURL+`": connection refused` {
+		t.Fatalf("URL/error redaction = %q / %q", entry.Request.URL, entry.Error)
+	}
+	if entry.Response.RedirectURL != wantLocation || entry.Request.Headers[0].Value != wantLocation ||
+		entry.Response.Headers[0].Value != wantLocation || entry.Response.Headers[1].Value != wantLocation {
+		t.Fatalf("URL header redaction = %+v / %+v", entry.Request.Headers, entry.Response)
+	}
+	if !reflect.DeepEqual(entry.Request.QueryString, harQueryString(wantURL)) {
+		t.Fatalf("queryString = %+v", entry.Request.QueryString)
 	}
 }
 
