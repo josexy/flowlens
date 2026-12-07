@@ -26,6 +26,8 @@ import (
 const (
 	harVersion     = "1.2"
 	harCreatorName = "FlowLens"
+	// harRedactedComment is the log comment of a redacted HAR document.
+	harRedactedComment = "Sensitive values were redacted by FlowLens."
 )
 
 var errHARExportAborted = errors.New("har: export aborted")
@@ -78,12 +80,21 @@ type HARExportEntry struct {
 	ResponseBody HARBody
 }
 
+// HARWriteOptions are fixed for one HAR document.
+type HARWriteOptions struct {
+	// Redact replaces sensitive values and omits local details; see
+	// har_redact.go. The zero value writes captured values unchanged.
+	Redact bool
+}
+
 // HARWriteResult reports how much of an export request was represented.
 // MissingBodies counts individual request/response bodies, not traffic rows.
+// Redacted reports that the document was written with redaction.
 type HARWriteResult struct {
-	Exported      int `json:"exported"`
-	Skipped       int `json:"skipped"`
-	MissingBodies int `json:"missingBodies"`
+	Exported      int  `json:"exported"`
+	Skipped       int  `json:"skipped"`
+	MissingBodies int  `json:"missingBodies"`
+	Redacted      bool `json:"redacted"`
 }
 
 // DecodeTrafficHARBodies reads the decoded request and response payloads from
@@ -291,6 +302,7 @@ type HARFileWriter struct {
 	output      *bufio.Writer
 	result      HARWriteResult
 	connections harConnectionIDs
+	options     HARWriteOptions
 	finished    bool
 	err         error
 }
@@ -426,7 +438,7 @@ type harConnectionIDs struct {
 
 // WriteHAR writes compact HAR 1.2 JSON with FlowLens metadata extensions.
 // It does not close w.
-func WriteHAR(w io.Writer, creatorVersion string, inputs []HARExportEntry) (HARWriteResult, error) {
+func WriteHAR(w io.Writer, creatorVersion string, inputs []HARExportEntry, options HARWriteOptions) (HARWriteResult, error) {
 	if w == nil {
 		return HARWriteResult{}, errors.New("har: nil writer")
 	}
@@ -435,16 +447,16 @@ func WriteHAR(w io.Writer, creatorVersion string, inputs []HARExportEntry) (HARW
 	}
 
 	output := bufio.NewWriterSize(w, 64*1024)
-	if err := writeHARDocumentHeader(output, creatorVersion); err != nil {
+	if err := writeHARDocumentHeader(output, creatorVersion, options); err != nil {
 		return HARWriteResult{}, fmt.Errorf("har: encode header: %w", err)
 	}
-	result := HARWriteResult{}
+	result := HARWriteResult{Redacted: options.Redact}
 	connections := harConnectionIDs{local: make(map[string]int)}
 	for _, input := range inputs {
 		connections.observeConnectionTimings(input.Entry)
 	}
 	for _, input := range inputs {
-		if err := writeHARInput(output, input, &connections, &result); err != nil {
+		if err := writeHARInput(output, input, &connections, &result, options); err != nil {
 			return HARWriteResult{}, fmt.Errorf("har: encode entry: %w", err)
 		}
 	}
@@ -460,8 +472,8 @@ func WriteHAR(w io.Writer, creatorVersion string, inputs []HARExportEntry) (HARW
 // WriteHARFile writes through a same-directory temporary file and atomically
 // replaces path. The destination is left untouched if encoding or syncing
 // fails.
-func WriteHARFile(path string, creatorVersion string, inputs []HARExportEntry) (HARWriteResult, error) {
-	writer, err := NewHARFileWriter(path, creatorVersion)
+func WriteHARFile(path string, creatorVersion string, inputs []HARExportEntry, options HARWriteOptions) (HARWriteResult, error) {
+	writer, err := NewHARFileWriter(path, creatorVersion, options)
 	if err != nil {
 		return HARWriteResult{}, err
 	}
@@ -480,8 +492,9 @@ func WriteHARFile(path string, creatorVersion string, inputs []HARExportEntry) (
 }
 
 // NewHARFileWriter starts an incremental HAR export in a same-directory
-// temporary file. Call Close to commit it or Abort to discard it.
-func NewHARFileWriter(path, creatorVersion string) (*HARFileWriter, error) {
+// temporary file. Call Close to commit it or Abort to discard it. The options
+// apply to the whole document.
+func NewHARFileWriter(path, creatorVersion string, options HARWriteOptions) (*HARFileWriter, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("har: empty output path")
 	}
@@ -498,11 +511,13 @@ func NewHARFileWriter(path, creatorVersion string) (*HARFileWriter, error) {
 		connections: harConnectionIDs{
 			local: make(map[string]int),
 		},
+		options: options,
+		result:  HARWriteResult{Redacted: options.Redact},
 	}
 	if creatorVersion == "" {
 		creatorVersion = "dev"
 	}
-	if err := writeHARDocumentHeader(w.output, creatorVersion); err != nil {
+	if err := writeHARDocumentHeader(w.output, creatorVersion, options); err != nil {
 		_ = w.fail(fmt.Errorf("har: write document header: %w", err))
 		return nil, w.err
 	}
@@ -523,7 +538,7 @@ func (w *HARFileWriter) WriteEntry(input HARExportEntry) error {
 		return errors.New("har: file writer is closed")
 	}
 	w.ObserveConnectionTimings(input.Entry)
-	if err := writeHARInput(w.output, input, &w.connections, &w.result); err != nil {
+	if err := writeHARInput(w.output, input, &w.connections, &w.result, w.options); err != nil {
 		return w.fail(fmt.Errorf("har: write entry: %w", err))
 	}
 	if err := w.output.Flush(); err != nil {
@@ -607,14 +622,19 @@ func (w *HARFileWriter) fail(err error) error {
 	return w.err
 }
 
-func writeHARDocumentHeader(w io.Writer, creatorVersion string) error {
+func writeHARDocumentHeader(w io.Writer, creatorVersion string, options HARWriteOptions) error {
 	creatorJSON, err := json.Marshal(harCreator{Name: harCreatorName, Version: creatorVersion})
 	if err != nil {
 		return err
 	}
+	marker := ""
+	if options.Redact {
+		// A redacted document says so before its entries.
+		marker = `"comment":"` + harRedactedComment + `","_redacted":true,`
+	}
 	_, err = io.WriteString(
 		w,
-		`{"log":{"version":"`+harVersion+`","creator":`+string(creatorJSON)+`,"entries":[`,
+		`{"log":{"version":"`+harVersion+`","creator":`+string(creatorJSON)+`,`+marker+`"entries":[`,
 	)
 	return err
 }
@@ -624,6 +644,7 @@ func writeHARInput(
 	input HARExportEntry,
 	connections *harConnectionIDs,
 	result *HARWriteResult,
+	options HARWriteOptions,
 ) error {
 	defer input.RequestBody.close()
 	defer input.ResponseBody.close()
@@ -631,13 +652,13 @@ func writeHARInput(
 		result.Skipped++
 		return nil
 	}
-	entry, missing := makeHAREntry(input, connections)
+	entry, missing := makeHAREntry(input, connections, options)
 	if result.Exported != 0 {
 		if _, err := io.WriteString(w, ","); err != nil {
 			return err
 		}
 	}
-	if err := writeHAREntryJSON(w, entry, input.RequestBody, input.ResponseBody); err != nil {
+	if err := writeHAREntryJSON(w, entry, input.RequestBody, input.ResponseBody, options); err != nil {
 		return err
 	}
 	result.Exported++
@@ -645,7 +666,7 @@ func writeHARInput(
 	return nil
 }
 
-func writeHAREntryJSON(w io.Writer, entry harEntry, requestBody, responseBody HARBody) error {
+func writeHAREntryJSON(w io.Writer, entry harEntry, requestBody, responseBody HARBody, options HARWriteOptions) error {
 	if _, err := io.WriteString(w, "{"); err != nil {
 		return err
 	}
@@ -659,13 +680,13 @@ func writeHAREntryJSON(w io.Writer, entry harEntry, requestBody, responseBody HA
 	if err := writeHARJSONFieldName(w, &first, "request"); err != nil {
 		return err
 	}
-	if err := writeHARRequestJSON(w, entry.Request, requestBody); err != nil {
+	if err := writeHARRequestJSON(w, entry.Request, requestBody, options); err != nil {
 		return err
 	}
 	if err := writeHARJSONFieldName(w, &first, "response"); err != nil {
 		return err
 	}
-	if err := writeHARResponseJSON(w, entry.Response, responseBody); err != nil {
+	if err := writeHARResponseJSON(w, entry.Response, responseBody, options); err != nil {
 		return err
 	}
 	for _, field := range []struct {
@@ -709,7 +730,7 @@ func writeHAREntryJSON(w io.Writer, entry harEntry, requestBody, responseBody HA
 	return err
 }
 
-func writeHARRequestJSON(w io.Writer, request harRequest, body HARBody) error {
+func writeHARRequestJSON(w io.Writer, request harRequest, body HARBody, options HARWriteOptions) error {
 	if _, err := io.WriteString(w, "{"); err != nil {
 		return err
 	}
@@ -733,7 +754,7 @@ func writeHARRequestJSON(w io.Writer, request harRequest, body HARBody) error {
 		if err := writeHARJSONFieldName(w, &first, "postData"); err != nil {
 			return err
 		}
-		if err := writeHARPostData(w, request, body); err != nil {
+		if err := writeHARPostData(w, request, body, options); err != nil {
 			return err
 		}
 	}
@@ -755,7 +776,7 @@ func writeHARRequestJSON(w io.Writer, request harRequest, body HARBody) error {
 	return err
 }
 
-func writeHARResponseJSON(w io.Writer, response harResponse, body HARBody) error {
+func writeHARResponseJSON(w io.Writer, response harResponse, body HARBody, options HARWriteOptions) error {
 	if _, err := io.WriteString(w, "{"); err != nil {
 		return err
 	}
@@ -777,7 +798,7 @@ func writeHARResponseJSON(w io.Writer, response harResponse, body HARBody) error
 	if err := writeHARJSONFieldName(w, &first, "content"); err != nil {
 		return err
 	}
-	if err := writeHARContentJSON(w, response.Content, body); err != nil {
+	if err := writeHARContentJSON(w, response.Content, body, options); err != nil {
 		return err
 	}
 	for _, field := range []struct {
@@ -799,7 +820,7 @@ func writeHARResponseJSON(w io.Writer, response harResponse, body HARBody) error
 	return err
 }
 
-func writeHARContentJSON(w io.Writer, content harContent, body HARBody) error {
+func writeHARContentJSON(w io.Writer, content harContent, body HARBody, options HARWriteOptions) error {
 	if _, err := io.WriteString(w, "{"); err != nil {
 		return err
 	}
@@ -816,6 +837,12 @@ func writeHARContentJSON(w io.Writer, content harContent, body HARBody) error {
 		return err
 	}
 	if body.Available {
+		if options.Redact && harJSONMediaType(content.MimeType) {
+			var err error
+			if body, err = redactHARJSONBody(body); err != nil {
+				return fmt.Errorf("har: read JSON body: %w", err)
+			}
+		}
 		if err := writeHARBodyField(w, &first, "text", body); err != nil {
 			return err
 		}
@@ -1033,7 +1060,7 @@ func harSupports(entry *TrafficEntry) bool {
 	}
 }
 
-func makeHAREntry(input HARExportEntry, connections *harConnectionIDs) (harEntry, int) {
+func makeHAREntry(input HARExportEntry, connections *harConnectionIDs, options HARWriteOptions) (harEntry, int) {
 	traffic := input.Entry
 	request := traffic.Request
 	response := traffic.Response
@@ -1043,8 +1070,8 @@ func makeHAREntry(input HARExportEntry, connections *harConnectionIDs) (harEntry
 	entry := harEntry{
 		StartedDateTime: harStartedDateTime(traffic, harStart),
 		Time:            totalTime,
-		Request:         makeHARRequest(traffic, request, input.RequestBody),
-		Response:        makeHARResponse(traffic, response, input.ResponseBody),
+		Request:         makeHARRequest(traffic, request, input.RequestBody, options),
+		Response:        makeHARResponse(traffic, response, input.ResponseBody, options),
 		Timings:         timings,
 		Comment:         "",
 	}
@@ -1055,6 +1082,10 @@ func makeHAREntry(input HARExportEntry, connections *harConnectionIDs) (harEntry
 	fillHARApp(&entry, traffic.Metadata)
 	if traffic.Metadata != nil {
 		entry.ConnectionTimings = traffic.Metadata.ConnectionTimings
+	}
+	if options.Redact {
+		entry.Error = redactHARText(entry.Error)
+		omitHARLocalDetails(&entry)
 	}
 
 	missing := 0
@@ -1067,16 +1098,22 @@ func makeHAREntry(input HARExportEntry, connections *harConnectionIDs) (harEntry
 	return entry, missing
 }
 
-func makeHARRequest(traffic *TrafficEntry, message *HTTPMessage, body HARBody) harRequest {
+func makeHARRequest(traffic *TrafficEntry, message *HTTPMessage, body HARBody, options HARWriteOptions) harRequest {
 	start, end := harMessageTimestamps(message)
 	fields := harHeaders(message)
+	rawURL := traffic.URL
+	if options.Redact {
+		// Cookies and queryString derive from the redacted sources.
+		redactHARHeaders(fields)
+		rawURL = redactHARURL(rawURL)
+	}
 	request := harRequest{
 		Method:         traffic.Method,
-		URL:            traffic.URL,
+		URL:            rawURL,
 		HTTPVersion:    harHTTPVersion(message, nil),
 		Cookies:        harRequestCookies(fields),
 		Headers:        fields,
-		QueryString:    harQueryString(traffic.URL),
+		QueryString:    harQueryString(rawURL),
 		HeadersSize:    harHeaderSize(message),
 		BodySize:       harBodySize(message, body),
 		Status:         harMessageStatus(message, traffic.Error != nil),
@@ -1086,9 +1123,13 @@ func makeHARRequest(traffic *TrafficEntry, message *HTTPMessage, body HARBody) h
 	return request
 }
 
-func makeHARResponse(traffic *TrafficEntry, message *HTTPMessage, body HARBody) harResponse {
+func makeHARResponse(traffic *TrafficEntry, message *HTTPMessage, body HARBody, options HARWriteOptions) harResponse {
 	start, end := harMessageTimestamps(message)
 	fields := harHeaders(message)
+	if options.Redact {
+		// Cookies and redirectURL derive from the redacted headers.
+		redactHARHeaders(fields)
+	}
 	bodySize := harBodySize(message, body)
 	content := harContent{
 		Size:     -1,

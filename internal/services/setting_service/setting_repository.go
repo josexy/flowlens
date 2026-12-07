@@ -19,6 +19,7 @@ const (
 	settingsSectionTrafficTable       = "traffic_table"
 	settingsSectionTrafficDetail      = "traffic_detail"
 	settingsSectionPythonPlugins      = "python_plugins"
+	settingsSectionExport             = "export"
 	settingsSectionShortcuts          = "shortcuts"
 	settingsPayloadVersion            = 1
 )
@@ -201,6 +202,7 @@ func saveSettingsTx(ctx context.Context, tx *sql.Tx, settings *Settings) error {
 		{name: settingsSectionTrafficTable, value: settings.TrafficTableConfig},
 		{name: settingsSectionTrafficDetail, value: settings.TrafficDetailConfig},
 		{name: settingsSectionPythonPlugins, value: settings.PythonPluginConfig},
+		{name: settingsSectionExport, value: settings.ExportConfig},
 		{name: settingsSectionShortcuts, value: settings.Shortcuts},
 	}
 	now := time.Now().UnixMilli()
@@ -302,6 +304,12 @@ func decodeSettingSection(settings *Settings, section string, payload []byte) er
 			return settingSectionDecodeError(section, err)
 		}
 		settings.PythonPluginConfig = value
+	case settingsSectionExport:
+		var value *ExportConfig
+		if err := json.Unmarshal(payload, &value); err != nil || value == nil {
+			return settingSectionDecodeError(section, err)
+		}
+		settings.ExportConfig = value
 	case settingsSectionShortcuts:
 		settings.Shortcuts = decodeShortcutConfig(payload)
 	}
@@ -327,6 +335,7 @@ func isKnownSettingsSection(section string) bool {
 		settingsSectionTrafficTable,
 		settingsSectionTrafficDetail,
 		settingsSectionPythonPlugins,
+		settingsSectionExport,
 		settingsSectionShortcuts:
 		return true
 	default:

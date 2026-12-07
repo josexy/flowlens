@@ -186,7 +186,7 @@ func TestHistoryServiceLoadsV2ConnectionTimingsAndBody(t *testing.T) {
 		t.Fatalf("body = %+v, error = %v", body, err)
 	}
 	var har bytes.Buffer
-	_, err = proxyservice.WriteHAR(&har, "test", []proxyservice.HARExportEntry{{Entry: entries[0]}})
+	_, err = proxyservice.WriteHAR(&har, "test", []proxyservice.HARExportEntry{{Entry: entries[0]}}, proxyservice.HARWriteOptions{})
 	if err != nil || !bytes.Contains(har.Bytes(), []byte(`"dnsStartedAtMicros":1000001`)) {
 		t.Fatalf("history HAR lost connection timings: %v", err)
 	}

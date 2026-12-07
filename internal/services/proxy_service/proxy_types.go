@@ -501,6 +501,8 @@ type HARExportRequest struct {
 	CaptureGeneration *uint64  `json:"captureGeneration,omitempty"`
 	Path              string   `json:"path"`
 	TrafficIDs        []uint64 `json:"trafficIds,omitempty"`
+	// Redact writes the export with sensitive values redacted.
+	Redact bool `json:"redact,omitempty"`
 }
 
 type SendRequestFormDataItem struct {

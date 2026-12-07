@@ -404,7 +404,8 @@ func TestNormalizeFillsMissingSections(t *testing.T) {
 	settings := &settingservice.Settings{}
 	NormalizeSettings(settings)
 	if settings.ProxyConfig.Port != 8080 || !settings.ProxyConfig.UseBuiltinCA || settings.CacheConfig.MaxWsMessages != 1000 ||
-		settings.HistoryRetentionConfig.Value != 7 || !settings.ProcessAttributionConfig.Enabled || settings.PythonPluginConfig.HookTimeoutMs != 5000 {
+		settings.HistoryRetentionConfig.Value != 7 || !settings.ProcessAttributionConfig.Enabled || settings.PythonPluginConfig.HookTimeoutMs != 5000 ||
+		settings.ExportConfig == nil || settings.ExportConfig.RedactHAR {
 		t.Fatalf("settings = %+v", settings)
 	}
 }
@@ -739,5 +740,128 @@ func TestDisabledShortcutRoundTripsThroughASave(t *testing.T) {
 	}
 	if h.store.Current.Shortcuts == h.store.Draft.Shortcuts {
 		t.Fatal("the saved shortcuts share storage with the draft")
+	}
+}
+
+func TestExportSectionTracksDirtyStateAndSaves(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	if h.store.RedactHARExports() {
+		t.Fatal("HAR redaction is on by default")
+	}
+	h.store.BeginEdit()
+	h.store.Draft.ExportConfig.RedactHAR = true
+	h.store.SyncDirty()
+	if !slices.Equal(h.store.DirtySections(), []SettingsSection{SectionExport}) {
+		t.Fatalf("dirty=%v", h.store.DirtySections())
+	}
+	h.store.Draft.ExportConfig.RedactHAR = false
+	h.store.SyncDirty()
+	if h.store.Dirty() {
+		t.Fatalf("turning the switch back left dirty=%v", h.store.DirtySections())
+	}
+	h.store.Draft.ExportConfig.RedactHAR = true
+	h.store.SyncDirty()
+	var saveErr error
+	if !h.store.Save(func(_ SaveResult, err error) { saveErr = err }) {
+		t.Fatal("save refused")
+	}
+	h.settle()
+	if saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	if !h.store.RedactHARExports() || h.store.Dirty() {
+		t.Fatalf("after save: redact=%v dirty=%v", h.store.RedactHARExports(), h.store.DirtySections())
+	}
+	got, _ := h.service.Snapshot()
+	if !got.ExportConfig.RedactHAR {
+		t.Fatal("the backend did not receive the export section")
+	}
+}
+
+func TestDraftExportChangeDoesNotAffectExports(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.store.BeginEdit()
+	h.store.Draft.ExportConfig.RedactHAR = true
+	h.store.SyncDirty()
+	if h.store.RedactHARExports() {
+		t.Fatal("an unsaved draft change turned redaction on")
+	}
+	if !h.store.Dirty() {
+		t.Fatal("the unsaved change is not reported")
+	}
+	h.store.EndEdit()
+	if h.store.RedactHARExports() {
+		t.Fatal("a discarded draft turned redaction on")
+	}
+}
+
+func TestExportSectionMergeKeepsOutsideUpdates(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.store.BeginEdit()
+
+	// The cache section changes outside the Settings window after it opened.
+	latest, _ := h.service.Snapshot()
+	latest.CacheConfig.MaxWsMessages = 4321
+	if err := h.service.UpdatePreservingShortcuts(latest); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.service.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	h.store.Draft.ExportConfig.RedactHAR = true
+	h.store.SyncDirty()
+	h.store.Save(nil)
+	h.settle()
+	got, _ := h.service.Snapshot()
+	if !got.ExportConfig.RedactHAR || got.CacheConfig.MaxWsMessages != 4321 {
+		t.Fatalf("export=%+v cache=%+v", got.ExportConfig, got.CacheConfig)
+	}
+
+	// Saving another section keeps an export value saved elsewhere.
+	draft, latest := &settingservice.Settings{}, &settingservice.Settings{ExportConfig: &settingservice.ExportConfig{RedactHAR: true}}
+	merged := MergeSettingsForSave(draft, latest, []SettingsSection{SectionCommon})
+	if !merged.ExportConfig.RedactHAR {
+		t.Fatal("a save of another section dropped the export value")
+	}
+	merged = MergeSettingsForSave(draft, latest, []SettingsSection{SectionExport})
+	if merged.ExportConfig.RedactHAR {
+		t.Fatal("the dirty export section did not take the draft value")
+	}
+	merged.ExportConfig.RedactHAR = true
+	if draft.ExportConfig.RedactHAR {
+		t.Fatal("merge aliases the draft")
+	}
+}
+
+func TestResetDraftTurnsHARRedactionOff(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.store.BeginEdit()
+	h.store.Draft.ExportConfig.RedactHAR = true
+	h.store.SyncDirty()
+	h.store.Save(nil)
+	h.settle()
+
+	h.store.ResetDraftToDefaults(nil)
+	if h.store.Draft.ExportConfig.RedactHAR || !slices.Contains(h.store.DirtySections(), SectionExport) {
+		t.Fatalf("reset: export=%+v dirty=%v", h.store.Draft.ExportConfig, h.store.DirtySections())
+	}
+	if !h.store.RedactHARExports() {
+		t.Fatal("an unsaved reset changed the saved value")
+	}
+	// The Settings window resynchronizes dirty sections after each change.
+	h.store.SyncDirty()
+	var saveErr error
+	h.store.Save(func(_ SaveResult, err error) { saveErr = err })
+	h.settle()
+	if saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	if h.store.RedactHARExports() {
+		t.Fatal("saving the reset left redaction on")
+	}
+	got, _ := h.service.Snapshot()
+	if got.ExportConfig.RedactHAR {
+		t.Fatal("the reset was not persisted")
 	}
 }

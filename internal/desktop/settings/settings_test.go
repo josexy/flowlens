@@ -1241,3 +1241,39 @@ func TestFilePickersCarryMessagesAndFilters(t *testing.T) {
 		t.Fatalf("interpreter: %+v", got)
 	}
 }
+
+func TestStorageExportSwitchEditsDraftAndResets(t *testing.T) {
+	f := newFixture(t)
+	f.open(locales.SettingsTabStorage())
+	label := locales.SettingsRedactHarLabel()
+	if !f.has(locales.SettingsSectionExport()) || !f.has(locales.SettingsRedactHarHint()) {
+		t.Fatalf("no export section in %v", f.tester.Texts())
+	}
+	control, ok := f.tester.AccessByRole(ui.RoleSwitch, label)
+	if !ok || control.Checked {
+		t.Fatalf("switch = %+v, %t", control, ok)
+	}
+	f.tester.ClickAt(control.Bounds.X+control.Bounds.W/2, control.Bounds.Y+control.Bounds.H/2)
+	f.settle()
+	if control, _ := f.tester.AccessByRole(ui.RoleSwitch, label); !control.Checked || !f.draft().ExportConfig.RedactHAR {
+		t.Fatal("the switch did not edit the draft")
+	}
+	if !f.view.Dirty() || !slices.Contains(f.data.Settings.DirtySections(), store.SectionExport) || f.data.Settings.RedactHARExports() {
+		t.Fatalf("dirty = %v, redact = %t", f.data.Settings.DirtySections(), f.data.Settings.RedactHARExports())
+	}
+	f.click(locales.SettingsSave())
+	stored, err := f.service.Snapshot()
+	if err != nil || !stored.ExportConfig.RedactHAR || !f.data.Settings.RedactHARExports() || f.view.Dirty() {
+		t.Fatalf("saved = %+v, %v", stored.ExportConfig, err)
+	}
+
+	f.click(locales.SettingsReset())
+	if control, _ := f.tester.AccessByRole(ui.RoleSwitch, label); control.Checked || f.draft().ExportConfig.RedactHAR || !f.view.Dirty() {
+		t.Fatal("restoring defaults did not turn the switch off")
+	}
+	f.click(locales.SettingsSave())
+	stored, err = f.service.Snapshot()
+	if err != nil || stored.ExportConfig.RedactHAR || f.data.Settings.RedactHARExports() {
+		t.Fatalf("saved after reset = %+v, %v", stored.ExportConfig, err)
+	}
+}

@@ -32,6 +32,7 @@ const (
 	SectionWindow             SettingsSection = "window"
 	SectionCache              SettingsSection = "cache"
 	SectionHistoryRetention   SettingsSection = "historyRetention"
+	SectionExport             SettingsSection = "export"
 	SectionTrafficTable       SettingsSection = "trafficTable"
 	SectionPythonPlugins      SettingsSection = "pythonPlugins"
 	SectionShortcuts          SettingsSection = "shortcuts"
@@ -40,7 +41,7 @@ const (
 // editableSections are the sections the Settings window edits.
 var editableSections = []SettingsSection{
 	SectionCommon, SectionUpdate, SectionProxy, SectionProcessAttribution, SectionWindow, SectionCache,
-	SectionHistoryRetention, SectionTrafficTable, SectionPythonPlugins, SectionShortcuts,
+	SectionHistoryRetention, SectionExport, SectionTrafficTable, SectionPythonPlugins, SectionShortcuts,
 }
 
 // sectionField returns the address of the field of settings that holds
@@ -61,6 +62,8 @@ func sectionField(settings *settingservice.Settings, section SettingsSection) an
 		return &settings.CacheConfig
 	case SectionHistoryRetention:
 		return &settings.HistoryRetentionConfig
+	case SectionExport:
+		return &settings.ExportConfig
 	case SectionTrafficTable:
 		return &settings.TrafficTableConfig
 	case SectionPythonPlugins:
@@ -255,6 +258,12 @@ func (s *SettingsStore) HiddenTrafficColumns() []string {
 		return nil
 	}
 	return logic.NormalizeHiddenTrafficColumns(s.Current.TrafficTableConfig.HiddenColumns)
+}
+
+// RedactHARExports reports whether HAR exports redact sensitive values. It
+// reads the saved settings only, so an unsaved draft change has no effect.
+func (s *SettingsStore) RedactHARExports() bool {
+	return s != nil && s.Current != nil && s.Current.ExportConfig != nil && s.Current.ExportConfig.RedactHAR
 }
 
 // BeginEdit gives the Settings window a private copy of the saved settings.
@@ -817,6 +826,9 @@ func MergeSettingsForSave(draft, latest *settingservice.Settings, sections []Set
 	if has(SectionProcessAttribution) {
 		merged.ProcessAttributionConfig = copied.ProcessAttributionConfig
 	}
+	if has(SectionExport) {
+		merged.ExportConfig = copied.ExportConfig
+	}
 	if has(SectionWindow) {
 		merged.WindowConfig.FrameMode = copied.WindowConfig.FrameMode
 		merged.WindowConfig.MainWindowCloseBehavior = copied.WindowConfig.MainWindowCloseBehavior
@@ -921,6 +933,9 @@ func NormalizeSettings(s *settingservice.Settings) {
 	if s.ProcessAttributionConfig == nil {
 		s.ProcessAttributionConfig = &settingservice.ProcessAttributionConfig{Enabled: true}
 	}
+	if s.ExportConfig == nil {
+		s.ExportConfig = &settingservice.ExportConfig{}
+	}
 	if s.TrafficTableConfig == nil {
 		s.TrafficTableConfig = &settingservice.TrafficTableConfig{}
 	}
@@ -988,6 +1003,7 @@ func (s *SettingsStore) ResetDraftToDefaults(shortcutIDs []string) {
 	draft.CacheConfig.BodyCacheThresholdBytes, draft.CacheConfig.MaxWsMessages = defaultBodyCache, defaultWSMessages
 	draft.HistoryRetentionConfig.Enabled, draft.HistoryRetentionConfig.Value, draft.HistoryRetentionConfig.Unit = false, defaultRetention, settingservice.HistoryRetentionUnitDay
 	draft.ProcessAttributionConfig.Enabled = true
+	draft.ExportConfig.RedactHAR = false
 	draft.TrafficTableConfig.HiddenColumns = []string{}
 	draft.PythonPluginConfig.Enabled, draft.PythonPluginConfig.InterpreterPath, draft.PythonPluginConfig.HookTimeoutMs = false, "", defaultHookTimeout
 	for _, id := range shortcutIDs {

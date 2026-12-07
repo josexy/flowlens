@@ -97,7 +97,7 @@ FlowLens stores its data in the operating system's user configuration directory;
 - Use FlowLens only on traffic and systems you own or are authorized to inspect.
 - Listening on `ALL` (`0.0.0.0`) exposes the proxy to every device that can reach the host.
 - Protect the MITM CA private key and remove the CA from trust stores when you no longer need it.
-- Captures, history, exports, and logs can contain credentials and other sensitive data; exports are never redacted.
+- Captures, history, exports, and logs can contain credentials and other sensitive data. Exports are not redacted unless you turn on HAR redaction in **Settings > Storage > Export**, which covers HAR files only and not every body format.
 - Python plugins run as trusted local code with your user permissions and without a sandbox.
 
 See [Security](docs/user-guide.md#security) in the User Guide for more details, and report vulnerabilities through [SECURITY.md](SECURITY.md) rather than a public issue.

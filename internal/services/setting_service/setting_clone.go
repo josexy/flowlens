@@ -23,6 +23,7 @@ func (s *Settings) Clone() *Settings {
 		TrafficTableConfig:       s.TrafficTableConfig.Clone(),
 		TrafficDetailConfig:      s.TrafficDetailConfig.Clone(),
 		PythonPluginConfig:       s.PythonPluginConfig.Clone(),
+		ExportConfig:             s.ExportConfig.Clone(),
 		Shortcuts:                s.Shortcuts.Clone(),
 	}
 }
@@ -89,6 +90,9 @@ func (c *TrafficDetailConfig) Clone() *TrafficDetailConfig {
 
 // Clone returns a copy of the section.
 func (c *PythonPluginConfig) Clone() *PythonPluginConfig { return clonePlain(c) }
+
+// Clone returns a copy of the section.
+func (c *ExportConfig) Clone() *ExportConfig { return clonePlain(c) }
 
 // Clone returns a deep copy of the section, keeping disabled shortcuts.
 func (c *ShortcutConfig) Clone() *ShortcutConfig {

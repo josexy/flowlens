@@ -43,6 +43,9 @@ type Exporter struct {
 	Host     ExportHost
 	Runtime  store.Runtime
 	Notifier *widgets.Notifier
+	// RedactHAR reports whether HAR exports redact sensitive values. Export
+	// reads it on the main thread when the export starts.
+	RedactHAR func() bool
 	// Exporting is true while an export runs.
 	Exporting bool
 	now       func() time.Time
@@ -82,10 +85,12 @@ func (e *Exporter) Export(format logic.TrafficExportFormat, options ExportOption
 	if options.IDs != nil {
 		options.IDs = uniqueIDs(options.IDs)
 	}
+	// A setting saved while the export runs does not change it.
+	redact := format == logic.ExportHAR && e.RedactHAR != nil && e.RedactHAR()
 	e.Exporting = true
 	runtime.Run(e.Runtime.Jobs, jobExport, func(ctx context.Context) (exportOutcome, error) {
 		if format == logic.ExportHAR {
-			return e.exportHAR(options)
+			return e.exportHAR(options, redact)
 		}
 		return e.exportFiles(ctx, format, options)
 	}, e.finish)
@@ -101,8 +106,8 @@ func (e *Exporter) finish(outcome exportOutcome, err error) {
 		e.Notifier.Error(locales.TrafficExportFailed(err.Error()))
 	case outcome.stopped:
 	case outcome.isHAR:
-		message := locales.HarExportSuccess(strconv.Itoa(outcome.har.Exported), strconv.Itoa(outcome.har.MissingBodies), strconv.Itoa(outcome.har.Skipped))
-		if outcome.har.Exported == 0 || outcome.har.Skipped > 0 || outcome.har.MissingBodies > 0 {
+		message, warn := harExportNotice(outcome.har)
+		if warn {
 			e.Notifier.Warning(message)
 			return
 		}
@@ -117,7 +122,18 @@ func (e *Exporter) finish(outcome exportOutcome, err error) {
 	}
 }
 
-func (e *Exporter) exportHAR(options ExportOptions) (exportOutcome, error) {
+// harExportNotice returns the message for a finished HAR export and whether
+// it is a warning. Redaction changes the message, not the severity.
+func harExportNotice(result proxyservice.HARWriteResult) (string, bool) {
+	exported, missing, skipped := strconv.Itoa(result.Exported), strconv.Itoa(result.MissingBodies), strconv.Itoa(result.Skipped)
+	message := locales.HarExportSuccess(exported, missing, skipped)
+	if result.Redacted {
+		message = locales.HarExportSuccessRedacted(exported, missing, skipped)
+	}
+	return message, result.Exported == 0 || result.Skipped > 0 || result.MissingBodies > 0
+}
+
+func (e *Exporter) exportHAR(options ExportOptions, redact bool) (exportOutcome, error) {
 	outcome := exportOutcome{isHAR: true}
 	var generation *uint64
 	if options.HistoryKey == "" {
@@ -135,10 +151,10 @@ func (e *Exporter) exportHAR(options ExportOptions) (exportOutcome, error) {
 	}
 	path = logic.EnsureHARExtension(path)
 	if options.HistoryKey != "" {
-		outcome.har, err = e.Host.ExportHistoryHAR(historyservice.HARExportRequest{Key: options.HistoryKey, Path: path, TrafficIDs: options.IDs})
+		outcome.har, err = e.Host.ExportHistoryHAR(historyservice.HARExportRequest{Key: options.HistoryKey, Path: path, TrafficIDs: options.IDs, Redact: redact})
 		return outcome, err
 	}
-	outcome.har, err = e.Host.ExportLiveHAR(proxyservice.HARExportRequest{Path: path, TrafficIDs: options.IDs, CaptureGeneration: generation})
+	outcome.har, err = e.Host.ExportLiveHAR(proxyservice.HARExportRequest{Path: path, TrafficIDs: options.IDs, CaptureGeneration: generation, Redact: redact})
 	return outcome, err
 }
 
