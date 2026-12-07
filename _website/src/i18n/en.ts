@@ -139,7 +139,7 @@ export const en = {
     lead: 'FlowLens saves captures, history, collections, and settings on your computer. Please use it responsibly.',
     points: [
       'Only inspect traffic on devices and networks you own or have permission to inspect.',
-      'Captures and exported files can include passwords and other private data. FlowLens doesn\'t remove it, so share files with care.',
+      'Captures and exported files can include passwords and other private data. HAR exports can redact common credentials; other files are exported as captured, so share files with care.',
       'Remove the FlowLens certificate from your system when you no longer need to see HTTPS traffic.',
     ],
     more: 'Read the security notes',
