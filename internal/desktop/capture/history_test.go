@@ -22,6 +22,61 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
+func TestCaptureSaveRefreshesHistoryAfterSuccess(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		confirmation string
+		err          error
+		wantSaved    bool
+	}{
+		{name: "save", wantSaved: true},
+		{name: "save and restart", confirmation: "Save and Restart", wantSaved: true},
+		{name: "failed save", err: errors.New("save failed")},
+		{name: "discard and restart", confirmation: "Discard and Restart"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newHistoryFixture(t, entry(1, "live.test"))
+			f.backend.restartErr = tc.err
+			version := f.data.History.ListVersion
+			if tc.confirmation == "" {
+				f.workspace.SaveCapture()
+			} else {
+				f.workspace.Restart()
+				f.settle()
+				if err := f.tester.Click(tc.confirmation); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Publish the saved session only after the backend finishes, while
+			// the restart completion is still queued on the main thread.
+			f.data.Runtime.Jobs.Wait()
+			saved := &proxyservice.HistoryMetadata{Key: "saved", Alias: "new saved capture", CreatedAt: 1800000000000, Total: 1, FormatVersion: 3}
+			if tc.wantSaved {
+				f.history.list = append(f.history.list, saved)
+			}
+			f.settle()
+			if !slices.Equal(f.backend.restarts, []bool{tc.confirmation != "Discard and Restart"}) {
+				t.Fatalf("restart calls = %v", f.backend.restarts)
+			}
+			if tc.wantSaved {
+				if f.data.History.MetadataFor(saved.Key) == nil || f.data.History.Metadata[0].Key != saved.Key {
+					t.Fatal("saved capture did not appear first without a manual refresh")
+				}
+				f.requireText(saved.Alias)
+				if f.data.Workbench.CaptureSelection != store.CaptureItemLive {
+					t.Fatal("saving should keep the live capture selected")
+				}
+			} else if f.data.History.ListVersion != version {
+				t.Fatal("failed or discarded capture unexpectedly refreshed history")
+			}
+			if tc.err != nil {
+				f.requireText(locales.CaptureRestartFailed(tc.err.Error()))
+				f.requireText("live.test")
+			}
+		})
+	}
+}
+
 func TestHistoryRowSwitchRetainsDetailsUntilLoaded(t *testing.T) {
 	f := newHistoryFixture(t)
 	data := store.HistoryDetailData{History: f.data.History}

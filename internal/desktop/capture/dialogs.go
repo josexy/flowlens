@@ -265,6 +265,9 @@ func (w *Workspace) restartCapture(saveCurrent bool, success string) {
 			w.Notifier.Error(locales.CaptureRestartFailed(err.Error()))
 			return
 		}
+		if saveCurrent && w.Data.History != nil {
+			w.Data.History.LoadList()
+		}
 		w.Data.Workbench.SelectCaptureItem(store.CaptureItemLive)
 		w.Notifier.Success(success)
 	})

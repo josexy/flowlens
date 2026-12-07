@@ -156,7 +156,7 @@ Choose **Rename** from a saved session's menu, enter up to 120 characters, then 
 
 The live **Capture** sidebar item also offers **Rename**. Its name carries into the saved session; an empty name restores the default **Capture** label.
 
-Right-click the **Capture** workspace tab and choose **Save** at the top of its menu to save the current session to History and immediately begin a new capture session. Save is unavailable when the session is empty or a capture restart is in progress.
+Right-click the **Capture** workspace tab and choose **Save** at the top of its menu to save the current session to History and immediately begin a new capture session. After **Save** or **Save and Restart** succeeds, the History list refreshes automatically while live capture stays selected. Save is unavailable when the session is empty or a capture restart is in progress.
 
 Only the open history stays in memory. Opening another history replaces it, and closing the history tab releases it and returns to live capture. If a history fails to load, the previous one stays open. Compact indexes of the four most recently opened histories are kept so reopening them is fast.
 

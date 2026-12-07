@@ -46,6 +46,7 @@ type fakeBackend struct {
 	starts     int
 	stops      int
 	restarts   []bool
+	restartErr error
 	alias      string
 	dnsClear   int
 }
@@ -165,7 +166,7 @@ func (f *fakeBackend) RestartCapture(save bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.restarts = append(f.restarts, save)
-	return nil
+	return f.restartErr
 }
 func (f *fakeBackend) UpdateHistoryAlias(alias string) {
 	f.mu.Lock()

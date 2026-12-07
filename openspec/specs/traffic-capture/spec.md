@@ -181,6 +181,11 @@ The Capture workspace tab's context menu SHALL place Save first, followed by a s
 - **THEN** FlowLens saves the current session to History and starts a new capture session without asking whether to discard it
 - **AND** a failed save reports the existing restart error and preserves the current session
 
+#### Scenario: Saved capture appears in History
+- **WHEN** Save or Save and Restart completes successfully
+- **THEN** the History list refreshes automatically to include the saved session without a manual refresh
+- **AND** the live capture stays selected
+
 #### Scenario: Renaming the active capture session
 - **WHEN** the user chooses Rename from the live capture item's context menu, enters a new name, and saves
 - **THEN** the live capture item displays the trimmed name and carries it into the saved history when persisted
