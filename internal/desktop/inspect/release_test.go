@@ -10,10 +10,26 @@ import (
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 )
 
+// viewerHoldsPayload reports whether a viewer keeps any of a body's data:
+// its text, hex, SSE, image, or form views, or a part detail's payload.
+func viewerHoldsPayload(v *BodyViewer) bool {
+	return v.content.Body != "" || v.bodyText != "" || v.raw.Text() != "" || v.formatted.Text() != "" || v.hex.source != nil ||
+		v.sse.body != "" || len(v.sse.events) != 0 || v.image.body != "" || v.image.image.bitmap != nil || v.image.image.svg != nil ||
+		formHoldsPayload(v.form)
+}
+
+// formHoldsPayload reports whether a form view keeps parsed fields, rows,
+// or an open part's bytes, image, or hex source.
+func formHoldsPayload(f *formView) bool {
+	d := f.detail
+	return f.key.body != "" || f.result != nil || f.rows != nil || f.kinds != nil || d.open || d.value != "" ||
+		d.image.body != "" || d.image.image.bitmap != nil || d.image.image.svg != nil || d.hex.source != nil
+}
+
 func assertPanelPayloadsReleased(t *testing.T, panel *Panel) {
 	t.Helper()
 	for _, v := range []*BodyViewer{panel.requestBody, panel.responseBody} {
-		if v.content.Body != "" || v.bodyText != "" || v.raw.Text() != "" || v.formatted.Text() != "" || v.hex.source != nil || v.sse.body != "" || len(v.sse.events) != 0 || v.image.body != "" || v.image.image.bitmap != nil || v.image.image.svg != nil {
+		if viewerHoldsPayload(v) {
 			t.Fatal("discarded detail retained viewer payloads")
 		}
 	}
@@ -40,6 +56,7 @@ func TestLiveDetailInvalidationReleasesPayloadsWithoutRendering(t *testing.T) {
 			f.panel.responseBody.sse.update(BodyContent{Identity: 1, Body: "data: retained\n\n"})
 			f.panel.responseRaw.set(body)
 			f.panel.messages.SetMessages([]logic.WebSocketDisplayMessage{{Data: body}})
+			openFormPart(t, f.panel.requestBody)
 			f.panel.responseTab = tabResponseBody
 			f.panel.responseBody.active, f.panel.responseBody.tabChoice = logic.BodyTabHex, string(logic.BodyTabHex)
 			f.panel.responseBody.raw.SetWordWrap(true)
@@ -131,12 +148,28 @@ func TestHistoryDetailInvalidationReleasesWithoutRendering(t *testing.T) {
 	}
 }
 
+// openFormPart parses a multipart body in v's form view and opens its
+// binary part, so the view holds parsed rows and a part's bytes.
+func openFormPart(t *testing.T, v *BodyViewer) {
+	t.Helper()
+	body := multipartBody(formPart{disposition: `name="title"`, value: "Hello"}, formPart{disposition: `name="blob"; filename="b.bin"`, value: "\x00\xff"})
+	content := BodyContent{Identity: 1, ContentType: multipartType, Binary: true, Body: body}
+	v.set(content)
+	v.form.ensure(content, logic.BodyTabMultipart)
+	v.form.multipartRows(body)
+	v.form.detail.show(v.form.result.multipart.Parts[1], body)
+	v.form.detail.hex.load(1, v.form.detail.value, true)
+	if !formHoldsPayload(v.form) || !v.form.detail.open {
+		t.Fatal("the form view holds no payload to release")
+	}
+}
+
 func TestBodyReplacementDropsHiddenDerivedViews(t *testing.T) {
 	f := newFixture(t, nil, nil)
 	v := f.panel.responseBody
 	v.set(BodyContent{Identity: 1, ContentType: "image/png", Body: "old image"})
 	v.hex.load(1, "old image", false)
-	v.image.ensure(v)
+	v.image.ensure(v.deps.Runtime.Jobs, v.imageSource())
 	v.sse.update(BodyContent{Identity: 1, Body: strings.Repeat("data: pending\n\n", 100000)})
 	f.rt.Jobs.Wait()
 	v.set(BodyContent{Identity: 1, ContentType: "text/plain", Body: "replacement"})
@@ -146,6 +179,11 @@ func TestBodyReplacementDropsHiddenDerivedViews(t *testing.T) {
 	}
 	if v.raw.Text() != "replacement" {
 		t.Fatal("replacement body missing")
+	}
+	openFormPart(t, v)
+	v.set(BodyContent{Identity: 2, ContentType: "text/plain", Body: "another"})
+	if formHoldsPayload(v.form) {
+		t.Fatal("replacement retained the form view's rows or part")
 	}
 }
 
@@ -206,7 +244,7 @@ func TestHistoryDetailReleaseDropsRenderedCachesAndReopens(t *testing.T) {
 		f.tester.Frame()
 	}
 	for _, v := range []*BodyViewer{f.panel.requestBody, f.panel.responseBody} {
-		if v.content.Body != "" || v.bodyText != "" || v.raw.Text() != "" || v.formatted.Text() != "" || v.hex.source != nil || v.sse.body != "" || len(v.sse.events) != 0 || v.image.body != "" || v.image.image.bitmap != nil || v.image.image.svg != nil {
+		if viewerHoldsPayload(v) {
 			t.Fatal("closed history retained viewer data")
 		}
 	}
@@ -236,7 +274,7 @@ func TestPanelReleaseDiscardsPendingViewerResults(t *testing.T) {
 	f := newFixture(t, &logic.TrafficEntry{ID: 1, Type: "http"}, nil)
 	viewer := f.panel.responseBody
 	viewer.set(BodyContent{Identity: 1, ContentType: "image/png", Body: "invalid image"})
-	viewer.image.ensure(viewer)
+	viewer.image.ensure(viewer.deps.Runtime.Jobs, viewer.imageSource())
 	viewer.sse.update(BodyContent{Identity: 1, Body: strings.Repeat("data: pending\n\n", 100000)})
 	f.rt.Jobs.Wait() // Results are posted, but have not reached the main thread.
 	f.panel.Release()

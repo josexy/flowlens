@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/logic"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
@@ -15,6 +16,9 @@ const (
 	FieldGridValueMinWidth float32 = 160
 	fieldGridCellPaddingX  float32 = 8
 	fieldGridResizeHandle  float32 = 6
+	// fieldGridLabelBytes bounds the text a cell shapes each frame. It is
+	// wider than any pane; the cell editor still shows the whole value.
+	fieldGridLabelBytes = 1024
 )
 
 // FieldGridOptions configures a FieldGrid.
@@ -24,6 +28,20 @@ type FieldGridOptions struct {
 	// ValueTrailing, when set, builds a control after row's value, such as
 	// a cookie's attributes button. Clicking it does not open the editor.
 	ValueTrailing func(row int)
+	// ValueOpen, when set and returning an action for row, makes the row's
+	// value open something else, such as a multipart file's detail: a
+	// click runs it instead of opening the editor. The name cell still
+	// opens the editor.
+	ValueOpen func(row int) *FieldGridOpen
+}
+
+// FieldGridOpen is what clicking a value opens.
+type FieldGridOpen struct {
+	// Icon, when set, is shown muted before the value.
+	Icon *ui.SVG
+	// Label names the action for assistive technology.
+	Label string
+	Run   func()
 }
 
 type fieldGridCell struct {
@@ -126,16 +144,30 @@ func fieldGridRow(c *ui.Context, theme nui.Theme, state *fieldGridState, rows []
 			area.Children(func() { fieldGridEditor(c, theme, state, name, area) })
 		}
 		name.Children(func() {
-			ui.Text(c, field.Key).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).LineHeight(1.45).FontWeight(500).TextColor(theme.Text).Hidden(state.editing(index, false))
+			ui.Text(c, logic.PreviewPrefix(field.Key, fieldGridLabelBytes)).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).LineHeight(1.45).FontWeight(500).TextColor(theme.Text).Hidden(state.editing(index, false))
 			fieldGridResizer(c, state, name)
 		})
+		var open *FieldGridOpen
+		if o.ValueOpen != nil {
+			open = o.ValueOpen(index)
+		}
 		value := ui.Row(c.Key("value")).Grow(1).Basis(0).Shrink(0).MinWidth(FieldGridValueMinWidth).AlignItems(ui.Center).PaddingX(fieldGridCellPaddingX).Cursor(ui.CursorText)
-		fieldGridCellClick(value, state, index, true, field)
-		if state.editing(index, true) {
+		if open != nil {
+			value.Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(open.Label)
+			if open.Run != nil {
+				value.OnClick(open.Run)
+			}
+		} else {
+			fieldGridCellClick(value, state, index, true, field)
+		}
+		if open == nil && state.editing(index, true) {
 			area.Children(func() { fieldGridEditor(c, theme, state, value, area) })
 		}
 		value.Children(func() {
-			ui.Text(c, field.Value).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).LineHeight(1.45).TextColor(theme.Text).Hidden(state.editing(index, true))
+			if open != nil && open.Icon != nil {
+				ui.Icon(c.Key("open-icon"), open.Icon).Size(14, 14).Shrink(0).MarginEnd(6).TextColor(theme.Muted).IgnoreInput(true)
+			}
+			ui.Text(c, logic.PreviewPrefix(field.Value, fieldGridLabelBytes)).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).LineHeight(1.45).TextColor(theme.Text).Hidden(open == nil && state.editing(index, true))
 			if o.ValueTrailing != nil {
 				ui.Row(c.Key("trailing")).Shrink(0).MarginStart(4).AlignItems(ui.Center).Children(func() { o.ValueTrailing(index) })
 			}

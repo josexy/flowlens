@@ -187,6 +187,38 @@ func TestTrafficCellPreview(t *testing.T) {
 	}
 }
 
+func TestPreviewPrefix(t *testing.T) {
+	for _, test := range []struct {
+		text string
+		max  int
+		want string
+	}{
+		{"short", 8, "short"},
+		{"exactly8", 8, "exactly8"},
+		{"abcdefghij", 8, "abcde…"},
+		// "界" is 3 bytes: a cut inside it backs up to its start.
+		{"ab界界界", 7, "ab…"},
+		{"ab界界界", 8, "ab界…"},
+		{"ab界界界", 9, "ab界…"},
+		// "🙂" is 4 bytes.
+		{"a🙂🙂", 7, "a…"},
+		{"a🙂🙂", 8, "a🙂…"},
+		{"abcdef", 2, "…"},
+	} {
+		got := PreviewPrefix(test.text, test.max)
+		if got != test.want {
+			t.Errorf("PreviewPrefix(%q, %d) = %q, want %q", test.text, test.max, got, test.want)
+		}
+		if len(test.text) > test.max && test.max >= len("…") && len(got) > test.max {
+			t.Errorf("PreviewPrefix(%q, %d) = %q exceeds the bound", test.text, test.max, got)
+		}
+	}
+	long := strings.Repeat("界", 1000)
+	if got := PreviewPrefix(long, 1024); len(got) > 1024 || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		t.Fatalf("1 KiB prefix %d bytes", len(got))
+	}
+}
+
 func TestTrafficPreviewDoesNotChangeFullPathOperations(t *testing.T) {
 	prefix := "/" + strings.Repeat("x", 600)
 	a, b := tableEntry(1, 200), tableEntry(2, 200)

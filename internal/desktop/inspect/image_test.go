@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
@@ -115,7 +116,7 @@ func TestImageCentersAsSoonAsLoadingFinishes(t *testing.T) {
 			tester := ui.NewTester(func(c *ui.Context) {
 				palette := nui.App(c, apptheme.Resolve(apptheme.Appearance{Mode: mode}).Config)
 				if shown {
-					preview.build(c, palette, viewer)
+					preview.build(c, palette, nil, viewer.imageSource())
 				}
 			}, 525, 300)
 			if _, ok := tester.Find("image-picture"); ok {
@@ -483,5 +484,37 @@ func TestICORejectsInvalidBodies(t *testing.T) {
 	f.click(locales.DetailSaveBody())
 	if len(f.saved) != 1 || f.saved[0].Body != string(cases["invalid payload"]) {
 		t.Fatal("failed ICO preview lost the body")
+	}
+}
+
+func TestImageMenuSaveWaitsForTheBodySave(t *testing.T) {
+	body := imageFixture(t, func(w *bytes.Buffer, i image.Image) error { return png.Encode(w, i) })
+	f := bodyFixture(t, "image/png", body, true)
+	viewer := f.panel.responseBody
+	openMenu := func() {
+		t.Helper()
+		area, _ := f.imageRects()
+		f.tester.RightClickAt(area.X+area.W/2, area.Y+area.H/2)
+		f.settle()
+	}
+	// A Save of the body is in progress.
+	viewer.exporting = true
+	f.settle()
+	openMenu()
+	if item, ok := menutest.Item(f.tester, locales.CommonSave()); !ok || !item.Disabled {
+		t.Fatalf("menu Save during a body save: %+v, %v", item, ok)
+	}
+	if info, ok := f.tester.Access(locales.DetailSaveBody()); !ok || !info.Disabled {
+		t.Fatalf("toolbar Save during a body save: %+v", info)
+	}
+	menutest.Close(f.tester, f.settle)
+	viewer.exporting = false
+	f.settle()
+	openMenu()
+	if err := menutest.Choose(f.tester, f.settle, locales.CommonSave()); err != nil {
+		t.Fatalf("menu Save after the body save: %v", err)
+	}
+	if len(f.saved) != 1 || f.saved[0].Body != body || viewer.exporting {
+		t.Fatalf("saved %+v, exporting %v", f.saved, viewer.exporting)
 	}
 }

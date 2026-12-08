@@ -31,6 +31,8 @@ type BodyTab string
 // Body viewing modes.
 const (
 	BodyTabFormatted BodyTab = "formatted"
+	BodyTabForm      BodyTab = "form"
+	BodyTabMultipart BodyTab = "multipart"
 	BodyTabImage     BodyTab = "image"
 	BodyTabRaw       BodyTab = "raw"
 	BodyTabSSE       BodyTab = "sse"
@@ -80,13 +82,29 @@ func ClassifyBody(contentType string, binary bool) BodyCategory {
 	}
 }
 
-// BodyTabs returns the viewing modes for a body, in display order.
+// Form media types offered their own viewing modes.
+const (
+	FormURLEncodedType = "application/x-www-form-urlencoded"
+	MultipartFormType  = "multipart/form-data"
+)
+
+// BodyTabs returns the viewing modes for a body, in display order. Form is
+// offered for URL-encoded bodies available as text, and Multipart for
+// multipart form data whatever its binary flag, which the proxy service
+// always sets for it.
 func BodyTabs(contentType string, binary bool, body string, enableSSE bool) []BodyTab {
 	category := ClassifyBody(contentType, binary)
+	media := mediaType(contentType)
 	var tabs []BodyTab
 	formattable := slices.Contains([]BodyCategory{BodyJSON, BodyXML, BodyHTML, BodyJS, BodyCSS, BodySVG}, category)
 	if !binary && formattable && len(body) < LargeTextThreshold {
 		tabs = append(tabs, BodyTabFormatted)
+	}
+	if !binary && media == FormURLEncodedType {
+		tabs = append(tabs, BodyTabForm)
+	}
+	if media == MultipartFormType {
+		tabs = append(tabs, BodyTabMultipart)
 	}
 	if category == BodyImage || category == BodySVG {
 		tabs = append(tabs, BodyTabImage)
@@ -100,18 +118,19 @@ func BodyTabs(contentType string, binary bool, body string, enableSSE bool) []Bo
 	return append(tabs, BodyTabHex)
 }
 
-// NextBodyTab returns the tab to show after the available tabs changed.
+// NextBodyTab returns the tab to show after the available tabs changed. A
+// newly available SSE, Form, Multipart, or Image view takes priority;
+// otherwise a still-applicable choice is kept.
 func NextBodyTab(active BodyTab, tabs, previous []BodyTab) BodyTab {
-	switch {
-	case slices.Contains(tabs, BodyTabSSE) && !slices.Contains(previous, BodyTabSSE):
-		return BodyTabSSE
-	case slices.Contains(tabs, BodyTabImage) && !slices.Contains(previous, BodyTabImage):
-		return BodyTabImage
-	case len(tabs) > 0 && !slices.Contains(tabs, active):
-		return tabs[0]
-	default:
-		return active
+	for _, preferred := range []BodyTab{BodyTabSSE, BodyTabForm, BodyTabMultipart, BodyTabImage} {
+		if slices.Contains(tabs, preferred) && !slices.Contains(previous, preferred) {
+			return preferred
+		}
 	}
+	if len(tabs) > 0 && !slices.Contains(tabs, active) {
+		return tabs[0]
+	}
+	return active
 }
 
 // EditorLanguage returns the code view language of a category.
@@ -208,6 +227,12 @@ func InferBodyFilename(sourcePath, contentType string, category BodyCategory, fa
 	if len(segments) > 0 {
 		base = segments[len(segments)-1]
 	}
+	return safeBodyFilename(base, contentType, category, fallback)
+}
+
+// safeBodyFilename makes base safe for the file system, falling back to
+// fallback, and gives it an extension that matches contentType.
+func safeBodyFilename(base, contentType string, category BodyCategory, fallback string) string {
 	base = strings.TrimRight(strings.TrimSpace(unsafeFilenamePattern.ReplaceAllString(base, "-")), ". \t\r\n")
 	if base == "" {
 		base = fallback

@@ -1,6 +1,8 @@
 package logic
 
 import (
+	"context"
+	"iter"
 	"regexp"
 	"strconv"
 	"strings"
@@ -87,14 +89,59 @@ func ParseURLQuery(input string) ParsedURLQuery {
 // DecodeQuery decodes form-encoded text. Malformed escapes stay as written.
 func DecodeQuery(query string) []QueryParameterField {
 	var fields []QueryParameterField
-	for part := range strings.SplitSeq(query, "&") {
-		if part == "" {
-			continue
-		}
-		name, value, _ := strings.Cut(part, "=")
-		fields = append(fields, QueryParameterField{Name: decodeFormComponent(name), Value: decodeFormComponent(value)})
+	for field := range formFields(query) {
+		fields = append(fields, field)
 	}
 	return fields
+}
+
+// formFields yields the fields of form-encoded text in order: items split on
+// "&", empty items skipped, and an item without "=" given an empty value.
+// The Query tab and the Form body view share it, so both decode alike.
+func formFields(text string) iter.Seq[QueryParameterField] {
+	return func(yield func(QueryParameterField) bool) {
+		for part := range strings.SplitSeq(text, "&") {
+			if part == "" {
+				continue
+			}
+			name, value, _ := strings.Cut(part, "=")
+			if !yield(QueryParameterField{Name: decodeFormComponent(name), Value: decodeFormComponent(value)}) {
+				return
+			}
+		}
+	}
+}
+
+// FormBody is the decoded fields of a URL-encoded body.
+type FormBody struct {
+	Fields []QueryParameterField
+	// Omitted tells that the body has fields past the limit.
+	Omitted bool
+}
+
+// formCancelCheck is how many fields are decoded between checks of a
+// parse's context.
+const formCancelCheck = 1024
+
+// ParseFormBody decodes at most limit fields of a URL-encoded body, as the
+// Query tab decodes a query. It stops with ctx's error once ctx is done.
+func ParseFormBody(ctx context.Context, body string, limit int) (FormBody, error) {
+	var form FormBody
+	count := 0
+	for field := range formFields(body) {
+		if count%formCancelCheck == 0 {
+			if err := ctx.Err(); err != nil {
+				return FormBody{}, err
+			}
+		}
+		count++
+		if len(form.Fields) == limit {
+			form.Omitted = true
+			break
+		}
+		form.Fields = append(form.Fields, field)
+	}
+	return form, nil
 }
 
 func decodeFormComponent(value string) string {

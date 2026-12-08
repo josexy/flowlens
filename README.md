@@ -30,7 +30,7 @@ FlowLens captures proxy traffic and lets you inspect, edit, replay, and organize
 ## Highlights
 
 - **Capture:** HTTP/HTTPS MITM, SOCKS5, SSE, and WebSocket traffic. Pause recording without disconnecting clients.
-- **Inspect:** Ordered headers and trailers, transport timings, transfer sizes, and text, image, and hex viewers.
+- **Inspect:** Ordered headers and trailers, transport timings, transfer sizes, and text, form, image, and hex viewers.
 - **Send and replay:** HTTP Request Editor and WebSocket Client with proxy selection, TLS profiles, HTTP/2 fingerprints, and shared DNS caching.
 - **Rewrite:** Redirect URLs and edit headers, queries, and UTF-8 bodies on live HTTP/HTTPS traffic, with regex previews.
 - **Breakpoints:** Pause matching live requests and responses, edit them in a dedicated queue window, then execute or abort them.
