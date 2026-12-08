@@ -30,7 +30,9 @@ const (
 type BodyCache struct {
 	mu         sync.RWMutex
 	sessionDir string
-	cached     map[uint64]uint8
+	// cached holds per entry the kindBit of every finalized file and the
+	// startedBit of every kind that may have a file.
+	cached map[uint64]uint8
 }
 
 func New(sessionDir string) (*BodyCache, error) {
@@ -68,6 +70,8 @@ func (c *BodyCache) tmpFilePath(id uint64, kind string) string {
 	return c.filePath(id, kind) + ".tmp"
 }
 
+// kindBit marks a finalized file of kind: committed, written, or preserved.
+// Has reports only these bits.
 func kindBit(kind string) uint8 {
 	switch kind {
 	case KindRequest:
@@ -79,9 +83,23 @@ func kindBit(kind string) uint8 {
 	}
 }
 
+// startedBit marks that a file of kind may exist, finalized or not. It is set
+// before a file of kind is created, so DeleteKind can skip kinds that never
+// had one.
+func startedBit(kind string) uint8 {
+	return kindBit(kind) << 4
+}
+
+func (c *BodyCache) markStarted(id uint64, kind string) {
+	c.mu.Lock()
+	c.cached[id] |= startedBit(kind)
+	c.mu.Unlock()
+}
+
 func (c *BodyCache) Write(id uint64, kind string, data []byte) error {
 	path := c.filePath(id, kind)
 	tmp := c.tmpFilePath(id, kind)
+	c.markStarted(id, kind)
 	if err := os.WriteFile(tmp, data, appfs.PrivateFileMode); err != nil {
 		return fmt.Errorf("body_cache: write tmp %s: %w", tmp, err)
 	}
@@ -115,6 +133,7 @@ type BodyCacheWriter struct {
 func (c *BodyCache) Writer(id uint64, kind string) (*BodyCacheWriter, error) {
 	path := c.filePath(id, kind)
 	tmp := c.tmpFilePath(id, kind)
+	c.markStarted(id, kind)
 	fp, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, appfs.PrivateFileMode)
 	if err != nil {
 		return nil, fmt.Errorf("body_cache: open tmp %s: %w", tmp, err)
@@ -270,13 +289,25 @@ func (c *BodyCache) Delete(id uint64) {
 	c.DeleteKind(id, KindWebSocket)
 }
 
+// DeleteKind removes the files of kind for id. It skips the unlinks when no
+// file of kind was ever started: a file created after this call would also
+// survive an unconditional unlink.
 func (c *BodyCache) DeleteKind(id uint64, kind string) {
+	bits := kindBit(kind) | startedBit(kind)
 	c.mu.Lock()
-	c.cached[id] &^= kindBit(kind)
-	if c.cached[id] == 0 {
-		delete(c.cached, id)
+	state := c.cached[id]
+	present := state&bits != 0
+	if present {
+		if state &^= bits; state == 0 {
+			delete(c.cached, id)
+		} else {
+			c.cached[id] = state
+		}
 	}
 	c.mu.Unlock()
+	if !present {
+		return
+	}
 	_ = os.Remove(c.tmpFilePath(id, kind))
 	_ = os.Remove(c.filePath(id, kind))
 }
@@ -300,6 +331,7 @@ type AppendFile struct {
 // earlier one.
 func (c *BodyCache) AppendFile(id uint64, kind string) (*AppendFile, error) {
 	path := c.filePath(id, kind)
+	c.markStarted(id, kind)
 	fp, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_RDWR, appfs.PrivateFileMode)
 	if err != nil {
 		return nil, fmt.Errorf("body_cache: open append file %s: %w", path, err)

@@ -20,6 +20,9 @@ import (
 // uint32 limit.
 const captureSpillSegmentLimit = 1 << 30
 
+// segmentWriteBufferSize is the write buffer of a segmentWriter.
+const segmentWriteBufferSize = 64 << 10
+
 // errSpillEntryNotFound reports an ID the spill store does not hold.
 var errSpillEntryNotFound = errors.New("spilled traffic entry not found")
 
@@ -74,6 +77,9 @@ type captureSpillStore struct {
 	segmentLimit int64
 
 	writeMu sync.Mutex
+	// writeBuf buffers every Append. It is guarded by writeMu and reset at the
+	// start of each Append, so a failed one leaves nothing behind.
+	writeBuf *bufio.Writer
 	// mu guards records and segments. Writers hold it only to publish a change.
 	mu       sync.RWMutex
 	records  []spillRecord
@@ -155,7 +161,11 @@ func (s *captureSpillStore) Append(entry *TrafficEntry, bv *trafficBodyViewInner
 	if err != nil {
 		return err
 	}
-	writer := newSegmentWriter(segment.file, segment.size)
+	if s.writeBuf == nil {
+		s.writeBuf = bufio.NewWriterSize(nil, segmentWriteBufferSize)
+	}
+	s.writeBuf.Reset(segment.file)
+	writer := newSegmentWriterBuffer(segment.file, segment.size, s.writeBuf)
 	var index bytes.Buffer
 	writeErr := hbinWriteEntry(&index, writer, entry, bv)
 	if writeErr == nil {
@@ -307,6 +317,7 @@ func (s *captureSpillStore) Reset() error {
 	defer s.mu.Unlock()
 	err := s.closeSegmentsLocked(true)
 	s.records = nil
+	s.writeBuf = nil
 	return err
 }
 
@@ -321,6 +332,7 @@ func (s *captureSpillStore) Close() error {
 	defer s.mu.Unlock()
 	err := s.closeSegmentsLocked(false)
 	s.records = nil
+	s.writeBuf = nil
 	return err
 }
 
@@ -350,7 +362,13 @@ type segmentWriter struct {
 }
 
 func newSegmentWriter(file *os.File, pos int64) *segmentWriter {
-	w := &segmentWriter{file: file, buf: bufio.NewWriterSize(file, 64<<10), pos: pos}
+	return newSegmentWriterBuffer(file, pos, bufio.NewWriterSize(file, segmentWriteBufferSize))
+}
+
+// newSegmentWriterBuffer writes through buf, which must be empty and write to
+// file.
+func newSegmentWriterBuffer(file *os.File, pos int64, buf *bufio.Writer) *segmentWriter {
+	w := &segmentWriter{file: file, buf: buf, pos: pos}
 	if _, err := file.Seek(pos, io.SeekStart); err != nil {
 		w.err = err
 	}
@@ -364,6 +382,39 @@ func (w *segmentWriter) Write(p []byte) (int, error) {
 	n, err := w.buf.Write(p)
 	w.pos += int64(n)
 	return n, err
+}
+
+// ReadFrom reads r straight into the write buffer, so io.Copy into a
+// segmentWriter, such as CopyRaw in a history save, allocates no copy buffer.
+func (w *segmentWriter) ReadFrom(r io.Reader) (int64, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	var total int64
+	for {
+		if w.buf.Available() == 0 {
+			if err := w.buf.Flush(); err != nil {
+				return total, err
+			}
+		}
+		space := w.buf.AvailableBuffer()[:w.buf.Available()]
+		n, readErr := r.Read(space)
+		if n > 0 {
+			// The bytes are already in place: Write only commits them.
+			written, err := w.buf.Write(space[:n])
+			w.pos += int64(written)
+			total += int64(written)
+			if err != nil {
+				return total, err
+			}
+		}
+		if readErr == io.EOF {
+			return total, nil
+		}
+		if readErr != nil {
+			return total, readErr
+		}
+	}
 }
 
 func (w *segmentWriter) Seek(offset int64, whence int) (int64, error) {

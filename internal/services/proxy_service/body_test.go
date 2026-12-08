@@ -350,12 +350,12 @@ func TestCapturedBodySeedsCacheWithBufferedBytesWhenThresholdCrosses(t *testing.
 	if cache.Has(9001, bodycache.KindRequest) {
 		t.Fatal("body should stay in memory before crossing threshold")
 	}
-	if got := body.Memory().String(); got != "1234" {
+	if got := body.memory.String(); got != "1234" {
 		t.Fatalf("memory body = %q, want buffered prefix", got)
 	}
 
 	body.Write([]byte("56789"))
-	if body.Memory() != nil {
+	if body.memory != nil {
 		t.Fatal("memory buffer should be released after crossing threshold")
 	}
 	if body.writer == nil {
@@ -370,6 +370,71 @@ func TestCapturedBodySeedsCacheWithBufferedBytesWhenThresholdCrosses(t *testing.
 	if want := []byte("123456789"); !bytes.Equal(got, want) {
 		t.Fatalf("cached body = %q, want %q", got, want)
 	}
+}
+
+func readCapturedBody(t *testing.T, body *capturedBody) io.ReadCloser {
+	t.Helper()
+	reader, _, _, err := body.Reader()
+	if err != nil || reader == nil {
+		t.Fatalf("Reader = %v, %v", reader, err)
+	}
+	return reader
+}
+
+func requireReads(t *testing.T, reader io.ReadCloser, want string) {
+	t.Helper()
+	defer reader.Close()
+	got, err := io.ReadAll(reader)
+	if err != nil || string(got) != want {
+		t.Fatalf("read %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestCapturedBodyReadersKeepTheirBytes(t *testing.T) {
+	t.Run("reader while arriving", func(t *testing.T) {
+		cache, err := bodycache.NewWithDir(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := newCapturedBody(1, bodycache.KindResponse, 8, cache)
+		t.Cleanup(body.Abort)
+		body.Write([]byte("1234"))
+		reader := readCapturedBody(t, body)
+		// Crossing the threshold moves the bytes to the cache and drops the
+		// memory buffer.
+		body.Write([]byte("56789"))
+		requireReads(t, reader, "1234")
+		requireReads(t, readCapturedBody(t, body), "123456789")
+	})
+
+	t.Run("reader while arriving, then aborted", func(t *testing.T) {
+		body := newCapturedBody(2, bodycache.KindResponse, 0, nil)
+		body.Write([]byte("partial"))
+		reader := readCapturedBody(t, body)
+		body.Write([]byte(" more"))
+		body.Abort()
+		requireReads(t, reader, "partial")
+	})
+
+	t.Run("closed body after abort", func(t *testing.T) {
+		body := newCapturedBody(3, bodycache.KindResponse, 0, nil)
+		body.Write([]byte("complete body"))
+		body.Close()
+		reader := readCapturedBody(t, body)
+		// Delete, clear, and spill abort the bodies of the entry.
+		body.Abort()
+		requireReads(t, reader, "complete body")
+	})
+
+	t.Run("write after close", func(t *testing.T) {
+		body := newCapturedBody(4, bodycache.KindResponse, 0, nil)
+		body.Write([]byte("complete body"))
+		body.Close()
+		reader := readCapturedBody(t, body)
+		body.Write([]byte(" late"))
+		requireReads(t, reader, "complete body")
+		requireReads(t, readCapturedBody(t, body), "complete body")
+	})
 }
 
 func TestCapturedBodyTracksUTF8AcrossChunkBoundaries(t *testing.T) {

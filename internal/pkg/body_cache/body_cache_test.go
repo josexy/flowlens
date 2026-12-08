@@ -503,3 +503,157 @@ func TestDeleteRemovesAppendFile(t *testing.T) {
 		t.Fatal("ReadAt of a deleted append file should fail")
 	}
 }
+
+func cacheFiles(t *testing.T, c *bodycache.BodyCache) []string {
+	t.Helper()
+	entries, err := os.ReadDir(c.SessionDir())
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func TestDeleteOfANeverStartedEntryAllocatesNothing(t *testing.T) {
+	// Not parallel: AllocsPerRun counts the allocations of every goroutine.
+	c := newTestCache(t)
+	if err := c.Write(1, bodycache.KindResponse, []byte("other entry")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if allocs := testing.AllocsPerRun(100, func() { c.Delete(2) }); allocs != 0 {
+		t.Fatalf("Delete of a never-started entry allocated %v times, want 0", allocs)
+	}
+	if !c.Has(1, bodycache.KindResponse) {
+		t.Fatal("Delete of another entry removed this one")
+	}
+}
+
+func TestDeleteRemovesEveryStartedFile(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		start func(t *testing.T, c *bodycache.BodyCache)
+	}{
+		{"in-progress writer", func(t *testing.T, c *bodycache.BodyCache) {
+			if runtime.GOOS == "windows" {
+				t.Skip("Windows cannot unlink a file its writer holds open; Abort removes it first")
+			}
+			w, err := c.Writer(7, bodycache.KindResponse)
+			if err != nil {
+				t.Fatalf("Writer: %v", err)
+			}
+			t.Cleanup(w.Abort)
+			if _, err := w.Write([]byte("arriving")); err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+		}},
+		{"preserved writer", func(t *testing.T, c *bodycache.BodyCache) {
+			w, err := c.Writer(7, bodycache.KindRequest)
+			if err != nil {
+				t.Fatalf("Writer: %v", err)
+			}
+			if _, err := w.Write([]byte("kept after a failure")); err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+			if err := w.Preserve(); err != nil {
+				t.Fatalf("Preserve: %v", err)
+			}
+		}},
+		{"written file", func(t *testing.T, c *bodycache.BodyCache) {
+			if err := c.Write(7, bodycache.KindResponse, []byte("body")); err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+		}},
+		{"append file", func(t *testing.T, c *bodycache.BodyCache) {
+			f, err := c.AppendFile(7, bodycache.KindWebSocket)
+			if err != nil {
+				t.Fatalf("AppendFile: %v", err)
+			}
+			if _, err := f.Append([]byte("payload")); err != nil {
+				t.Fatalf("Append: %v", err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newTestCache(t)
+			if err := c.Write(8, bodycache.KindResponse, []byte("other entry")); err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+			tc.start(t, c)
+			if names := cacheFiles(t, c); len(names) != 2 {
+				t.Fatalf("cache files before Delete = %v, want one per entry", names)
+			}
+			c.Delete(7)
+			if names := cacheFiles(t, c); len(names) != 1 || names[0] != "8_resp.body" {
+				t.Fatalf("cache files after Delete = %v, want only the other entry's", names)
+			}
+		})
+	}
+}
+
+func TestWriterFinalizedAfterDeleteIsRemovedByTheNextDelete(t *testing.T) {
+	t.Parallel()
+
+	c := newTestCache(t)
+	w, err := c.Writer(5, bodycache.KindResponse)
+	if err != nil {
+		t.Fatalf("Writer: %v", err)
+	}
+	c.Delete(5)
+	// The tmp file outlives that Delete, as an open file does on Windows or a
+	// file a racing writer creates after it.
+	tmp := filepath.Join(c.SessionDir(), "5_resp.body.tmp")
+	if err := os.WriteFile(tmp, []byte("late body"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if !c.Has(5, bodycache.KindResponse) {
+		t.Fatal("Has should be true once the writer commits")
+	}
+	c.Delete(5)
+	if names := cacheFiles(t, c); len(names) != 0 {
+		t.Fatalf("cache files after the next Delete = %v, want none", names)
+	}
+	if c.Has(5, bodycache.KindResponse) {
+		t.Fatal("Has should be false after Delete")
+	}
+}
+
+func TestHasIgnoresFilesNotFinalized(t *testing.T) {
+	t.Parallel()
+
+	c := newTestCache(t)
+	w, err := c.Writer(6, bodycache.KindRequest)
+	if err != nil {
+		t.Fatalf("Writer: %v", err)
+	}
+	if _, err := w.Write([]byte("arriving")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	f, err := c.AppendFile(6, bodycache.KindWebSocket)
+	if err != nil {
+		t.Fatalf("AppendFile: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	for _, kind := range []string{bodycache.KindRequest, bodycache.KindResponse, bodycache.KindWebSocket} {
+		if c.Has(6, kind) {
+			t.Fatalf("Has(%s) should be false while no file of it is finalized", kind)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if !c.Has(6, bodycache.KindRequest) || c.Has(6, bodycache.KindResponse) || c.Has(6, bodycache.KindWebSocket) {
+		t.Fatal("Has should report only the committed request body")
+	}
+}
