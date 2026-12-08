@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Body viewing modes
-The body viewer SHALL classify bodies as JSON, XML, HTML, JavaScript, CSS, text, image, SVG, or binary and offer the applicable Formatted, Form, Multipart, Image, Raw, SSE, and Hex views. Form SHALL be offered for URL-encoded form bodies available as text, and Multipart for multipart form-data bodies. Raw and Formatted SHALL be offered only for bodies available as text. An unavailable active mode SHALL fall back to an applicable mode, preferring Image for image bodies and Hex for ordinary binary bodies.
+The body viewer SHALL classify bodies as JSON, XML, HTML, JavaScript, CSS, text, image, SVG, or binary and offer the applicable Formatted, Form, Multipart, Image, Raw, SSE, and Hex views. Form SHALL be offered for URL-encoded form bodies and Multipart for multipart form-data bodies; Raw, Formatted, and Form SHALL be offered only for bodies available as text. An unavailable active mode SHALL fall back to an applicable mode, preferring Image for image bodies and Hex for ordinary binary bodies.
 
 #### Scenario: JSON body
 - **WHEN** a JSON response is viewed
