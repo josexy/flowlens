@@ -113,7 +113,7 @@ See `proposal.md` for motivation and `specs/` for the observable rules.
 
 **Rows:**
 - Text values longer than 8 KiB become an 8 KiB rune-safe prefix plus `…`, and the pane adds a `PaneWarning`. The limit was 64 KiB until task 3.1 measured the cell editor (see Risks).
-- Image and binary values become the label `<file name> · <size>`, with a placeholder for a missing file name; text file values are the file name alone. The type is shown only in the part detail's header.
+- Image, binary, and text file values are the file name alone, with a placeholder for a missing one. The type and size are shown only in the part detail's header.
 - Unnamed parts show the localized "Unnamed".
 - A `Problem` or `Omitted` result adds its notice with `widgets.PaneWarning`. `unreadable` and zero rows show `emptyState`.
 - `limit` is 10,000 rows. The list is virtualized, so the cost of rows on screen does not grow with the body.

@@ -103,7 +103,7 @@ The Multipart view SHALL list a multipart form-data body's parts as rows in body
 
 #### Scenario: Text fields and a file
 - **WHEN** a request body holds a `title` part with `Hello`, then an `avatar` part with file name `me.png`, type `image/png`, and 24,576 bytes
-- **THEN** the Multipart view lists `title` = `Hello`, then `avatar` with a file value showing `me.png` and its size, without `image/png`
+- **THEN** the Multipart view lists `title` = `Hello`, then `avatar` with a file value showing `me.png`, without its type or size
 
 #### Scenario: Quoted boundary
 - **WHEN** the content type is `multipart/form-data; boundary="a b"` and the body uses `--a b` delimiters
@@ -133,7 +133,7 @@ A part SHALL be an image part when it is nonempty and its declared type is an im
 - **THEN** it is a text part with an empty value
 
 ### Requirement: Multipart value display
-Image, binary, and text file part values SHALL show an image or file icon and the file name, or a placeholder when it has none; image and binary values SHALL also show the size. These values SHALL NOT show the part's type, and SHALL show a pointer cursor. Clicking one SHALL open its part detail. Text part values SHALL show their text like any other field and open the read-only cell editor.
+Image, binary, and text file part values SHALL show an image or file icon and the file name, or a placeholder when it has none. These values SHALL NOT show the part's type or size, and SHALL show a pointer cursor. Clicking one SHALL open its part detail. Text part values SHALL show their text like any other field and open the read-only cell editor.
 
 #### Scenario: Hovering an image value
 - **WHEN** the pointer rests on an image part's value
@@ -145,7 +145,7 @@ Image, binary, and text file part values SHALL show an image or file icon and th
 
 #### Scenario: Binary part without a file name
 - **WHEN** a part named `blob` has no file name and its bytes are not valid UTF-8
-- **THEN** its value shows a file icon, a placeholder for the file name, and its size, without its type, and clicking it opens the part detail
+- **THEN** its value shows a file icon and a placeholder for the file name, without its type or size, and clicking it opens the part detail, which shows its size
 
 #### Scenario: Text field value
 - **WHEN** the user clicks the value of the text part `title`
@@ -171,7 +171,7 @@ Parsing a large form body SHALL NOT block the interface. While parsing, the view
 
 #### Scenario: Large upload
 - **WHEN** a 300 MB multipart request with one file part is opened in Multipart
-- **THEN** the interface stays responsive while it is parsed, and then the part is listed with its size
+- **THEN** the interface stays responsive while it is parsed, and then the part is listed, and its detail shows its size
 
 #### Scenario: Many fields
 - **WHEN** a URL-encoded body has 12,000 fields

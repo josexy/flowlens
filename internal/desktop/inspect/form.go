@@ -171,18 +171,13 @@ func (f *formView) multipartRows(body string) []widgets.KeyValue {
 	return f.rows
 }
 
-// partValueLabel is a part's value in the grid: a text field's text, a
-// text file's name, and an image or binary file's name and size. Types
-// show only in the part detail.
+// partValueLabel is a part's value in the grid: a text field's text, and a
+// file part's name. Types and sizes show only in the part detail.
 func partValueLabel(part logic.MultipartPart, kind logic.MultipartValueKind, body string) string {
-	switch kind {
-	case logic.MultipartText:
+	if kind == logic.MultipartText {
 		return part.Value(body)
-	case logic.MultipartTextFile:
-		return part.FileName
-	default:
-		return orPlaceholder(part.FileName, locales.DetailMultipartNoFileName()) + " · " + logic.FormatFileSize(int64(part.Size()))
 	}
+	return orPlaceholder(part.FileName, locales.DetailMultipartNoFileName())
 }
 
 // notices are what the view states below its rows: why a list is

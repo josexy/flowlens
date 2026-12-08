@@ -13,7 +13,7 @@ Form posts are among the most common requests users inspect, but the body viewer
 - Multipart values are shown by kind:
   - **Text** fields are shown and opened like any other field.
   - **Text files** show a file icon and their file name, with a pointer cursor. Clicking one opens a part detail dialog with the whole text (Wrap, Copy) and Hex.
-  - **Image** parts (declared as an image type, or a generic type with an image file extension) show an icon, the file name, and the size, without the type. Clicking one opens the dialog with the image preview (zoom, pan, Ctrl+wheel, and its context menu) and Hex.
+  - **Image** parts (declared as an image type, or a generic type with an image file extension) show an icon and the file name, without the type or size. Clicking one opens the dialog with the image preview (zoom, pan, Ctrl+wheel, and its context menu) and Hex.
   - **Other binary** parts show the same kind of label. Clicking one opens the dialog with Hex.
   - The dialog saves the part's exact bytes under its file name.
 - Bodies that cannot be fully parsed still show what they can: complete parts before an error or a missing closing boundary are listed, with a notice. A body without a usable boundary shows a message, and Hex and Save remain available.

@@ -159,17 +159,17 @@ func TestMultipartBodyRows(t *testing.T) {
 		if got := f.bodyTabs(viewer); !slices.Equal(got, want) || viewer.Active() != logic.BodyTabMultipart {
 			t.Fatalf("binary %v: tabs %v, active %v", binary, got, viewer.Active())
 		}
-		// File parts show their file, and image and binary files their size,
-		// but no type; text fields show their text.
+		// File parts show their file name alone, without type or size; text
+		// fields show their text.
 		var values []string
 		for _, row := range viewer.form.rows {
 			values = append(values, row.Value)
 		}
 		wantValues := []string{
 			"Hello",
-			"me.png · " + logic.FormatFileSize(int64(len(parts[1].value))),
-			"photo.JPG · " + logic.FormatFileSize(int64(len(parts[2].value))),
-			"archive.zip · " + logic.FormatFileSize(int64(len(parts[3].value))),
+			"me.png",
+			"photo.JPG",
+			"archive.zip",
 			"notes.txt",
 			"",
 		}
@@ -180,6 +180,7 @@ func TestMultipartBodyRows(t *testing.T) {
 			f.has(text)
 		}
 		f.lacks("application/octet-stream")
+		f.lacks(logic.FormatFileSize(int64(len(parts[1].value))))
 		f.lacks("line one")
 		kinds := viewer.form.kinds
 		if !slices.Equal(kinds, []logic.MultipartValueKind{logic.MultipartText, logic.MultipartImage, logic.MultipartImage, logic.MultipartBinary, logic.MultipartTextFile, logic.MultipartText}) {
@@ -234,7 +235,9 @@ func TestMultipartUnnamedAndPlaceholders(t *testing.T) {
 	f := requestBodyFixture(t, multipartType, body, true)
 	f.has(locales.DetailFormUnnamed())
 	f.has("orphan")
-	f.has(locales.DetailMultipartNoFileName() + " · 3 B")
+	if rows := f.panel.requestBody.form.rows; rows[1].Value != locales.DetailMultipartNoFileName() {
+		t.Fatalf("blob value %q", rows[1].Value)
+	}
 	f.click(locales.DetailOpenPart("blob"))
 	if !f.panel.requestBody.form.detail.open {
 		t.Fatal("binary part without a file name did not open")
@@ -344,7 +347,9 @@ func TestLargeMultipartParsesInTheBackground(t *testing.T) {
 	if viewer.form.parsing || len(viewer.form.rows) != 1 {
 		t.Fatal("the background result was not applied")
 	}
-	f.has("big.bin · " + logic.FormatFileSize(int64(len(file))))
+	f.has("big.bin")
+	f.click(locales.DetailOpenPart("upload"))
+	f.has(logic.FormatFileSize(int64(len(file))))
 }
 
 func TestReplacedBodyDiscardsLateFormResult(t *testing.T) {
