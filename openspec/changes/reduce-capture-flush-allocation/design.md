@@ -93,11 +93,13 @@ The bytes are identical to the three `binary.Write` calls, which box each value 
 High bits of the existing `cached` map record a started file for each kind: `startedBit(kind) = kindBit(kind) << 4`. `Has` keeps testing only the low (finalized) bits.
 - `Writer`, `Write`, and `AppendFile` set the started bit under `c.mu` before creating any file.
 - `DeleteKind` reads and clears both bits under `c.mu`. It builds paths and unlinks the temporary and final files only if either bit was set.
+- Both unlinks are attempted. If either fails for a reason other than the file being absent, `DeleteKind` restores the started bit under `c.mu`, so later cleanup retries. It does not restore the finalized bit: `Has` stays false after deletion unless a writer finalizes again.
 - A finalization after the started bit was cleared sets a finalized bit again (`markCachedLocked`), so a later delete still unlinks.
 
-Race analysis. The outcome matches today's unconditional unlink:
-- A creation that began before `DeleteKind` took the lock has set its bit, so its files are unlinked as today.
-- A creation that begins after `DeleteKind` would also survive today's unlink, because its file did not exist yet.
+Creation and finalization keep the existing ordering around cleanup:
+- A creation that set its marker before `DeleteKind` took the lock is included in that deletion attempt. The service's body/message locks and tombstones prevent deleted entries from starting new writers.
+- A creation or finalization after that lock is released sets its own marker. Successful removal does not clear markers again after I/O, and failure restores the started bit with OR, preserving any newly recorded state.
+- An open reader or append handle can block removal on Windows. Closing it does not finalize a writer, so retryability must come from the retained started bit rather than a later finalized bit.
 
 Deleting entries while their bodies arrive keeps relying on the existing tombstone and `capturedBody.Abort` paths. Removing the session directory at restart, shutdown, and startup remains the backstop.
 
@@ -140,12 +142,14 @@ On-disk formats and bytes are unchanged, so histories and spill segments written
 - **Body cache:**
   - Deleting a never-started ID allocates nothing.
   - `Delete` still removes in-progress, preserved, written, and append files.
+  - Failed temporary and final unlinks remain retryable without restoring `Has` or changing another kind. Portable removal-failure fixtures cover both paths; open committed/preserved readers and append handles exercise Windows sharing violations.
 - **Measurement method:** follow the existing `TotalAlloc` tests. Collect garbage before measuring, keep the spiller goroutine stopped while measuring, and set bounds far from today's values. A pooled zstd encoder costs about 2.3 MB, so codec pools must not differ between runs: collect twice to empty them, pause collection during the run, and pin one P, as `testing.AllocsPerRun` does.
 
 ## Risks / Trade-offs
 
 - [Future code mutates a closed body's buffer] → A comment on `capturedBody` states the invariant, the unused `Memory()` accessor is removed, and a test asserts that `Write` after `Close` leaves a shared reader's bytes unchanged.
 - [A missed started bit leaves a cache file behind] → The bit is set under the lock before every file creation path, tests cover each path, and session-directory removal remains the backstop.
+- [A failed unlink loses its retry marker] → Failed removals restore only the started bit, preserving concurrent state. Tests close blocking Windows handles and verify that the next deletion removes the files.
 - [A reused spill buffer carries state across a failed append] → It is reset at the start of every `Append`, and the failure test checks the next entry.
 - [Allocation tests are flaky across platforms or under the race detector] → They use marginal measurement, generous bounds (1 KiB against about 32 KiB, 16 KiB against 64 KiB), and run without the spiller goroutine. The race detector's runtime drops pooled objects at random, so tests that bound allocation through codec pools skip under it; allocation tests without pools still run.
 - [Process memory still rises during a save because of in-memory encoding and the reference list] → Accepted. Both are bounded by the window or about 32 B per entry and are listed as non-goals. Native observation records the remaining behavior.

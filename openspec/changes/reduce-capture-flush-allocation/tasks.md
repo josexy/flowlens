@@ -77,6 +77,26 @@
 
   `TestDeleteOfANeverStartedEntryAllocatesNothing` (0 allocations; 39 on `2579cc7`, which fails), `TestDeleteRemovesEveryStartedFile` (in-progress writer, preserved writer, written file, append file, with another entry's file kept; the in-progress case skips on Windows, which cannot unlink a file its writer holds open), `TestWriterFinalizedAfterDeleteIsRemovedByTheNextDelete`, and `TestHasIgnoresFilesNotFinalized` pass with all existing tests. Removing the started bit from `Writer` or `AppendFile`, or ignoring the finalized bit in `DeleteKind`, fails them. `Write`'s started bit only matters when `os.WriteFile` fails partway and leaves a temporary file; that needs fault injection and has no test.
 
+- [x] 5.3 Fix the review regression where a failed cache unlink loses its retry marker. Keep `Has` false after deletion, retain started bits for failed temporary or final removal, and preserve other kinds and concurrent file tracking. Add portable removal-failure tests and open-reader/append-handle tests that exercise Windows sharing violations. Verify the new tests fail before the fix, then run the scoped package tests, targeted race checks, allocation regressions, and strict OpenSpec validation. Update design decision 5 and the cleanup scenarios.
+
+  Review fix validated on Windows amd64, Go 1.27.4. Before the fix, all five subcases of `TestDeleteRetriesAfterRemoveFailure` and `TestDeleteRetriesAfterOpenHandleCloses` fail on `7bf19f7`; after the fix they pass. Portable nonempty-directory fixtures cover temporary and final unlink failures, repeated failure, clearing `Has`, and preserving another kind. Open committed/preserved readers and a WebSocket append handle reproduce Windows sharing violations without skips. Failed removals restore only the started bit with OR; no marker is cleared after filesystem I/O, so concurrent creation/finalization state is preserved. The existing never-started deletion test still reports zero allocations.
+
+  Commands run (PowerShell environment variables):
+
+  ```powershell
+  $env:CGO_ENABLED = '0'
+  go test ./internal/pkg/body_cache -run '^TestDeleteRetriesAfter' -count=1 -v
+  go test ./internal/pkg/body_cache -run '^(TestDelete|TestWriterFinalizedAfterDelete|TestHas)' -count=1 -v
+  go test ./internal/services/proxy_service ./internal/services/history_service ./internal/desktop/capture ./internal/desktop/logic ./internal/pkg/body_cache -count=1
+  golangci-lint run ./internal/pkg/body_cache/...
+  $env:CGO_ENABLED = '1'
+  go test -race ./internal/pkg/body_cache ./internal/services/proxy_service -run '^(Test(Delete|Writer|AppendFile|Has|SpillingRemovesTheEntryCacheFiles|ClearTrafficRemovesWebSocketPayloadFiles))' -count=1
+  openspec validate reduce-capture-flush-allocation --strict --no-interactive
+  git diff --check
+  ```
+
+  The first command records the expected pre-fix failure; the subsequent targeted run and all five scoped packages pass, including the save/spill allocation regressions. Targeted race checks pass, lint reports zero issues, and strict OpenSpec and diff checks pass. Design decision 5, the cleanup scenario, and the technical reference now describe retry tracking. Native process-memory acceptance in 6.4 remains open; it was not part of this cleanup fix.
+
 ## 6. Integration and acceptance
 
 - [x] 6.1 Run the scoped checks and record their results:
@@ -120,6 +140,7 @@
   | Moving an entry with cached files | Added `TestSpillingRemovesTheEntryCacheFiles`; it fails when `AppendFile` skips its started bit |
   | Deleting an entry with a body still arriving | `TestDeleteRemovesEveryStartedFile` (in-progress writer); existing `TestDeleteBetweenCaptureCheckAndAttachLeavesNoCaptureState` |
   | Entry without cached files | `TestDeleteOfANeverStartedEntryAllocatesNothing`; another entry's file is kept in `TestDeleteRemovesEveryStartedFile` |
+  | Retrying a failed cached-file removal | `TestDeleteRetriesAfterRemoveFailure`; `TestDeleteRetriesAfterOpenHandleCloses` on Windows (5.3) |
 
   Gaps and remaining risks:
   - 6.4, the native process-memory check, is still open (see its note).

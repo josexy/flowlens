@@ -289,9 +289,9 @@ func (c *BodyCache) Delete(id uint64) {
 	c.DeleteKind(id, KindWebSocket)
 }
 
-// DeleteKind removes the files of kind for id. It skips the unlinks when no
-// file of kind was ever started: a file created after this call would also
-// survive an unconditional unlink.
+// DeleteKind removes the files of kind for id. It skips unlinks for kinds with
+// no tracked files. Failed unlinks retain a started bit so later calls retry,
+// without making Has true again.
 func (c *BodyCache) DeleteKind(id uint64, kind string) {
 	bits := kindBit(kind) | startedBit(kind)
 	c.mu.Lock()
@@ -308,8 +308,14 @@ func (c *BodyCache) DeleteKind(id uint64, kind string) {
 	if !present {
 		return
 	}
-	_ = os.Remove(c.tmpFilePath(id, kind))
-	_ = os.Remove(c.filePath(id, kind))
+	tmpErr := os.Remove(c.tmpFilePath(id, kind))
+	fileErr := os.Remove(c.filePath(id, kind))
+	if tmpErr != nil && !errors.Is(tmpErr, stdfs.ErrNotExist) ||
+		fileErr != nil && !errors.Is(fileErr, stdfs.ErrNotExist) {
+		// Keep a conservative retry marker, merging it with any creation or
+		// finalization that happened while the files were being removed.
+		c.markStarted(id, kind)
+	}
 }
 
 var errAppendFileClosed = errors.New("body_cache: append file closed")

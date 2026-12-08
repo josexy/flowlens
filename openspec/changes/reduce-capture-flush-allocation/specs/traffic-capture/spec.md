@@ -59,3 +59,8 @@ When an entry moves to disk, is deleted, or is cleared, every cached body and We
 #### Scenario: Entry without cached files
 - **WHEN** an entry whose bodies stayed in memory moves to disk or is deleted
 - **THEN** removal completes without error, and cached files of other entries remain
+
+#### Scenario: Retrying a failed cached-file removal
+- **WHEN** removing a temporary or finalized cache file fails, including because a reader or WebSocket append handle is still open on Windows
+- **THEN** the cache retains enough tracking to retry removal without reporting the deleted body as finalized
+- **AND** after the blocking condition ends, a subsequent cleanup attempt removes the remaining file without affecting other cached kinds or entries

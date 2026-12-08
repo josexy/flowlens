@@ -629,6 +629,124 @@ func TestWriterFinalizedAfterDeleteIsRemovedByTheNextDelete(t *testing.T) {
 	}
 }
 
+func TestDeleteRetriesAfterRemoveFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, suffix := range []string{".body", ".body.tmp"} {
+		t.Run(suffix, func(t *testing.T) {
+			t.Parallel()
+			c := newTestCache(t)
+			if err := c.Write(7, bodycache.KindRequest, []byte("other kind")); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Write(7, bodycache.KindResponse, []byte("committed")); err != nil {
+				t.Fatal(err)
+			}
+			w, err := c.Writer(7, bodycache.KindResponse)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Preserve(); err != nil {
+				t.Fatal(err)
+			}
+			// A nonempty directory makes Remove fail on every platform, so
+			// CI exercises retries without relying on Windows sharing rules.
+			blocked := filepath.Join(c.SessionDir(), "7_resp"+suffix)
+			if err := os.Remove(blocked); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(blocked, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			blocker := filepath.Join(blocked, "blocker")
+			if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			for range 2 {
+				c.DeleteKind(7, bodycache.KindResponse)
+				if c.Has(7, bodycache.KindResponse) {
+					t.Fatal("failed deletion must not restore Has")
+				}
+				if names := cacheFiles(t, c); len(names) != 2 {
+					t.Fatalf("files after failed deletion = %v, want the blocked path and the other kind", names)
+				}
+			}
+			if err := os.Remove(blocker); err != nil {
+				t.Fatal(err)
+			}
+			c.DeleteKind(7, bodycache.KindResponse)
+			if names := cacheFiles(t, c); len(names) != 1 || names[0] != "7_req.body" {
+				t.Fatalf("files after retry = %v, want only the other kind", names)
+			}
+			if got, err := c.Read(7, bodycache.KindRequest); err != nil || string(got) != "other kind" || !c.Has(7, bodycache.KindRequest) {
+				t.Fatalf("retry changed the other kind: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestDeleteRetriesAfterOpenHandleCloses(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range []string{"committed reader", "preserved reader", "append file"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			c := newTestCache(t)
+			var handle io.Closer
+			if kind == "append file" {
+				f, err := c.AppendFile(7, bodycache.KindWebSocket)
+				if err != nil {
+					t.Fatal(err)
+				}
+				handle = f
+				t.Cleanup(func() { _ = f.Close() })
+				if _, err := f.Append([]byte("payload")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				w, err := c.Writer(7, bodycache.KindResponse)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(w.Abort)
+				if _, err := w.Write([]byte("body")); err != nil {
+					t.Fatal(err)
+				}
+				if kind == "preserved reader" {
+					err = w.Preserve()
+				} else {
+					err = w.Close()
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				r, _, err := c.Reader(7, bodycache.KindResponse)
+				if err != nil {
+					t.Fatal(err)
+				}
+				handle = r
+				t.Cleanup(func() { _ = r.Close() })
+			}
+
+			c.Delete(7)
+			if c.Has(7, bodycache.KindResponse) {
+				t.Fatal("Delete must clear Has even while a reader is open")
+			}
+			if runtime.GOOS == "windows" && len(cacheFiles(t, c)) != 1 {
+				t.Fatal("the open handle should block the first deletion on Windows")
+			}
+			if err := handle.Close(); err != nil {
+				t.Fatal(err)
+			}
+			c.Delete(7)
+			if names := cacheFiles(t, c); len(names) != 0 {
+				t.Fatalf("files after closing the handle and retrying = %v, want none", names)
+			}
+		})
+	}
+}
+
 func TestHasIgnoresFilesNotFinalized(t *testing.T) {
 	t.Parallel()
 
