@@ -18,9 +18,6 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
-// asyncParseThreshold is how much new text is parsed off the main thread.
-const asyncParseThreshold = 256 * 1024
-
 // sseRowHeight matches the shared compact table at the default font size.
 const sseRowHeight = 28
 

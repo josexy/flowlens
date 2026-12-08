@@ -167,6 +167,20 @@
       }
     }
   },
+  "@detailFormRowsOmitted": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "@detailOpenPart": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "@detailRequestHeadersSortedState": {
     "placeholders": {
       "state": {
@@ -1167,6 +1181,7 @@
   "detailCookies": "Cookie",
   "detailCopyBody": "Copy body",
   "detailCopyCookieHeader": "Copy Cookie header",
+  "detailCopyPartText": "Copy text",
   "detailCopyProcessPath": "Copy executable path",
   "detailCopyQuery": "Copy query parameters",
   "detailCopyRawHttp": "Copy raw HTTP message",
@@ -1177,6 +1192,11 @@
   "detailCopyResponseTrailersJson": "Copy trailers as JSON",
   "detailCopyResponseTrailersText": "Copy trailers as text",
   "detailCopySetCookieHeader": "Copy Set-Cookie headers",
+  "detailForm": "Form",
+  "detailFormEmpty": "No form fields",
+  "detailFormRowsOmitted": "Only the first {count} rows are shown.",
+  "detailFormUnnamed": "Unnamed",
+  "detailFormValuesShortened": "Long values are shortened.",
   "detailFormatted": "Fmt",
   "detailHeaderSortAsc": "ascending",
   "detailHeaderSortDefault": "original order",
@@ -1202,10 +1222,19 @@
   "detailMetricStateCanceled": "Canceled",
   "detailMetricStateFailed": "Failed",
   "detailMetricStatePending": "In progress",
+  "detailMultipart": "Multipart",
+  "detailMultipartMalformed": "Reading stopped at a malformed part.",
+  "detailMultipartNoFileName": "No file name",
+  "detailMultipartNoType": "No type",
+  "detailMultipartPart": "Multipart part",
+  "detailMultipartTruncated": "The body ends before its closing boundary; the last part is incomplete.",
+  "detailMultipartUnreadable": "This multipart body could not be read. View it in Hex.",
   "detailNoCookies": "No cookies",
   "detailNoHeaders": "No headers",
   "detailNoQueryParameters": "No query parameters",
+  "detailOpenPart": "Open part {name}",
   "detailOverview": "Overview",
+  "detailPartText": "Text",
   "detailPath": "Path",
   "detailPreview": "Image",
   "detailProcess": "Request Process",
@@ -1277,6 +1306,7 @@
   "detailResponseTrailersCopiedText": "Trailers copied as text",
   "detailResponseTrailersSortedState": "Trailers sorted {state}",
   "detailSaveBody": "Save body",
+  "detailSavePart": "Save part",
   "detailSelectRequest": "Select a traffic entry to view details",
   "detailServerAddress": "Server Address",
   "detailSetCookieHeaderCopied": "Set-Cookie headers copied",

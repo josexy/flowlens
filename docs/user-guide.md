@@ -113,9 +113,19 @@ Search text, filters, and expanded nodes are kept when you switch pages or colla
 ### Bodies
 
 - **Text and Raw:** Show the full body with search, selection, copy, save, and optional wrapping. At 512 Ki characters total or 128 Ki characters on one line, syntax highlighting and bracket matching are disabled.
-- **Binary:** Raw and Fmt are hidden. Images open in Image; other binary content opens in Hex. Unavailable tabs switch automatically; text-based formats such as SVG retain Raw.
+- **Binary:** Raw and Fmt are hidden. Images open in Image and multipart forms in [Multipart](#forms); other binary content opens in Hex. Unavailable tabs switch automatically; text-based formats such as SVG retain Raw.
 - **Images:** Preview PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, and ICO. Animation shows a still frame; ICO previews one stored image up to 256×256 px. Undecodable images remain available in Hex (and Raw for text). Saving preserves original bytes.
 - **Hex:** Renders visible rows only, supporting large bodies without pagination.
+
+#### Forms
+
+URL-encoded (`application/x-www-form-urlencoded`) request and response bodies open on the **Form** tab, and `multipart/form-data` bodies on the **Multipart** tab, in capture/history details and in the Request Editor response. **Hex** stays available, as does **Raw** for text bodies. The toolbar saves the original body; **Form** also copies it.
+
+- **Fields:** Rows keep the body's order, duplicates, casing, and empty values. **Form** decodes fields as the **Query** tab does: `+` becomes a space, and malformed escapes stay as written.
+- **Multipart values:** Text fields show their text; click one to read the whole value. File uploads show only an icon and their file name, with an image icon for images (an image type, or a generic type with an image extension such as `.png`). Click one to open its details, which show its type and size.
+- **Part details:** Text files open in **Text**, showing the whole file with **Wrap** and **Copy text**. Images open in **Image**, which works like the body image preview (`Ctrl`+wheel to zoom, drag to pan, right-click to zoom or save). Both have **Hex** beside them, and other binary files open in **Hex**. **Save part** writes the part's exact bytes, suggesting its file name.
+- **Incomplete bodies:** When a body ends before its closing boundary, or reading stops at a malformed part, the parts read so far are listed with a notice. A body without a usable boundary shows a message instead; inspect it in **Hex** or save it.
+- **Limits:** Up to 10,000 rows are listed, with a notice when there are more. Values longer than 8 KiB are shortened with `…`, with a notice; text files show in full in their details, and saving still writes the complete body. Large bodies are read in the background.
 
 #### Server-Sent Events (SSE)
 

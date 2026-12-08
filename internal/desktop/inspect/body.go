@@ -16,6 +16,10 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
+// asyncParseThreshold is how much text the SSE and form views parse on the
+// main thread; they parse more off it.
+const asyncParseThreshold = 256 * 1024
+
 // BodyContent is the body a viewer shows.
 type BodyContent struct {
 	Identity uint64
@@ -49,6 +53,7 @@ type BodyViewer struct {
 
 	hex   *HexView
 	sse   *SSEView
+	form  *formView
 	image imagePreview
 	// imageMenu is the image's context menu, kept apart from image, which
 	// is reset as a whole.
@@ -63,15 +68,16 @@ func NewBodyViewer(deps Dependencies, enableSSE bool) *BodyViewer {
 	return &BodyViewer{
 		deps: deps, enableSSE: enableSSE, active: logic.BodyTabRaw,
 		formatted: widgets.NewCodeView("plaintext", true), raw: widgets.NewCodeView("plaintext", true),
-		hex: NewHexView(deps), sse: NewSSEView(deps),
+		hex: NewHexView(deps), sse: NewSSEView(deps), form: newFormView(deps),
 	}
 }
 
 func (b *BodyViewer) release() {
 	if jobs := b.deps.Runtime.Jobs; jobs != nil {
-		jobs.Cancel(fmt.Sprintf("inspect:image:%p", &b.image))
+		jobs.Cancel(b.image.jobKey())
 		jobs.Cancel(fmt.Sprintf("inspect:sse:%p", b.sse))
 	}
+	b.form.cancel()
 }
 
 // Reset releases the previous body's viewers and jobs even while hidden.
@@ -113,12 +119,13 @@ func (b *BodyViewer) set(content BodyContent) {
 	}
 	b.bodyText = content.Body
 	if !appended {
-		// A hidden Hex, SSE, or image tab must not keep the previous body's
-		// payload or accept its queued decode result after replacement.
+		// A hidden Hex, SSE, form, or image tab must not keep the previous
+		// body's payload or accept its queued result after replacement.
 		b.release()
 		*b.hex = *NewHexView(b.deps)
 		b.sse.reset()
 		b.sse.identity, b.sse.body, b.sse.binary = 0, "", false
+		b.form.reset()
 		b.image.reset()
 	}
 	if b.formattedReady {
@@ -160,6 +167,10 @@ func tabLabel(tab logic.BodyTab) string {
 	switch tab {
 	case logic.BodyTabFormatted:
 		return locales.DetailFormatted()
+	case logic.BodyTabForm:
+		return locales.DetailForm()
+	case logic.BodyTabMultipart:
+		return locales.DetailMultipart()
 	case logic.BodyTabImage:
 		return locales.DetailPreview()
 	case logic.BodyTabSSE:
@@ -219,8 +230,10 @@ func (b *BodyViewer) Build(c *ui.Context, theme nui.Theme, content BodyContent) 
 				return
 			}
 			switch b.active {
+			case logic.BodyTabForm, logic.BodyTabMultipart:
+				b.form.build(c, theme, content, b.active)
 			case logic.BodyTabImage:
-				b.image.build(c, theme, b)
+				b.image.build(c, theme, b.deps.Runtime.Jobs, b.imageSource())
 			case logic.BodyTabSSE:
 				b.sse.Build(c, theme, content)
 			case logic.BodyTabHex:
@@ -235,6 +248,11 @@ func (b *BodyViewer) Build(c *ui.Context, theme nui.Theme, content BodyContent) 
 				view.Build(c, theme, b.deps.Settings.CodeFont())
 			}
 		})
+		if content.Body != "" && (b.active == logic.BodyTabForm || b.active == logic.BodyTabMultipart) {
+			for _, notice := range b.form.notices(b.active) {
+				widgets.PaneWarning(c, theme, notice)
+			}
+		}
 	})
 }
 
@@ -272,7 +290,7 @@ func (b *BodyViewer) copyable() string {
 	switch {
 	case b.active == logic.BodyTabFormatted:
 		return b.formatted.Text()
-	case (b.active == logic.BodyTabRaw || b.active == logic.BodyTabSSE) && !b.content.Binary:
+	case (b.active == logic.BodyTabRaw || b.active == logic.BodyTabSSE || b.active == logic.BodyTabForm) && !b.content.Binary:
 		return b.content.Body
 	default:
 		return ""
@@ -305,7 +323,7 @@ func (b *BodyViewer) actions(c *ui.Context, theme nui.Theme) {
 		button.OnClick(func() { target.SetWordWrap(!target.WordWrap()) })
 		nui.Tooltip(c, theme, button, locales.DetailWrapBody(), nui.TooltipOptions{})
 	}
-	if b.active == logic.BodyTabFormatted || (b.active == logic.BodyTabRaw || b.active == logic.BodyTabSSE) && !b.content.Binary {
+	if b.active == logic.BodyTabFormatted || (b.active == logic.BodyTabRaw || b.active == logic.BodyTabSSE || b.active == logic.BodyTabForm) && !b.content.Binary {
 		iconButton(c, theme, "copy", lucide.Copy(), locales.DetailCopyBody(), false, func() {
 			text := b.copyable()
 			b.clipboard = &text
@@ -313,6 +331,14 @@ func (b *BodyViewer) actions(c *ui.Context, theme nui.Theme) {
 		})
 	}
 	iconButton(c, theme, "save", lucide.Download(), locales.DetailSaveBody(), b.exporting, b.saveCurrent)
+}
+
+// imageSource is the body as the Image view shows it.
+func (b *BodyViewer) imageSource() imageSource {
+	return imageSource{
+		identity: b.content.Identity, body: b.content.Body, contentType: b.content.ContentType,
+		svg: b.category == logic.BodySVG, menu: &b.imageMenu, save: b.saveCurrent, saving: b.exporting, framed: true,
+	}
 }
 
 func (b *BodyViewer) suggestedName() string {

@@ -3,9 +3,12 @@ package widgets
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/logic"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
@@ -305,5 +308,122 @@ func TestFieldGridsLeaveRoomForLargeText(t *testing.T) {
 		if !ok || !found || first.H < 30 || second.Y-first.Y < first.H+10 {
 			t.Fatalf("editable %v: clipped or crowded text: %+v, %+v", editable, first, second)
 		}
+	}
+}
+
+func TestFieldGridValueOpenRunsInsteadOfEditor(t *testing.T) {
+	rows := []KeyValue{{"avatar", "me.png · image/png · 24 KB"}, {"title", "Hello"}}
+	opened := 0
+	config := nui.DefaultApp()
+	tester := ui.NewTester(func(c *ui.Context) {
+		theme := nui.App(c, config)
+		ui.Column(c).Fill().Padding(10).Children(func() {
+			FieldGrid(c, theme, rows, FieldGridOptions{Label: "fields", ValueOpen: func(row int) *FieldGridOpen {
+				if row != 0 {
+					return nil
+				}
+				return &FieldGridOpen{Icon: lucide.Image(), Label: "Open avatar", Run: func() { opened++ }}
+			}})
+		})
+	}, 700, 400)
+	tester.Frame()
+	tester.Frame()
+	cell, ok := tester.Access("Open avatar")
+	if !ok {
+		t.Fatal("the openable value has no accessible label")
+	}
+	x, y := cell.Bounds.X+cell.Bounds.W/2, cell.Bounds.Y+cell.Bounds.H/2
+	tester.Move(x, y)
+	tester.Frame()
+	if tester.Cursor() != ui.CursorPointer {
+		t.Fatalf("cursor %v over an openable value", tester.Cursor())
+	}
+	tester.ClickAt(x, y)
+	tester.Frame()
+	tester.Frame()
+	if opened != 1 {
+		t.Fatalf("opened %d times", opened)
+	}
+	if _, ok := tester.Access("cell-editor"); ok {
+		t.Fatal("an openable value opened the editor")
+	}
+	// The name of the same row still opens the editor.
+	name, _ := tester.Find("avatar")
+	tester.ClickAt(name.X+4, name.Y+name.H/2)
+	tester.Frame()
+	tester.Frame()
+	if _, ok := tester.Access("cell-editor"); !ok {
+		t.Fatal("the name of an openable row did not open the editor")
+	}
+	// A row without an action keeps its editor and text cursor.
+	hello, _ := tester.Find("Hello")
+	tester.Move(hello.X+4, hello.Y+hello.H/2)
+	tester.Frame()
+	if tester.Cursor() != ui.CursorText {
+		t.Fatalf("cursor %v over a plain value", tester.Cursor())
+	}
+	tester.ClickAt(hello.X+4, hello.Y+hello.H/2)
+	tester.Frame()
+	tester.Frame()
+	if _, ok := tester.Access("cell-editor"); !ok || opened != 1 {
+		t.Fatal("a plain value did not open the editor")
+	}
+}
+
+func TestFieldGridBoundsLabelsButNotTheEditor(t *testing.T) {
+	long := strings.Repeat("界", 2000)
+	p := newGridProbe(t, []KeyValue{{"comment", long}}, 700)
+	shaped := ""
+	for _, text := range p.tester.Texts() {
+		if strings.HasPrefix(text, "界") {
+			shaped = text
+		}
+	}
+	if shaped == "" || len(shaped) > 1024 || !strings.HasSuffix(shaped, "…") {
+		t.Fatalf("cell label of %d bytes", len(shaped))
+	}
+	rect := p.rect(t, shaped)
+	p.tester.ClickAt(rect.X+4, rect.Y+rect.H/2)
+	p.tester.Frame()
+	p.tester.Frame()
+	p.tester.Key(ui.Cmd, ui.KeyC)
+	p.tester.Frame()
+	if p.tester.Clipboard() != long {
+		t.Fatalf("the editor holds %d bytes, want the whole %d", len(p.tester.Clipboard()), len(long))
+	}
+}
+
+// TestFieldGridEditorOpensLongSingleLine measures opening the read-only
+// editor on an unbroken 8 KiB value, the Form view's inline limit. Line
+// breaking such a token grows quadratically with its length (64 KiB took
+// about 10 s), which is why the limit is 8 KiB.
+func TestFieldGridEditorOpensLongSingleLine(t *testing.T) {
+	long := strings.Repeat("abcdefghijklmnop", 8*1024/16)
+	p := newGridProbe(t, []KeyValue{{"token", long}, {"next", "x"}}, 900)
+	rect := p.rect(t, logic.PreviewPrefix(long, fieldGridLabelBytes))
+	start := time.Now()
+	p.tester.ClickAt(rect.X+4, rect.Y+rect.H/2)
+	p.tester.Frame()
+	p.tester.Frame()
+	opened := time.Since(start)
+	if _, ok := p.tester.Access("cell-editor"); !ok {
+		t.Fatal("no editor")
+	}
+	start = time.Now()
+	const frames = 10
+	for range frames {
+		p.tester.Frame()
+	}
+	perFrame := time.Since(start) / frames
+	t.Logf("8 KiB one-line value: editor opened in %v (2 frames), then %v per frame", opened, perFrame)
+	// Generous bounds for slow machines; the regression this guards against
+	// takes seconds.
+	if opened > 3*time.Second || perFrame > 500*time.Millisecond {
+		t.Fatalf("editor is not responsive: opened in %v, %v per frame", opened, perFrame)
+	}
+	p.tester.Key(ui.Cmd, ui.KeyC)
+	p.tester.Frame()
+	if p.tester.Clipboard() != long {
+		t.Fatal("the editor does not hold the whole value")
 	}
 }

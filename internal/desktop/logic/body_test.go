@@ -47,6 +47,72 @@ func TestBodyTabs(t *testing.T) {
 	check("application/json", false, strings.Repeat("x", LargeTextThreshold), false, BodyTabRaw, BodyTabHex)
 }
 
+func TestFormBodyTabs(t *testing.T) {
+	check := func(contentType string, binary bool, want ...BodyTab) {
+		t.Helper()
+		if got := BodyTabs(contentType, binary, "a=1", true); !slices.Equal(got, want) {
+			t.Fatalf("%q binary=%v: %v, want %v", contentType, binary, got, want)
+		}
+	}
+	check("application/x-www-form-urlencoded; charset=utf-8", false, BodyTabForm, BodyTabRaw, BodyTabHex)
+	check("Application/X-WWW-Form-Urlencoded", false, BodyTabForm, BodyTabRaw, BodyTabHex)
+	check("application/x-www-form-urlencoded", true, BodyTabHex)
+	check("multipart/form-data; boundary=x", true, BodyTabMultipart, BodyTabHex)
+	check("multipart/form-data; boundary=x", false, BodyTabMultipart, BodyTabRaw, BodyTabHex)
+	check("multipart/mixed; boundary=x", true, BodyTabHex)
+	// The display order puts every mode in its place, even ones form bodies
+	// never combine in practice.
+	order := []BodyTab{BodyTabFormatted, BodyTabForm, BodyTabMultipart, BodyTabImage, BodyTabRaw, BodyTabSSE, BodyTabHex}
+	for _, tabs := range [][]BodyTab{
+		BodyTabs("application/x-www-form-urlencoded", false, "a=1", true),
+		BodyTabs("multipart/form-data", false, "x", true),
+		BodyTabs("image/svg+xml", false, "<svg/>", true),
+		BodyTabs("text/event-stream", false, "", true),
+	} {
+		last := -1
+		for _, tab := range tabs {
+			index := slices.Index(order, tab)
+			if index <= last {
+				t.Fatalf("%v out of display order", tabs)
+			}
+			last = index
+		}
+	}
+}
+
+func TestNextBodyTabForForms(t *testing.T) {
+	form := BodyTabs("application/x-www-form-urlencoded", false, "a=1", false)
+	multipart := BodyTabs("multipart/form-data; boundary=x", true, "x", false)
+	text := []BodyTab{BodyTabRaw, BodyTabHex}
+	if got := NextBodyTab(BodyTabRaw, form, text); got != BodyTabForm {
+		t.Fatalf("form default %v", got)
+	}
+	if got := NextBodyTab(BodyTabRaw, form, nil); got != BodyTabForm {
+		t.Fatalf("first form default %v", got)
+	}
+	if got := NextBodyTab(BodyTabHex, multipart, text); got != BodyTabMultipart {
+		t.Fatalf("multipart default %v", got)
+	}
+	// A view chosen for one form body stays for the next.
+	if got := NextBodyTab(BodyTabRaw, form, form); got != BodyTabRaw {
+		t.Fatalf("chosen Raw replaced by %v", got)
+	}
+	if got := NextBodyTab(BodyTabHex, multipart, multipart); got != BodyTabHex {
+		t.Fatalf("chosen Hex replaced by %v", got)
+	}
+	// Leaving a form body falls back to an applicable view.
+	if got := NextBodyTab(BodyTabForm, text, form); got != BodyTabRaw {
+		t.Fatalf("fallback %v", got)
+	}
+	if got := NextBodyTab(BodyTabMultipart, []BodyTab{BodyTabImage, BodyTabHex}, multipart); got != BodyTabImage {
+		t.Fatalf("image after multipart %v", got)
+	}
+	// Image and SSE keep their priority.
+	if got := NextBodyTab(BodyTabForm, []BodyTab{BodyTabRaw, BodyTabSSE, BodyTabHex}, form); got != BodyTabSSE {
+		t.Fatalf("SSE after form %v", got)
+	}
+}
+
 func TestNextBodyTab(t *testing.T) {
 	sse := []BodyTab{BodyTabRaw, BodyTabSSE, BodyTabHex}
 	raw := []BodyTab{BodyTabRaw, BodyTabHex}

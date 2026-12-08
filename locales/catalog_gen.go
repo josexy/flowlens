@@ -2216,6 +2216,16 @@ func (msgs Messages) DetailCopyCookieHeader() string {
 	return Catalog.Format(msgs.locale, "detailCopyCookieHeader", nil)
 }
 
+// DetailCopyPartText says "Copy text"
+// in the language the app shows.
+func DetailCopyPartText() string { return In(i18n.Locale()).DetailCopyPartText() }
+
+// DetailCopyPartText says "Copy text"
+// in the language of msgs.
+func (msgs Messages) DetailCopyPartText() string {
+	return Catalog.Format(msgs.locale, "detailCopyPartText", nil)
+}
+
 // DetailCopyProcessPath says "Copy executable path"
 // in the language the app shows.
 func DetailCopyProcessPath() string { return In(i18n.Locale()).DetailCopyProcessPath() }
@@ -2318,6 +2328,58 @@ func DetailCopySetCookieHeader() string { return In(i18n.Locale()).DetailCopySet
 // in the language of msgs.
 func (msgs Messages) DetailCopySetCookieHeader() string {
 	return Catalog.Format(msgs.locale, "detailCopySetCookieHeader", nil)
+}
+
+// DetailForm says "Form"
+// in the language the app shows.
+func DetailForm() string { return In(i18n.Locale()).DetailForm() }
+
+// DetailForm says "Form"
+// in the language of msgs.
+func (msgs Messages) DetailForm() string {
+	return Catalog.Format(msgs.locale, "detailForm", nil)
+}
+
+// DetailFormEmpty says "No form fields"
+// in the language the app shows.
+func DetailFormEmpty() string { return In(i18n.Locale()).DetailFormEmpty() }
+
+// DetailFormEmpty says "No form fields"
+// in the language of msgs.
+func (msgs Messages) DetailFormEmpty() string {
+	return Catalog.Format(msgs.locale, "detailFormEmpty", nil)
+}
+
+// DetailFormRowsOmitted says "Only the first {count} rows are shown."
+// in the language the app shows.
+func DetailFormRowsOmitted(count string) string {
+	return In(i18n.Locale()).DetailFormRowsOmitted(count)
+}
+
+// DetailFormRowsOmitted says "Only the first {count} rows are shown."
+// in the language of msgs.
+func (msgs Messages) DetailFormRowsOmitted(count string) string {
+	return Catalog.Format(msgs.locale, "detailFormRowsOmitted", map[string]any{"count": count})
+}
+
+// DetailFormUnnamed says "Unnamed"
+// in the language the app shows.
+func DetailFormUnnamed() string { return In(i18n.Locale()).DetailFormUnnamed() }
+
+// DetailFormUnnamed says "Unnamed"
+// in the language of msgs.
+func (msgs Messages) DetailFormUnnamed() string {
+	return Catalog.Format(msgs.locale, "detailFormUnnamed", nil)
+}
+
+// DetailFormValuesShortened says "Long values are shortened."
+// in the language the app shows.
+func DetailFormValuesShortened() string { return In(i18n.Locale()).DetailFormValuesShortened() }
+
+// DetailFormValuesShortened says "Long values are shortened."
+// in the language of msgs.
+func (msgs Messages) DetailFormValuesShortened() string {
+	return Catalog.Format(msgs.locale, "detailFormValuesShortened", nil)
 }
 
 // DetailFormatted says "Fmt"
@@ -2572,6 +2634,76 @@ func (msgs Messages) DetailMetricStatePending() string {
 	return Catalog.Format(msgs.locale, "detailMetricStatePending", nil)
 }
 
+// DetailMultipart says "Multipart"
+// in the language the app shows.
+func DetailMultipart() string { return In(i18n.Locale()).DetailMultipart() }
+
+// DetailMultipart says "Multipart"
+// in the language of msgs.
+func (msgs Messages) DetailMultipart() string {
+	return Catalog.Format(msgs.locale, "detailMultipart", nil)
+}
+
+// DetailMultipartMalformed says "Reading stopped at a malformed part."
+// in the language the app shows.
+func DetailMultipartMalformed() string { return In(i18n.Locale()).DetailMultipartMalformed() }
+
+// DetailMultipartMalformed says "Reading stopped at a malformed part."
+// in the language of msgs.
+func (msgs Messages) DetailMultipartMalformed() string {
+	return Catalog.Format(msgs.locale, "detailMultipartMalformed", nil)
+}
+
+// DetailMultipartNoFileName says "No file name"
+// in the language the app shows.
+func DetailMultipartNoFileName() string { return In(i18n.Locale()).DetailMultipartNoFileName() }
+
+// DetailMultipartNoFileName says "No file name"
+// in the language of msgs.
+func (msgs Messages) DetailMultipartNoFileName() string {
+	return Catalog.Format(msgs.locale, "detailMultipartNoFileName", nil)
+}
+
+// DetailMultipartNoType says "No type"
+// in the language the app shows.
+func DetailMultipartNoType() string { return In(i18n.Locale()).DetailMultipartNoType() }
+
+// DetailMultipartNoType says "No type"
+// in the language of msgs.
+func (msgs Messages) DetailMultipartNoType() string {
+	return Catalog.Format(msgs.locale, "detailMultipartNoType", nil)
+}
+
+// DetailMultipartPart says "Multipart part"
+// in the language the app shows.
+func DetailMultipartPart() string { return In(i18n.Locale()).DetailMultipartPart() }
+
+// DetailMultipartPart says "Multipart part"
+// in the language of msgs.
+func (msgs Messages) DetailMultipartPart() string {
+	return Catalog.Format(msgs.locale, "detailMultipartPart", nil)
+}
+
+// DetailMultipartTruncated says "The body ends before its closing boundary; the last part is incomplete."
+// in the language the app shows.
+func DetailMultipartTruncated() string { return In(i18n.Locale()).DetailMultipartTruncated() }
+
+// DetailMultipartTruncated says "The body ends before its closing boundary; the last part is incomplete."
+// in the language of msgs.
+func (msgs Messages) DetailMultipartTruncated() string {
+	return Catalog.Format(msgs.locale, "detailMultipartTruncated", nil)
+}
+
+// DetailMultipartUnreadable says "This multipart body could not be read. View it in Hex."
+// in the language the app shows.
+func DetailMultipartUnreadable() string { return In(i18n.Locale()).DetailMultipartUnreadable() }
+
+// DetailMultipartUnreadable says "This multipart body could not be read. View it in Hex."
+// in the language of msgs.
+func (msgs Messages) DetailMultipartUnreadable() string {
+	return Catalog.Format(msgs.locale, "detailMultipartUnreadable", nil)
+}
+
 // DetailNoCookies says "No cookies"
 // in the language the app shows.
 func DetailNoCookies() string { return In(i18n.Locale()).DetailNoCookies() }
@@ -2602,6 +2734,16 @@ func (msgs Messages) DetailNoQueryParameters() string {
 	return Catalog.Format(msgs.locale, "detailNoQueryParameters", nil)
 }
 
+// DetailOpenPart says "Open part {name}"
+// in the language the app shows.
+func DetailOpenPart(name string) string { return In(i18n.Locale()).DetailOpenPart(name) }
+
+// DetailOpenPart says "Open part {name}"
+// in the language of msgs.
+func (msgs Messages) DetailOpenPart(name string) string {
+	return Catalog.Format(msgs.locale, "detailOpenPart", map[string]any{"name": name})
+}
+
 // DetailOverview says "Overview"
 // in the language the app shows.
 func DetailOverview() string { return In(i18n.Locale()).DetailOverview() }
@@ -2610,6 +2752,16 @@ func DetailOverview() string { return In(i18n.Locale()).DetailOverview() }
 // in the language of msgs.
 func (msgs Messages) DetailOverview() string {
 	return Catalog.Format(msgs.locale, "detailOverview", nil)
+}
+
+// DetailPartText says "Text"
+// in the language the app shows.
+func DetailPartText() string { return In(i18n.Locale()).DetailPartText() }
+
+// DetailPartText says "Text"
+// in the language of msgs.
+func (msgs Messages) DetailPartText() string {
+	return Catalog.Format(msgs.locale, "detailPartText", nil)
 }
 
 // DetailPath says "Path"
@@ -3356,6 +3508,16 @@ func DetailSaveBody() string { return In(i18n.Locale()).DetailSaveBody() }
 // in the language of msgs.
 func (msgs Messages) DetailSaveBody() string {
 	return Catalog.Format(msgs.locale, "detailSaveBody", nil)
+}
+
+// DetailSavePart says "Save part"
+// in the language the app shows.
+func DetailSavePart() string { return In(i18n.Locale()).DetailSavePart() }
+
+// DetailSavePart says "Save part"
+// in the language of msgs.
+func (msgs Messages) DetailSavePart() string {
+	return Catalog.Format(msgs.locale, "detailSavePart", nil)
 }
 
 // DetailSelectRequest says "Select a traffic entry to view details"

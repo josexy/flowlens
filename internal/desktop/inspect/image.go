@@ -48,6 +48,23 @@ type imagePreview struct {
 	sequence uint64
 }
 
+// imageSource is the picture an imagePreview shows, and the menu and Save
+// of its owner: the body viewer or a multipart part's detail.
+type imageSource struct {
+	identity    uint64
+	body        string
+	contentType string
+	svg         bool
+	menu        *widgets.PointMenu
+	// save writes the picture's bytes; saving tells that a save is running,
+	// which disables the menu's Save.
+	save   func()
+	saving bool
+	// framed borders the picture, as the body pane does; a detail dialog's
+	// content area has its own border.
+	framed bool
+}
+
 func (i *imagePreview) reset() {
 	*i = imagePreview{scale: 1, sequence: i.sequence}
 }
@@ -78,17 +95,19 @@ func decodeImage(body string, svg bool) (decodedImage, error) {
 	return decodedImage{bitmap: bitmap}, nil
 }
 
-func (i *imagePreview) ensure(b *BodyViewer) {
-	if i.started && i.body == b.content.Body && i.identity == b.content.Identity {
+// jobKey is the key of a preview's decoding job. It is per preview, so
+// the body's preview and a part detail's never cancel each other.
+func (i *imagePreview) jobKey() string { return fmt.Sprintf("inspect:image:%p", i) }
+
+func (i *imagePreview) ensure(jobs *runtime.Jobs, source imageSource) {
+	if i.started && i.body == source.body && i.identity == source.identity {
 		return
 	}
-	body := b.content.Body
-	svg := b.category == logic.BodySVG
+	body, svg := source.body, source.svg
 	i.reset()
-	i.identity, i.body, i.started, i.loading = b.content.Identity, body, true, true
+	i.identity, i.body, i.started, i.loading = source.identity, body, true, true
 	i.sequence++
-	key := fmt.Sprintf("inspect:image:%p", i)
-	runtime.Run(b.deps.Runtime.Jobs, key, func(context.Context) (decodedImage, error) {
+	runtime.Run(jobs, i.jobKey(), func(context.Context) (decodedImage, error) {
 		return decodeImage(body, svg)
 	}, func(result decodedImage, err error) {
 		i.loading = false
@@ -150,8 +169,8 @@ func (i *imagePreview) displaySize() (float32, float32) {
 	return w * float32(i.scale), h * float32(i.scale)
 }
 
-func (i *imagePreview) build(c *ui.Context, theme nui.Theme, b *BodyViewer) {
-	i.ensure(b)
+func (i *imagePreview) build(c *ui.Context, theme nui.Theme, jobs *runtime.Jobs, source imageSource) {
+	i.ensure(jobs, source)
 	if i.scale == 0 {
 		i.scale = 1
 	}
@@ -167,8 +186,12 @@ func (i *imagePreview) build(c *ui.Context, theme nui.Theme, b *BodyViewer) {
 		emptyState(c, theme, lucide.ImageOff(), message)
 		return
 	}
-	ui.Column(c).Fill().MinHeight(0).Border(1, theme.Border).Background(theme.Background).Children(func() {
-		i.infoBar(c, theme, b)
+	frame := ui.Column(c).Fill().MinHeight(0).Background(theme.Background)
+	if source.framed {
+		frame.Border(1, theme.Border)
+	}
+	frame.Children(func() {
+		i.infoBar(c, theme, source)
 		area := ui.Box(c.Key("image-area")).FillWidth().Grow(1).Basis(0).MinHeight(0).Clip().Label("image-area")
 		bounds := area.Bounds()
 		if !i.hasPane || bounds.W != i.pane.W || bounds.H != i.pane.H {
@@ -180,7 +203,7 @@ func (i *imagePreview) build(c *ui.Context, theme nui.Theme, b *BodyViewer) {
 		held := widgets.HeldModifiers(c)
 		area.HandleInput(func(ev ui.InputEvent) bool {
 			switch {
-			case b.imageMenu.Take(ev):
+			case source.menu.Take(ev):
 				return true
 			case ev.Kind == ui.InputScroll && (ev.Mods|held)&ui.Ctrl != 0 && ev.DY != 0:
 				if ev.DY < 0 {
@@ -211,19 +234,20 @@ func (i *imagePreview) build(c *ui.Context, theme nui.Theme, b *BodyViewer) {
 		}
 		area.Children(func() {
 			i.picture(c, theme)
-			b.imageMenu.Build(c, theme, func() []nui.MenuItem { return i.menuItems(b) }, nui.MenuOptions{}, i.scale, i.offsetX, i.offsetY)
+			source.menu.Build(c, theme, func() []nui.MenuItem { return i.menuItems(source) }, nui.MenuOptions{}, i.scale, i.offsetX, i.offsetY, source.saving)
 		})
 	})
 }
 
-// menuItems are the actions on the image, as 1.0.5's.
-func (i *imagePreview) menuItems(b *BodyViewer) []nui.MenuItem {
+// menuItems are the actions on the image, as 1.0.5's. Save is unavailable
+// while its owner saves.
+func (i *imagePreview) menuItems(source imageSource) []nui.MenuItem {
 	return []nui.MenuItem{
 		{ID: "zoom-in", Label: locales.DetailImageZoomIn(), Disabled: i.scale >= logic.ImageScaleMax, OnSelect: func() { i.zoom(logic.ImageScaleStep) }},
 		{ID: "zoom-out", Label: locales.DetailImageZoomOut(), Disabled: i.scale <= logic.ImageScaleMin, OnSelect: func() { i.zoom(-logic.ImageScaleStep) }},
 		{ID: "reset", Label: locales.DetailImageReset(), Disabled: !i.canReset(), OnSelect: i.resetView},
 		widgets.MenuSeparator("save-separator"),
-		{ID: "save", Label: locales.CommonSave(), OnSelect: b.saveCurrent},
+		{ID: "save", Label: locales.CommonSave(), Disabled: source.saving, OnSelect: source.save},
 	}
 }
 
@@ -248,25 +272,25 @@ func (i *imagePreview) picture(c *ui.Context, theme nui.Theme) {
 	}
 }
 
-func (i *imagePreview) info(b *BodyViewer) string {
+func (i *imagePreview) info(source imageSource) string {
 	parts := []string{}
-	if format := logic.ImageFormatLabel(b.content.ContentType); format != "" {
+	if format := logic.ImageFormatLabel(source.contentType); format != "" {
 		parts = append(parts, format)
 	}
 	if i.width > 0 && i.height > 0 {
 		parts = append(parts, strconv.Itoa(i.width)+" x "+strconv.Itoa(i.height))
 	}
-	parts = append(parts, logic.FormatFileSize(int64(len(b.content.Body))))
+	parts = append(parts, logic.FormatFileSize(int64(len(source.body))))
 	return strings.Join(parts, " | ")
 }
 
 // infoBar shows the scale, the image's format, dimensions, and size, and
 // how to zoom, as 1.0.5 did above the image.
-func (i *imagePreview) infoBar(c *ui.Context, theme nui.Theme, b *BodyViewer) {
+func (i *imagePreview) infoBar(c *ui.Context, theme nui.Theme, source imageSource) {
 	bar := ui.Row(c.Key("image-info")).FillWidth().Shrink(0).MinHeight(28).AlignItems(ui.Center).Gap(10).PaddingX(10).Background(theme.Elevated)
 	bar.BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
 		ui.Text(c, strconv.Itoa(int(i.scale*100+0.5))+"%").Shrink(0).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).FontFeatures("tnum").TextColor(theme.Toned)
-		ui.Text(c, i.info(b)).Shrink(1).MinWidth(0).SingleLine().FontSize(apptheme.TextSize(c, 14)).FontFeatures("tnum").TextColor(theme.Toned)
+		ui.Text(c, i.info(source)).Shrink(1).MinWidth(0).SingleLine().FontSize(apptheme.TextSize(c, 14)).FontFeatures("tnum").TextColor(theme.Toned)
 		ui.Box(c).Grow(1)
 		ui.Text(c, locales.DetailImageZoomHint()).Shrink(0).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
 	})
