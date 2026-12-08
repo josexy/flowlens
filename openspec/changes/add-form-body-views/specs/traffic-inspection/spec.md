@@ -70,7 +70,7 @@ Header, trailer, query, cookie, form field, and multipart part tables in the det
 - **THEN** the part detail opens and no read-only editor opens over the cell
 
 #### Scenario: Clicking the name of a multipart file part
-- **WHEN** the user clicks the name of an image or binary part
+- **WHEN** the user clicks the name of an image, binary, or text file part
 - **THEN** a read-only editor opens over the name cell, as for any other field
 
 ## ADDED Requirements
@@ -103,7 +103,7 @@ The Multipart view SHALL list a multipart form-data body's parts as rows in body
 
 #### Scenario: Text fields and a file
 - **WHEN** a request body holds a `title` part with `Hello`, then an `avatar` part with file name `me.png`, type `image/png`, and 24,576 bytes
-- **THEN** the Multipart view lists `title` = `Hello`, then `avatar` with a file value showing `me.png`, `image/png`, and its size
+- **THEN** the Multipart view lists `title` = `Hello`, then `avatar` with a file value showing `me.png` and its size, without `image/png`
 
 #### Scenario: Quoted boundary
 - **WHEN** the content type is `multipart/form-data; boundary="a b"` and the body uses `--a b` delimiters
@@ -114,7 +114,7 @@ The Multipart view SHALL list a multipart form-data body's parts as rows in body
 - **THEN** its row name shows "Unnamed"
 
 ### Requirement: Multipart value kinds
-A part SHALL be an image part when it is nonempty and its declared type is an image type, or its type is missing or `application/octet-stream` and its file name has a known image extension. A nonempty part that is not an image part and whose bytes are not valid UTF-8 SHALL be a binary part. Every other part SHALL be a text part, including text file uploads and empty parts.
+A part SHALL be an image part when it is nonempty and its declared type is an image type, or its type is missing or `application/octet-stream` and its file name has a known image extension. A nonempty part that is not an image part and whose bytes are not valid UTF-8 SHALL be a binary part. Every other part with a file name SHALL be a text file part, and every other part without one a text part, including empty parts.
 
 #### Scenario: Image declared by file name
 - **WHEN** a part has type `application/octet-stream` and file name `photo.JPG`
@@ -126,14 +126,14 @@ A part SHALL be an image part when it is nonempty and its declared type is an im
 
 #### Scenario: Text file upload
 - **WHEN** a part has file name `notes.txt`, type `text/plain`, and valid UTF-8 bytes
-- **THEN** it is a text part
+- **THEN** it is a text file part
 
 #### Scenario: Empty file input
 - **WHEN** a browser sends a part with an empty file name, type `application/octet-stream`, and no bytes
 - **THEN** it is a text part with an empty value
 
 ### Requirement: Multipart value display
-Image and binary part values SHALL show an image or file icon, the file name, the declared type, and the size, with a pointer cursor. Clicking one SHALL open its part detail. Text part values SHALL show their text like any other field and open the read-only cell editor, and a text part with a file name SHALL show that name after its value.
+Image, binary, and text file part values SHALL show an image or file icon and the file name, or a placeholder when it has none; image and binary values SHALL also show the size. These values SHALL NOT show the part's type, and SHALL show a pointer cursor. Clicking one SHALL open its part detail. Text part values SHALL show their text like any other field and open the read-only cell editor.
 
 #### Scenario: Hovering an image value
 - **WHEN** the pointer rests on an image part's value
@@ -141,11 +141,15 @@ Image and binary part values SHALL show an image or file icon, the file name, th
 
 #### Scenario: Text file value
 - **WHEN** the user clicks the value of the text file part `notes.txt`
-- **THEN** a read-only editor opens over the cell with the file's text, and no part detail opens
+- **THEN** the value shows only a file icon and `notes.txt`, the part detail opens with the file's text, and no read-only editor opens
 
 #### Scenario: Binary part without a file name
 - **WHEN** a part named `blob` has no file name and its bytes are not valid UTF-8
-- **THEN** its value shows a file icon, its type or a placeholder when it has none, and its size, and clicking it opens the part detail
+- **THEN** its value shows a file icon, a placeholder for the file name, and its size, without its type, and clicking it opens the part detail
+
+#### Scenario: Text field value
+- **WHEN** the user clicks the value of the text part `title`
+- **THEN** a read-only editor opens over the cell with `Hello`, and no part detail opens
 
 ### Requirement: Incomplete and unreadable multipart bodies
 When a multipart body cannot be read completely, the Multipart view SHALL list the parts read before the problem and state why the list is incomplete. When no part can be read, it SHALL state that the body could not be read. In both cases Hex and Save SHALL remain available, and Raw where the body is available as text.
@@ -197,22 +201,33 @@ Parsed fields and parts SHALL belong to the body they were parsed from. Replacin
 
 #### Scenario: Selection changes with a part detail open
 - **WHEN** a part detail is open and the selected entry changes
-- **THEN** the part detail closes and its image or bytes are released
+- **THEN** the part detail closes and its image, text, or bytes are released
 
 ### Requirement: Multipart part detail
-The part detail SHALL show the part's field name, file name, declared type, and size in its header. An image part SHALL offer Image and Hex views with Image selected, and a binary part SHALL offer Hex. The Image view SHALL behave as the body Image view, including fitting, Ctrl+wheel zoom, panning, its info bar, and its context menu. An undecodable image SHALL show a message, with Hex available.
-
-#### Scenario: Zooming an uploaded image
-- **WHEN** the user opens a PNG part, holds Ctrl, and scrolls up over the image
-- **THEN** the image zooms in one step, and right-clicking it offers zoom in, zoom out, reset, and save
+The part detail SHALL show the part's field name, file name, declared type, and size in its header. An image part SHALL offer Image and Hex views with Image selected, a text file part Text and Hex views with Text selected, and a binary part Hex.
 
 #### Scenario: Binary part
 - **WHEN** the user opens a binary part
 - **THEN** the dialog shows its bytes in a hex view with selection, copy, and export
 
+#### Scenario: Text file part
+- **WHEN** the user opens the text file part `notes.txt`
+- **THEN** the Text view is selected, and the Hex view shows the file's bytes
+
+### Requirement: Multipart part views
+A part detail's Image view SHALL behave as the body Image view, including fitting, Ctrl+wheel zoom, panning, its info bar, and its context menu, and an undecodable image SHALL show a message, with Hex available. Its Text view SHALL show the whole file as read-only text, without the inline length limit.
+
+#### Scenario: Zooming an uploaded image
+- **WHEN** the user opens a PNG part, holds Ctrl, and scrolls up over the image
+- **THEN** the image zooms in one step, and right-clicking it offers zoom in, zoom out, reset, and save
+
 #### Scenario: Corrupt image upload
 - **WHEN** the user opens an image part whose bytes cannot be decoded
 - **THEN** the Image view states that the image could not be decoded, and the Hex view shows its bytes
+
+#### Scenario: Reading an uploaded text file
+- **WHEN** the user opens a text file part that holds 20 KiB of text
+- **THEN** the Text view shows the whole file, unshortened
 
 ### Requirement: Multipart part file names
 Saving a part SHALL write exactly the part's bytes and suggest the base name of its file name, made safe for the file system. A part without a usable file name SHALL suggest `multipart-part` with an extension inferred from its type, or `.bin`. Exporting a hex selection from the part detail SHALL suggest `multipart-selection.bin`.

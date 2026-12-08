@@ -159,25 +159,38 @@ func TestMultipartBodyRows(t *testing.T) {
 		if got := f.bodyTabs(viewer); !slices.Equal(got, want) || viewer.Active() != logic.BodyTabMultipart {
 			t.Fatalf("binary %v: tabs %v, active %v", binary, got, viewer.Active())
 		}
-		for _, text := range []string{
-			"title", "Hello",
-			"me.png · image/png · " + logic.FormatFileSize(int64(len(parts[1].value))),
-			"photo.JPG · application/octet-stream · " + logic.FormatFileSize(int64(len(parts[2].value))),
-			"archive.zip · application/zip · " + logic.FormatFileSize(int64(len(parts[3].value))),
-			"notes", "line one\nline two", "notes.txt", "empty",
-		} {
+		// File parts show their file, and image and binary files their size,
+		// but no type; text fields show their text.
+		var values []string
+		for _, row := range viewer.form.rows {
+			values = append(values, row.Value)
+		}
+		wantValues := []string{
+			"Hello",
+			"me.png · " + logic.FormatFileSize(int64(len(parts[1].value))),
+			"photo.JPG · " + logic.FormatFileSize(int64(len(parts[2].value))),
+			"archive.zip · " + logic.FormatFileSize(int64(len(parts[3].value))),
+			"notes.txt",
+			"",
+		}
+		if !slices.Equal(values, wantValues) {
+			t.Fatalf("values %q, want %q", values, wantValues)
+		}
+		for _, text := range wantValues[:5] {
 			f.has(text)
 		}
+		f.lacks("application/octet-stream")
+		f.lacks("line one")
 		kinds := viewer.form.kinds
-		if !slices.Equal(kinds, []logic.MultipartValueKind{logic.MultipartText, logic.MultipartImage, logic.MultipartImage, logic.MultipartBinary, logic.MultipartText, logic.MultipartText}) {
+		if !slices.Equal(kinds, []logic.MultipartValueKind{logic.MultipartText, logic.MultipartImage, logic.MultipartImage, logic.MultipartBinary, logic.MultipartTextFile, logic.MultipartText}) {
 			t.Fatalf("kinds %v", kinds)
 		}
-		for _, name := range []string{"avatar", "photo", "archive"} {
+		for _, name := range []string{"avatar", "photo", "archive", "notes"} {
 			if _, ok := f.tester.Access(locales.DetailOpenPart(name)); !ok {
 				t.Fatalf("%s opens no part detail", name)
 			}
 		}
-		for _, name := range []string{"title", "notes", "empty"} {
+		for _, name := range []string{"title", "empty"} {
 			if _, ok := f.tester.Access(locales.DetailOpenPart(name)); ok {
 				t.Fatalf("text part %s opens a part detail", name)
 			}
@@ -198,12 +211,18 @@ func TestMultipartValueCursorsAndEditor(t *testing.T) {
 	if f.tester.Cursor() != ui.CursorPointer {
 		t.Fatalf("cursor %v over an image value", f.tester.Cursor())
 	}
-	// A text file opens in the cell editor, not in a part detail.
-	notes, _ := f.tester.Find("line one\nline two")
-	f.tester.ClickAt(notes.X+4, notes.Y+notes.H/2)
+	notes, _ := f.tester.Access(locales.DetailOpenPart("notes"))
+	f.tester.Move(notes.Bounds.X+notes.Bounds.W/2, notes.Bounds.Y+notes.Bounds.H/2)
+	f.settle()
+	if f.tester.Cursor() != ui.CursorPointer {
+		t.Fatalf("cursor %v over a text file value", f.tester.Cursor())
+	}
+	// A text field opens in the cell editor, not in a part detail.
+	hello, _ := f.tester.Find("Hello")
+	f.tester.ClickAt(hello.X+4, hello.Y+hello.H/2)
 	f.settle()
 	if _, ok := f.tester.Access("cell-editor"); !ok || f.panel.requestBody.form.detail.open {
-		t.Fatal("a text file value did not open the cell editor")
+		t.Fatal("a text field value did not open the cell editor")
 	}
 }
 
@@ -215,7 +234,7 @@ func TestMultipartUnnamedAndPlaceholders(t *testing.T) {
 	f := requestBodyFixture(t, multipartType, body, true)
 	f.has(locales.DetailFormUnnamed())
 	f.has("orphan")
-	f.has(locales.DetailMultipartNoFileName() + " · " + locales.DetailMultipartNoType() + " · 3 B")
+	f.has(locales.DetailMultipartNoFileName() + " · 3 B")
 	f.click(locales.DetailOpenPart("blob"))
 	if !f.panel.requestBody.form.detail.open {
 		t.Fatal("binary part without a file name did not open")
@@ -325,7 +344,7 @@ func TestLargeMultipartParsesInTheBackground(t *testing.T) {
 	if viewer.form.parsing || len(viewer.form.rows) != 1 {
 		t.Fatal("the background result was not applied")
 	}
-	f.has("big.bin · application/octet-stream · " + logic.FormatFileSize(int64(len(file))))
+	f.has("big.bin · " + logic.FormatFileSize(int64(len(file))))
 }
 
 func TestReplacedBodyDiscardsLateFormResult(t *testing.T) {

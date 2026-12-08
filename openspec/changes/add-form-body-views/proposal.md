@@ -11,8 +11,9 @@ Form posts are among the most common requests users inspect, but the body viewer
   - **Multipart** for `multipart/form-data` bodies. It lists parts as name/value rows, in order.
 - When either mode becomes available, it is selected by default, as Image and SSE are today. Raw (for text bodies) and Hex stay available, and Save still writes the original body bytes.
 - Multipart values are shown by kind:
-  - **Text** values, including text file uploads, are shown and opened like any other field.
-  - **Image** parts (declared as an image type, or a generic type with an image file extension) show a file label with a pointer cursor. Clicking one opens a part detail dialog with the image preview (zoom, pan, Ctrl+wheel, and its context menu) and Hex.
+  - **Text** fields are shown and opened like any other field.
+  - **Text files** show a file icon and their file name, with a pointer cursor. Clicking one opens a part detail dialog with the whole text (Wrap, Copy) and Hex.
+  - **Image** parts (declared as an image type, or a generic type with an image file extension) show an icon, the file name, and the size, without the type. Clicking one opens the dialog with the image preview (zoom, pan, Ctrl+wheel, and its context menu) and Hex.
   - **Other binary** parts show the same kind of label. Clicking one opens the dialog with Hex.
   - The dialog saves the part's exact bytes under its file name.
 - Bodies that cannot be fully parsed still show what they can: complete parts before an error or a missing closing boundary are listed, with a notice. A body without a usable boundary shows a message, and Hex and Save remain available.
@@ -44,13 +45,12 @@ Form posts are among the most common requests users inspect, but the body viewer
   - Proxy capture, body classification flags, HBIN, history storage, and HAR import/export, including the HAR exporter's own form parsing.
   - Multipart bodies imported from HAR stay unavailable, as today.
 - **Non-Goals:**
-  - Opening text file parts in a dialog.
   - Showing every part header, and decoding `Content-Transfer-Encoding` or non-UTF-8 form charsets.
   - Other multipart subtypes (`mixed`, `related`, `byteranges`).
   - Editing forms or resending from these views.
   - Keyboard activation of field table cells, which are pointer-only today.
 - **Completion Criteria:**
   - URL-encoded and multipart request and response bodies open in Form or Multipart in live capture, saved history, and the Request Editor response, with the field order, duplicates, and empty values preserved.
-  - Image parts open the zoomable preview with its context menu, and binary parts open Hex. Saving a part writes its exact bytes, and text parts open the read-only cell editor.
+  - Image parts open the zoomable preview with its context menu, and binary parts open Hex. Text files open the dialog with their whole text, and text fields open the read-only cell editor. Saving a part writes its exact bytes.
   - Malformed, truncated, oversized, and empty bodies behave as specified. Replacing or closing the selection cancels parsing and releases parsed data and dialog payloads.
   - Both locales and the user guide are updated. The affected Go tests, `task vet:ui`, render checks in light and dark themes, and `openspec validate add-form-body-views --strict --no-interactive` pass.

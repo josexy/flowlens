@@ -2216,6 +2216,16 @@ func (msgs Messages) DetailCopyCookieHeader() string {
 	return Catalog.Format(msgs.locale, "detailCopyCookieHeader", nil)
 }
 
+// DetailCopyPartText says "Copy text"
+// in the language the app shows.
+func DetailCopyPartText() string { return In(i18n.Locale()).DetailCopyPartText() }
+
+// DetailCopyPartText says "Copy text"
+// in the language of msgs.
+func (msgs Messages) DetailCopyPartText() string {
+	return Catalog.Format(msgs.locale, "detailCopyPartText", nil)
+}
+
 // DetailCopyProcessPath says "Copy executable path"
 // in the language the app shows.
 func DetailCopyProcessPath() string { return In(i18n.Locale()).DetailCopyProcessPath() }
@@ -2742,6 +2752,16 @@ func DetailOverview() string { return In(i18n.Locale()).DetailOverview() }
 // in the language of msgs.
 func (msgs Messages) DetailOverview() string {
 	return Catalog.Format(msgs.locale, "detailOverview", nil)
+}
+
+// DetailPartText says "Text"
+// in the language the app shows.
+func DetailPartText() string { return In(i18n.Locale()).DetailPartText() }
+
+// DetailPartText says "Text"
+// in the language of msgs.
+func (msgs Messages) DetailPartText() string {
+	return Catalog.Format(msgs.locale, "detailPartText", nil)
 }
 
 // DetailPath says "Path"

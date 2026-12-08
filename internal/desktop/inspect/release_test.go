@@ -22,7 +22,7 @@ func viewerHoldsPayload(v *BodyViewer) bool {
 // or an open part's bytes, image, or hex source.
 func formHoldsPayload(f *formView) bool {
 	d := f.detail
-	return f.key.body != "" || f.result != nil || f.rows != nil || f.kinds != nil || d.open || d.value != "" ||
+	return f.key.body != "" || f.result != nil || f.rows != nil || f.kinds != nil || d.open || d.value != "" || d.textReady || d.text.Text() != "" ||
 		d.image.body != "" || d.image.image.bitmap != nil || d.image.image.svg != nil || d.hex.source != nil
 }
 
@@ -148,18 +148,18 @@ func TestHistoryDetailInvalidationReleasesWithoutRendering(t *testing.T) {
 	}
 }
 
-// openFormPart parses a multipart body in v's form view and opens its
-// binary part, so the view holds parsed rows and a part's bytes.
+// openFormPart parses a multipart body in v's form view and opens its text
+// file, so the view holds parsed rows and a part's text and bytes.
 func openFormPart(t *testing.T, v *BodyViewer) {
 	t.Helper()
-	body := multipartBody(formPart{disposition: `name="title"`, value: "Hello"}, formPart{disposition: `name="blob"; filename="b.bin"`, value: "\x00\xff"})
+	body := multipartBody(formPart{disposition: `name="title"`, value: "Hello"}, formPart{disposition: `name="notes"; filename="notes.txt"`, value: "kept notes"})
 	content := BodyContent{Identity: 1, ContentType: multipartType, Binary: true, Body: body}
 	v.set(content)
 	v.form.ensure(content, logic.BodyTabMultipart)
 	v.form.multipartRows(body)
 	v.form.detail.show(v.form.result.multipart.Parts[1], body)
-	v.form.detail.hex.load(1, v.form.detail.value, true)
-	if !formHoldsPayload(v.form) || !v.form.detail.open {
+	v.form.detail.hex.load(1, v.form.detail.value, false)
+	if !formHoldsPayload(v.form) || !v.form.detail.open || v.form.detail.text.Text() != "kept notes" {
 		t.Fatal("the form view holds no payload to release")
 	}
 }

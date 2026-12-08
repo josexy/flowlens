@@ -35,3 +35,7 @@ A message detail dialog SHALL offer Wrap when its content is text, Copy when its
 #### Scenario: Multipart part actions
 - **WHEN** the user opens an image or binary multipart part
 - **THEN** only Save is offered, and while its save is in progress Save, the image's context-menu Save, and the hex view's Export are unavailable
+
+#### Scenario: Multipart text file actions
+- **WHEN** the user opens a text file multipart part
+- **THEN** Wrap, Copy, and Save are offered, and Copy copies the whole file

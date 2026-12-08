@@ -236,6 +236,9 @@ type MultipartValueKind string
 const (
 	// MultipartText values show as text and open in the cell editor.
 	MultipartText MultipartValueKind = "text"
+	// MultipartTextFile values are text with a file name: they show the
+	// file and open a part detail with the text.
+	MultipartTextFile MultipartValueKind = "text-file"
 	// MultipartImage values open a part detail with an image preview.
 	MultipartImage MultipartValueKind = "image"
 	// MultipartBinary values open a part detail with their bytes.
@@ -281,19 +284,21 @@ func MultipartPartType(part MultipartPart) string {
 // MultipartPartKind returns how a part's value is shown. A nonempty part is
 // an image part when its type, declared or inferred from its file name, is
 // an image type, and otherwise a binary part when its bytes are not UTF-8.
-// Every other part, empty ones included, is a text part.
+// Every other part is a text file part when it has a file name, and a text
+// part when it has none, as an empty file input.
 func MultipartPartKind(part MultipartPart) MultipartValueKind {
-	if part.Size() == 0 {
-		return MultipartText
+	if part.Size() > 0 {
+		switch category := ClassifyBody(MultipartPartType(part), part.Binary); {
+		case category == BodyImage || category == BodySVG:
+			return MultipartImage
+		case part.Binary:
+			return MultipartBinary
+		}
 	}
-	switch category := ClassifyBody(MultipartPartType(part), part.Binary); {
-	case category == BodyImage || category == BodySVG:
-		return MultipartImage
-	case part.Binary:
-		return MultipartBinary
-	default:
-		return MultipartText
+	if part.FileName != "" {
+		return MultipartTextFile
 	}
+	return MultipartText
 }
 
 // MultipartPartFilename suggests a file name for saving a part: the base

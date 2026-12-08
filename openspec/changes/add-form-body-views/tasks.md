@@ -130,6 +130,7 @@
   - the row values and cursors;
   - image zoom, panning, and the context menu in the dialog;
   - Hex and Save for binary parts, with saved files byte-identical to the uploaded files;
+  - the `.txt` file opening in the part detail with its whole text, Wrap, and Copy;
   - the notices;
   - responsiveness during the large parse;
   - closing on selection change.
@@ -139,6 +140,23 @@
 - [ ] 7.3 Run `openspec validate add-form-body-views --strict --no-interactive`, then compare the implementation, specs, design, user guide, and acceptance evidence. Note remaining risks, such as the inline-limit measurement result and platform coverage.
   - Partial result: `openspec validate add-form-body-views --strict --no-interactive` passes. Implementation, specs, design, and user guide agree, after the inline limit moved from 64 KiB to 8 KiB (task 3.1) and the design was updated to the implemented signatures (`MultipartPartKind(part)`, `MultipartPartFilename(part)`, parsers returning `ctx` errors, the image source's `framed` flag). Left open until task 7.2 supplies acceptance evidence.
   - Remaining risks: the 8 KiB limit was measured only with Pango on Linux arm64 (other platforms' text engines may differ); header, trailer, and cookie cells still open their editor on unbounded values, which is slow for long unbroken tokens (existing behavior, out of scope); background parsing was tested with bodies of about 0.5 MiB, not 300 MB; Chinese copy was not checked visually; *Compact field tables* says rows are 40 px tall while `FieldGridRowHeight` is 32 (an existing discrepancy this change does not touch).
+
+## 8. File Labels and Text File Details
+
+Follow-up to review on PR #49: the grid shows file parts by their file only, and text files open the part detail. These tasks supersede the trailing file name of 5.1 and the type in file labels.
+
+- [x] 8.1 Add `MultipartTextFile` to `logic.MultipartPartKind` (a text part with a nonempty file name). Extend `form_body_test.go` for every *Multipart value kinds* scenario, including `notes.txt` as a text file part, an empty named file, and an empty file input staying a text part. Verify with `CGO_ENABLED=0 go test ./internal/desktop/logic`.
+- [x] 8.2 Update the Multipart rows and the part detail (design Decisions 5, 6, and 8):
+  - image and binary labels `<file name> · <size>` without the type; text file labels the file name alone, with a `FileText` icon and `ValueOpen`; no `ValueTrailing`;
+  - a Text view for text file parts (read-only code view, language from the part's type), Text/Hex tabs with Text selected, Wrap and Copy actions, and Save unavailable for an empty part;
+  - the code view's text released on close and on `formView` reset;
+  - the Text tab and Copy tooltip copy in `locales/{en,zh-Hans}.json`, then `task i18n:generate`.
+
+  Extend the inspect and editor tests for every changed *Multipart value display*, *Multipart part detail*, *Multipart part views*, and *Multipart text file actions* scenario: labels without types, a text file opening the detail with its whole 20 KiB text and no shortening notice, Copy of the whole file, Wrap, Save suggesting `notes.txt` with byte-identical data, a text field still opening the cell editor, and release of the text view. Verify with `CGO_ENABLED=0 go test ./internal/desktop/inspect ./internal/desktop/editor ./internal/desktop/store ./internal/desktop/capture ./locales/...`, `task vet:ui`, and `task i18n:check`.
+- [x] 8.3 Update `TestRenderFormBodyModes` to render the new labels and the part detail on a text file, in light and dark themes and both languages, and inspect the images. Update the *Forms* bullets of `docs/user-guide.md` (multipart values and part details), then check the content against the specs and review the diff.
+  - Result: `TestRenderFormBodyModes` wrote 20 renders (Linux arm64 headless tester). The grid shows `notes.txt` with a muted `FileText` icon and no text, and image and binary values as `me.png · 81 B` and `No file name · 3 B`, without types, in light and dark. The text file's dialog shows the name badge, `notes.txt`, the `text/plain` badge, the size, Text/Hex tabs, and Wrap, Copy, and Save, with the text unframed in the content area. Chinese glyphs render blank here, as in 6.2.
+- [x] 8.4 Run `task verify` and `openspec validate add-form-body-views --strict --no-interactive`, and record the results.
+  - Result (Linux arm64, Go 1.27.4): `task verify` exits 0 (gofmt clean, golangci-lint 0 issues, UI vet, 1273 messages in en, zh-Hans, and `go test ./...` with no failures), and the change passes strict validation.
 
 ## Workflow follow-up
 

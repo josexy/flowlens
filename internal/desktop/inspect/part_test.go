@@ -45,7 +45,7 @@ func TestPartDetailShowsAnImagePart(t *testing.T) {
 	if _, ok := f.tester.Access(locales.DetailSavePart()); !ok {
 		t.Fatal("no Save")
 	}
-	for _, label := range []string{locales.DetailWrapBody(), locales.DetailCopyBody()} {
+	for _, label := range []string{locales.DetailWrapBody(), locales.DetailCopyBody(), locales.DetailCopyPartText()} {
 		if _, ok := f.tester.Access(label); ok {
 			t.Fatalf("the part detail offers %q", label)
 		}
@@ -139,6 +139,62 @@ func TestPartDetailOfACorruptImage(t *testing.T) {
 	f.click(locales.DetailSavePart())
 	if names := f.pickedNames(); !slices.Equal(names, []string{"photo.JPG"}) || f.saved[0].Body != parts[2].value {
 		t.Fatalf("suggested %q", names)
+	}
+}
+
+func TestPartDetailShowsATextFile(t *testing.T) {
+	text := strings.Repeat("a line of the uploaded notes\n", 20*1024/29+1)
+	body := multipartBody(
+		formPart{disposition: `name="notes"; filename="notes.txt"`, contentType: "text/plain", value: text},
+		formPart{disposition: `name="blank"; filename="empty.txt"`, contentType: "text/plain"},
+	)
+	f := requestBodyFixture(t, multipartType, body, true)
+	f.tester.SetSize(1600, 1000)
+	f.settle()
+	f.lacks(locales.DetailFormValuesShortened())
+	f.openPart("notes")
+	detail := f.panel.requestBody.form.detail
+	if detail.tab != partTabText || detail.text.Text() != text {
+		t.Fatalf("tab %q, text of %d bytes, want %d", detail.tab, len(detail.text.Text()), len(text))
+	}
+	for _, label := range []string{locales.DetailPartText(), locales.DetailHex(), "notes.txt", "text/plain", logic.FormatFileSize(int64(len(text)))} {
+		f.has(label)
+	}
+	for _, label := range []string{locales.DetailWrapBody(), locales.DetailCopyPartText(), locales.DetailSavePart()} {
+		if info, ok := f.tester.Access(label); !ok || info.Disabled {
+			t.Fatalf("%q missing or disabled", label)
+		}
+	}
+	f.click(locales.DetailWrapBody())
+	if !detail.wrap.On() {
+		t.Fatal("Wrap did not turn on")
+	}
+	f.click(locales.DetailCopyPartText())
+	if f.tester.Clipboard() != text {
+		t.Fatalf("copied %d bytes, want the whole %d", len(f.tester.Clipboard()), len(text))
+	}
+	f.click(locales.DetailSavePart())
+	if names := f.pickedNames(); !slices.Equal(names, []string{"notes.txt"}) || len(f.saved) != 1 || f.saved[0].Body != text {
+		t.Fatalf("suggested %q", names)
+	}
+	f.click(locales.DetailHex())
+	if detail.tab != partTabHex || detail.hex.body != text || detail.hex.binary {
+		t.Fatal("Hex does not show the text file's bytes")
+	}
+	f.tester.Key(0, ui.KeyEscape)
+	f.tester.Advance(time.Second)
+	f.settle()
+	if detail.open || detail.textReady || detail.text.Text() != "" || detail.hex.source != nil {
+		t.Fatal("closing the text file kept its text")
+	}
+	// Wrap is off again on the next opening, and an empty file has nothing
+	// to save.
+	f.openPart("blank")
+	if detail.wrap.On() || detail.tab != partTabText {
+		t.Fatal("the next opening kept Wrap on")
+	}
+	if info, ok := f.tester.Access(locales.DetailSavePart()); !ok || !info.Disabled {
+		t.Fatalf("Save of an empty file: %+v", info)
 	}
 }
 
@@ -258,6 +314,14 @@ func TestRenderFormBodyModes(t *testing.T) {
 				detail.hex.anchor, detail.hex.focus, detail.hex.hasChoice = 0, 7, true
 				f.settle()
 				rendertest.Shoot(t, f.tester, fmt.Sprintf("multipart-part-hex-%s-dark-%v", language, dark))
+				f.tester.Key(0, ui.KeyEscape)
+				f.tester.Advance(time.Second)
+				f.settle()
+				f.openPart("notes")
+				if detail.tab != partTabText {
+					t.Fatal("the text file did not open on Text")
+				}
+				rendertest.Shoot(t, f.tester, fmt.Sprintf("multipart-part-text-%s-dark-%v", language, dark))
 			})
 		}
 	}

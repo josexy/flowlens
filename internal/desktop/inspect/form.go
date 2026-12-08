@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
-	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/locales"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
@@ -59,7 +58,6 @@ type formView struct {
 	rows       []widgets.KeyValue
 	kinds      []logic.MultipartValueKind
 	shortened  bool
-	textFiles  bool
 	rowsLocale string
 
 	detail *partDetail
@@ -85,7 +83,7 @@ func (f *formView) reset() {
 	f.cancel()
 	f.sequence++
 	f.key, f.keyed, f.parsing, f.result = formKey{}, false, false, nil
-	f.rows, f.kinds, f.shortened, f.textFiles, f.rowsLocale = nil, nil, false, false, ""
+	f.rows, f.kinds, f.shortened, f.rowsLocale = nil, nil, false, ""
 	f.detail.release()
 }
 
@@ -154,7 +152,7 @@ func (f *formView) apply(result formParse, err error) {
 }
 
 // multipartRows builds the rows of the parts of body once per result and
-// language: text values as text, image and binary values as their file.
+// language: text fields as their text, and file parts as their file.
 func (f *formView) multipartRows(body string) []widgets.KeyValue {
 	locale := i18n.Locale()
 	if f.rows != nil && f.rowsLocale == locale {
@@ -162,27 +160,29 @@ func (f *formView) multipartRows(body string) []widgets.KeyValue {
 	}
 	parts := f.result.multipart.Parts
 	f.rows, f.kinds = make([]widgets.KeyValue, len(parts)), make([]logic.MultipartValueKind, len(parts))
-	f.shortened, f.textFiles, f.rowsLocale = false, false, locale
+	f.shortened, f.rowsLocale = false, locale
 	for index, part := range parts {
-		name, cut := shortenInline(orPlaceholder(part.Name, locales.DetailFormUnnamed()))
-		f.shortened = f.shortened || cut
+		name, cutName := shortenInline(orPlaceholder(part.Name, locales.DetailFormUnnamed()))
 		kind := logic.MultipartPartKind(part)
-		value := partFileLabel(part)
-		if kind == logic.MultipartText {
-			value, cut = shortenInline(part.Value(body))
-			f.shortened = f.shortened || cut
-			f.textFiles = f.textFiles || part.FileName != ""
-		}
+		value, cutValue := shortenInline(partValueLabel(part, kind, body))
+		f.shortened = f.shortened || cutName || cutValue
 		f.rows[index], f.kinds[index] = widgets.KeyValue{Key: name, Value: value}, kind
 	}
 	return f.rows
 }
 
-// partFileLabel describes an image or binary part's value.
-func partFileLabel(part logic.MultipartPart) string {
-	return orPlaceholder(part.FileName, locales.DetailMultipartNoFileName()) + " · " +
-		orPlaceholder(part.ContentType, locales.DetailMultipartNoType()) + " · " +
-		logic.FormatFileSize(int64(part.Size()))
+// partValueLabel is a part's value in the grid: a text field's text, a
+// text file's name, and an image or binary file's name and size. Types
+// show only in the part detail.
+func partValueLabel(part logic.MultipartPart, kind logic.MultipartValueKind, body string) string {
+	switch kind {
+	case logic.MultipartText:
+		return part.Value(body)
+	case logic.MultipartTextFile:
+		return part.FileName
+	default:
+		return orPlaceholder(part.FileName, locales.DetailMultipartNoFileName()) + " · " + logic.FormatFileSize(int64(part.Size()))
+	}
 }
 
 // notices are what the view states below its rows: why a list is
@@ -235,29 +235,19 @@ func (f *formView) build(c *ui.Context, theme nui.Theme, content BodyContent, mo
 		emptyState(c, theme, lucide.ListX(), locales.DetailFormEmpty())
 		return
 	}
-	options := widgets.FieldGridOptions{Label: locales.DetailMultipart(), ValueOpen: func(row int) *widgets.FieldGridOpen {
-		icon := lucide.File()
+	widgets.FieldGrid(c, theme, rows, widgets.FieldGridOptions{Label: locales.DetailMultipart(), ValueOpen: func(row int) *widgets.FieldGridOpen {
+		var icon *ui.SVG
 		switch f.kinds[row] {
 		case logic.MultipartImage:
 			icon = lucide.Image()
 		case logic.MultipartBinary:
+			icon = lucide.File()
+		case logic.MultipartTextFile:
+			icon = lucide.FileText()
 		default:
 			return nil
 		}
 		part := f.result.multipart.Parts[row]
 		return &widgets.FieldGridOpen{Icon: icon, Label: locales.DetailOpenPart(rows[row].Key), Run: func() { f.detail.show(part, body) }}
-	}}
-	if f.textFiles {
-		options.ValueTrailing = func(row int) {
-			part := f.result.multipart.Parts[row]
-			if f.kinds[row] != logic.MultipartText || part.FileName == "" {
-				return
-			}
-			ui.Row(c.Key("file-name")).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-				ui.Icon(c, lucide.FileText()).Size(14, 14).Shrink(0).TextColor(theme.Muted)
-				ui.Text(c, part.FileName).SingleLine().MaxWidth(200).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
-			})
-		}
-	}
-	widgets.FieldGrid(c, theme, rows, options)
+	}})
 }

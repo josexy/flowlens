@@ -73,9 +73,9 @@ See `proposal.md` for motivation and `specs/` for the observable rules.
 
 ### 4. Part kinds and image type inference
 
-- `MultipartPartKind(part)` returns `Text`, `Image`, or `Binary`, following the spec's *Multipart value kinds*. It needs no body: `part.Binary` was computed while parsing.
+- `MultipartPartKind(part)` returns `Text`, `TextFile`, `Image`, or `Binary`, following the spec's *Multipart value kinds*: `TextFile` is a text part with a nonempty file name, so an empty file input (no file name) stays `Text`. It needs no body: `part.Binary` was computed while parsing.
 - Image detection uses `ClassifyBody(MultipartPartType(part), part.Binary)` ∈ {`BodyImage`, `BodySVG`}. `MultipartPartType` is the declared type, except that when it is empty or `application/octet-stream`, `ImageTypeForFileName` maps the file name's extension (`.png .jpg .jpeg .gif .webp .avif .bmp .ico .svg`, case-insensitive) to its type. The inferred type is what the preview and save use, so an SVG upload takes the SVG decode path.
-- Zero-byte parts are `Text`, so they never open an empty dialog.
+- Zero-byte parts are never image or binary parts. A zero-byte part with a file name is a `TextFile`, whose dialog shows an empty text with Save unavailable.
 - **Alternative:** sniffing magic bytes. Rejected for now: declared types and extensions cover browser and common client uploads, and the rule stays predictable. An unrecognized image still opens as binary in Hex.
 
 ### 5. `FieldGrid`: clickable value cells and bounded labels
@@ -87,7 +87,7 @@ See `proposal.md` for motivation and `specs/` for the observable rules.
   - a click calls `Run`, and that cell never opens the read-only editor.
 
   The name cell is unchanged. Existing callers pass nothing, so the header, trailer, query, and cookie tables are unchanged.
-- Text file parts use the existing `ValueTrailing` to show a muted `FileText` icon and the file name after the value.
+- Text file parts open the part detail through `ValueOpen` with a muted `FileText` icon, like image (`Image`) and binary (`File`) parts. The Multipart grid uses no `ValueTrailing`.
 - **Bounded labels:** each cell's one-line label is shaped from at most a 1 KiB prefix (`logic.PreviewPrefix(text, 1024)`, which `TrafficCellPreview` reuses with 256). The read-only editor still gets the row's whole text.
   - 1 KiB covers more than any pane is wide, about 340 CJK characters, so header tables look the same.
   - It stops a multi-MB form value from being shaped every frame.
@@ -113,7 +113,7 @@ See `proposal.md` for motivation and `specs/` for the observable rules.
 
 **Rows:**
 - Text values longer than 8 KiB become an 8 KiB rune-safe prefix plus `…`, and the pane adds a `PaneWarning`. The limit was 64 KiB until task 3.1 measured the cell editor (see Risks).
-- Image and binary values become the label `<file name> · <type> · <size>`, with a placeholder for a missing file name or type.
+- Image and binary values become the label `<file name> · <size>`, with a placeholder for a missing file name; text file values are the file name alone. The type is shown only in the part detail's header.
 - Unnamed parts show the localized "Unnamed".
 - A `Problem` or `Omitted` result adds its notice with `widgets.PaneWarning`. `unreadable` and zero rows show `emptyState`.
 - `limit` is 10,000 rows. The list is virtualized, so the cost of rows on screen does not grow with the body.
@@ -136,26 +136,27 @@ See `proposal.md` for motivation and `specs/` for the observable rules.
 
 `partDetail` holds:
 - `open`, and a copy of the part's metadata plus its value substring;
-- the active tab (`image` or `hex`);
+- the active tab (`text`, `image`, or `hex`);
+- for text file parts, a read-only `widgets.CodeView` whose language follows the part's type (`EditorLanguage(ClassifyBody(type))`), and a `widgets.DetailWrap`;
 - its own `imagePreview` and `PointMenu`;
 - a `HexView` with `SelectionFilename = "multipart-selection.bin"` and `Exporting = &saving`;
 - `saving`.
 
 **Dialog layout:** `widgets.DetailDialog` with:
 - **Title:** "Multipart part".
-- **Header:** a neutral badge with the field name, the file name in text, a type badge, the size in muted text, and, for image parts, `PillTabs` Image/Hex (as the SSE dialog's header tabs).
-- **Actions:** Save, disabled while `saving`.
-- **Content:** the image preview, or `hex.Build(id, value, part.Binary)`. Each opening gets a new id, so the selection resets.
+- **Header:** a neutral badge with the field name, the file name in text, a type badge, the size in muted text, and, for image and text file parts, `PillTabs` Image/Hex or Text/Hex (as the SSE dialog's header tabs).
+- **Actions:** for text file parts, Wrap (off on each opening) and Copy of the whole text; then Save, disabled while `saving` and for an empty part.
+- **Content:** the image preview, the code view (`BuildUnframed`, wrapping with Wrap), or `hex.Build(id, value, part.Binary)`. Each opening gets a new id, so the selection resets. The code view's text is set when a text file opens, as Raw sets a body's text.
 
 **Saving and closing:**
 - Save calls `saveToFile` with the part bytes and `logic.MultipartPartFilename(part)`. That helper takes the base name after the last `/` or `\`, then applies the sanitizing and extension half of `InferBodyFilename` (`safeBodyFilename`), factored out so URL `?`/`#` cutting is not applied to file names, with the fallback `multipart-part` and `.bin` when the type names no extension.
-- When the dialog closes, or `formView` resets, `partDetail` cancels its image job and drops the value, the decoded image, and the hex source.
+- When the dialog closes, or `formView` resets, `partDetail` cancels its image job and drops the value, the decoded image, the code view's text, and the hex source.
 
 ### 9. Copy, themes, and focus
 
 - **New locale keys** in `locales/{en,zh-Hans}.json`, all with matching placeholders:
   - the tab labels "Form" and "Multipart", kept in English in both locales like "Fmt" and "Hex";
-  - the dialog title and Save tooltip;
+  - the dialog title, Save tooltip, Text tab label, and Copy tooltip;
   - "Unnamed", and the no-type and no-file-name placeholders;
   - the no-fields and unreadable states;
   - the truncated, malformed, rows-omitted (count placeholder), and long-values notices;
@@ -173,4 +174,5 @@ See `proposal.md` for motivation and `specs/` for the observable rules.
 - [The lenient parser shows content a strict parser would reject] → Problems are reported with notices, the parse never fails silently, and Hex and Save always keep the original bytes.
 - [Image types are inferred from file extensions] → A mislabeled file fails to decode and shows the existing "could not be decoded" message with Hex, as a mislabeled response body does.
 - [The body Image view's context-menu Save now disables while a save runs] → This is intended. It previously did nothing while busy, and the spec now states the rule.
+- [A large text file is laid out on the main thread when its detail opens] → As Raw does for a large body; the code view drops highlighting past its size thresholds, and the grid never shows the file's text inline.
 - [Two multipart parsers exist] → They have different contracts (lossless export vs. tolerant display). Each is documented at its definition.
