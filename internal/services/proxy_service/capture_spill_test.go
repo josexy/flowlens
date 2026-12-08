@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -12,12 +13,15 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
+	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	"github.com/josexy/mitmproxy-go/v2"
 	http "github.com/josexy/xhttp"
 )
@@ -262,6 +266,197 @@ func TestCaptureSpillStoreRawCopyDecodesAtRebasedOffsets(t *testing.T) {
 		if !reflect.DeepEqual(gotEntry, wantEntry) || !reflect.DeepEqual(gotBody, wantBody) {
 			t.Fatalf("raw copy of %d does not decode at its rebased offsets", place.id)
 		}
+	}
+}
+
+func newSegmentTestFile(t *testing.T) *os.File {
+	t.Helper()
+	file, err := os.Create(filepath.Join(t.TempDir(), "segment.hbin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Close() })
+	return file
+}
+
+func TestSegmentWriterReadFrom(t *testing.T) {
+	payload := make([]byte, 200<<10)
+	for i := range payload {
+		payload[i] = byte(i * 7)
+	}
+	for _, tc := range []struct {
+		name   string
+		reader io.Reader
+	}{
+		// Halving reads leave the buffer partly filled before each flush.
+		{"short reads", iotest.HalfReader(bytes.NewReader(payload))},
+		{"data returned with EOF", iotest.DataErrReader(bytes.NewReader(payload))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := newSegmentTestFile(t)
+			w := newSegmentWriter(file, 0)
+			if _, err := w.Write([]byte("prefix")); err != nil {
+				t.Fatal(err)
+			}
+			n, err := w.ReadFrom(tc.reader)
+			if err != nil || n != int64(len(payload)) {
+				t.Fatalf("ReadFrom = %d, %v; want %d", n, err, len(payload))
+			}
+			if w.pos != int64(len("prefix")+len(payload)) {
+				t.Fatalf("pos = %d, want %d", w.pos, len("prefix")+len(payload))
+			}
+			if err := w.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(file.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, append([]byte("prefix"), payload...)) {
+				t.Fatal("written bytes differ from the prefix and the payload")
+			}
+		})
+	}
+
+	t.Run("reader error", func(t *testing.T) {
+		w := newSegmentWriter(newSegmentTestFile(t), 0)
+		boom := errors.New("boom")
+		n, err := w.ReadFrom(io.MultiReader(bytes.NewReader(payload[:100]), iotest.ErrReader(boom)))
+		if !errors.Is(err, boom) || n != 100 || w.pos != 100 {
+			t.Fatalf("ReadFrom = %d, %v with pos %d; want 100, boom, 100", n, err, w.pos)
+		}
+	})
+
+	t.Run("sticky writer error", func(t *testing.T) {
+		file := newSegmentTestFile(t)
+		_ = file.Close()
+		w := newSegmentWriter(file, 0)
+		reader := bytes.NewReader(payload)
+		n, err := w.ReadFrom(reader)
+		if err == nil || n != 0 || w.pos != 0 || reader.Len() != len(payload) {
+			t.Fatalf("ReadFrom after a failed seek = %d, %v with pos %d and %d bytes read", n, err, w.pos, len(payload)-reader.Len())
+		}
+	})
+
+	t.Run("flush error", func(t *testing.T) {
+		file := newSegmentTestFile(t)
+		w := newSegmentWriter(file, 0)
+		_ = file.Close()
+		n, err := w.ReadFrom(bytes.NewReader(payload))
+		if err == nil || n >= int64(len(payload)) || w.pos != n {
+			t.Fatalf("ReadFrom into a closed file = %d, %v with pos %d", n, err, w.pos)
+		}
+	})
+}
+
+func TestCaptureSpillStoreRawCopyAllocatesNoBuffer(t *testing.T) {
+	store := newCaptureSpillStore(t.TempDir())
+	t.Cleanup(func() { _ = store.Close() })
+	for _, fixture := range spillFixtures() {
+		if err := store.Append(fixture.entry, fixture.body()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := store.IDs()
+	w := newSegmentWriter(newSegmentTestFile(t), 0)
+	const rounds = 200
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range rounds {
+		for _, id := range ids {
+			if _, _, err := store.CopyRaw(w, id); err != nil {
+				t.Fatalf("CopyRaw %d: %v", id, err)
+			}
+		}
+	}
+	runtime.ReadMemStats(&after)
+	perCopy := (after.TotalAlloc - before.TotalAlloc) / uint64(rounds*len(ids))
+	t.Logf("allocation per raw copy: %d B", perCopy)
+	if perCopy >= 512 {
+		t.Fatalf("raw copy into a segment writer allocated %d B, want < 512 B", perCopy)
+	}
+}
+
+// encodedHBIN returns the bytes hbinWriteEntry writes for fixture.
+func encodedHBIN(t *testing.T, fixture spillFixture) []byte {
+	t.Helper()
+	file := newSegmentTestFile(t)
+	if err := hbinWriteEntry(io.Discard, file, fixture.entry, fixture.body()); err != nil {
+		t.Fatalf("hbinWriteEntry: %v", err)
+	}
+	data, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestCaptureSpillStoreFailedAppendLeavesNothingBehind(t *testing.T) {
+	random := rand.New(rand.NewPCG(3, 4))
+	incompressible := make([]byte, 512<<10)
+	for i := range incompressible {
+		incompressible[i] = byte(random.Uint32())
+	}
+	boom := errors.New("body read failed")
+	fixtures := spillFixtures()
+	for _, tc := range []struct {
+		name string
+		read int
+	}{
+		// The encoder emits nothing yet: the header is still buffered.
+		{"failure while buffered", 1 << 10},
+		// Compressed blocks already reached the segment file.
+		{"failure after flushing", len(incompressible)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			store := newCaptureSpillStore(dir)
+			t.Cleanup(func() { _ = store.Close() })
+			if err := store.Append(fixtures[0].entry, fixtures[0].body()); err != nil {
+				t.Fatal(err)
+			}
+			first, segment, err := store.lookup(fixtures[0].entry.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			failing := &TrafficEntry{ID: 20, Type: "http", Method: http.MethodPost, URL: "http://spill.test/fail"}
+			err = store.Append(failing, &trafficBodyViewInner{
+				RequestBodyReader: io.NopCloser(io.MultiReader(bytes.NewReader(incompressible[:tc.read]), iotest.ErrReader(boom))),
+				RequestBodySize:   int64(len(incompressible)),
+			})
+			if !errors.Is(err, boom) {
+				t.Fatalf("Append with a failing body = %v, want %v", err, boom)
+			}
+			if store.Has(failing.ID) {
+				t.Fatal("the failed entry was indexed")
+			}
+			if info, err := os.Stat(segment.path); err != nil || info.Size() != int64(first.end) {
+				t.Fatalf("segment holds %v bytes (%v) after the failure, want %d", info.Size(), err, first.end)
+			}
+
+			next := fixtures[1]
+			if err := store.Append(next.entry, next.body()); err != nil {
+				t.Fatal(err)
+			}
+			record, _, err := store.lookup(next.entry.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if record.header != first.end {
+				t.Fatalf("next entry starts at %d, want %d", record.header, first.end)
+			}
+			var copied bytes.Buffer
+			if _, _, err := store.CopyRaw(&copied, next.entry.ID); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(copied.Bytes(), encodedHBIN(t, next)) {
+				t.Fatal("the entry after a failed append differs from its direct encoding")
+			}
+			requireSpilledEqualsDirect(t, store, fixtures[0])
+			requireSpilledEqualsDirect(t, store, next)
+		})
 	}
 }
 
@@ -581,6 +776,52 @@ func TestSpilledEntryActionsMatchTheEntryBeforeSpilling(t *testing.T) {
 	requireConsistentCapture(t, svc)
 }
 
+func TestSpillingRemovesTheEntryCacheFiles(t *testing.T) {
+	svc := newSpillTestService(t)
+	httpID, wsID := captureSpillCandidates(t, svc)
+	svc.bodyCacheMu.RLock()
+	sessionDir := svc.bodyCache.SessionDir()
+	svc.bodyCacheMu.RUnlock()
+	entryFiles := func(id uint64) []string {
+		files, err := os.ReadDir(sessionDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, file := range files {
+			if strings.HasPrefix(file.Name(), strconv.FormatUint(id, 10)+"_") {
+				names = append(names, file.Name())
+			}
+		}
+		return names
+	}
+	before := map[uint64]*TrafficBodyView{}
+	for _, id := range []uint64{httpID, wsID} {
+		if len(entryFiles(id)) == 0 {
+			t.Fatalf("entry %d has no cache file to remove", id)
+		}
+		view, err := svc.GetTrafficBodyView(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[id] = view
+	}
+	addSettledEntries(t, svc, captureMemoryWindow+10)
+	spillAll(svc)
+	for _, id := range []uint64{httpID, wsID} {
+		if !svc.captureSpillStore().Has(id) {
+			t.Fatalf("entry %d was not spilled", id)
+		}
+		if names := entryFiles(id); len(names) != 0 {
+			t.Fatalf("spilled entry %d left cache files %v", id, names)
+		}
+		view, err := svc.GetTrafficBodyView(id)
+		if err != nil || !reflect.DeepEqual(view, before[id]) {
+			t.Fatalf("entry %d body view changed after spilling: %v", id, err)
+		}
+	}
+}
+
 func TestExportOfAPartlySpilledCaptureListsEveryEntryInOrder(t *testing.T) {
 	svc := newSpillTestService(t)
 	addSettledEntries(t, svc, captureMemoryWindow+700)
@@ -663,6 +904,173 @@ func TestSaveDuringALargeDownloadStreamsTheBody(t *testing.T) {
 	view, err := svc.GetTrafficBodyView(entry.ID)
 	if err != nil || len(view.ResponseBody) != received+4 {
 		t.Fatalf("body after the save = %d bytes, %v", len(view.ResponseBody), err)
+	}
+}
+
+// measureAlloc returns the bytes run allocates. The spiller goroutine must not
+// be running.
+//
+// Pooled codecs must not make runs differ. Two collections empty the pools and
+// none runs during run; one P, as in testing.AllocsPerRun, keeps a released
+// codec visible to the next entry. Every run then creates each codec once.
+func measureAlloc(run func()) uint64 {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	runtime.GC()
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	run()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// skipPooledAllocationUnderRace skips a test that bounds allocation through
+// codec pools, which the race detector empties at random.
+func skipPooledAllocationUnderRace(t *testing.T) {
+	t.Helper()
+	if raceEnabled {
+		t.Skip("the race detector drops pooled codecs at random")
+	}
+}
+
+// measureSave saves the capture and returns the bytes the save allocated.
+func measureSave(t *testing.T, svc *ProxyService) uint64 {
+	t.Helper()
+	var err error
+	allocated := measureAlloc(func() { err = svc.flushHistoryToDisk(true) })
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	return allocated
+}
+
+// textBody returns size bytes of compressible JSON-like text.
+func textBody(size int) string {
+	var body strings.Builder
+	for i := 0; body.Len() < size; i++ {
+		fmt.Fprintf(&body, `{"i":%d,"name":"item-%x","v":%d},`, i, i*2654435761, i*i)
+	}
+	return body.String()[:size]
+}
+
+// captureTextExchanges captures count finished POST exchanges with body as
+// their response.
+func captureTextExchanges(t *testing.T, svc *ProxyService, count int, body string) {
+	t.Helper()
+	invoker := consumingInvoker(func(req *http.Request) (*http.Response, error) {
+		return textResponse(req, body), nil
+	})
+	for range count {
+		resp, err := interceptPost(t, svc, invoker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+}
+
+func TestSpillAllocationPerEntryDoesNotGrowWithItsBodies(t *testing.T) {
+	skipPooledAllocationUnderRace(t)
+	const moved = 1000
+	measure := func(bodySize int) uint64 {
+		svc := newSpillTestService(t)
+		captureTextExchanges(t, svc, captureMemoryWindow+moved, textBody(bodySize))
+		allocated := measureAlloc(func() { spillAll(svc) })
+		if spilled := svc.captureSpillStore().Len(); spilled != moved {
+			t.Fatalf("spilled %d entries, want %d", spilled, moved)
+		}
+		return allocated / moved
+	}
+	small, large := measure(2<<10), measure(8<<10)
+	t.Logf("allocation per moved entry: %d B with 2 KiB bodies, %d B with 8 KiB bodies", small, large)
+	if small >= 16<<10 {
+		t.Fatalf("moving an entry with a 2 KiB body allocated %d B, want < 16 KiB", small)
+	}
+	if large >= small+1<<10 {
+		t.Fatalf("moving an entry allocated %d B with an 8 KiB body and %d B with a 2 KiB body, want < 1 KiB more", large, small)
+	}
+}
+
+func TestSaveAllocationPerSpilledEntryIsConstant(t *testing.T) {
+	skipPooledAllocationUnderRace(t)
+	svc := newSpillTestService(t)
+	addSettledEntries(t, svc, captureMemoryWindow+1000)
+	spillAll(svc)
+	// The first save of a capture creates its files; later saves replace them.
+	measureSave(t, svc)
+	first := measureSave(t, svc)
+
+	// Both saves encode the same window, so their difference is the cost of
+	// the added spilled entries.
+	spilled := svc.captureSpillStore().Len()
+	addSettledEntries(t, svc, 2000)
+	spillAll(svc)
+	added := svc.captureSpillStore().Len() - spilled
+	if added != 2000 || svc.trafficEntries.Len() != captureMemoryWindow {
+		t.Fatalf("spilled %d more entries with %d in memory, want 2000 and %d", added, svc.trafficEntries.Len(), captureMemoryWindow)
+	}
+	second := measureSave(t, svc)
+	perEntry := (int64(second) - int64(first)) / int64(added)
+	t.Logf("save allocation: %d B with %d spilled, %d B with %d spilled, %d B per added spilled entry", first, spilled, second, spilled+added, perEntry)
+	if perEntry >= 1<<10 {
+		t.Fatalf("each added spilled entry made the save allocate %d B, want < 1 KiB", perEntry)
+	}
+	if saved := readFlushedHistoryBodies(t, svc); len(saved) != captureMemoryWindow+3000 {
+		t.Fatalf("saved %d entries, want %d", len(saved), captureMemoryWindow+3000)
+	}
+}
+
+func TestSaveSharesFinishedInMemoryBodies(t *testing.T) {
+	skipPooledAllocationUnderRace(t)
+	svc := newSpillTestService(t)
+	if err := svc.settingService.Update(&settingservice.Settings{
+		ProxyConfig: &settingservice.ProxyConfig{},
+		CacheConfig: &settingservice.CacheConfig{BodyCacheThresholdBytes: 131072, MaxWsMessages: 1000},
+	}); err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	const bodies = 5000
+	payload := textBody(64 << 10)
+	captureTextExchanges(t, svc, bodies, payload)
+	emptyID, _ := storeSettledEntry(svc, 0)
+	unavailable := svc.newTrafficEntry(TrafficEntry{
+		Type: "https", Method: http.MethodGet, URL: "https://unavailable.test/", Host: "unavailable.test", Path: "/", StatusCode: 200,
+		Request:  &HTTPMessage{Proto: "HTTP/1.1", Metrics: &HTTPMessageMetrics{StartedAtMicros: -1, EndedAtMicros: -1, HeaderSize: -1, BodySize: 0, State: HTTPMessageStateCompleted}},
+		Response: &HTTPMessage{Proto: "HTTP/1.1", Metrics: &HTTPMessageMetrics{StartedAtMicros: -1, EndedAtMicros: -1, HeaderSize: -1, BodySize: 64, State: HTTPMessageStateCompleted}},
+	})
+	svc.storeTrafficEntry(unavailable)
+	if svc.captureSpillStore().Len() != 0 || svc.trafficEntries.Len() != bodies+2 {
+		t.Fatalf("%d entries in memory and %d spilled, want every entry in memory", svc.trafficEntries.Len(), svc.captureSpillStore().Len())
+	}
+
+	allocated := measureSave(t, svc)
+	total := uint64(bodies * len(payload))
+	t.Logf("saving %d finished %d-byte bodies held in memory allocated %d B (%.1f%% of their size)", bodies, len(payload), allocated, 100*float64(allocated)/float64(total))
+	if allocated >= total/10 {
+		t.Fatalf("save allocated %d B for %d B of finished bodies, want < 10%%", allocated, total)
+	}
+
+	saved := readFlushedHistoryBodies(t, svc)
+	if len(saved) != bodies+2 {
+		t.Fatalf("saved %d entries, want %d", len(saved), bodies+2)
+	}
+	for id, body := range saved {
+		switch id {
+		case emptyID:
+			if body.ResponseBody != "" || body.ResponseBodyUnavailable {
+				t.Fatalf("empty body saved as %d bytes, unavailable %t", len(body.ResponseBody), body.ResponseBodyUnavailable)
+			}
+		case unavailable.ID:
+			if !body.ResponseBodyUnavailable {
+				t.Fatal("unavailable body saved as available")
+			}
+		default:
+			if body.ResponseBody != payload || body.ResponseBodyUnavailable {
+				t.Fatalf("body of %d saved as %d bytes, want the %d captured", id, len(body.ResponseBody), len(payload))
+			}
+		}
 	}
 }
 

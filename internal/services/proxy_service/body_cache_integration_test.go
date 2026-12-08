@@ -283,8 +283,8 @@ func TestStreamBodyReaderSpoolsLargeRequestBodyToCache(t *testing.T) {
 	if bodies.requestBody == nil {
 		t.Fatal("request body capture should remain available after spooling")
 	}
-	if bodies.requestBody.Memory() != nil {
-		t.Fatalf("request memory buffer should be released after spooling, len=%d", bodies.requestBody.Memory().Len())
+	if bodies.requestBody.memory != nil {
+		t.Fatalf("request memory buffer should be released after spooling, len=%d", bodies.requestBody.memory.Len())
 	}
 	if bodies.requestBody.writer != nil {
 		t.Fatal("request body cache writer should be closed after EOF")
@@ -353,10 +353,10 @@ func TestStreamBodyReaderKeepsSmallRequestBodyInMemory(t *testing.T) {
 	}
 	bodies := value.(*TrafficBodies)
 	bodies.lockReqBody.RLock()
-	if bodies.requestBody == nil || bodies.requestBody.Memory() == nil {
+	if bodies.requestBody == nil || bodies.requestBody.memory == nil {
 		t.Fatal("small request body should remain in memory")
 	}
-	if got := bodies.requestBody.Memory().String(); got != string(payload) {
+	if got := bodies.requestBody.memory.String(); got != string(payload) {
 		t.Fatalf("in-memory request body = %q, want %q", got, string(payload))
 	}
 	bodies.lockReqBody.RUnlock()

@@ -202,8 +202,8 @@ func convertToTrafficBodyView(bvi *trafficBodyViewInner) (*TrafficBodyView, erro
 func readBodyOfSize(r io.Reader, size int64) ([]byte, error) {
 	if owned, ok := r.(*hbinBodyReader); ok {
 		// HBIN decoded these bytes into an exclusively owned allocation.
-		// Ordinary capture readers can reference mutable capture buffers and
-		// must still take the copying path below.
+		// Ordinary capture readers can share capture buffers and must still
+		// take the copying path below, so views never alias capture memory.
 		data := owned.data[len(owned.data)-owned.Len():]
 		owned.Close()
 		return data, nil

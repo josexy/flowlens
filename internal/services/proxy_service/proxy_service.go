@@ -4807,7 +4807,7 @@ func (s *ProxyService) flushHistoryToDiskCaptureLocked(force bool) error {
 // writeHistoryEntry appends one entry to a history pair. A spilled entry is
 // copied as encoded bytes and indexed at its new offsets; an in-memory entry
 // is encoded, streaming bodies still being received from their cache files.
-func (s *ProxyService) writeHistoryEntry(index io.Writer, data *segmentWriter, ref captureEntryRef) error {
+func (s *ProxyService) writeHistoryEntry(index *bufio.Writer, data *segmentWriter, ref captureEntryRef) error {
 	if ref.entry == nil {
 		header := data.pos
 		bodyRel, _, err := ref.spill.CopyRaw(data, ref.id)
@@ -4818,13 +4818,19 @@ func (s *ProxyService) writeHistoryEntry(index io.Writer, data *segmentWriter, r
 		if body > int64(^uint32(0)) {
 			return fmt.Errorf("hbin: body offset out of range: %d", body)
 		}
-		if err := binary.Write(index, binary.BigEndian, ref.id); err != nil {
-			return err
+		// The index record (ID, header offset, body offset) is appended in
+		// place, so it costs one write and no allocation.
+		const recordSize = 16
+		if index.Available() < recordSize {
+			if err := index.Flush(); err != nil {
+				return err
+			}
 		}
-		if err := binary.Write(index, binary.BigEndian, uint32(header)); err != nil {
-			return err
-		}
-		return binary.Write(index, binary.BigEndian, uint32(body))
+		record := binary.BigEndian.AppendUint64(index.AvailableBuffer(), ref.id)
+		record = binary.BigEndian.AppendUint32(record, uint32(header))
+		record = binary.BigEndian.AppendUint32(record, uint32(body))
+		_, err = index.Write(record)
+		return err
 	}
 	bodyView, bodyViewErr := s.getTrafficBodyViewInner(ref.id)
 	if bodyViewErr != nil {

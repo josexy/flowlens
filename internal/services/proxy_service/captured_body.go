@@ -21,6 +21,11 @@ import (
 //
 // If cache is unavailable or a disk write fails, capturedBody falls back to
 // memory so callers can still view/replay as much body data as possible.
+//
+// Once closed, the bytes of the memory buffer never change: Write returns
+// early, Abort only drops the reference, and nothing outside this file reaches
+// the buffer. Reader therefore shares them read-only with every reader, which
+// must not modify them.
 type capturedBody struct {
 	flowID    uint64
 	kind      string
@@ -136,13 +141,6 @@ func (b *capturedBody) fallbackToMemory(unwritten []byte) {
 	b.cacheDisabled = true
 }
 
-func (b *capturedBody) Memory() *bytes.Buffer {
-	if b == nil {
-		return nil
-	}
-	return b.memory
-}
-
 func (b *capturedBody) UTF8Valid() bool {
 	return b == nil || b.utf8Valid && b.utf8PendingN == 0
 }
@@ -189,6 +187,9 @@ func (b *capturedBody) observeUTF8(data []byte) {
 
 // Reader opens a read handle for the captured body.
 //
+// A closed body held in memory is shared without copying; one still arriving
+// is copied, so the reader keeps the bytes received when it was opened.
+//
 // The bool result tells callers whether the reader is backed by body cache. A
 // cache-backed reader must keep ProxyService.bodyCacheMu held until Close, so
 // cache cleanup cannot remove the file while it is being read.
@@ -197,7 +198,10 @@ func (b *capturedBody) Reader() (io.ReadCloser, int64, bool, error) {
 		return nil, 0, false, nil
 	}
 	if b.memory != nil {
-		data := append([]byte(nil), b.memory.Bytes()...)
+		data := b.memory.Bytes()
+		if !b.closed {
+			data = append([]byte(nil), data...)
+		}
 		return io.NopCloser(bytes.NewReader(data)), int64(len(data)), false, nil
 	}
 	if b.writer != nil {
