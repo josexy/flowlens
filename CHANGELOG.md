@@ -2,6 +2,15 @@
 
 Each `## <version>` section becomes the release notes that the Software Update window shows for that version.
 
+## 2.0.4
+
+- Inspect URL-encoded form and `multipart/form-data` bodies with new Form and Multipart body views in capture, saved history, and Request Editor responses. File parts open a detail dialog with Text, image, or Hex previews and a Save part action; large bodies parse in the background.
+- Optional HAR export redaction (`Settings > Storage > Export`, off by default) masks credential headers, cookies, URL user info, sensitive query/fragment parameters, form fields, and JSON fields up to 4 MiB, and omits process paths and client addresses while keeping non-HAR exports unchanged.
+- Rename saved histories without rewriting HBIN files; updated names stay in sync across the history list, open tabs, categories, and export filename suggestions.
+- Save a capture session directly from the capture tab's context menu, and refresh the saved history list immediately after saving.
+- Reduced memory allocations and spikes during periodic capture saves and disk spills by reusing write buffers and avoiding redundant body copies.
+- Fixed method selector border gaps at fractional display scales and restored context menu hover highlights in message detail dialogs.
+
 ## 2.0.3
 
 - Pause live HTTP/HTTPS requests and responses with breakpoint rules. Edit the request method, path, query, headers, and body, or the response status, headers, and body, then execute or abort. Bodies can be replaced with text or a file.
