@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/desktop/theme"
 	apicollectionservice "github.com/josexy/flowlens/internal/services/api_collection_service"
 )
@@ -44,24 +46,24 @@ func TestRowDragDoesNotOpenRequest(t *testing.T) {
 	folder := f.folder("", "Folder")
 	request := f.request(folder, "Open Me", "http://a/")
 	f.reload()
-	f.data.Collection.Expanded[folder] = true
+	f.data.Collection.Expanded.Add(folder)
 	f.settle()
 	x, y := f.center("Open Me")
-	// A moving press on the row uses native dragging; releasing outside a
-	// folder neither moves nor opens the request. A later click still opens it.
-	f.tester.Press(x, y)
+	// Moving from a name must not start a drag or open the request
+	// when released outside its row. Clicking still opens it.
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
-	f.tester.Move(x, y+40)
+	f.tester.MoveTo(ui.Point{X: x, Y: y + 40})
 	f.tester.Frame()
-	if !f.view.drag.active {
-		t.Fatal("a moving press on the row did not start a native drag")
+	if f.view.drag.Peek().active {
+		t.Fatal("a press outside the grip started a drag")
 	}
-	f.tester.Release(x, y+40)
+	f.tester.Release(ui.Point{X: x, Y: y + 40})
 	f.settle()
 	if f.data.Collection.ParentOf(request) != folder {
 		t.Fatal("moved")
 	}
-	if f.view.drag.active || f.data.Workspace.FindTabByAPIID(request) != nil {
+	if f.view.drag.Peek().active || f.data.Workspace.FindTabByAPIID(request) != nil {
 		t.Fatal("a missed drop left a drag active or opened the request")
 	}
 	f.click("Open Me")
@@ -76,23 +78,23 @@ func TestRowDragDimsSourceAndMoves(t *testing.T) {
 	target := f.folder("", "B-Target")
 	request := f.request(source, "Moved", "http://a/")
 	f.reload()
-	f.data.Collection.Expanded[source] = true
+	f.data.Collection.Expanded.Add(source)
 	f.settle()
-	startX, startY := f.center("Moved")
+	startX, startY := f.grip("Moved")
 	x, y := f.center("B-Target")
-	f.tester.Press(startX, startY)
+	f.tester.Press(ui.Point{X: startX, Y: startY}, 0)
 	f.tester.Frame()
 	for step := float32(1); step <= 6; step++ {
-		f.tester.Move(startX, startY+(y-startY)*step/6)
+		f.tester.MoveTo(ui.Point{X: startX, Y: startY + (y-startY)*step/6})
 		f.tester.Frame()
 	}
-	if !f.view.drag.active || f.view.drag.target != target {
-		t.Fatalf("drag %+v", f.view.drag)
+	if !f.view.drag.Peek().active || f.view.drag.Peek().target != target {
+		t.Fatalf("drag %+v", f.view.drag.Peek())
 	}
-	if access, ok := f.tester.Access("Moved"); !ok || access.Bounds.W == 0 {
+	if access, ok := f.tester.AccessNamed("Moved"); !ok || access.Bounds.W == 0 {
 		t.Fatal("source row missing while dragged")
 	}
-	f.tester.Release(x, y)
+	f.tester.Release(ui.Point{X: x, Y: y})
 	f.settle()
 	if f.data.Collection.ParentOf(request) != target {
 		t.Fatal(f.data.Collection.ParentOf(request))
@@ -113,7 +115,7 @@ func (f *fixture) setDark(dark bool) {
 
 func TestRenderNarrowCollectionTree(t *testing.T) {
 	f := newFixture(t)
-	f.sidebarWidth = 240
+	f.sidebarWidth.Set(240)
 	parent := f.folder("", "A long collection folder name")
 	nested := f.folder(parent, "Nested folder")
 	id := f.request(nested, "A long request name in a narrow sidebar", "https://example.test")
@@ -131,12 +133,12 @@ func TestRenderNarrowCollectionTree(t *testing.T) {
 	if !f.has("POST") || !f.has("WS") || f.has("GET") {
 		t.Fatalf("request type labels: %v", f.tester.Texts())
 	}
-	if rowIcon(f.view.treeItems[id].row) == rowIcon(f.view.treeItems[socket.ID].row) {
+	if rowIcon(store.CollectionRow{Request: f.data.Collection.Request(id)}) == rowIcon(store.CollectionRow{Request: f.data.Collection.Request(socket.ID)}) {
 		t.Fatal("HTTP and WebSocket requests have the same icon")
 	}
 	for _, label := range []string{"A long collection folder name", "Nested folder", "A long request name in a narrow sidebar", "WebSocket echo"} {
 		row, ok := f.tester.Find(label)
-		if !ok || row.W <= 0 || row.X+row.W > f.sidebarWidth {
+		if !ok || row.W <= 0 || row.X+row.W > f.sidebarWidth.Peek() {
 			t.Fatalf("row %q overflows narrow sidebar: %+v", label, row)
 		}
 	}

@@ -22,19 +22,19 @@ func TestTreeRefreshPreservesExpansionSelectionAndKeyboardPosition(t *testing.T)
 	f.tabToTree()
 	f.tester.Key(0, ui.KeyDown)
 	f.settle()
-	if f.view.treeState.Active != second {
+	if f.view.cursor.Peek() != second {
 		t.Fatal("keyboard did not move independently of selection")
 	}
 	f.reload()
-	if f.view.treeState.Active != second || f.data.Collection.SelectedNodeID != first ||
-		!f.view.treeState.Outline.Open.Has(parent) || !f.view.treeState.Outline.Open.Has(nested) {
+	if f.view.cursor.Peek() != second || f.data.Collection.SelectedNodeID != first ||
+		!f.data.Collection.Expanded.Has(parent) || !f.data.Collection.Expanded.Has(nested) {
 		t.Fatal("refresh lost selection, keyboard position or expansion")
 	}
 	if err := f.service.DeleteNodes([]string{first}); err != nil {
 		t.Fatal(err)
 	}
 	f.reload()
-	if f.view.treeState.Selection.Has(first) || f.data.Collection.SelectedNodeID != "" {
+	if f.view.cursor.Peek() == first || f.data.Collection.SelectedNodeID != "" {
 		t.Fatal("refresh retained a deleted selection")
 	}
 }
@@ -48,25 +48,25 @@ func TestTreeVirtualizesAndRevealsCreatedAndMovedFolders(t *testing.T) {
 	}
 	target := f.folder("", "Last target")
 	f.reload()
-	if f.view.treeState.RowBuilds >= 40 {
-		t.Fatalf("built %d rows for a 700-DIP sidebar", f.view.treeState.RowBuilds)
+	if f.mountedRows() >= 40 {
+		t.Fatalf("built %d rows for a 700-DIP sidebar", f.mountedRows())
 	}
 	f.click(locales.ApiCollectionNewFolder())
 	f.tester.Type("Created at end")
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
 	created := f.data.Collection.SelectedNodeID
-	if !f.has("Created at end") || f.view.treeState.Active != created {
+	if !f.has("Created at end") || f.view.cursor.Peek() != created {
 		t.Fatal("creation did not reveal the new node")
 	}
 	f.data.Collection.SelectNode(moved)
 	f.settle()
 	f.view.move(moved, target)
 	f.settle()
-	if !f.has("Moved") || !f.data.Collection.Expanded[target] || f.data.Collection.ParentOf(moved) != target || f.view.treeState.Active != moved {
+	if !f.has("Moved") || !f.data.Collection.Expanded.PeekHas(target) || f.data.Collection.ParentOf(moved) != target || f.view.cursor.Peek() != moved {
 		t.Fatal("moving the selected node did not reveal its new location")
 	}
-	if f.view.treeState.RowBuilds >= 40 {
+	if f.mountedRows() >= 40 {
 		t.Fatal("revealing a node disabled virtualization")
 	}
 }
@@ -80,7 +80,7 @@ func TestTreeMultiSelectKeepsNameTooltipAndFolderExpansion(t *testing.T) {
 	name := f.data.Collection.NodeName(parent)
 	rendertest.RequireTooltip(t, f.tester, name, name)
 	f.click(name)
-	if !f.view.checked[parent] || f.data.Collection.Expanded[parent] || len(f.view.checked) != 1 {
+	if !f.view.checked.PeekHas(parent) || f.data.Collection.Expanded.PeekHas(parent) || f.view.checked.PeekLen() != 1 {
 		t.Fatal("folder selection expanded or selected descendants")
 	}
 }
@@ -97,7 +97,7 @@ func TestTreeRefreshClosesRemovedRowMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.reload()
-	if f.view.menu.State.Open || f.view.menuID != "" {
+	if f.view.menu.Peek() || f.view.menuID != "" {
 		t.Fatal("deleted node retained its menu")
 	}
 }
@@ -121,7 +121,7 @@ func TestCollectionTreeKeyboardNavigationAndSelection(t *testing.T) {
 	f.tabToTree()
 	f.tester.Key(0, ui.KeyRight)
 	f.settle()
-	if !f.data.Collection.Expanded[folder] {
+	if !f.data.Collection.Expanded.PeekHas(folder) {
 		t.Fatal("Right did not expand the folder")
 	}
 	f.tester.Key(0, ui.KeyDown)
@@ -138,7 +138,7 @@ func TestCollectionTreeKeyboardNavigationAndSelection(t *testing.T) {
 	}
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
-	if f.data.Collection.SelectedNodeID != folder || f.data.Collection.Expanded[folder] {
+	if f.data.Collection.SelectedNodeID != folder || f.data.Collection.Expanded.PeekHas(folder) {
 		t.Fatal("Enter must select the folder without expanding it")
 	}
 	f.tester.Key(0, ui.KeyRight)
@@ -149,13 +149,13 @@ func TestCollectionTreeKeyboardNavigationAndSelection(t *testing.T) {
 	before := len(f.data.Workspace.Tabs)
 	f.tester.Key(0, ui.KeySpace)
 	f.settle()
-	if !f.view.checked[id] || len(f.view.checked) != 1 || len(f.data.Workspace.Tabs) != before {
+	if !f.view.checked.PeekHas(id) || f.view.checked.PeekLen() != 1 || len(f.data.Workspace.Tabs) != before {
 		t.Fatal("multi-selection opened the request or selected other nodes")
 	}
 	f.tester.Key(0, ui.KeyHome)
 	f.tester.Key(0, ui.KeySpace)
 	f.settle()
-	if !f.view.checked[folder] || !f.data.Collection.Expanded[folder] {
+	if !f.view.checked.PeekHas(folder) || !f.data.Collection.Expanded.PeekHas(folder) {
 		t.Fatal("selecting a folder changed expansion")
 	}
 }
@@ -188,33 +188,44 @@ func TestCollectionTreeMultiSelectionRangeAndMenu(t *testing.T) {
 	// Indicator clicks must reach Tree, rather than changing only a local
 	// Checkbox value or introducing another keyboard focus stop.
 	x, y := f.center(locales.ApiCollectionSelectItem("First"))
-	f.tester.ClickAt(x, y)
+	f.tester.ClickAt(ui.Point{X: x, Y: y})
 	f.settle()
-	if !f.view.checked[first] || !f.tester.Focused(locales.MenuApiCollection()) {
+	if !f.view.checked.PeekHas(first) || !f.tester.Focused(locales.MenuApiCollection()) {
 		t.Fatal("checkbox click did not select and focus the tree")
 	}
 	x, y = f.center(locales.ApiCollectionSelectItem("Third"))
-	f.tester.ClickAtWith(ui.Shift, x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, ui.Shift)
+	f.tester.Release(ui.Point{X: x, Y: y})
 	f.settle()
-	if len(f.view.checked) != 3 || !f.view.checked[first] || !f.view.checked[second] || !f.view.checked[third] || f.view.checked[folder] {
+	if f.view.checked.PeekLen() != 3 || !f.view.checked.PeekHas(first) || !f.view.checked.PeekHas(second) || !f.view.checked.PeekHas(third) || f.view.checked.PeekHas(folder) {
 		t.Fatalf("range selection = %v", f.view.checked)
 	}
-	if f.data.Workspace.FindTabByAPIID(first) != nil || !f.data.Collection.Expanded[folder] {
+	if f.data.Workspace.FindTabByAPIID(first) != nil || !f.data.Collection.Expanded.PeekHas(folder) {
 		t.Fatal("range selection opened a request or collapsed its folder")
 	}
 	x, y = f.center(locales.ApiCollectionSelectItem("Second"))
-	f.tester.ClickAt(x, y)
+	f.tester.ClickAt(ui.Point{X: x, Y: y})
 	f.settle()
-	if f.view.checked[second] || len(f.view.checked) != 2 {
+	if f.view.checked.PeekHas(second) || f.view.checked.PeekLen() != 2 {
 		t.Fatal("checkbox click did not clear the tree selection")
 	}
 	f.tester.Key(0, ui.KeySpace)
 	f.settle()
-	if !f.view.checked[second] || len(f.view.checked) != 3 {
+	if !f.view.checked.PeekHas(second) || f.view.checked.PeekLen() != 3 {
 		t.Fatal("checkbox click broke keyboard selection")
 	}
 	f.menu("Second", locales.ApiCollectionRename())
-	if !f.view.renaming.open || f.view.renaming.id != second {
+	if !f.view.renaming.open.Peek() || f.view.renaming.id != second {
 		t.Fatal("multi-selection lost the row context menu")
 	}
+}
+
+func (f *fixture) mountedRows() int {
+	rows := 0
+	for _, a := range f.tester.AccessAll() {
+		if a.Role == ui.RoleTreeItem {
+			rows++
+		}
+	}
+	return rows
 }

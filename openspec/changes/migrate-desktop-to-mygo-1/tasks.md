@@ -69,7 +69,7 @@ Work from the repository root in the migration branch. Use Go 1.27.4 and `CGO_EN
 
 ## 8. Collections, rule editors, executor and plugins
 
-- [ ] 8.1 Port collection trees, selection, expansion, save dialogs, grip-only drag and root drop. Verify canceled, invalid and stale moves, focus, rollback and managed body files with `go test -count=1 ./internal/pkg/database ./internal/services/setting_service ./internal/services/api_collection_service ./internal/desktop/collection`.
+- [x] 8.1 Port collection trees, selection, expansion, save dialogs, grip-only drag and root drop. Verify canceled, invalid and stale moves, focus, rollback and managed body files with `go test -count=1 ./internal/pkg/database ./internal/services/setting_service ./internal/services/api_collection_service ./internal/desktop/collection`.
 - [ ] 8.2 Migrate shared rule rows, drafts, reorder, conflict state, delete and quit prompts. Exercise a stale revision, editing during a save, a failed delete and canceled quit through both consumer packages.
 - [ ] 8.3 Migrate Rewrite controls and asynchronous match, regex and diff previews. Verify preview replacement, cancellation, preserved drafts and editor refresh using `go test -count=1 ./internal/pkg/ruleset ./internal/services/rewrite_service ./internal/desktop/rewrite ./internal/desktop/store`.
 - [ ] 8.4 Port Breakpoint rule editing, enabled state and master controls. Test ordered changes, quick toggles, wide-pattern warnings and disabling with waiting exchanges. Verify saved state reaches the toolbar without visiting the rule page.

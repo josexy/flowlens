@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
@@ -86,7 +89,7 @@ type fixture struct {
 	notifier     *widgets.Notifier
 	confirm      *widgets.ConfirmDialog
 	view         *View
-	sidebarWidth float32
+	sidebarWidth *ui.Signal[float32]
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -123,14 +126,13 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f := &fixture{t: t, service: service, backend: backend, data: data, window: window, notifier: &widgets.Notifier{}, confirm: &widgets.ConfirmDialog{}}
 	f.view = New(data, f.notifier, f.confirm)
-	f.sidebarWidth = 320
-	f.tester = ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, data.Settings.Theme().Config)
-		ui.Box(c).Width(f.sidebarWidth).Height(700).Children(func() { f.view.Sidebar(c, theme) })
-		f.view.Dialogs(c, theme)
-		f.notifier.Show(c, theme)
-		nui.ToastViewport(c, theme, nui.ToastViewportOptions{Limit: 5})
-		f.confirm.Build(c, theme)
+	f.sidebarWidth = ui.NewSignal(float32(320))
+	f.tester = rendertest.New(t, func() {
+		theme := apptheme.Begin(func() nui.AppConfig { return data.Settings.Theme().Config })
+		ui.Box().Style(s.Width(f.sidebarWidth.Get), s.Height(700)).Children(func() { f.view.Sidebar(theme) })
+		f.view.Dialogs(theme)
+		f.notifier.Show(theme)
+		f.confirm.Build(theme)
 	}, 1000, 760)
 	f.tester.SetLocale("en")
 	f.settle()
@@ -175,18 +177,32 @@ func (f *fixture) menu(row string, path ...string) {
 	f.settle()
 }
 
+func (f *fixture) grip(name string) (float32, float32) {
+	f.t.Helper()
+	for _, row := range f.data.Collection.Rows() {
+		if row.Name == name {
+			x, y := f.center("collection-grip-" + row.ID)
+			f.tester.MoveTo(ui.Point{X: x, Y: y})
+			f.tester.Frame()
+			return x, y
+		}
+	}
+	f.t.Fatalf("no row %q", name)
+	return 0, 0
+}
+
 func (f *fixture) drag(from string, x, y float32) {
 	f.t.Helper()
-	startX, startY := f.center(from)
-	f.tester.Press(startX, startY)
+	startX, startY := f.grip(from)
+	f.tester.Press(ui.Point{X: startX, Y: startY}, 0)
 	f.tester.Frame()
 	const steps = 8
 	for step := 1; step <= steps; step++ {
 		fraction := float32(step) / steps
-		f.tester.Move(startX+(x-startX)*fraction, startY+(y-startY)*fraction)
+		f.tester.MoveTo(ui.Point{X: startX + (x-startX)*fraction, Y: startY + (y-startY)*fraction})
 		f.tester.Frame()
 	}
-	f.tester.Release(x, y)
+	f.tester.Release(ui.Point{X: x, Y: y})
 	f.settle()
 }
 
@@ -265,7 +281,7 @@ func TestEmptyAndLoadFailure(t *testing.T) {
 func TestCreateRenameCopyDelete(t *testing.T) {
 	f := newFixture(t)
 	f.click(locales.ApiCollectionNewFolder())
-	if button, ok := f.tester.Access(locales.ApiCollectionCreate()); !ok || !button.Disabled {
+	if button, ok := f.tester.AccessNamed(locales.ApiCollectionCreate()); !ok || !button.Disabled {
 		t.Fatal("empty name must disable creation")
 	}
 	f.click(locales.ApiCollectionFolderNamePlaceholder())
@@ -290,7 +306,7 @@ func TestCreateRenameCopyDelete(t *testing.T) {
 	f.request(child, "Req", "http://example.com/")
 	f.reload()
 	f.data.Collection.SelectNode(f.data.Collection.Rows()[1].ID)
-	f.data.Collection.Expanded[child] = true
+	f.data.Collection.Expanded.Add(child)
 	f.settle()
 	if !f.has("Req") {
 		t.Fatalf("%v", f.tester.Texts())
@@ -352,7 +368,7 @@ func TestMultiSelectDelete(t *testing.T) {
 	f.folder("", "Two")
 	f.folder("", "Three")
 	f.reload()
-	f.data.Collection.Expanded[one] = true
+	f.data.Collection.Expanded.Add(one)
 	f.settle()
 	f.click(locales.ApiCollectionMultiSelect())
 	f.click("One")
@@ -370,7 +386,7 @@ func TestMultiSelectDelete(t *testing.T) {
 	if f.has("One") || f.has("Two") || !f.has("Three") {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	if len(f.view.checked) != 0 {
+	if f.view.checked.PeekLen() != 0 {
 		t.Fatal(f.view.checked)
 	}
 }
@@ -381,7 +397,7 @@ func TestDragMovesRequestIntoFolder(t *testing.T) {
 	target := f.folder("", "B-Target")
 	request := f.request(source, "Moved", "http://a/")
 	f.reload()
-	f.data.Collection.Expanded[source] = true
+	f.data.Collection.Expanded.Add(source)
 	f.settle()
 	x, y := f.center("B-Target")
 	f.drag("Moved", x, y)
@@ -395,7 +411,7 @@ func TestDragRejectsMoveIntoDescendant(t *testing.T) {
 	parent := f.folder("", "Parent")
 	child := f.folder(parent, "Child")
 	f.reload()
-	f.data.Collection.Expanded[parent] = true
+	f.data.Collection.Expanded.Add(parent)
 	f.settle()
 	x, y := f.center("Child")
 	before := f.data.Collection.Version
@@ -417,7 +433,7 @@ func TestDragFolderToRoot(t *testing.T) {
 	child := f.folder(parent, "Child")
 	f.folder("", "Sibling")
 	f.reload()
-	f.data.Collection.Expanded[parent] = true
+	f.data.Collection.Expanded.Add(parent)
 	f.settle()
 	x, y := f.center("Parent")
 	f.drag("Child", x, y-14)
@@ -431,7 +447,7 @@ func TestMoveToRootFromMenu(t *testing.T) {
 	parent := f.folder("", "Parent")
 	child := f.folder(parent, "Child")
 	f.reload()
-	f.data.Collection.Expanded[parent] = true
+	f.data.Collection.Expanded.Add(parent)
 	f.settle()
 	f.menu("Child", locales.ApiCollectionMoveToRoot())
 	if f.data.Collection.ParentOf(child) != "" {
@@ -446,15 +462,15 @@ func TestHoveringFolderOpensIt(t *testing.T) {
 	f.request(target, "Inside", "http://b/")
 	request := f.request(source, "Moved", "http://a/")
 	f.reload()
-	f.data.Collection.Expanded[source] = true
+	f.data.Collection.Expanded.Add(source)
 	f.settle()
-	startX, startY := f.center("Moved")
+	startX, startY := f.grip("Moved")
 	x, y := f.center("B-Target")
-	f.tester.Press(startX, startY)
+	f.tester.Press(ui.Point{X: startX, Y: startY}, 0)
 	f.tester.Frame()
-	f.tester.Move(startX, startY+8)
+	f.tester.MoveTo(ui.Point{X: startX, Y: startY + 8})
 	f.tester.Frame()
-	f.tester.Move(x, y)
+	f.tester.MoveTo(ui.Point{X: x, Y: y})
 	f.tester.Frame()
 	f.tester.Advance(dragExpandDelay + 1)
 	f.tester.Frame()
@@ -462,7 +478,7 @@ func TestHoveringFolderOpensIt(t *testing.T) {
 	if !f.has("Inside") {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	f.tester.Release(x, y)
+	f.tester.Release(ui.Point{X: x, Y: y})
 	f.settle()
 	if f.data.Collection.ParentOf(request) != target {
 		t.Fatal(f.data.Collection.ParentOf(request))
@@ -474,7 +490,7 @@ func TestSavingNeedsAFolder(t *testing.T) {
 	key := f.data.Workspace.CreateHTTPRequestTab(logic.DraftNew, nil)
 	f.view.SaveTab(key)
 	f.settle()
-	if !f.has(locales.ApiCollectionCreateFolderFirst()) || f.view.save.open {
+	if !f.has(locales.ApiCollectionCreateFolderFirst()) || f.view.save.open.Peek() {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 }
@@ -490,11 +506,11 @@ func TestSavingANewTabLinksIt(t *testing.T) {
 	tab.HTTP.URL, tab.Title = "http://example.com/users", "example.com/users"
 	f.view.SaveTab(key)
 	f.settle()
-	if !f.view.save.open || f.view.save.name != "example.com/users" || f.view.save.parent != folder {
+	if !f.view.save.open.Peek() || f.view.save.name.Peek() != "example.com/users" || f.view.save.parent.Peek() != folder {
 		t.Fatalf("%+v", f.view.save)
 	}
 	f.click(locales.CommonSave())
-	if tab.APIID == "" || workspace.IsDirty(key) || f.view.save.open {
+	if tab.APIID == "" || workspace.IsDirty(key) || f.view.save.open.Peek() {
 		t.Fatalf("%+v", tab)
 	}
 	if !f.has("example.com/users") {
@@ -523,27 +539,27 @@ func TestSaveDialogPicksFolderFromTree(t *testing.T) {
 	workspace.FindTab(key).HTTP.URL = "http://example.com/"
 	f.view.SaveTab(key)
 	f.settle()
-	if f.view.save.parent != grandchild || !f.view.save.folders.Selection.Has(grandchild) {
-		t.Fatalf("default folder not selected: %+v", f.view.save.parent)
+	if f.view.save.parent.Peek() != grandchild {
+		t.Fatalf("default folder not selected: %+v", f.view.save.parent.Peek())
 	}
 	if !f.has("Grandchild") || !f.has("Sibling") || !f.has("/Parent/Child/Grandchild") {
 		t.Fatalf("default folder not revealed: %v", f.tester.Texts())
 	}
 	rendertest.ShootThemes(t, f.tester, "collection-save-folder-tree", f.setDark)
 	f.click("Sibling")
-	if f.view.save.parent != sibling || !f.has("/Parent/Child/Sibling") {
-		t.Fatalf("parent = %q, %v", f.view.save.parent, f.tester.Texts())
+	if f.view.save.parent.Peek() != sibling || !f.has("/Parent/Child/Sibling") {
+		t.Fatalf("parent = %q, %v", f.view.save.parent.Peek(), f.tester.Texts())
 	}
-	if err := f.tester.ClickWith(ui.Ctrl, "Sibling"); err != nil {
-		t.Fatal(err)
-	}
+	x, y := f.center("Sibling")
+	f.tester.Press(ui.Point{X: x, Y: y}, ui.Ctrl)
+	f.tester.Release(ui.Point{X: x, Y: y})
 	f.settle()
-	if f.view.save.parent != sibling || !f.view.save.folders.Selection.Has(sibling) {
-		t.Fatalf("Ctrl-click cleared the destination: %q", f.view.save.parent)
+	if f.view.save.parent.Peek() != sibling {
+		t.Fatalf("Ctrl-click cleared the destination: %q", f.view.save.parent.Peek())
 	}
 	f.click(locales.CommonSave())
 	tab := workspace.FindTab(key)
-	if f.view.save.open || tab.APIID == "" || f.data.Collection.ParentOf(tab.APIID) != sibling {
+	if f.view.save.open.Peek() || tab.APIID == "" || f.data.Collection.ParentOf(tab.APIID) != sibling {
 		t.Fatalf("saved into %q", f.data.Collection.ParentOf(tab.APIID))
 	}
 }
@@ -559,22 +575,22 @@ func TestSaveDialogDropsDeletedDestination(t *testing.T) {
 	key := f.data.Workspace.CreateHTTPRequestTab(logic.DraftNew, nil)
 	f.view.SaveTab(key)
 	f.settle()
-	if f.view.save.parent != gone {
-		t.Fatal(f.view.save.parent)
+	if f.view.save.parent.Peek() != gone {
+		t.Fatal(f.view.save.parent.Peek())
 	}
 	if err := f.service.DeleteNodes([]string{gone}); err != nil {
 		t.Fatal(err)
 	}
 	f.reload()
-	if f.view.save.parent != "" || f.view.save.folders.Selection.Len() != 0 {
-		t.Fatalf("deleted destination kept: %q", f.view.save.parent)
+	if f.view.save.parent.Peek() != "" || f.has("/Root/Gone") {
+		t.Fatalf("deleted destination kept: %q", f.view.save.parent.Peek())
 	}
 	if save, ok := f.tester.AccessByRole(ui.RoleButton, locales.CommonSave()); !ok || !save.Disabled {
 		t.Fatal("save stays available without a destination")
 	}
 	f.click("Keep")
-	if f.view.save.parent != keep {
-		t.Fatal(f.view.save.parent)
+	if f.view.save.parent.Peek() != keep {
+		t.Fatal(f.view.save.parent.Peek())
 	}
 }
 
@@ -583,7 +599,7 @@ func TestSavingALinkedTabUpdatesWithoutDialog(t *testing.T) {
 	folder := f.folder("", "Folder")
 	id := f.request(folder, "Linked", "http://example.com/")
 	f.reload()
-	f.data.Collection.Expanded[folder] = true
+	f.data.Collection.Expanded.Add(folder)
 	f.settle()
 	f.click("Linked")
 	workspace := f.data.Workspace
@@ -597,7 +613,7 @@ func TestSavingALinkedTabUpdatesWithoutDialog(t *testing.T) {
 	}
 	f.view.SaveTab(tab.Key)
 	f.settle()
-	if f.view.save.open || workspace.IsDirty(tab.Key) {
+	if f.view.save.open.Peek() || workspace.IsDirty(tab.Key) {
 		t.Fatal("linked save needs no dialog")
 	}
 	stored, err := f.service.GetRequest(id)
@@ -615,7 +631,7 @@ func TestDeletingRequestClosesItsTab(t *testing.T) {
 	folder := f.folder("", "Folder")
 	id := f.request(folder, "Open Me", "http://example.com/")
 	f.reload()
-	f.data.Collection.Expanded[folder] = true
+	f.data.Collection.Expanded.Add(folder)
 	f.settle()
 	f.click("Open Me")
 	if f.data.Workspace.FindTabByAPIID(id) == nil {
@@ -715,7 +731,7 @@ func TestRowMenuSelectsItsRow(t *testing.T) {
 	parent := f.folder("", "Parent")
 	child := f.folder(parent, "Child")
 	f.reload()
-	f.data.Collection.Expanded[parent] = true
+	f.data.Collection.Expanded.Add(parent)
 	f.settle()
 	if err := menutest.Open(f.tester, f.settle, "Child"); err != nil {
 		t.Fatal(err)

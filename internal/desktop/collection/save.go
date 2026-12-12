@@ -4,10 +4,11 @@ import (
 	"net/url"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/store"
-	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/locales"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -17,69 +18,60 @@ import (
 const folderTreeHeight float32 = 220
 
 type saveDialog struct {
-	open   bool
+	nameDialog
 	key    string
-	name   string
-	parent string
-	saving bool
+	parent *ui.Signal[string]
 	direct map[string]bool
-	// folders picks the destination. foldersVersion is the collection version
-	// its nodes show; zero rebuilds them and reveals parent.
-	folders        nui.TreeState
-	foldersVersion uint64
-	paths          map[string]string
-	reveal         bool
 }
 
-// syncFolders mirrors the collection's folders into the destination tree. A
-// newly opened dialog expands only the path to its folder.
-func (d *saveDialog) syncFolders(collection *store.CollectionStore) {
-	if d.foldersVersion == collection.Version {
-		return
+// destinationTree owns its expansion while the dialog is open. Only the
+// ancestor path to the last selection starts expanded.
+func (d *saveDialog) destinationTree(theme nui.Theme, collection *store.CollectionStore) {
+	var initial []string
+	for id := collection.ParentOf(d.parent.Peek()); id != ""; id = collection.ParentOf(id) {
+		initial = append(initial, id)
 	}
-	opened := d.foldersVersion == 0
-	d.foldersVersion = collection.Version
-	options := collection.FolderOptions()
-	children := map[string][]store.CollectionFolderOption{}
-	d.paths = make(map[string]string, len(options))
-	for _, option := range options {
-		children[option.ParentID] = append(children[option.ParentID], option)
-		d.paths[option.ID] = option.Path
-	}
-	var nodes func(string) []nui.TreeNode
-	nodes = func(parent string) []nui.TreeNode {
-		result := make([]nui.TreeNode, 0, len(children[parent]))
-		for _, option := range children[parent] {
-			node := nui.TreeNode{ID: option.ID, Label: option.Name}
-			if len(children[option.ID]) > 0 {
-				// Tree switches between the closed and open folder icons.
-				node.Children = nodes(option.ID)
-			} else {
-				node.Icon = lucide.Folder()
-			}
-			result = append(result, node)
+	expanded := ui.NewSet(initial...)
+	data := treeData(collection, true)
+	ui.Watch(data.Get, func(h, _ *hierarchy) {
+		if h.index[d.parent.Peek()] == nil {
+			d.parent.Set("")
 		}
-		return result
-	}
-	// SetNodes drops the selection and expansion of folders that are gone.
-	d.folders.SetNodes(nodes(""))
-	if _, ok := d.paths[d.parent]; !ok {
-		d.parent = ""
-	}
-	if !opened {
-		return
-	}
-	d.folders.Outline.Open.Clear()
-	d.folders.Selection.Clear()
-	d.folders.Active = d.parent
-	if d.parent == "" {
-		return
-	}
-	d.folders.Selection.Add(d.parent)
-	for parent := collection.ParentOf(d.parent); parent != ""; parent = collection.ParentOf(parent) {
-		d.folders.SetExpanded(parent, true)
-	}
-	d.reveal = true
+		for _, id := range expanded.PeekKeys() {
+			if h.index[id] == nil {
+				expanded.Delete(id)
+			}
+		}
+	})
+	nui.FormField(theme, func() nui.FormFieldOptions {
+		help := ""
+		if item := data.Get().index[d.parent.Get()]; item != nil {
+			help = item.path
+		}
+		return nui.FormFieldOptions{Label: locales.ApiCollectionDestinationFolder(), Help: help}
+	}, func(field nui.Theme) {
+		ui.Box().Style(s.Width(s.Fill), s.Height(folderTreeHeight+10), s.Padding(4), s.Radius(func() float32 { return field.Get().Radius }), s.BorderWidth(1), s.BorderColor(func() s.Color { return field.Get().Border }), s.Overflow(s.Clip)).Children(func() {
+			var tree *ui.TreeElement[*node, string]
+			tree = ui.Tree(func() []*node { return data.Get().roots }, nodeID, nodeChildren, func(n *node, r ui.TreeRow) {
+				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6)).OnClick(func() {
+					tree.Focus()
+					d.parent.Set(n.row.ID)
+					if r.HasChildren() {
+						r.Toggle()
+					}
+				}).Children(func() {
+					folderIcon(n.row, r)
+					ui.Text(n.row.Name).Style(s.SingleLine(true), s.MinWidth(0))
+				})
+			}).Expanded(expanded).Select(d.parent).RowLabel(nodeLabel).Label(locales.ApiCollectionDestinationFolder).RowHeight(34).Style(s.Width(s.Fill), s.Height(s.Fill))
+			tree.Disabled(d.busy.Get).DimDisabled(false)
+			ui.Watch(data.Get, func(h, _ *hierarchy) {
+				if row := h.position(d.parent.Peek(), expanded); row >= 0 {
+					tree.ScrollTo(row, 0)
+				}
+			})
+		})
+	})
 }
 
 // defaultName suggests a name for a tab.
@@ -139,27 +131,31 @@ func (v *View) SaveTab(key string) {
 			v.Notifier.Warning(locales.ApiCollectionCreateFolderFirst())
 			return
 		}
-		v.save.open, v.save.key, v.save.name, v.save.parent = true, key, defaultName(tab), collection.LastSelectedFolderID
-		v.save.foldersVersion = 0
+		if workspace.FindTab(key) != tab || v.save.busy.Peek() {
+			return
+		}
+		v.save.key = key
+		v.save.parent.Set(collection.LastSelectedFolderID)
+		v.save.show(defaultName(tab))
 	})
 }
 
 func (v *View) submitSave() {
 	d := &v.save
-	name := strings.TrimSpace(d.name)
-	if name == "" || d.parent == "" || d.saving {
+	name := strings.TrimSpace(d.name.Peek())
+	if name == "" || !v.Data.Collection.IsFolder(d.parent.Peek()) || d.busy.Peek() {
 		return
 	}
 	workspace, collection := v.Data.Workspace, v.Data.Collection
-	d.saving = true
-	parent := d.parent
+	d.busy.Set(true)
+	parent := d.parent.Peek()
 	workspace.SaveTabAsAPI(d.key, parent, name, func(request *store.CollectionRequest, err error) {
-		d.saving = false
+		d.busy.Set(false)
 		if err != nil {
 			v.Notifier.Error(locales.ApiCollectionSaveFailed(err.Error()))
 			return
 		}
-		d.open = false
+		d.open.Set(false)
 		id := request.ID
 		collection.Load(func(error) { collection.SelectNode(id) })
 		v.Notifier.Success(locales.ApiCollectionSaved())
@@ -167,48 +163,16 @@ func (v *View) submitSave() {
 }
 
 // Dialogs builds the save dialog.
-func (v *View) Dialogs(c *ui.Context, theme nui.Theme) {
+func (v *View) Dialogs(theme nui.Theme) {
 	d := &v.save
-	if !d.open {
-		return
-	}
-	d.syncFolders(v.Data.Collection)
-	nui.ModalWithOptions(c.Key("save-api"), theme, &d.open, nui.ModalOptions{Title: locales.ApiCollectionSaveModalTitle(), Width: nui.Set[float32](460), Dismissible: nui.Set(!d.saving), Footer: func(c *ui.Context, palette nui.Theme) {
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: d.saving}).DimDisabled(false).OnClick(func() { d.open = false })
-			invalid := strings.TrimSpace(d.name) == "" || d.parent == ""
-			nui.Button(c.Key("save"), palette, locales.CommonSave(), nui.ButtonOptions{Color: nui.Primary, Leading: lucide.Save(), Disabled: invalid || d.saving, Loading: d.saving}).DimDisabled(invalid).OnClick(v.submitSave)
-		})
-	}}, func(palette nui.Theme) {
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			nui.FormField(c.Key("name"), palette, nui.FormFieldOptions{Label: locales.ApiCollectionRequestName()}, func(field nui.Theme) {
-				nui.Input(c, field, &d.name, nui.InputOptions{Label: locales.ApiCollectionRequestName(), Placeholder: locales.ApiCollectionRequestNamePlaceholder(), Disabled: d.saving, OnSubmit: func(string) { v.submitSave() }, Style: widgets.AutoFocus()}).DimDisabled(false).FillWidth()
+	nui.Modal(theme, d.open, func() nui.ModalOptions {
+		return d.options(locales.ApiCollectionSaveModalTitle(), 460, locales.CommonSave, lucide.Save(), func() bool { return d.parent.Get() == "" }, func() { d.open.Set(false) }, v.submitSave)
+	}, func(palette nui.Theme) {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+			nui.FormField(palette, func() nui.FormFieldOptions { return nui.FormFieldOptions{Label: locales.ApiCollectionRequestName()} }, func(field nui.Theme) {
+				d.input(field, locales.ApiCollectionRequestName, locales.ApiCollectionRequestNamePlaceholder, v.submitSave)
 			})
-			nui.FormField(c.Key("folder"), palette, nui.FormFieldOptions{Label: locales.ApiCollectionDestinationFolder(), Help: d.paths[d.parent]}, func(field nui.Theme) {
-				ui.Box(c.Key("folders")).FillWidth().Padding(4).Radius(field.Radius).Border(1, field.Border).Clip().Children(func() {
-					nui.Tree(c.Key("tree"), field, &d.folders, nui.TreeOptions{
-						Label: locales.ApiCollectionDestinationFolder(), Height: folderTreeHeight, Disabled: d.saving,
-						SelectionBehavior: nui.SelectionReplace,
-						OnSelect: func(event *nui.TreeEvent) {
-							// A destination stays chosen, even on Ctrl-click.
-							if event.Selected {
-								event.PreventDefault()
-								return
-							}
-							d.parent = event.ID
-						},
-					}).FillWidth().DimDisabled(false)
-				})
-				if d.reveal {
-					d.reveal = false
-					for row := range d.folders.Rows() {
-						if d.folders.Item(row) == d.parent {
-							d.folders.Outline.List.ScrollIntoView(row)
-							break
-						}
-					}
-				}
-			})
+			d.destinationTree(palette, v.Data.Collection)
 		})
 	})
 }

@@ -3,6 +3,9 @@ package collection
 import (
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
+	"github.com/josexy/nuxt-ui-go/icons/lucide"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
@@ -11,291 +14,376 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
-type collectionTreeItem struct {
-	row    store.CollectionRow
-	anchor ui.Handle
+// A fresh immutable hierarchy is published only for a new collection
+// version. Selection and opening a branch never replace its rows.
+type node struct {
+	row      store.CollectionRow
+	children []*node
+	path     string
 }
 
-func (v *View) updateTree() {
-	collection := v.Data.Collection
-	if v.treeItems == nil || v.treeVersion != collection.Version {
-		rows := collection.AllRows()
-		items := make(map[string]*collectionTreeItem, len(rows))
-		children := make(map[string][]string)
+func nodeID(n *node) string        { return n.row.ID }
+func nodeLabel(n *node) string     { return n.row.Name }
+func nodeChildren(n *node) []*node { return n.children }
+
+type hierarchy struct {
+	roots []*node
+	index map[string]*node
+}
+
+func treeData(collection *store.CollectionStore, foldersOnly bool) *ui.Memo[*hierarchy] {
+	version := ui.NewMemo(func() uint64 { collection.Observe(); return collection.Version })
+	return ui.NewMemo(func() *hierarchy {
+		version.Get()
+		rows := ui.Untrack(collection.AllRows)
+		h := &hierarchy{index: make(map[string]*node, len(rows))}
 		for _, row := range rows {
-			item := v.treeItems[row.ID]
-			if item == nil {
-				item = &collectionTreeItem{}
+			if foldersOnly && !row.Folder {
+				continue
 			}
-			item.row = row
-			items[row.ID] = item
-			children[row.ParentID] = append(children[row.ParentID], row.ID)
-		}
-		v.treeItems, v.treeVersion = items, collection.Version
-		var nodes func(string) []nui.TreeNode
-		nodes = func(parent string) []nui.TreeNode {
-			result := make([]nui.TreeNode, 0, len(children[parent]))
-			for _, id := range children[parent] {
-				item := items[id]
-				node := nui.TreeNode{ID: id, Label: item.row.Name,
-					Style: func(slot nui.Slot, element ui.Element) {
-						if slot == nui.Item {
-							element.Bind(&item.anchor)
-							v.visibleItems = append(v.visibleItems, item)
-						}
-					},
-				}
-				if item.row.Folder {
-					node.Children = nodes(id)
-				}
-				result = append(result, node)
-			}
-			return result
-		}
-		v.treeState.SetNodes(nodes(""))
-	}
-	for id, item := range v.treeItems {
-		if item.row.Folder {
-			v.treeState.SetExpanded(id, collection.Expanded[id])
-		}
-	}
-	v.treeState.Selection.Clear()
-	if v.multi {
-		for id := range v.checked {
-			v.treeState.Selection.Add(id)
-		}
-	} else if collection.Exists(collection.SelectedNodeID) {
-		v.treeState.Selection.Add(collection.SelectedNodeID)
-	}
-}
-
-func (v *View) tree(c *ui.Context, theme nui.Theme) {
-	collection := v.Data.Collection
-	v.updateTree()
-	wasActive := v.drag.active
-	v.drag.active, v.drag.target, v.drag.root = false, "", false
-	v.visibleItems = v.visibleItems[:0]
-	ui.Column(c.Key("tree-layout")).Fill().MinHeight(0).Children(func() {
-		rootSlot := ui.Box(c.Key("root-slot")).FillWidth().Shrink(0).Height(0)
-		ui.Box(c.Key("tree-viewport")).Bind(&v.treeViewport).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-			behavior := nui.SelectionReplace
-			if v.multi {
-				behavior = nui.SelectionToggle
-			}
-			nui.Tree(c.Key("tree"), theme, &v.treeState, nui.TreeOptions{
-				Label: locales.MenuApiCollection(), Height: v.treeViewport.Bounds(c).H,
-				Multiple: v.multi, SelectionBehavior: behavior, ExpandOnClick: nui.Set(!v.multi),
-				BuildLeading: v.treeLeading, Build: v.treeLabel,
-				OnSelect: func(event *nui.TreeEvent) {
-					if v.multi {
-						return
-					}
-					// The store owns normal selection, including Ctrl-clicks.
-					event.PreventDefault()
-					v.selectTreeNode(event.ID)
-				},
-				OnToggle: func(event *nui.TreeEvent) {
-					if event.Expanded {
-						delete(collection.Expanded, event.ID)
-					} else {
-						collection.Expanded[event.ID] = true
-					}
-				},
-				OnChange: func() {
-					if v.multi {
-						clear(v.checked)
-						for id := range v.treeState.Selection.All() {
-							v.checked[id] = true
-						}
-					}
-				},
-			}).Fill()
-		})
-		for _, item := range v.visibleItems {
-			v.decorateTreeItem(c, theme, item)
-		}
-		// Keep the root target outside the virtual viewport, including the
-		// release build, so it never covers the first folder or scroll edge.
-		if (wasActive || v.drag.active) && v.validDrag(v.drag.source) && collection.CanMoveToRoot(v.drag.source.id) {
-			rootSlot.Height(rootZoneHeight+4).Padding(0, 6, 4, 6).Children(func() { v.rootZone(c, theme) })
-		}
-	})
-	if wasActive && !v.drag.active {
-		v.treeState.Outline.List.Focus(c)
-	}
-	if v.drag.target == "" || !v.drag.active {
-		v.drag.hoverFolder = ""
-	}
-	selectedParent := collection.ParentOf(collection.SelectedNodeID)
-	if v.treeSelected != collection.SelectedNodeID || v.treeSelectedParent != selectedParent {
-		v.treeSelected = collection.SelectedNodeID
-		v.treeSelectedParent = selectedParent
-		for i := range v.treeState.Rows() {
-			if v.treeState.Item(i) == v.treeSelected {
-				v.treeState.Active = v.treeSelected
-				v.treeState.Outline.List.ScrollIntoView(i)
-				break
-			}
-		}
-	}
-	v.treeTooltip(c, theme)
-	if !v.menu.State.Open {
-		v.menuID = ""
-	}
-}
-
-func (v *View) treeLeading(c *ui.Context, theme nui.Theme, state nui.TreeItemState) {
-	row := v.treeItems[state.ID].row
-	row.Expanded = state.Expanded
-	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-		if v.multi {
-			// Reuse the standard checkbox appearance while Tree owns input and
-			// accessibility, including clicks on the indicator and range selection.
-			checked := state.Selected
-			nui.Checkbox(c.Key("check"), theme, &checked, nui.CheckboxOptions{}).
-				Label(locales.ApiCollectionSelectItem(row.Name)).IgnoreInput(true).TabStop(false).AccessHidden(true)
-		}
-		size := apptheme.TextSize(c, 20)
-		ui.Icon(c, rowIcon(row)).Size(size, size).TextColor(theme.Muted)
-	})
-}
-
-func (v *View) treeLabel(c *ui.Context, theme nui.Theme, state nui.TreeItemState) {
-	row := v.treeItems[state.ID].row
-	ui.Row(c.Key("label")).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-		if !row.Folder {
-			v.requestMethod(c, theme, row)
-		}
-		ui.Text(c, row.Name).SingleLine().Shrink(1).MinWidth(0).FontSize(apptheme.TextSize(c, 14))
-		if row.Folder {
-			ui.Row(c.Key("count")).Shrink(0).MinHeight(20).MinWidth(20).PaddingX(6).Radius(10).Center().Background(theme.Elevated).
-				Label("child-count").Children(func() {
-				ui.Text(c, strconv.Itoa(row.Children)).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-			})
-		}
-	})
-}
-
-func (v *View) showTreeMenu(id string, event ui.InputEvent) {
-	if event.Kind != ui.InputPointerDown || event.Button != 1 {
-		return
-	}
-	if v.menuID != id {
-		v.menu = widgets.PointMenu{}
-	}
-	v.menuID = id
-	v.menu.Take(event)
-	v.Data.Collection.SelectNode(id)
-	v.treeState.Active = id
-}
-
-func (v *View) decorateTreeItem(c *ui.Context, theme nui.Theme, item *collectionTreeItem) {
-	row := item.row
-	row.Expanded = v.Data.Collection.Expanded[row.ID]
-	line := c.Resolve(item.anchor)
-	line.ObserveInput(func(event ui.InputEvent) {
-		v.showTreeMenu(row.ID, event)
-		if event.Kind == ui.InputPointerDown && event.Button == 0 {
-			v.drag = treeDrag{source: collectionDrag{owner: v, id: row.ID, version: v.Data.Collection.Version}, valid: !v.dragDisabled()}
-		}
-		if event.Kind == ui.InputPointerUp && event.Canceled {
-			v.drag.valid = false
-		}
-	})
-	if !v.multi {
-		line.KeepFocus().OnClick(func() {
-			v.selectTreeNode(row.ID)
+			n := &node{row: row}
+			h.index[row.ID] = n
 			if row.Folder {
-				v.Data.Collection.ToggleExpanded(row.ID)
+				n.children = []*node{}
 			}
-			v.treeState.Active = row.ID
-			v.treeState.Outline.List.Focus(c)
-		})
-	}
-	if !v.dragDisabled() {
-		source := collectionDrag{owner: v, id: row.ID, version: v.Data.Collection.Version}
-		if v.drag.source.id == row.ID {
-			source = v.drag.source
-		}
-		line.Drag(source)
-		if line.Dragging() && v.validDrag(source) {
-			v.drag.active = true
-			// A focused row stays mounted when a virtual list scrolls it out.
-			// This retains the native drag source and its preview until release.
-			line.Opacity(0.4).Focusable().TabStop(false)
-			item.anchor.Focus(c)
-		}
-		if row.Folder {
-			if source, over := ui.DragOver[collectionDrag](line); over && v.canDrop(source, row.ID) {
-				v.drag.target = row.ID
-				line.Background(theme.Primary.Alpha(0.1).Over(theme.Background)).Border(1, theme.Primary)
-				v.hoverFolder(c, row)
-			}
-			if source, dropped := ui.Drop[collectionDrag](line); dropped {
-				v.drop(source, row.ID)
+			if parent := h.index[row.ParentID]; parent != nil {
+				parent.children = append(parent.children, n)
+				if foldersOnly {
+					n.path = parent.path + "/" + row.Name
+				}
+			} else {
+				h.roots = append(h.roots, n)
+				if foldersOnly {
+					n.path = "/" + row.Name
+				}
 			}
 		}
-	}
-
-	if v.treeState.Active == row.ID {
-		height := item.anchor.Bounds(c).H
-		open := func() {
-			v.showTreeMenu(row.ID, ui.InputEvent{Kind: ui.InputPointerDown, Button: 1, Y: height})
-		}
-		v.treeState.Outline.List.OnShortcut(c, 0, ui.KeyContextMenu, open)
-		v.treeState.Outline.List.OnShortcut(c, ui.Shift, ui.KeyF10, open)
-	}
-	if v.menuID == row.ID {
-		line.Children(func() {
-			v.menu.Build(c.Key("menu"), theme, func() []nui.MenuItem { return v.menuItems(row) }, nui.MenuOptions{
-				Label: row.Name,
-				OnOpenChange: func(open bool) {
-					if !open {
-						v.treeState.Outline.List.Focus(c)
-					}
-				},
-			}, v.Data.Collection.Version, v.copying, row.ID, row.Name)
-		})
-	}
+		return h
+	})
 }
 
-// Attach the tooltip to the list's input owner, then position it by the row.
-// Tooltip makes its anchor clickable; attaching it to a content surface would
-// swallow Tree's selection, range selection and expansion clicks.
-func (v *View) treeTooltip(c *ui.Context, theme nui.Theme) {
-	if v.drag.active || v.menu.State.Open || v.creating || v.renaming.open {
+func (h *hierarchy) position(id string, expanded *ui.Set[string]) int {
+	if h.index[id] == nil {
+		return -1
+	}
+	at := 0
+	var walk func([]*node) bool
+	walk = func(nodes []*node) bool {
+		for _, n := range nodes {
+			if n.row.ID == id {
+				return true
+			}
+			at++
+			if expanded.PeekHas(n.row.ID) && walk(n.children) {
+				return true
+			}
+		}
+		return false
+	}
+	if walk(h.roots) {
+		return at
+	}
+	return -1
+}
+
+func (v *View) choose(id string, mods ui.Modifiers) {
+	collection := v.Data.Collection
+	if !collection.Exists(id) {
 		return
 	}
-	list := c.Resolve(v.treeState.Outline.List.Handle)
-	x, y, over := list.PointerPosition()
-	bounds := v.treeState.Outline.List.Bounds(c)
-	x, y = x+bounds.X, y+bounds.Y
-	id := v.treeState.Active
-	hoveredRow := false
-	if over {
-		for _, item := range v.visibleItems {
-			r := item.anchor.Bounds(c)
-			if x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H {
-				id = item.row.ID
-				hoveredRow = true
-				break
+	v.cursor.Set(id)
+	if !v.multi.Peek() {
+		if collection.IsFolder(id) {
+			collection.SelectNode(id)
+		} else {
+			v.open(id)
+		}
+		return
+	}
+	if mods&ui.Shift != 0 && v.anchor != "" {
+		rows := collection.Rows()
+		start, end := -1, -1
+		for i, row := range rows {
+			if row.ID == v.anchor {
+				start = i
+			}
+			if row.ID == id {
+				end = i
 			}
 		}
-	}
-	if item := v.treeItems[id]; item != nil {
-		tip := nui.Tooltip(c.Key("tree-tooltip"), theme, list, item.row.Name, nui.TooltipOptions{
-			Placement: nui.Set(nui.RightCenter), Disabled: over && !hoveredRow,
-		})
-		if anchor := c.Resolve(item.anchor); tip.Valid() && anchor.Valid() {
-			tip.AttachTo(anchor, ui.AnchorEnd, ui.AnchorStart)
+		if start >= 0 && end >= 0 {
+			for _, row := range rows[min(start, end) : max(start, end)+1] {
+				v.checked.Add(row.ID)
+			}
+			return
 		}
 	}
+	v.anchor = id
+	v.checked.Toggle(id)
 }
 
-func (v *View) selectTreeNode(id string) {
-	if v.Data.Collection.IsFolder(id) {
-		v.Data.Collection.SelectNode(id)
-	} else {
-		v.open(id)
+func (v *View) tree(theme nui.Theme) {
+	c := ui.Current()
+	collection := v.Data.Collection
+	data := treeData(collection, false)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		// This slot is outside the scroller so a root drop cannot obscure
+		// the first folder, even during edge scrolling.
+		ui.Show(func() bool { d := v.drag.Get(); return d.active && collection.CanMoveToRoot(d.source.id) }, func() { v.rootZone(theme) })
+		tree := ui.TreeBase(func() []*node { return data.Get().roots }, nodeID, nodeChildren, func(n *node, r ui.TreeRow) {
+			v.row(theme, n.row, r)
+		}).Expanded(collection.Expanded).Select(v.cursor).RowLabel(nodeLabel).Label(locales.MenuApiCollection).
+			Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0))
+		tree.SelectionColor(s.Transparent)
+		tree.Multiselectable(v.multi.Get)
+		tree.OnActivate(func(n *node) { v.choose(n.row.ID, 0) })
+		tree.OnShortcut(0, ui.KeySpace, func() { v.choose(v.cursor.Peek(), 0) })
+		v.list = tree
+		ui.OnCleanup(func() {
+			if v.list == tree {
+				v.list = nil
+				v.menuID = ""
+				v.drag.Set(treeDrag{})
+			}
+		})
+		ui.Watch(func() float32 { return max(32, apptheme.TextSize(c, 20)+12) }, func(h, _ float32) { tree.RowHeight(h) })
+		type selection struct{ id, parent string }
+		ui.Watch(func() selection {
+			collection.Observe()
+			id := collection.SelectedNodeID
+			return selection{id, collection.ParentOf(id)}
+		}, func(next, _ selection) {
+			if at := data.Peek().position(next.id, collection.Expanded); at >= 0 {
+				v.cursor.Set(next.id)
+				tree.ScrollTo(at, 0)
+			}
+		})
+		// Follow only the cursor's ancestors. A collapsed parent takes
+		// keyboard focus without overwriting the selected request.
+		ui.Watch(func() string {
+			h := data.Get()
+			id := v.cursor.Get()
+			if h.index[id] == nil {
+				if len(h.roots) > 0 {
+					return nodeID(h.roots[0])
+				}
+				return ""
+			}
+			for parent := collection.ParentOf(id); parent != ""; parent = collection.ParentOf(parent) {
+				if !collection.Expanded.Has(parent) {
+					id = parent
+				}
+			}
+			return id
+		}, func(id, _ string) { v.cursor.Set(id) })
+		ui.Watch(func() bool {
+			d := v.drag.Get()
+			return d.source.id != "" && (v.dragDisabled() || d.source.version != collection.Version)
+		}, func(invalid, _ bool) {
+			if invalid {
+				v.drag.Set(treeDrag{})
+			}
+		})
+		ui.Watch(v.menu.Get, func(open, _ bool) {
+			if !open {
+				v.menuID = ""
+				return
+			}
+			if v.menuID == "" {
+				v.menuID = v.cursor.Peek()
+			}
+			if collection.Exists(v.menuID) {
+				collection.SelectNode(v.menuID)
+				v.cursor.Set(v.menuID)
+			}
+		})
+		widgets.ContextMenu(theme, tree.Element, v.menu, func() []nui.MenuItem {
+			collection.Observe()
+			if n := data.Get().index[v.menuID]; n != nil {
+				return v.menuItems(n.row)
+			}
+			return nil
+		}, func() nui.MenuOptions { return nui.MenuOptions{Label: collection.NodeName(v.menuID)} })
+	})
+}
+
+func folderIcon(row store.CollectionRow, r ui.TreeRow) {
+	ui.DynamicOn(r.Expanded, func(expanded bool) {
+		row.Expanded = expanded
+		ui.Icon(rowIcon(row)).Style(s.Width(20), s.Height(20), s.NoShrink(true))
+	})
+}
+
+func (v *View) row(theme nui.Theme, row store.CollectionRow, r ui.TreeRow) {
+	id := row.ID
+	selected := func() bool {
+		if v.multi.Get() {
+			return v.checked.Has(id)
+		}
+		v.Data.Collection.Observe()
+		return v.Data.Collection.SelectedNodeID == id
 	}
+	r.Element().AccessSelected(selected)
+	hovered := ui.NewSignal(false)
+	var mods ui.Modifiers
+	line := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(5), s.Padding(0, 6, 0, 2+float32(14*r.Depth())), s.Radius(6), s.Dynamic(func() s.Attr {
+		t, d := theme.Get(), v.drag.Get()
+		fg, bg, ring, opacity := t.Text, s.Transparent, s.Transparent, float32(1)
+		if hovered.Get() {
+			bg = t.Elevated
+		}
+		if selected() {
+			fg, bg = t.Primary, t.Elevated
+		}
+		if r.Selected() && v.list != nil && v.list.FocusVisible() {
+			ring = t.Primary
+		}
+		if d.active && d.source.id == id {
+			opacity = .5
+		}
+		if d.active && d.target == id {
+			bg, ring = t.Primary.Alpha(.1).Over(t.Background), t.Primary
+		}
+		return s.Of(s.TextColor(fg), s.Background(bg), s.BorderWidth(1), s.BorderColor(ring), s.Opacity(opacity))
+	})).OnHover(hovered.Set).OnPointer(func(e ui.PointerEvent) {
+		if e.Kind == ui.PointerPress {
+			mods = e.Mods
+		}
+	}).
+		OnClick(func() {
+			v.list.Focus()
+			v.choose(id, mods)
+			if row.Folder && !v.multi.Peek() {
+				r.Toggle()
+			}
+		}).OnMenuPress(func(ui.Point) { v.menuID = id })
+	if row.Folder {
+		v.target(line, id, row.HasChildren)
+	}
+	line.Children(func() {
+		ui.DynamicOn(v.multi.Get, func(multi bool) {
+			if multi {
+				check := ui.NewSignal(v.checked.PeekHas(id))
+				ui.Watch(func() bool { return v.checked.Has(id) }, func(on, _ bool) { check.Set(on) })
+				nui.Checkbox(theme, check, nui.CheckboxOptions{}).Label(func() string { return locales.ApiCollectionSelectItem(row.Name) }).IgnoreInput(true).TabStop(false).AccessHidden(true)
+			} else {
+				v.grip(theme, id, hovered)
+			}
+		})
+		folderIcon(row, r)
+		if !row.Folder {
+			requestMethod(row)
+		}
+		ui.Text(row.Name).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), apptheme.FontSize(14))
+		if row.Folder {
+			ui.Row().Style(s.NoShrink(true), s.MinHeight(20), s.MinWidth(20), s.Padding(0, 6), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.Background(func() s.Color { return theme.Get().Elevated })).Label("child-count").Children(func() {
+				ui.Text(strconv.Itoa(row.Children)).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
+			})
+			if row.HasChildren {
+				ui.Box().Style(s.Grow(1))
+				ui.Icon(lucide.ChevronRight()).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Rotate(func() float32 {
+					if r.Expanded() {
+						return 90
+					}
+					return 0
+				})).OnClick(func() {
+					v.list.Focus()
+					v.cursor.Set(id)
+					r.Toggle()
+				})
+			}
+		}
+	})
+	nui.Tooltip(theme, line, row.Name, func() nui.TooltipOptions {
+		return nui.TooltipOptions{Disabled: v.drag.Get().active || v.menu.Get() || v.create.open.Get() || v.renaming.open.Get()}
+	})
+}
+
+// The payload captures the snapshot at press, even when a refresh runs
+// before the pointer has crossed MyGo's native drag threshold.
+func (v *View) grip(theme nui.Theme, id string, hovered *ui.Signal[bool]) {
+	var source collectionDrag
+	ui.Icon(lucide.GripVertical()).Label("collection-grip-"+id).TabStop(false).Style(
+		s.Width(16), s.Height(24), s.NoShrink(true), s.Cursor(s.CursorGrab), s.TextColor(func() s.Color { return theme.Get().Muted }),
+		s.Opacity(func() float32 {
+			if hovered.Get() && !v.dragDisabled() {
+				return 1
+			}
+			return 0
+		})).
+		OnPointer(func(e ui.PointerEvent) {
+			if e.Kind == ui.PointerPress && e.Button == 0 && !v.dragDisabled() {
+				source = collectionDrag{owner: v, id: id, version: v.Data.Collection.Version}
+				v.drag.Set(treeDrag{source: source})
+			}
+		}).DragFrom(func() any {
+		if source.id == "" || source != v.drag.Peek().source || v.dragDisabled() || source.version != v.Data.Collection.Version {
+			return nil
+		}
+		return source
+	}).OnDragging(func(active bool) {
+		if source != v.drag.Peek().source {
+			return
+		}
+		// MyGo clears feedback before delivering OnDrop. Keep the
+		// validated payload through that callback.
+		v.drag.Set(treeDrag{source: source, active: active})
+		if !active && v.list != nil {
+			v.list.Focus()
+		}
+	})
+}
+
+func (v *View) target(el ui.Element, parent string, hasChildren bool) {
+	c := ui.Current()
+	var timer func()
+	cancel := func() {
+		if timer != nil {
+			timer()
+			timer = nil
+		}
+	}
+	ui.OnCleanup(cancel)
+	el.OnDragOver(func(source collectionDrag, over bool) {
+		cancel()
+		d := v.drag.Peek()
+		if !d.active || source != d.source {
+			return
+		}
+		d.target, d.root = "", false
+		if over && v.canDrop(source, parent) {
+			d.target, d.root = parent, parent == ""
+			if hasChildren && !v.Data.Collection.Expanded.PeekHas(parent) {
+				timer = c.After(dragExpandDelay, func() {
+					timer = nil
+					d := v.drag.Peek()
+					if d.active && d.target == parent && v.canDrop(source, parent) {
+						v.Data.Collection.Expanded.Add(parent)
+					}
+				})
+			}
+		}
+		v.drag.Set(d)
+	}).OnDrop(func(source collectionDrag, _ ui.Point) {
+		if v.canDrop(source, parent) {
+			v.drag.Set(treeDrag{})
+			v.move(source.id, parent)
+		}
+	})
+}
+
+func (v *View) rootZone(theme nui.Theme) {
+	zone := ui.Row().Label(locales.ApiCollectionMoveToRoot).Style(s.Height(rootZoneHeight), s.NoShrink(true), s.Margin(0, 6, 4, 6), s.Padding(0, 10), s.Align(s.Center), s.Gap(6), s.BorderStyle(s.Dashed), s.BorderWidth(1), s.Dynamic(func() s.Attr {
+		t := theme.Get()
+		bg, ring := t.Elevated, t.BorderAccented
+		if v.drag.Get().root {
+			bg, ring = t.Accented, t.Primary
+		}
+		return s.Of(s.Background(bg), s.BorderColor(ring), s.Radius(t.Radius))
+	}))
+	v.target(zone, "", false)
+	zone.Children(func() {
+		ui.Icon(lucide.FolderOpen()).Style(s.Width(14), s.Height(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
+		ui.Text(locales.ApiCollectionMoveToRoot).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Text }))
+	})
 }

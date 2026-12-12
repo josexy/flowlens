@@ -23,7 +23,7 @@ func TestCreateChildDialogAutofocusAndFailureRetry(t *testing.T) {
 	f.backend.createErr = errors.New("disk full")
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
-	if !f.view.creating || f.view.folderName != "  Child  " || f.view.folderParent != parent || f.view.createBusy {
+	if !f.view.create.open.Peek() || f.view.create.name.Peek() != "  Child  " || f.view.folderParent != parent || f.view.create.busy.Peek() {
 		t.Fatal("failure lost the draft or left creation busy")
 	}
 	if !f.has(locales.ApiCollectionCreateFolderFailed("disk full")) {
@@ -32,7 +32,7 @@ func TestCreateChildDialogAutofocusAndFailureRetry(t *testing.T) {
 	f.backend.createErr = nil
 	f.click(locales.ApiCollectionCreate())
 	selected := f.data.Collection.SelectedNodeID
-	if f.view.creating || f.data.Collection.ParentOf(selected) != parent || f.data.Collection.NodeName(selected) != "Child" || !f.has("Child") {
+	if f.view.create.open.Peek() || f.data.Collection.ParentOf(selected) != parent || f.data.Collection.NodeName(selected) != "Child" || !f.has("Child") {
 		t.Fatal("retry did not create and reveal the trimmed name in its parent")
 	}
 }
@@ -46,19 +46,19 @@ func TestCreateDialogBlocksDuplicateSubmissionAndClosingWhileBusy(t *testing.T) 
 	// the pending dialog. No backend timing or sleeps are involved.
 	f.tester.Frame()
 	for _, label := range []string{locales.ApiCollectionCreate(), locales.CommonCancel(), locales.ApiCollectionFolderNamePlaceholder()} {
-		if control, ok := f.tester.Access(label); !ok || !control.Disabled {
+		if control, ok := f.tester.AccessNamed(label); !ok || !control.Disabled {
 			t.Fatalf("%s is not disabled while submitting: %+v", label, control)
 		}
 	}
 	f.tester.Key(0, ui.KeyEnter)
 	f.tester.Key(0, ui.KeyEscape)
 	f.view.cancelCreate()
-	if !f.view.creating || !f.view.createBusy {
+	if !f.view.create.open.Peek() || !f.view.create.busy.Peek() {
 		t.Fatal("pending creation was dismissed")
 	}
 	f.settle()
-	if f.backend.createCalls != 1 || f.view.creating || !f.has("Once") {
-		t.Fatalf("create calls=%d, dialog=%v", f.backend.createCalls, f.view.creating)
+	if f.backend.createCalls != 1 || f.view.create.open.Peek() || !f.has("Once") {
+		t.Fatalf("create calls=%d, dialog=%v", f.backend.createCalls, f.view.create.open.Peek())
 	}
 }
 
@@ -79,7 +79,7 @@ func TestCreateDialogCancelClearsDraft(t *testing.T) {
 				f.tester.Key(0, ui.KeyEscape)
 				f.settle()
 			}
-			if f.view.creating || f.view.folderName != "" || f.view.folderParent != "" || f.backend.createCalls != 0 {
+			if f.view.create.open.Peek() || f.view.create.name.Peek() != "" || f.view.folderParent != "" || f.backend.createCalls != 0 {
 				t.Fatal("cancel retained a draft or saved a folder")
 			}
 			f.click(locales.ApiCollectionNewFolder())
@@ -105,7 +105,7 @@ func TestCreateDialogMissingParentDoesNotCreateAtRoot(t *testing.T) {
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
 	tree, err := f.service.ListCollection()
-	if err != nil || len(tree.Folders) != 0 || !f.view.creating || f.view.folderName != "Child" || f.view.folderParent != parent {
+	if err != nil || len(tree.Folders) != 0 || !f.view.create.open.Peek() || f.view.create.name.Peek() != "Child" || f.view.folderParent != parent {
 		t.Fatal("missing parent changed the destination or discarded the draft", err)
 	}
 }
@@ -116,7 +116,7 @@ func TestCreateDialogRejectsWhitespace(t *testing.T) {
 	f.tester.Type("   ")
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
-	if !f.view.creating || f.backend.createCalls != 0 || !f.has(locales.ApiCollectionFolderNameRequired()) {
+	if !f.view.create.open.Peek() || f.backend.createCalls != 0 || !f.has(locales.ApiCollectionFolderNameRequired()) {
 		t.Fatal("blank name reached the backend or did not explain the validation")
 	}
 }
@@ -126,12 +126,12 @@ func TestNewFolderInputTakesTypingWithoutClick(t *testing.T) {
 	f.click(locales.ApiCollectionNewFolder())
 	f.tester.Type("Typed")
 	f.settle()
-	if f.view.folderName != "Typed" {
-		t.Fatalf("folder name = %q", f.view.folderName)
+	if f.view.create.name.Peek() != "Typed" {
+		t.Fatalf("folder name = %q", f.view.create.name.Peek())
 	}
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
-	if !f.has("Typed") || f.view.creating {
+	if !f.has("Typed") || f.view.create.open.Peek() {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 }
@@ -143,8 +143,8 @@ func TestEscapeCancelsFolderCreationDialog(t *testing.T) {
 	f.settle()
 	f.tester.Key(0, ui.KeyEscape)
 	f.settle()
-	if f.view.creating || !f.data.Collection.Empty() {
-		t.Fatalf("creating %v, rows %+v", f.view.creating, f.data.Collection.Rows())
+	if f.view.create.open.Peek() || !f.data.Collection.Empty() {
+		t.Fatalf("creating %v, rows %+v", f.view.create.open.Peek(), f.data.Collection.Rows())
 	}
 	if f.has(locales.ApiCollectionFolderNamePlaceholder()) {
 		t.Fatal("creation dialog still shown")
@@ -177,7 +177,7 @@ func TestSaveDialogTakesTypingWithoutClick(t *testing.T) {
 	f.tester.Key(ui.Cmd, ui.KeyA)
 	f.tester.Type("Typed request")
 	f.settle()
-	if f.view.save.name != "Typed request" {
-		t.Fatalf("name = %q", f.view.save.name)
+	if f.view.save.name.Peek() != "Typed request" {
+		t.Fatalf("name = %q", f.view.save.name.Peek())
 	}
 }

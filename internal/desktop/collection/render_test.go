@@ -15,13 +15,16 @@ import (
 func TestLinkedSaveKeepsCollectionTreeDuringRefresh(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		f := newFixture(t)
+		// Keep the top-center success toast and its shadow outside the
+		// entire 320-DIP sidebar being compared.
+		f.tester.Resize(1200, 760)
 		folder := f.folder("", "Folder")
 		id := f.request(folder, "Linked", "http://example.com/")
 		f.reload()
-		f.data.Collection.Expanded[folder] = true
+		f.data.Collection.Expanded.Add(folder)
 		f.settle()
 		f.click("Linked")
-		f.tester.Move(999, 759)
+		f.tester.MoveTo(ui.Point{X: 999, Y: 759})
 		f.tester.Advance(time.Second)
 		before := f.tester.Image()
 		rendertest.Shoot(t, f.tester, "collection-before")
@@ -75,17 +78,18 @@ func TestCollectionDialogsKeepFieldsAndCancelStable(t *testing.T) {
 			switch kind {
 			case "create":
 				f.view.beginCreate("")
-				f.view.folderName = "New folder"
+				f.view.create.name.Set("New folder")
 				input = locales.ApiCollectionFolderNamePlaceholder()
-				pending = func() { f.view.createBusy = true }
+				pending = func() { f.view.create.busy.Set(true) }
 			case "rename":
 				f.view.renaming.show(folder, "Renamed folder")
 				input = locales.ApiCollectionRenameNamePlaceholder()
-				pending = func() { f.view.renaming.busy = true }
+				pending = func() { f.view.renaming.busy.Set(true) }
 			case "save":
-				f.view.save = saveDialog{open: true, name: "Request", parent: folder}
+				f.view.save.parent.Set(folder)
+				f.view.save.show("Request")
 				input = locales.ApiCollectionRequestName()
-				pending = func() { f.view.save.saving = true }
+				pending = func() { f.view.save.busy.Set(true) }
 			}
 			f.tester.Frame()
 			f.tester.SetFocused(false)
