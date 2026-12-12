@@ -33,7 +33,7 @@ func New(t testing.TB, view func(), width, height float32) *ui.Tester {
 	return tester
 }
 
-// CheckBindings rejects one-shot reads, inert effects and writes from bindings.
+// CheckBindings checks MyGo's binding and component lifetime diagnostics.
 func CheckBindings(t testing.TB, tester *ui.Tester) {
 	t.Helper()
 	if reads := tester.Untracked(); len(reads) > 0 {
@@ -44,6 +44,9 @@ func CheckBindings(t testing.TB, tester *ui.Tester) {
 	}
 	if writes := tester.OwnedWrites(); len(writes) > 0 {
 		t.Errorf("owned writes: %v", writes)
+	}
+	if memos := tester.DisposedMemos(); len(memos) > 0 {
+		t.Errorf("disposed memos: %v", memos)
 	}
 }
 

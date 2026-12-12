@@ -95,7 +95,7 @@ func prepare(dir string, names []string) error {
 	return nil
 }
 
-// MyGo beta.11 permits headless servers with no GTK at all. FlowLens needs
+// MyGo permits headless servers with no GTK at all. FlowLens needs
 // a window. Keep the upstream checks for older versions and unknown caches.
 func desktopInstaller(source string) (string, error) {
 	const exception = "\t\t\tgrep -qF libgtk-3.so.0 \"$work/libs\" || return 0\n"

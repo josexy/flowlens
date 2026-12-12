@@ -264,11 +264,6 @@ func hexScrollbar(theme nui.Theme, view *ui.Signal[hexViewport], move func(int64
 	})
 }
 
-func (h *HexView) inChoice(index int64) bool {
-	start, end, ok := h.SelectionRange()
-	return ok && index >= start && index < end
-}
-
 func rowText(source logic.HexSource, row int64, perRow int) (hexText, text string, first int64, count int) {
 	first = row * int64(perRow)
 	var hexOut, textOut strings.Builder
@@ -312,22 +307,28 @@ func (h *HexView) buildRow(theme nui.Theme, view *ui.Signal[hexViewport], slot i
 		v := view.Get()
 		return s.Of(s.Top(float32(slot)*v.line), s.Height(v.line), s.FontSize(v.size), s.Font(theme.Get().MonoFont))
 	})).IgnoreInput(true)
+	// A closing dialog can still paint after the row's memo is disposed.
+	// Snapshot only the selected cells and their geometry while mounted.
+	var start, end int64
+	var hexStart, textStart, char float32
+	var color s.Color
+	ui.Effect(func() {
+		v, row := view.Get(), line.Get()
+		h.selection.Get()
+		from, to, _ := h.SelectionRange()
+		start, end = max(0, from-row.first), min(int64(row.count), to-row.first)
+		hexStart, textStart, char = v.HexStart, v.TextStart, v.char
+		color = theme.Get().Primary.Alpha(.3)
+		box.Repaint()
+	})
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		if !h.hasChoice {
-			return
-		}
-		v, row := view.Peek(), line.Peek()
-		color := theme.Peek().Primary.Alpha(.3)
-		for cell := range row.count {
-			if h.inChoice(row.first + int64(cell)) {
-				x := r.X + 8 + v.HexStart + float32(cell)*3*v.char
-				p.Fill(ui.Rect{X: x, Y: r.Y + 2, W: v.char*2 + 2, H: r.H - 4}, color, 2)
-				x = r.X + 8 + v.TextStart + float32(cell)*v.char
-				p.Fill(ui.Rect{X: x, Y: r.Y + 2, W: v.char, H: r.H - 4}, color, 2)
-			}
+		for cell := start; cell < end; cell++ {
+			x := r.X + 8 + hexStart + float32(cell)*3*char
+			p.Fill(ui.Rect{X: x, Y: r.Y + 2, W: char*2 + 2, H: r.H - 4}, color, 2)
+			x = r.X + 8 + textStart + float32(cell)*char
+			p.Fill(ui.Rect{X: x, Y: r.Y + 2, W: char, H: r.H - 4}, color, 2)
 		}
 	})
-	ui.Effect(func() { view.Get(); h.selection.Get(); theme.Get(); box.Repaint() })
 	box.Children(func() {
 		mono := s.Of(s.SingleLine(true), s.Position(s.Absolute), s.Top(2))
 		ui.Text(func() string { return line.Get().offset }).Style(mono, s.Left(8), s.TextColor(func() s.Color { return theme.Get().Muted }))

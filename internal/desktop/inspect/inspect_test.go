@@ -395,14 +395,13 @@ func TestRenderWebSocketMessageMenuHover(t *testing.T) {
 			}
 			rendertest.SettleTheme(f.tester)
 			f.openMessage(locales.WorkspaceWebsocketClientBinarySize("3"))
-			hex := f.panel.messages.hex
-			hex.anchor, hex.focus, hex.hasChoice = 0, 1, true
-			f.settle()
 			row, ok := f.tester.Find("01 02 03")
 			if !ok {
 				t.Fatal("missing hex row")
 			}
-			f.tester.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
+			middle := ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2}
+			f.tester.Drag(ui.Point{X: row.X + 1, Y: middle.Y}, middle)
+			f.tester.RightClickAt(middle)
 			f.tester.Advance(time.Second)
 			f.settle()
 			item, ok := menutest.Item(f.tester, locales.DetailHexCopyHex())

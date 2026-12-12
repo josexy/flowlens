@@ -7,8 +7,8 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
-// MyGo beta.11 can drop the original selection when a composition is
-// canceled. An empty mark may also precede a commit. Wait for the edit
+// MyGo can drop the original selection when a composition is canceled.
+// An empty mark may also precede a commit. Wait for the edit
 // to land and only repair an exact deletion, leaving a later candidate
 // free to replace the restored selection.
 func observeComposition(el ui.Element, begin func() func()) func() {

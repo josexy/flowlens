@@ -308,8 +308,19 @@ func TestRenderFormBodyModes(t *testing.T) {
 				rendertest.Shoot(t, f.tester, fmt.Sprintf("multipart-part-image-%s-dark-%v", language, dark))
 				f.click(locales.DetailHex())
 				detail := f.panel.requestBody.form.detail
-				detail.hex.anchor, detail.hex.focus, detail.hex.hasChoice = 0, 7, true
+				// Close the dialog with the PNG signature highlighted.
+				offset, ok := f.tester.Find("00000")
+				if !ok {
+					t.Fatal("missing first hex row")
+				}
+				char := offset.W / 5
+				layout := logic.NewHexLayout(detail.hex.width, char, detail.hex.source.Len(), hexGutter)
+				x, y := offset.X+layout.HexStart+char, offset.Y+offset.H/2
+				f.tester.Drag(ui.Point{X: x, Y: y}, ui.Point{X: x + 7*3*char, Y: y})
 				f.settle()
+				if start, end, selected := detail.hex.SelectionRange(); !selected || start != 0 || end != 8 {
+					t.Fatalf("expected PNG signature, got [%d, %d)", start, end)
+				}
 				rendertest.Shoot(t, f.tester, fmt.Sprintf("multipart-part-hex-%s-dark-%v", language, dark))
 				f.tester.Key(0, ui.KeyEscape)
 				f.tester.Advance(time.Second)
