@@ -1010,6 +1010,30 @@ func TestBodyPreviewKeepsSampleAndCopiesActualOutput(t *testing.T) {
 	}
 }
 
+func TestLanguageChangeKeepsRewritePreviews(t *testing.T) {
+	f, _ := regexFixture(t)
+	f.click(locales.RewriteRulesTestMatch())
+	f.settle()
+	p := f.form().preview
+	p.sample = "foo"
+	p.changed.Notify()
+	f.pump()
+	f.click(locales.RewriteRulesRegexTestPreview())
+	f.preview(0).respond(1, "bar")
+	f.waitIdle()
+	diff := p.diff
+	for _, lang := range []string{"zh-Hans", "en"} {
+		f.tester.SetLocale(lang)
+		f.pump()
+		if p.sample != "foo" || diff == nil || p.diff != diff || !f.has(locales.RewriteRulesRegexTestMatches("1")) {
+			t.Fatalf("%s lost the sample or its diff", lang)
+		}
+		if !f.has(locales.RewriteRulesMatched()) || f.matches != 1 || f.previewCount() != 1 {
+			t.Fatalf("%s lost the match or ran a preview again", lang)
+		}
+	}
+}
+
 func TestBodyPreviewDebouncesAndCancelsObsolete(t *testing.T) {
 	f, rule := regexFixture(t)
 	preview := f.form().preview

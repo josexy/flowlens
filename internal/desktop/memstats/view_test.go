@@ -46,6 +46,7 @@ type fixture struct {
 	tester  *ui.Tester
 	view    *View
 	config  *ui.Signal[nui.AppConfig]
+	mounts  int
 }
 
 // openFixture shows the section for the first time; the service answers a
@@ -69,7 +70,10 @@ func openFixture(t *testing.T, status memstatsservice.MonitoringStatus, first me
 	config := theme.Resolve(theme.Appearance{}).Config
 	view := New(data)
 	f := &fixture{t: t, service: service, data: data, samples: samples, rt: rt, window: window, view: view, config: ui.NewSignalFunc(config, nil)}
-	f.tester = rendertest.New(t, func() { view.Content(theme.Begin(f.config.Get)) }, 1200, 1200)
+	f.tester = rendertest.New(t, func() {
+		f.mounts++
+		view.Content(theme.Begin(f.config.Get))
+	}, 1200, 1200)
 	f.tester.SetLocale("en")
 	f.settle()
 	return f
@@ -554,9 +558,13 @@ func TestQueuedSampleWaitsForReopenAndLegendTracksLocale(t *testing.T) {
 	f.settle()
 	f.view.chart.SetSeriesVisible("heap", false)
 	fetches := f.service.fetches.Load()
+	mounts := f.mounts
 	f.tester.SetLocale("zh-Hans")
 	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
 	f.settle()
+	if f.mounts != mounts {
+		t.Fatal("translating the chart remounted the window")
+	}
 	if f.view.chartLocale != "zh-Hans" || f.view.chart.SeriesVisible("heap") || len(f.data.Samples) != 1 || f.service.fetches.Load() != fetches {
 		t.Fatal("locale change reset chart or caused sampling")
 	}

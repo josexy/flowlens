@@ -366,6 +366,10 @@ func (p *bodyPreview) content() {
 			diff.Wrap = a.wrap
 			diff.Refresh()
 		})
-		ui.Untrack(func() ui.Element { return editor.DiffView(diff) }).Style(s.Width(s.Fill), s.Height(s.Fill))
+		// The diff's nested editors read the locale as they mount. Keep that
+		// dependency inside the diff so relabeling cannot clear the sample.
+		ui.Dynamic(func() {
+			editor.DiffView(diff).Style(s.Width(s.Fill), s.Height(s.Fill))
+		})
 	})
 }

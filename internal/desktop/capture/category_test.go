@@ -620,9 +620,13 @@ func TestCategoryCachesFollowBaseRevisionSearchAndLocale(t *testing.T) {
 	if v.facetBuilds != before[0] || v.rootBuilds != before[1] || v.itemBuilds != before[2]+2 || !slices.Equal(f.data.Filter.SelectedHosts, []string{"chosen.test"}) {
 		t.Fatal("sidebar search rebuilt source data or lost hidden selection")
 	}
+	list := f.workspace.Table.list
 	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
 	f.tester.SetLocale("zh-Hans")
 	f.settle()
+	if list == nil || list != f.workspace.Table.list || v.rootBuilds != before[1] {
+		t.Fatal("translating categories remounted the traffic table or rebuilt the structure tree")
+	}
 	if v.facetBuilds != before[0]+1 || v.fallback != locales.CategoryProcessUnidentified() {
 		t.Fatal("locale did not invalidate labels")
 	}

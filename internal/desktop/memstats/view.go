@@ -199,10 +199,11 @@ func (v *View) syncChart(locale string) {
 	v.chartTimes, v.chartProcess, v.chartHeap = fillChartValues(v.chartTimes, v.chartProcess, v.chartHeap, v.Data.Samples)
 	// The process series is listed even when every value is a gap, so the
 	// legend does not change between samples.
+	messages := locales.In(locale)
 	_ = v.chart.SetTimeData(v.chartTimes, []nui.ChartSeries{
-		{ID: "process", Label: locales.MemstatsMemory(), Values: v.chartProcess, Color: nui.Primary},
+		{ID: "process", Label: messages.MemstatsMemory(), Values: v.chartProcess, Color: nui.Primary},
 		// Neutral stays distinct from every primary color a user can choose.
-		{ID: "heap", Label: locales.MemstatsHeapInuse(), Values: v.chartHeap, Color: nui.Neutral},
+		{ID: "heap", Label: messages.MemstatsHeapInuse(), Values: v.chartHeap, Color: nui.Neutral},
 	})
 }
 

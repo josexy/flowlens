@@ -124,6 +124,34 @@ func TestHelpTemplateCopiesAndHeaderStaysVisibleWhenScrolling(t *testing.T) {
 	}
 }
 
+func TestHelpSearchSurvivesLanguageChange(t *testing.T) {
+	help, tester := helpLayoutTester(t, "en", pythonapi.ScopeInline, apptheme.ModeLight, 680, 900, 16)
+	messages := pythonapi.MessagesFor("en")
+	if err := tester.Click(messages.Reference); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click(messages.Search); err != nil {
+		t.Fatal(err)
+	}
+	tester.Type("write_file")
+	tester.Key(ui.Cmd, ui.KeyA)
+	help.Locale = func() string { return "zh-Hans" }
+	tester.SetLocale("zh-Hans")
+	tester.Advance(time.Second)
+	zh := pythonapi.MessagesFor("zh-Hans")
+	if !tester.HasText(zh.ProvidedHint) || !tester.Focused(zh.Search) || help.query.Peek() != "write_file" {
+		t.Fatal("translation lost the reference tab, focus or query")
+	}
+	tester.Type("onRequest")
+	if help.query.Peek() != "onRequest" {
+		t.Fatal("translation lost the text selection", help.query.Peek())
+	}
+	tester.Key(ui.Cmd, ui.KeyZ)
+	if help.query.Peek() != "write_file" {
+		t.Fatal("undo lost the previous search", help.query.Peek())
+	}
+}
+
 func TestHelpReferenceLongSignaturesFitPanel(t *testing.T) {
 	help, tester := helpLayoutTester(t, "en", pythonapi.ScopeInline, apptheme.ModeDark, 340, 900, 16)
 	messages := pythonapi.MessagesFor("en")

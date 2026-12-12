@@ -51,7 +51,7 @@ type categoryView struct {
 	roots                               []*logic.StructureNode
 	baseVersion                         uint64
 	ready                               bool
-	locale, fallback                    string
+	fallback                            string
 	query, sourceSearch, sourceTab      string
 	hosts                               []logic.HostSummaryItem
 	processes                           []logic.ProcessSummaryItem
@@ -71,13 +71,15 @@ func newCategoryView() categoryView {
 
 // CategorySource is the traffic a category view summarizes.
 type categorySource struct {
-	key    string
-	label  string
-	filter *store.FilterStore
-	focus  func(id uint64)
+	key      string
+	label    string
+	fallback string
+	filter   *store.FilterStore
+	focus    func(id uint64)
 }
 
 func (w *Workspace) categoryDataset() *categorySource {
+	fallback := locales.CategoryProcessUnidentified()
 	if key, open := w.selectedHistory(); open {
 		history := w.Data.History
 		if history.Traffic.Key != key {
@@ -89,22 +91,21 @@ func (w *Workspace) categoryDataset() *categorySource {
 		}
 		return &categorySource{
 			key: "history:" + key, label: locales.CategorySourceHistory(label), filter: history.Filter,
-			focus: history.Traffic.FocusEntry,
+			fallback: fallback, focus: history.Traffic.FocusEntry,
 		}
 	}
 	traffic := w.Data.Traffic
-	return &categorySource{key: "capture", label: locales.CategorySourceCapture(), filter: w.Data.Filter, focus: traffic.FocusEntry}
+	return &categorySource{key: "capture", label: locales.CategorySourceCapture(), fallback: fallback, filter: w.Data.Filter, focus: traffic.FocusEntry}
 }
 
 func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
 	filter := source.filter
 	version, baseVersion := filter.Version(), filter.BaseVersion()
 	query := strings.ToLower(strings.TrimSpace(v.search.Peek()))
-	locale, fallback := c.Locale(), locales.CategoryProcessUnidentified()
 	changedContext := source.key != v.context
 	changedSelection := !slices.Equal(v.selectedHosts, filter.SelectedHosts) ||
 		!slices.Equal(v.selectedProcessKeys, filter.SelectedProcessKeys)
-	changedLocale := locale != v.locale || fallback != v.fallback
+	changedLocale := source.fallback != v.fallback
 	changedQuery := query != v.query
 	changedFilter := filter.SearchText != v.sourceSearch || filter.ActiveTab != v.sourceTab
 	if v.ready && !changedContext && !changedSelection && !changedLocale && !changedQuery && version == v.version && baseVersion == v.baseVersion {
@@ -134,7 +135,7 @@ func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
 	base := filter.Base()
 	v.entryCount = len(base)
 	if facetsChanged {
-		v.hosts, v.processes = logic.BuildCategoryFacets(base, toSet(filter.SelectedHosts), toSet(filter.SelectedProcessKeys), fallback)
+		v.hosts, v.processes = logic.BuildCategoryFacets(base, toSet(filter.SelectedHosts), toSet(filter.SelectedProcessKeys), source.fallback)
 		v.facetBuilds++
 		v.selectedHosts, v.selectedProcessKeys = slices.Clone(filter.SelectedHosts), slices.Clone(filter.SelectedProcessKeys)
 		v.hostSelection.Replace(filter.SelectedHosts...)
@@ -161,7 +162,7 @@ func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
 		v.treeVersion.Set(v.treeVersion.Peek() + 1)
 	}
 	v.context, v.version, v.baseVersion, v.computed = source.key, version, baseVersion, now
-	v.locale, v.fallback, v.query = locale, fallback, query
+	v.fallback, v.query = source.fallback, query
 	v.sourceSearch, v.sourceTab, v.ready = filter.SearchText, filter.ActiveTab, true
 	v.versionUI.Set(v.versionUI.Peek() + 1)
 }
@@ -258,7 +259,6 @@ func (w *Workspace) CategorySidebar(theme nui.Theme) {
 	ui.WatchFunc(func() *categorySource {
 		v.wake.Get()
 		v.search.Get()
-		c.Locale()
 		source := dataset.Get()
 		if source != nil {
 			source.filter.Observe()
