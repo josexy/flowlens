@@ -162,9 +162,15 @@ func (b *tabStrip) tab(theme nui.Theme, tab *logic.WorkspaceTab) {
 		box.OnClick(func() { ws.Activate(key) })
 	}
 	box.Children(func() {
-		ui.Show(active, func() {
-			ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(-1), s.Height(2), s.Background(func() s.Color { return theme.Get().Primary })).IgnoreInput(true)
-		})
+		// The strip overlaps the toolbar divider. Keep it above the hover
+		// background and replace it with the active tab's indicator.
+		ui.Box().IgnoreInput(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(-1),
+			theme.Style(func(t nui.Tokens) s.Attr {
+				if active.Get() {
+					return s.Of(s.Height(2), s.Background(t.Primary))
+				}
+				return s.Of(s.Height(1), s.Background(t.Border))
+			}))
 		ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(0, 8)).Children(func() {
 			ui.Icon(tabIcon(tab.Type)).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(func() s.Color {
 				t := theme.Get()

@@ -32,6 +32,7 @@ func TestRenderWorkspaceActiveTabEdges(t *testing.T) {
 		f.setDark(dark)
 		for _, scale := range []float32{1, 1.25, 1.5, 1.65, 2} {
 			f.tester.SetScale(scale)
+			f.tester.MoveTo(ui.Point{X: 1, Y: 1})
 			f.settle()
 			active, ok := f.tester.AccessByRole(ui.RoleTab, editor.DisplayTitle(ws.ActiveTab()))
 			if !ok {
@@ -59,6 +60,19 @@ func TestRenderWorkspaceActiveTabEdges(t *testing.T) {
 				if !near(frame.RGBAAt(x, edge), frame.RGBAAt(otherX, edge)) {
 					t.Errorf("dark=%t scale=%v: bottom edge at %d differs across tabs", dark, scale, edge)
 				}
+			}
+			f.tester.MoveTo(other.Bounds.Center())
+			f.settle()
+			hovered := f.tester.Image()
+			if scale == 1.5 {
+				rendertest.Shoot(t, f.tester, map[bool]string{false: "workspace-tabs-hover-light", true: "workspace-tabs-hover-dark"}[dark])
+			}
+			inside := y + int(3*scale)
+			if near(frame.RGBAAt(otherX, inside), hovered.RGBAAt(otherX, inside)) {
+				t.Errorf("dark=%t scale=%v: inactive tab did not highlight on hover", dark, scale)
+			}
+			if got := hovered.RGBAAt(otherX, y); !near(got, rgba(f.theme().Border)) {
+				t.Errorf("dark=%t scale=%v: top divider on hover %v, want %v", dark, scale, got, rgba(f.theme().Border))
 			}
 		}
 	}
