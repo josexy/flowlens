@@ -6,7 +6,6 @@ import (
 	"context"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/inspect"
@@ -38,7 +37,7 @@ type Host struct {
 	// CanSaveCapture reports whether the current capture can be saved now.
 	CanSaveCapture func() bool
 	// Dialogs, when set, builds dialogs of the tab strip.
-	Dialogs func(c *ui.Context, theme nui.Theme)
+	Dialogs func(theme nui.Theme)
 	// Inspect is what the shared viewers need.
 	Inspect inspect.Dependencies
 }
@@ -53,26 +52,14 @@ type Editor struct {
 
 	https     map[string]*httpPane
 	sockets   map[string]*socketPane
-	newMenu   nui.MenuState
-	tabMenus  widgets.MenuStates
-	tabScroll ui.ScrollState
-	// revealed is the active tab last scrolled into view, and revealUntil
-	// when bringing it into view gives up.
-	revealed    string
-	revealUntil time.Time
-	// strip is where the tab strip showed in the last frame.
-	strip ui.Rect
-	drag  tabDrag
-	// widths are the tabs' widths in the last frame, and dropped counts each
-	// tab's drops, which key its element anew.
-	widths    map[string]float32
-	dropped   map[string]int
-	clipboard *string
+	tabScroll *ui.ScrollState
+	newMenu   *ui.Signal[bool]
 }
 
 // New returns the editors of a window.
 func New(data *store.Store, host Host, dispatcher *shortcuts.Dispatcher, notifier *widgets.Notifier, confirm *widgets.ConfirmDialog) *Editor {
-	e := &Editor{Data: data, Host: host, Dispatcher: dispatcher, Notifier: notifier, Confirm: confirm, https: map[string]*httpPane{}, sockets: map[string]*socketPane{}, widths: map[string]float32{}, dropped: map[string]int{}}
+	e := &Editor{Data: data, Host: host, Dispatcher: dispatcher, Notifier: notifier, Confirm: confirm, https: map[string]*httpPane{}, sockets: map[string]*socketPane{}, newMenu: ui.NewSignal(false), tabScroll: ui.NewScrollState()}
+	data.Workspace.OnTabClosed = e.releaseTab
 	data.Workspace.OnResponseChanged = func(key string) {
 		if pane := e.https[key]; pane != nil {
 			pane.response.syncResponse()
@@ -83,33 +70,16 @@ func New(data *store.Store, host Host, dispatcher *shortcuts.Dispatcher, notifie
 
 func (e *Editor) pythonEnabled() bool { return e.Host.PythonEnabled != nil && e.Host.PythonEnabled() }
 
-func (e *Editor) prune() {
-	workspace := e.Data.Workspace
-	for key, pane := range e.https {
-		if workspace.FindTab(key) == nil {
-			pane.response.body.Reset()
-			delete(e.https, key)
-		}
+func (e *Editor) releaseTab(key string) {
+	if pane := e.https[key]; pane != nil {
+		pane.response.body.Reset()
+		delete(e.https, key)
 	}
-	for key := range e.sockets {
-		if workspace.FindTab(key) == nil {
-			delete(e.sockets, key)
-		}
-	}
-	for key := range e.widths {
-		if workspace.FindTab(key) == nil {
-			delete(e.widths, key)
-			delete(e.dropped, key)
-		}
-	}
+	delete(e.sockets, key)
 }
 
 // Build shows a request tab.
-func (e *Editor) Build(c *ui.Context, theme nui.Theme, tab *logic.WorkspaceTab) {
-	if e.clipboard != nil {
-		c.WriteClipboard(*e.clipboard)
-		e.clipboard = nil
-	}
+func (e *Editor) Build(theme nui.Theme, tab *logic.WorkspaceTab) {
 	switch {
 	case tab.HTTP != nil:
 		pane := e.https[tab.Key]
@@ -117,19 +87,19 @@ func (e *Editor) Build(c *ui.Context, theme nui.Theme, tab *logic.WorkspaceTab) 
 			pane = newHTTPPane(e, tab)
 			e.https[tab.Key] = pane
 		}
-		pane.build(c.Key(tab.Key), theme)
+		pane.build(theme)
 	case tab.WebSocket != nil:
 		pane := e.sockets[tab.Key]
 		if pane == nil {
 			pane = newSocketPane(e, tab)
 			e.sockets[tab.Key] = pane
 		}
-		pane.build(c.Key(tab.Key), theme)
+		pane.build(theme)
 	}
 }
 
 func (e *Editor) copy(text, success string) {
-	e.clipboard = &text
+	ui.Current().WriteClipboard(text)
 	if success != "" {
 		e.Notifier.Success(success)
 	}
@@ -138,30 +108,38 @@ func (e *Editor) copy(text, success string) {
 // pickFile asks for a file off the main thread and resolves it. fresh guards
 // against an older pick finishing after a newer choice.
 func (e *Editor) pickFile(job string, fresh func() bool, done func(*logic.RequestFileValue)) {
-	if e.Host.PickFile == nil {
+	pick, resolve := e.Host.PickFile, e.Host.ResolveFile
+	if pick == nil || resolve == nil {
 		return
 	}
 	runtime.Run(e.Data.Runtime.Jobs, "editor:pick:"+job, func(context.Context) (*logic.RequestFileValue, error) {
-		path, err := e.Host.PickFile()
+		path, err := pick()
 		if err != nil || strings.TrimSpace(path) == "" {
 			return nil, err
 		}
-		return e.Host.ResolveFile(path)
+		return resolve(path)
 	}, func(file *logic.RequestFileValue, err error) {
+		if !fresh() {
+			return
+		}
 		if err != nil {
 			e.Notifier.Error(err.Error())
 			return
 		}
-		if file != nil && fresh() {
+		if file != nil {
 			done(file)
 		}
 	})
 }
 
-// useDroppedFile resolves the first of dropped paths.
+// useDroppedFile accepts a single dropped file.
 func (e *Editor) useDroppedFile(job string, paths []string, fresh func() bool, done func(*logic.RequestFileValue)) {
+	resolve := e.Host.ResolveFile
+	if resolve == nil {
+		return
+	}
 	path := ""
-	if len(paths) > 0 {
+	if len(paths) == 1 {
 		path = strings.TrimSpace(paths[0])
 	}
 	if path == "" {
@@ -169,13 +147,16 @@ func (e *Editor) useDroppedFile(job string, paths []string, fresh func() bool, d
 		return
 	}
 	runtime.Run(e.Data.Runtime.Jobs, "editor:drop:"+job, func(context.Context) (*logic.RequestFileValue, error) {
-		return e.Host.ResolveFile(path)
+		return resolve(path)
 	}, func(file *logic.RequestFileValue, err error) {
+		if !fresh() {
+			return
+		}
 		if err != nil {
 			e.Notifier.Error(err.Error())
 			return
 		}
-		if file != nil && fresh() {
+		if file != nil {
 			done(file)
 		}
 	})
@@ -234,8 +215,8 @@ func tabIcon(kind string) *ui.SVG {
 
 // shortcutConfig returns the user's shortcut overrides, or nil.
 func (e *Editor) shortcutConfig() *settingservice.ShortcutConfig {
-	if e.Data.Settings != nil && e.Data.Settings.Current != nil {
-		return e.Data.Settings.Current.Shortcuts
+	if e.Data.Settings != nil {
+		return e.Data.Settings.Shortcuts()
 	}
 	return nil
 }

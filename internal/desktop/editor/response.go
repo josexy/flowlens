@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/inspect"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -23,7 +24,6 @@ type responseView struct {
 	body     *inspect.BodyViewer
 	cookies  *inspect.CookieList
 	console  *consoleView
-	tab      string
 	seen     *logic.HTTPResponseView
 	identity uint64
 }
@@ -64,35 +64,87 @@ func (r *responseView) syncResponse() {
 	}
 }
 
-func (r *responseView) build(c *ui.Context, theme nui.Theme) {
-	r.syncResponse()
+func (r *responseView) observe() {
+	workspace := r.editor.Data.Workspace
+	workspace.ObserveTab(r.key)
+	workspace.ObserveDraft(r.key)
+}
+
+func (r *responseView) build(theme nui.Theme) {
 	state := r.state
-	hasResponse, hasConsole := logic.HasResponse(state), logic.HasRequestConsole(state)
-	fields := logic.ResponseSetCookieFields(state.Response)
-	hasCookies := logic.HasCookieHeader(fields, "set-cookie")
-	visible := logic.VisibleResponseTab(state, hasCookies)
-	cancelled := state.Response != nil && state.Response.Kind == logic.ResponseKindCancelled
-	ui.Column(c.Key("response-panel")).Fill().MinHeight(0).Children(func() {
-		switch {
-		case state.IsSending && visible != logic.ResponseTabConsole:
-			ui.Column(c).Fill().Center().Gap(8).Children(func() {
-				widgets.Spinner(c, theme)
-				ui.Text(c, locales.WorkspaceHttpRequestResponseSendingTitle()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-			})
-		case !hasResponse && !hasConsole && !cancelled:
-			emptyPane(c, theme, lucide.Send(), locales.WorkspaceHttpRequestRequestNotStarted(), "")
-		case cancelled && visible != logic.ResponseTabConsole:
-			emptyPane(c, theme, lucide.CircleStop(), locales.WorkspaceHttpRequestRequestCancelledTitle(), locales.WorkspaceHttpRequestRequestCancelledDescription())
-		default:
-			r.tabs(c, theme, visible, hasCookies)
-			ui.Column(c.Key(visible)).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() { r.content(c, theme, visible, fields) })
-		}
+	// The response pointer owns the derived viewers. Keeping this independent
+	// of the content revision allows an SSE append to retain its editor.
+	response := ui.NewMemo(func() *logic.HTTPResponseView { r.observe(); return state.Response })
+	ui.Watch(response.Get, func(_, _ *logic.HTTPResponseView) { r.syncResponse() })
+	fields := ui.NewMemoFunc(func() []logic.HeaderField { return logic.ResponseSetCookieFields(response.Get()) }, nil)
+	hasCookies := ui.NewMemo(func() bool { return logic.HasCookieHeader(fields.Get(), "set-cookie") })
+	selected := widgets.EditValue(func() string {
+		r.observe()
+		return logic.VisibleResponseTab(state, hasCookies.Get())
+	}, func(id string) { state.ActiveResponseTab = id })
+	type panelState struct{ sending, empty, cancelled bool }
+	ui.Column().Key("response-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		ui.DynamicOn(func() panelState {
+			r.observe()
+			cancelled := state.Response != nil && state.Response.Kind == logic.ResponseKindCancelled
+			console := selected.Get() == logic.ResponseTabConsole
+			return panelState{state.IsSending && !console, !logic.HasResponse(state) && !logic.HasRequestConsole(state) && !cancelled, cancelled && !console}
+		}, func(model panelState) {
+			switch {
+			case model.sending:
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					widgets.Spinner(theme)
+					ui.Text(locales.WorkspaceHttpRequestResponseSendingTitle).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
+				})
+			case model.empty:
+				ui.Dynamic(func() { emptyPane(theme, lucide.Send(), locales.WorkspaceHttpRequestRequestNotStarted(), "") })
+			case model.cancelled:
+				ui.Dynamic(func() {
+					emptyPane(theme, lucide.CircleStop(), locales.WorkspaceHttpRequestRequestCancelledTitle(), locales.WorkspaceHttpRequestRequestCancelledDescription())
+				})
+			default:
+				type metadata struct {
+					response        *logic.HTTPResponseView
+					trailers        int
+					stream, problem string
+				}
+				header := ui.NewMemo(func() metadata {
+					r.observe()
+					result := metadata{response: state.Response}
+					if res := state.Response; res != nil {
+						result.trailers = len(res.Trailers)
+						result.stream = string(res.StreamState)
+						result.problem = res.ErrorMessage
+					}
+					return result
+				})
+				widgets.TabStrip(theme, selected, func() []nui.TabItem { header.Get(); return r.tabItems(hasCookies.Get()) }, widgets.TabStripOptions{
+					Label: locales.DetailResponseBody, PaddingX: 10, Trailing: func() { ui.Dynamic(func() { header.Get(); r.chips(theme) }) },
+				})
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+					ui.Dynamic(func() {
+						tab := selected.Get()
+						if tab == logic.ResponseTabConsole {
+							r.console.build(theme)
+							return
+						}
+						if response.Get() == nil {
+							return
+						}
+						if tab == logic.ResponseTabTrailers || tab == logic.ResponseTabError {
+							header.Get()
+						}
+						r.content(theme, tab, fields.Get())
+					})
+				})
+			}
+		})
 	})
 }
 
-func emptyPane(c *ui.Context, theme nui.Theme, icon *ui.SVG, title, description string) {
-	ui.Column(c).Fill().Center().Children(func() {
-		widgets.EmptyState(c, theme, nui.EmptyOptions{Icon: icon, Title: title, Description: description})
+func emptyPane(theme nui.Theme, icon *ui.SVG, title, description string) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		widgets.EmptyState(theme, func() nui.EmptyOptions { return nui.EmptyOptions{Icon: icon, Title: title, Description: description} })
 	})
 }
 
@@ -120,108 +172,94 @@ func (r *responseView) tabItems(hasCookies bool) []nui.TabItem {
 	return append(items, nui.TabItem{ID: logic.ResponseTabBody, Label: locales.DetailResponseBody()}, consoleItem)
 }
 
-func (r *responseView) tabs(c *ui.Context, theme nui.Theme, visible string, hasCookies bool) {
-	// The tab shown is derived from the state each build, so a click, which
-	// lands after the build, is recorded in the state by OnChange.
-	r.tab = visible
-	widgets.TabStrip(c.Key("response-head"), theme, &r.tab, r.tabItems(hasCookies), widgets.TabStripOptions{
-		Label: locales.DetailResponseBody(), PaddingX: 10, Trailing: func() { r.chips(c, theme) },
-		OnChange: func(id string) { r.state.ActiveResponseTab = id },
-	})
-	// Tabs falls back to the first tab while building when visible is not
-	// among them.
-	if r.tab != visible {
-		r.state.ActiveResponseTab = r.tab
-	}
-}
-
-func (r *responseView) chips(c *ui.Context, theme nui.Theme) {
+func (r *responseView) chips(theme nui.Theme) {
 	state := r.state
 	if !logic.HasResponse(state) || logic.HasErrorResponse(state) {
 		return
 	}
 	response := state.Response
-	ui.Row(c.Key("chips")).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key("chips").Style(s.NoShrink(true), s.Gap(4), s.Align(s.Center)).Children(func() {
 		status := "-"
 		if response.StatusCode != 0 {
 			status = strconv.Itoa(response.StatusCode)
 		}
-		badge := nui.Badge(c.Key("status"), theme, status, nui.BadgeOptions{Color: statusColor(response.StatusCode), Variant: nui.Soft})
+		badge := nui.Badge(theme, status, nui.BadgeOptions{Color: statusColor(response.StatusCode), Variant: nui.Soft})
 		if text := strings.TrimSpace(response.StatusText); text != "" {
-			nui.Tooltip(c, theme, badge, text, nui.TooltipOptions{})
+			nui.Tooltip(theme, badge, text, nui.TooltipOptions{})
 		}
 		protocol := response.Protocol
 		if protocol == "" {
 			protocol = "-"
 		}
-		nui.Badge(c.Key("protocol"), theme, protocol, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft})
+		nui.Badge(theme, protocol, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft})
 		if elapsed := formatElapsed(response.ElapsedMicros); elapsed != "" {
-			nui.Badge(c.Key("elapsed"), theme, elapsed, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft})
+			nui.Badge(theme, elapsed, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft})
 		}
 		switch response.StreamState {
 		case logic.StreamStateStreaming:
-			nui.Badge(c.Key("stream"), theme, locales.WorkspaceHttpRequestStreaming(), nui.BadgeOptions{Color: nui.Info, Variant: nui.Soft})
+			nui.Badge(theme, locales.WorkspaceHttpRequestStreaming(), nui.BadgeOptions{Color: nui.Info, Variant: nui.Soft})
 		case logic.StreamStateStopped:
-			nui.Badge(c.Key("stream"), theme, locales.WorkspaceHttpRequestStreamStopped(), nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft})
+			nui.Badge(theme, locales.WorkspaceHttpRequestStreamStopped(), nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft})
 		case logic.StreamStateCompleted:
-			nui.Badge(c.Key("stream"), theme, locales.WorkspaceHttpRequestStreamCompleted(), nui.BadgeOptions{Color: nui.Success, Variant: nui.Soft})
+			nui.Badge(theme, locales.WorkspaceHttpRequestStreamCompleted(), nui.BadgeOptions{Color: nui.Success, Variant: nui.Soft})
 		case logic.StreamStateError:
-			nui.Badge(c.Key("stream"), theme, locales.WorkspaceHttpRequestStreamError(), nui.BadgeOptions{Color: nui.Error, Variant: nui.Soft})
+			nui.Badge(theme, locales.WorkspaceHttpRequestStreamError(), nui.BadgeOptions{Color: nui.Error, Variant: nui.Soft})
 		}
 	})
 }
 
-func (r *responseView) content(c *ui.Context, theme nui.Theme, visible string, fields []logic.HeaderField) {
+func (r *responseView) content(theme nui.Theme, visible string, fields []logic.HeaderField) {
 	state := r.state
 	switch visible {
 	case logic.ResponseTabError:
-		r.errorPane(c, theme)
-	case logic.ResponseTabConsole:
-		r.console.build(c, theme)
+		r.errorPane(theme)
 	case logic.ResponseTabCookies:
-		r.cookies.Build(c, theme, fields)
+		r.cookies.Build(theme, fields)
 	case logic.ResponseTabTrailers:
 		trailers := logic.EditableRowsToHeaderFields(state.Response.Trailers)
 		warning := ""
 		if state.Response.TrailersTruncated {
 			warning = locales.DetailTrailerFieldsTruncated()
 		}
-		r.fieldsPane(c, theme, locales.DetailResponseTrailerList(), trailers, warning, locales.DetailCopyResponseTrailersJson(), locales.DetailCopyResponseTrailersText(), locales.DetailResponseTrailersCopiedJson(), locales.DetailResponseTrailersCopiedText())
+		r.fieldsPane(theme, locales.DetailResponseTrailerList(), trailers, warning, locales.DetailCopyResponseTrailersJson(), locales.DetailCopyResponseTrailersText(), locales.DetailResponseTrailersCopiedJson(), locales.DetailResponseTrailersCopiedText())
 	case logic.ResponseTabBody:
-		content := inspect.BodyContent{Identity: r.identity, Body: state.Response.Body, Binary: state.Response.BodyBinary, SourcePath: state.URL}
-		content.ContentType, _ = logic.FirstHeaderValue(fields, "content-type")
-		r.body.Build(c, theme, content)
+		response, identity := state.Response, r.identity
+		contentType, _ := logic.FirstHeaderValue(fields, "content-type")
+		r.body.Build(theme, func() inspect.BodyContent {
+			r.observe()
+			return inspect.BodyContent{Identity: identity, Body: response.Body, Binary: response.BodyBinary, SourcePath: state.URL, ContentType: contentType}
+		})
 	default:
-		r.fieldsPane(c, theme, locales.WorkspaceHttpRequestResponseHeaderList(), fields, "", locales.DetailCopyResponseHeadersJson(), locales.DetailCopyResponseHeadersText(), locales.DetailResponseHeadersCopiedJson(), locales.DetailResponseHeadersCopiedText())
+		r.fieldsPane(theme, locales.WorkspaceHttpRequestResponseHeaderList(), fields, "", locales.DetailCopyResponseHeadersJson(), locales.DetailCopyResponseHeadersText(), locales.DetailResponseHeadersCopiedJson(), locales.DetailResponseHeadersCopiedText())
 	}
 }
 
-func (r *responseView) fieldsPane(c *ui.Context, theme nui.Theme, title string, fields []logic.HeaderField, warning, copyJSON, copyText, copiedJSON, copiedText string) {
-	fieldsPane(c, theme, r.editor, title, fields, warning, copyJSON, copyText, copiedJSON, copiedText)
+func (r *responseView) fieldsPane(theme nui.Theme, title string, fields []logic.HeaderField, warning, copyJSON, copyText, copiedJSON, copiedText string) {
+	fieldsPane(theme, r.editor, title, fields, warning, copyJSON, copyText, copiedJSON, copiedText)
 }
 
-func fieldsPane(c *ui.Context, theme nui.Theme, e *Editor, title string, fields []logic.HeaderField, warning, copyJSON, copyText, copiedJSON, copiedText string) {
-	ui.Column(c).Fill().MinHeight(0).Children(func() {
-		widgets.PaneTitle(c, theme, title, func() {
-			iconAction(c, theme, "copy-json", lucide.Code(), copyJSON, false, func() {
+func fieldsPane(theme nui.Theme, e *Editor, title string, fields []logic.HeaderField, warning, copyJSON, copyText, copiedJSON, copiedText string) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		widgets.PaneTitle(theme, title, func() {
+			iconAction(theme, "copy-json", lucide.Code(), func() string { return copyJSON }, nil, func() {
 				e.copy(logic.FormatHeaderFieldsAsJSON(fields), copiedJSON)
 			})
-			iconAction(c, theme, "copy-text", lucide.Copy(), copyText, false, func() {
+			iconAction(theme, "copy-text", lucide.Copy(), func() string { return copyText }, nil, func() {
 				e.copy(logic.FormatHeaderFieldsAsText(fields), copiedText)
 			})
 		})
-		widgets.PaneContent(c.Key("grid"), func() {
+		widgets.PaneContent(func() {
 			if len(fields) == 0 {
-				emptyPane(c, theme, lucide.Rows3(), locales.DetailNoHeaders(), "")
+				emptyPane(theme, lucide.Rows3(), locales.DetailNoHeaders(), "")
 				return
 			}
 			rows := make([]widgets.KeyValue, len(fields))
 			for index, field := range fields {
 				rows[index] = widgets.KeyValue{Key: field.Name, Value: field.Value}
 			}
-			widgets.FieldGrid(c, theme, rows, widgets.FieldGridOptions{Label: title})
+			widgets.FieldGrid(theme, func() []widgets.KeyValue { return rows }, widgets.FieldGridOptions{Label: title})
 		})
-		widgets.PaneWarning(c.Key("warning"), theme, warning)
+		widgets.PaneWarning(theme, func() string { return warning })
 	})
 }
 
@@ -236,35 +274,32 @@ func errorResponseTitle(state *logic.HTTPEditorState) string {
 	}
 }
 
-func (r *responseView) errorPane(c *ui.Context, theme nui.Theme) {
+func (r *responseView) errorPane(theme nui.Theme) {
 	details := ""
 	if r.state.Response != nil {
 		details = r.state.Response.ErrorMessage
 	}
-	errorCard(c, theme, r.editor, errorResponseTitle(r.state), "", locales.WorkspaceHttpRequestResponseErrorDetails(), details, locales.WorkspaceHttpRequestCopyResponseErrorDetails(), locales.WorkspaceHttpRequestResponseErrorDetailsCopied())
+	errorCard(theme, r.editor, errorResponseTitle(r.state), "", locales.WorkspaceHttpRequestResponseErrorDetails(), details, locales.WorkspaceHttpRequestCopyResponseErrorDetails(), locales.WorkspaceHttpRequestResponseErrorDetailsCopied())
 }
 
-func errorCard(c *ui.Context, theme nui.Theme, e *Editor, title, description, heading, details, copyLabel, copied string) {
-	widgets.PaneToolbar(c, func() {
-		ui.Icon(c, lucide.CircleAlert()).Size(18, 18).Shrink(0).TextColor(theme.Error)
-		ui.Text(c, title).Shrink(1).MinWidth(0).SingleLine().FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Highlighted)
+func errorCard(theme nui.Theme, e *Editor, title, description, heading, details, copyLabel, copied string) {
+	widgets.PaneToolbar(func() {
+		ui.Icon(lucide.CircleAlert()).Style(s.Width(18), s.Height(18), s.NoShrink(true), s.TextColor(func() s.Color { return theme.Get().Error }))
+		ui.Text(title).Style(s.Shrink(1), s.MinWidth(0), s.SingleLine(true), apptheme.FontSize(14), s.FontWeight(s.Bold), s.TextColor(func() s.Color { return theme.Get().Highlighted }))
 	}, func() {
-		iconAction(c, theme, "copy-error", lucide.Copy(), copyLabel, false, func() { e.copy(details, copied) })
+		iconAction(theme, "copy-error", lucide.Copy(), func() string { return copyLabel }, nil, func() { e.copy(details, copied) })
 	})
-	widgets.PaneContent(c, func() {
-		ui.Scroll(c.Key("error")).Fill().MinHeight(0).Children(func() {
-			nui.Card(c, theme, nui.CardOptions{
-				Decoration: nui.Decoration{UI: nui.Styles{
-					nui.Root: {Radius: nui.Set(float32(0))},
-					nui.Body: {PaddingX: nui.Set(float32(10)), PaddingY: nui.Set(float32(10)), Gap: nui.Set(float32(6))},
-				}},
+	widgets.PaneContent(func() {
+		ui.ScrollView().Key("error").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+			nui.Card(theme, nui.CardOptions{
+				Decoration: nui.Decoration{Slots: nui.Slots{nui.Root: s.Radius(0), nui.Body: s.Of(s.Padding(10), s.Gap(6))}},
 			}, func() {
 				if description != "" {
-					ui.Text(c, description).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
+					ui.Text(description).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
 				}
-				ui.Text(c, heading).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
-				ui.Text(c, details).FontSize(apptheme.TextSize(c, 14)).Font(theme.MonoFont).TextColor(theme.Text).Selectable().FillWidth()
-			}).FillWidth()
+				ui.Text(heading).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
+				ui.Text(details).Style(apptheme.FontSize(14), s.Font(func() string { return theme.Get().MonoFont }), s.TextColor(func() s.Color { return theme.Get().Text }), s.Width(s.Fill)).Selectable()
+			}).Style(s.Width(s.Fill))
 		})
 	})
 }

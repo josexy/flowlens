@@ -18,6 +18,7 @@ func TestNewResponseReleasesHiddenBodyViewer(t *testing.T) {
 	}
 	state.ActiveResponseTab = logic.ResponseTabBody
 	state.Response = response("seed")
+	f.publish()
 	f.settle()
 	heap := func() uint64 {
 		runtime.GC()
@@ -28,10 +29,12 @@ func TestNewResponseReleasesHiddenBodyViewer(t *testing.T) {
 	}
 	before := heap()
 	state.Response = response(strings.Repeat("large response line\n", 300000))
+	f.publish()
 	f.settle()
 	loaded := heap()
 	state.ActiveResponseTab = logic.ResponseTabHeaders
 	state.Response = response("tiny")
+	f.publish()
 	f.settle()
 	after := heap()
 	t.Logf("rendered body delta %.2f MiB; new response with Headers visible %.2f MiB", float64(int64(loaded)-int64(before))/(1<<20), float64(int64(after)-int64(before))/(1<<20))
@@ -39,6 +42,7 @@ func TestNewResponseReleasesHiddenBodyViewer(t *testing.T) {
 		t.Fatal("hidden response viewer retained old body")
 	}
 	state.ActiveResponseTab = logic.ResponseTabBody
+	f.publish()
 	f.settle()
 	runtime.KeepAlive(f)
 }
@@ -49,6 +53,7 @@ func TestBackgroundResponseResetsViewerWithoutAnotherEditorFrame(t *testing.T) {
 	tab.HTTP.URL = "https://response.test/"
 	tab.HTTP.ActiveResponseTab = logic.ResponseTabBody
 	tab.HTTP.Response = &logic.HTTPResponseView{StatusCode: 200, Body: "old response"}
+	f.publish()
 	f.settle()
 	view := f.editor.https[tab.Key].response
 	before := view.identity

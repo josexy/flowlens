@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/locales"
@@ -17,24 +20,26 @@ import (
 
 func TestConsolePulseFollowsAnimationPreference(t *testing.T) {
 	config := nui.DefaultApp()
+	enabled := ui.NewSignal(true)
 	view := &consoleView{}
-	tester := ui.NewTesterWith(func(c *ui.Context) {
-		palette := nui.App(c, config)
-		view.status(c, palette, true, 0)
-	}, 400, 80, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tester := rendertest.New(t, func() {
+		palette := nui.App(func() nui.AppConfig { v := config; v.DisableAnimations = !enabled.Get(); return v })
+		view.status(palette, func() bool { return true }, func() int { return 0 })
+	}, 400, 80)
+	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	before := slices.Clone(tester.Image().Pix)
 	tester.Advance(time.Second)
 	if bytes.Equal(before, tester.Image().Pix) {
 		t.Fatal("reduced motion must retain the running pulse")
 	}
-	config.DisableAnimations = true
+	enabled.Set(false)
 	tester.Frame()
 	before = slices.Clone(tester.Image().Pix)
 	tester.Advance(time.Second)
-	if !bytes.Equal(before, tester.Image().Pix) || tester.FramePending() {
+	if !bytes.Equal(before, tester.Image().Pix) || tester.FrameRequested() {
 		t.Fatal("console pulse did not stop when animations were disabled")
 	}
-	config.DisableAnimations = false
+	enabled.Set(true)
 	tester.Frame()
 	before = slices.Clone(tester.Image().Pix)
 	tester.Advance(time.Second)
@@ -47,12 +52,13 @@ func TestConsolePulseFollowsAnimationPreference(t *testing.T) {
 func consoleFixture(t *testing.T, entries ...logic.PluginLogEntry) (*fixture, *logic.HTTPEditorState, *consoleView) {
 	t.Helper()
 	f := newFake(t)
-	f.tester.SetSize(1600, 1000)
+	f.tester.Resize(1600, 1000)
 	tab := f.newHTTP()
 	state := tab.HTTP
 	state.InlineScriptEnabled = true
 	state.ActiveResponseTab = logic.ResponseTabConsole
 	state.ScriptConsoleEntries = entries
+	f.publish()
 	f.settle()
 	return f, state, f.editor.https[tab.Key].response.console
 }
@@ -69,26 +75,22 @@ func TestPythonConsoleColumns(t *testing.T) {
 		}
 	}
 	// Dragging the Source column's edge to 600 px stops at 420.
-	header, ok := f.tester.Find(locales.WorkspaceHttpRequestConsoleColumnSource())
+	source, ok := f.tester.AccessByRole(ui.RoleColumnHeader, locales.WorkspaceHttpRequestConsoleColumnSource())
 	if !ok {
 		t.Fatal("Source header")
 	}
-	output, ok := f.tester.Find(locales.WorkspaceHttpRequestConsoleColumnOutput())
-	if !ok {
-		t.Fatal("Output header")
-	}
-	// The Source cell ends where the Output cell, padded as Source's, begins.
-	edge, y := output.X-10-1, header.Y+header.H/2
-	f.tester.Press(edge, y)
+	header := source.Bounds
+	edge, y := header.X+header.W-2, header.Y+header.H/2
+	f.tester.Press(ui.Point{X: edge, Y: y}, 0)
 	f.tester.Frame()
 	for x := edge; x <= edge+480; x += 40 {
-		f.tester.Move(x, y)
+		f.tester.MoveTo(ui.Point{X: x, Y: y})
 		f.tester.Frame()
 	}
-	f.tester.Release(edge+480, y)
+	f.tester.Release(ui.Point{X: edge + 480, Y: y})
 	f.settle()
-	if got := view.table.List.Columns.Widths[consoleColumnSource]; got != 420 {
-		t.Fatalf("Source is %v wide, want 420 (widths %v)", got, view.table.List.Columns.Widths)
+	if got := view.layout.Peek().Widths[consoleColumnSource]; got != 420 {
+		t.Fatalf("Source is %v wide, want 420 (widths %v)", got, view.layout.Peek().Widths)
 	}
 }
 
@@ -100,15 +102,16 @@ func TestPythonConsoleVirtualizesAndRefreshesRollingEntries(t *testing.T) {
 	f, state, view := consoleFixture(t, entries...)
 	checkVirtualized := func() {
 		t.Helper()
-		if cells := view.table.CellBuilds; cells == 0 || cells > 50*len(consoleColumnIDs) {
+		if cells := view.cellBuilds; cells == 0 || cells > 50*len(consoleColumnIDs) {
 			t.Fatalf("built %d cells for a 2000-row console", cells)
 		}
+		view.cellBuilds = 0
 	}
 	checkVirtualized()
 	if !f.tester.HasText("message-2000") {
 		t.Fatal("console did not follow the latest entry")
 	}
-	view.table.List.ScrollTo(0, ui.Start)
+	view.rows.ScrollTo(0, s.Start)
 	f.settle()
 	if !f.tester.HasText("message-1") {
 		t.Fatal("console did not scroll to its first entry")
@@ -116,16 +119,17 @@ func TestPythonConsoleVirtualizesAndRefreshesRollingEntries(t *testing.T) {
 	checkVirtualized()
 
 	// A full console replaces its oldest rows while its count stays constant.
-	view.table.List.ScrollToEnd()
+	view.rows.ScrollToEnd()
 	f.settle()
 	state.ScriptConsoleEntries = logic.AppendPythonLogBatch(state.ScriptConsoleEntries, []logic.PluginLogEntry{
 		consoleEntry(2001, "alpha", "stdout", "info", "replacement-message"),
 	}, len(entries))
+	f.publish()
 	f.settle()
 	if !f.tester.HasText("replacement-message") {
 		t.Fatal("console did not follow the replacement entry")
 	}
-	if view.table.Row(0).EventID != 2 || view.table.Len() != len(entries) {
+	if state.ScriptConsoleEntries[0].EventID != 2 || len(state.ScriptConsoleEntries) != len(entries) || !view.rows.AtEnd() {
 		t.Fatal("the table retained the old console snapshot")
 	}
 	checkVirtualized()
@@ -137,7 +141,7 @@ func TestPythonConsoleVirtualizesAndRefreshesRollingEntries(t *testing.T) {
 
 func TestPythonConsoleHeaderDividerIsOnePixel(t *testing.T) {
 	f, _, _ := consoleFixture(t, consoleEntry(1, "alpha", "stdout", "info", "hello"))
-	f.tester.SetSize(1200, 500)
+	f.tester.Resize(1200, 500)
 	const scale = 1.5
 	f.tester.SetScale(scale)
 	for _, dark := range []bool{false, true} {
@@ -191,14 +195,14 @@ func TestPythonConsoleRows(t *testing.T) {
 	if logic.PythonLogTone("stderr", "") != logic.PythonToneError || consoleTone(logic.PythonLogTone("stderr", "")) != nui.Error {
 		t.Fatal("a stderr entry without a level is not in the error tone")
 	}
-	if _, ok := f.tester.Access(locales.WorkspaceHttpRequestConsoleWrap()); ok {
+	if _, ok := f.tester.AccessNamed(locales.WorkspaceHttpRequestConsoleWrap()); ok {
 		t.Fatal("the list has a wrap button")
 	}
 
 	// Opening an entry.
 	f.click("plain")
-	if !view.open || view.detail == nil || view.detail.EventID != 2 {
-		t.Fatalf("detail %+v open %v", view.detail, view.open)
+	if !view.open.Peek() || view.detail == nil || view.detail.EventID != 2 {
+		t.Fatalf("detail %+v open %v", view.detail, view.open.Peek())
 	}
 }
 
@@ -211,6 +215,7 @@ func pixel(f *fixture, x, y float32) color.RGBA {
 func TestPythonConsoleStatus(t *testing.T) {
 	f, state, _ := consoleFixture(t)
 	state.IsSending = true
+	f.publish()
 	f.settle()
 	running, ok := f.tester.Find(locales.WorkspaceHttpRequestConsoleRunning())
 	if !ok {
@@ -230,6 +235,7 @@ func TestPythonConsoleStatus(t *testing.T) {
 		consoleEntry(1, "a", "stdout", "info", "1"), consoleEntry(2, "a", "stdout", "info", "2"), consoleEntry(3, "a", "stdout", "info", "3"),
 		consoleEntry(4, "a", "stdout", "info", "4"), consoleEntry(5, "a", "stdout", "info", "5"),
 	}
+	f.publish()
 	f.settle()
 	done, ok := f.tester.Find(locales.WorkspaceHttpRequestConsoleEntries("5"))
 	if !ok {
@@ -262,7 +268,7 @@ func TestPythonConsoleEntryDetail(t *testing.T) {
 		t.Fatalf("detail %q wrap %v", view.view.Text(), view.view.WordWrap())
 	}
 	f.click(locales.WorkspaceHttpRequestConsoleWrap())
-	if info, ok := f.tester.Access(locales.WorkspaceHttpRequestConsoleWrap()); !ok || !info.Checked || !view.view.WordWrap() {
+	if info, ok := f.tester.AccessNamed(locales.WorkspaceHttpRequestConsoleWrap()); !ok || !info.Checked || !view.view.WordWrap() {
 		t.Fatalf("wrap %+v", info)
 	}
 	f.click(locales.WorkspaceHttpRequestConsoleCopyEntry())
@@ -281,8 +287,8 @@ func TestPythonConsoleRowsOpenByKeyboard(t *testing.T) {
 		t.Helper()
 		f.tester.Advance(time.Second)
 		f.settle()
-		if !view.open || view.detail == nil || view.detail.EventID != want {
-			t.Fatalf("open %v detail %+v, want entry %d", view.open, view.detail, want)
+		if !view.open.Peek() || view.detail == nil || view.detail.EventID != want {
+			t.Fatalf("open %v detail %+v, want entry %d", view.open.Peek(), view.detail, want)
 		}
 	}
 	close := func() {
@@ -290,7 +296,7 @@ func TestPythonConsoleRowsOpenByKeyboard(t *testing.T) {
 		f.tester.Key(0, ui.KeyEscape)
 		f.tester.Advance(time.Second)
 		f.settle()
-		if view.open {
+		if view.open.Peek() {
 			t.Fatal("Escape left the detail open")
 		}
 	}
@@ -301,7 +307,7 @@ func TestPythonConsoleRowsOpenByKeyboard(t *testing.T) {
 	close()
 	f.tester.Key(0, ui.KeyDown)
 	f.settle()
-	if view.open {
+	if view.open.Peek() {
 		t.Fatal("a key opened an entry")
 	}
 	f.tester.Key(0, ui.KeyEnter)
@@ -313,7 +319,7 @@ func TestPythonConsoleRowsOpenByKeyboard(t *testing.T) {
 	close()
 	// A click on the header opens nothing.
 	f.click(locales.WorkspaceHttpRequestConsoleColumnTime())
-	if view.open {
+	if view.open.Peek() {
 		t.Fatal("a click on the header opened an entry")
 	}
 }
@@ -346,26 +352,28 @@ func TestPythonConsoleCopyAndSaveFormat(t *testing.T) {
 func TestClearingTheConsoleClosesItsDetail(t *testing.T) {
 	f, state, view := consoleFixture(t, consoleEntry(1, "a", "stdout", "info", "first"))
 	f.click("first")
-	if !view.open {
+	if !view.open.Peek() {
 		t.Fatal("detail")
 	}
 	// Clear, as the console's button does.
 	view.clear()
 	f.settle()
-	if view.open || view.detail != nil || len(state.ScriptConsoleEntries) != 0 {
-		t.Fatalf("open %v detail %+v entries %d", view.open, view.detail, len(state.ScriptConsoleEntries))
+	if view.open.Peek() || view.detail != nil || len(state.ScriptConsoleEntries) != 0 {
+		t.Fatalf("open %v detail %+v entries %d", view.open.Peek(), view.detail, len(state.ScriptConsoleEntries))
 	}
 
 	// A new send replaces the entries.
 	state.ScriptConsoleEntries = []logic.PluginLogEntry{consoleEntry(2, "a", "stdout", "info", "second")}
+	f.publish()
 	f.settle()
 	f.click("second")
-	if !view.open {
+	if !view.open.Peek() {
 		t.Fatal("detail")
 	}
 	state.ScriptConsoleEntries = []logic.PluginLogEntry{consoleEntry(3, "a", "stdout", "info", "third")}
+	f.publish()
 	f.settle()
-	if view.open || view.detail != nil {
+	if view.open.Peek() || view.detail != nil {
 		t.Fatal("the detail outlived its entry")
 	}
 }

@@ -16,6 +16,7 @@ func TestBodyTypeMenuOrder(t *testing.T) {
 	f := newFake(t)
 	tab := f.newHTTP()
 	tab.HTTP.ActiveRequestTab = logic.RequestTabBody
+	f.publish()
 	f.settle()
 	if err := f.tester.Click(locales.WorkspaceHttpRequestBodyTypeNone()); err != nil {
 		t.Fatalf("%v: %v", err, f.tester.Texts())
@@ -45,6 +46,7 @@ func TestURLEncodedActionsUseTheirOwnCopy(t *testing.T) {
 	tab := f.newHTTP()
 	tab.HTTP.ActiveRequestTab = logic.RequestTabBody
 	tab.HTTP.RequestBodyType = logic.BodyTypeURLEncoded
+	f.publish()
 	f.settle()
 	for _, text := range []string{locales.WorkspaceHttpRequestFormDataNamePlaceholder(), locales.WorkspaceHttpRequestFormDataValuePlaceholder()} {
 		if !f.tester.HasText(text) {
@@ -60,10 +62,12 @@ func TestFileChooseShowsTooltip(t *testing.T) {
 	tab := f.newHTTP()
 	tab.HTTP.ActiveRequestTab = logic.RequestTabBody
 	tab.HTTP.RequestBodyType = logic.BodyTypeFile
+	f.publish()
 	f.settle()
 	rendertest.ShootThemes(t, f.tester, "http-file-body-empty", f.setDark)
 	rendertest.RequireTooltip(t, f.tester, locales.WorkspaceHttpRequestFileChoose(), locales.WorkspaceHttpRequestFileChoose())
 	tab.HTTP.RequestBodyFile = &logic.RequestFileValue{Path: "/tmp/upload/body.bin", Name: "body.bin", Size: 2048}
+	f.publish()
 	f.settle()
 	rendertest.ShootThemes(t, f.tester, "http-file-body-chosen", f.setDark)
 	if !f.tester.HasText("body.bin") || !f.tester.HasText(locales.WorkspaceHttpRequestFileClear()) {
@@ -92,6 +96,7 @@ func TestHTTPGridsKeyboardEditingPreservesOrderedFields(t *testing.T) {
 		{Key: "x-duplicate", Value: "", Enabled: true},
 		{Key: "Disabled", Value: "keep"},
 	}
+	f.publish()
 	f.settle()
 	f.keyboardCell(locales.WorkspaceHttpRequestHeaderValuePlaceholder()+" 2", "two", ui.KeyEnter)
 	if state.Headers[0].Key != "X-Duplicate" || state.Headers[1].Key != "x-duplicate" || state.Headers[1].Value != "two" || state.Headers[2].Enabled || state.Headers[2].Value != "keep" {
@@ -105,6 +110,7 @@ func TestHTTPGridsKeyboardEditingPreservesOrderedFields(t *testing.T) {
 	}
 	state.URL = "https://example.test/?a=1&a=2"
 	state.ActiveRequestTab = logic.RequestTabQuery
+	f.publish()
 	f.settle()
 	f.keyboardCell(locales.WorkspaceHttpRequestQueryValuePlaceholder()+" 1", "changed", ui.KeyEscape)
 	if state.URL != "https://example.test/?a=1&a=2" {
@@ -116,6 +122,7 @@ func TestHTTPGridsKeyboardEditingPreservesOrderedFields(t *testing.T) {
 	}
 	state.Headers = append(state.Headers, logic.EditableRow{Key: "Cookie", Value: "a=1; b=2", Enabled: true})
 	state.ActiveRequestTab = logic.RequestTabCookies
+	f.publish()
 	f.settle()
 	f.keyboardCell(locales.WorkspaceHttpRequestCookieValuePlaceholder()+" 2", "9", ui.KeyEnter)
 	if state.Headers[len(state.Headers)-1].Value != "a=1; b=9" {
@@ -123,6 +130,7 @@ func TestHTTPGridsKeyboardEditingPreservesOrderedFields(t *testing.T) {
 	}
 	state.ActiveRequestTab, state.RequestBodyType = logic.RequestTabBody, logic.BodyTypeURLEncoded
 	state.RequestBodyURLEncoded = []logic.EditableRow{{Key: "a", Value: "1", Enabled: true}, {Key: "a", Value: ""}}
+	f.publish()
 	f.settle()
 	f.keyboardCell(locales.WorkspaceHttpRequestFormDataValuePlaceholder()+" 2", "disabled draft", ui.KeyEnter)
 	if state.RequestBodyURLEncoded[1].Value != "disabled draft" || state.RequestBodyURLEncoded[1].Enabled || state.RequestBodyURLEncoded[0].Value != "1" {
@@ -138,6 +146,7 @@ func TestFormDataAndWebSocketGridKeyboardControls(t *testing.T) {
 		{ID: "text", Enabled: true, Name: "name", ItemType: logic.FormDataItemText, Value: "one"},
 		{ID: "file", Enabled: true, Name: "upload", ItemType: logic.FormDataItemFile},
 	}
+	f.publish()
 	f.settle()
 	f.keyboardCell(locales.WorkspaceHttpRequestFormDataValuePlaceholder()+" 1", "two", ui.KeyEnter)
 	keytest.TabTo(t, f.tester, locales.WorkspaceHttpRequestFormDataRowMenuUpload()+" 2")
@@ -150,6 +159,7 @@ func TestFormDataAndWebSocketGridKeyboardControls(t *testing.T) {
 	ws := f.data.Workspace.FindTab(key).WebSocket
 	ws.Headers = []logic.EditableRow{{Key: "X-Test", Value: "1", Enabled: true}, {Key: "x-test", Value: "2", Enabled: true}}
 	ws.ActiveLeftTab = socketTabHeaders
+	f.publish()
 	f.settle()
 	f.keyboardCell(locales.WorkspaceHttpRequestHeaderValuePlaceholder()+" 2", "3", ui.KeyEnter)
 	if ws.Headers[0].Key != "X-Test" || ws.Headers[1].Key != "x-test" || ws.Headers[1].Value != "3" {

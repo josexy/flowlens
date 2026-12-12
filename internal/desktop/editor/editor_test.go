@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/inspect"
@@ -182,24 +185,20 @@ func newFixture(t testing.TB, backend store.RequestBackend, requests *fakeReques
 			},
 		},
 	}, f.dispatch, f.notifier, f.confirm)
-	view := func(c *ui.Context) {
-		theme := nui.App(c, data.Settings.Theme().Config)
-		f.dispatch.Begin()
-		ui.Column(c).Fill().Children(func() {
-			f.editor.TabBar(c, theme)
-			ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-				f.editor.Build(c, theme, data.Workspace.ActiveTab())
+	view := func() {
+		palette := theme.Begin(func() nui.AppConfig { return data.Settings.Theme().Config })
+		window := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			f.editor.TabBar(palette)
+			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+				ui.DynamicOn(data.Workspace.ActiveTab, func(tab *logic.WorkspaceTab) { f.editor.Build(palette, tab) })
 			})
 		})
-		f.notifier.Show(c, theme)
-		nui.ToastViewport(c, theme, nui.ToastViewportOptions{Limit: 5})
-		if f.confirm.Open() {
-			f.dispatch.NoteModal()
-		}
-		f.confirm.Build(c, theme)
-		f.dispatch.Install(c)
+		f.notifier.Show(palette)
+		ui.Show(f.confirm.Open, f.dispatch.NoteModal)
+		f.confirm.Build(palette)
+		f.dispatch.Install(window)
 	}
-	f.tester = ui.NewTester(view, 1400, 800)
+	f.tester = rendertest.New(t, view, 1400, 800)
 	f.tester.SetLocale("en")
 	f.settle()
 	return f
@@ -209,6 +208,10 @@ func newFake(t testing.TB) *fixture {
 	requests := &fakeRequests{response: proxyservice.SendRequestResponse{StatusCode: 200, StatusText: "OK", Protocol: "HTTP/1.1", Body: "hello", HeaderFields: []logic.HeaderField{{Name: "Content-Type", Value: "text/plain"}}}}
 	return newFixture(t, requests, requests)
 }
+
+// publish simulates a model edit made directly by a fixture. Ordinary
+// input and service-driven changes must reach the view on their own.
+func (f *fixture) publish() { f.data.Workspace.DraftChanged(f.data.Workspace.ActiveKey) }
 
 func (f *fixture) settle() {
 	for range 4 {
@@ -252,11 +255,12 @@ func (f *fixture) tabKeys() []string {
 
 func (f *fixture) hasError(text string) bool { return f.tester.HasText(text) }
 
-func titled(t *logic.WorkspaceTab, title string) *logic.WorkspaceTab {
+func (f *fixture) titled(t *logic.WorkspaceTab, title string) *logic.WorkspaceTab {
 	t.Title = title
 	if t.HTTP != nil {
 		t.HTTP.Name = title
 	}
+	f.data.Workspace.DraftChanged(t.Key)
 	return t
 }
 
@@ -326,6 +330,7 @@ func TestDirtyTabMarkerAndGuards(t *testing.T) {
 	}
 	dirty := f.newHTTP()
 	dirty.HTTP.URL = "https://x.test/"
+	f.publish()
 	f.settle()
 	if err := menutest.Open(f.tester, f.settle, DisplayTitle(dirty)); err != nil {
 		t.Fatal(err)
@@ -343,7 +348,7 @@ func TestCloseVariants(t *testing.T) {
 	workspace := f.data.Workspace
 	var tabs []*logic.WorkspaceTab
 	for index := range 4 {
-		tab := titled(f.newHTTP(), string(rune('A'+index))+"-tab")
+		tab := f.titled(f.newHTTP(), string(rune('A'+index))+"-tab")
 		tabs = append(tabs, tab)
 	}
 	f.settle()
@@ -380,19 +385,19 @@ func TestCloseVariants(t *testing.T) {
 func TestDragReordersWithoutChangingActive(t *testing.T) {
 	f := newFake(t)
 	workspace := f.data.Workspace
-	a := titled(f.newHTTP(), "A-tab")
-	b := titled(f.newHTTP(), "B-tab")
+	a := f.titled(f.newHTTP(), "A-tab")
+	b := f.titled(f.newHTTP(), "B-tab")
 	f.settle()
 	workspace.Activate(b.Key)
 	f.settle()
 	x, y := f.center("A-tab")
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
 	for step := float32(30); step <= 180; step += 30 {
-		f.tester.Move(x+step, y)
+		f.tester.MoveTo(ui.Point{X: x + step, Y: y})
 		f.tester.Frame()
 	}
-	f.tester.Release(x+180, y)
+	f.tester.Release(ui.Point{X: x + 180, Y: y})
 	f.settle()
 	if got := f.tabKeys(); !slices.Equal(got, []string{logic.CaptureTabKey, b.Key, a.Key}) {
 		t.Fatalf("%v", got)
@@ -401,13 +406,13 @@ func TestDragReordersWithoutChangingActive(t *testing.T) {
 		t.Fatal("active changed", workspace.ActiveKey)
 	}
 	x, y = f.center("A-tab")
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
 	for step := float32(40); step <= 800; step += 40 {
-		f.tester.Move(x-step, y)
+		f.tester.MoveTo(ui.Point{X: x - step, Y: y})
 		f.tester.Frame()
 	}
-	f.tester.Release(x-800, y)
+	f.tester.Release(ui.Point{X: x - 800, Y: y})
 	f.settle()
 	if got := f.tabKeys(); got[0] != logic.CaptureTabKey || got[1] != a.Key {
 		t.Fatalf("capture stays first: %v", got)
@@ -420,6 +425,7 @@ func TestQuerySynchronizesWithURL(t *testing.T) {
 	state := tab.HTTP
 	const typedURL = "https://example.com/a?x=a b&y=c%2Bd+e#frag"
 	state.URL = typedURL
+	f.publish()
 	f.settle()
 	if len(state.Params) != 2 && len(state.Params) != 3 {
 		t.Fatalf("%+v", state.Params)
@@ -428,6 +434,7 @@ func TestQuerySynchronizesWithURL(t *testing.T) {
 		t.Fatalf("%+v", state.Params)
 	}
 	state.ActiveRequestTab = logic.RequestTabQuery
+	f.publish()
 	f.settle()
 	if state.URL != typedURL {
 		t.Fatal("displaying query rows rewrote the typed URL", state.URL)
@@ -454,6 +461,7 @@ func TestQuerySynchronizesWithURL(t *testing.T) {
 	// The fragment is never sent, so it need not be valid percent-encoding.
 	const fragmentURL = "https://example.com/a?x=1#100%"
 	state.URL = fragmentURL
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	if got := f.requests.last().url; got != fragmentURL {
@@ -468,6 +476,7 @@ func TestHeaderOrderReachesSend(t *testing.T) {
 	state.URL = "https://example.com/"
 	state.Method = "POST"
 	state.Headers = []logic.EditableRow{{Key: "X-Zulu", Value: "1", Enabled: true}, {Key: "accept", Value: "*/*", Enabled: true}, {Key: "skip", Value: "no", Enabled: false}, {Key: "X-Alpha", Value: "2", Enabled: true}}
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	var names []string
@@ -511,6 +520,7 @@ func TestInvalidInputIsNotSent(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		testCase.prepare()
+		f.publish()
 		f.settle()
 		f.click(locales.WorkspaceHttpRequestSend())
 		if !f.hasError(testCase.message) {
@@ -531,6 +541,7 @@ func TestCookiesRewriteHeaders(t *testing.T) {
 	state := tab.HTTP
 	state.Headers = []logic.EditableRow{{Key: "Accept", Value: "*/*", Enabled: true}, {Key: "Cookie", Value: "a=1; b=2", Enabled: true}}
 	state.ActiveRequestTab = logic.RequestTabCookies
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestCookieValuePlaceholder() + " 2")
 	f.tester.Key(ui.Cmd, ui.KeyA)
@@ -540,6 +551,7 @@ func TestCookiesRewriteHeaders(t *testing.T) {
 		t.Fatalf("%+v", state.Headers)
 	}
 	state.Headers[1].Value = "c=3"
+	f.publish()
 	f.settle()
 	if len(f.editor.https[tab.Key].cookieRows) == 0 || f.editor.https[tab.Key].cookieRows[0].Key != "c" {
 		t.Fatalf("%+v", f.editor.https[tab.Key].cookieRows)
@@ -554,6 +566,7 @@ func TestBodyTypesReachSend(t *testing.T) {
 	state.ActiveRequestTab = logic.RequestTabBody
 	state.RequestBodyType = logic.BodyTypeJSON
 	state.RequestBodyText = `{"a":1}`
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	if body := f.requests.last().body; body.BodyType != "json" || body.Text != `{"a":1}` {
@@ -561,12 +574,14 @@ func TestBodyTypesReachSend(t *testing.T) {
 	}
 	state.RequestBodyType = logic.BodyTypeURLEncoded
 	state.RequestBodyURLEncoded = []logic.EditableRow{{Key: " a ", Value: "1", Enabled: true}, {Key: "off", Value: "x"}}
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	if body := f.requests.last().body; len(body.URLEncoded) != 1 || body.URLEncoded[0].Name != "a" {
 		t.Fatalf("%+v", body)
 	}
 	state.RequestBodyType = logic.BodyTypeNone
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	if body := f.requests.last().body; body.BodyType != "none" {
@@ -580,12 +595,13 @@ func TestFileDropAndPicker(t *testing.T) {
 	state := tab.HTTP
 	state.ActiveRequestTab = logic.RequestTabBody
 	state.RequestBodyType = logic.BodyTypeFile
+	f.publish()
 	f.settle()
 	if !f.tester.HasText(locales.WorkspaceHttpRequestFileDropHint()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	x, y := f.center(locales.WorkspaceHttpRequestFileDropHint())
-	f.tester.DropFiles(x, y, "/tmp/dropped.bin")
+	f.tester.DropFiles(ui.Point{X: x, Y: y}, "/tmp/dropped.bin")
 	f.settle()
 	if state.RequestBodyFile == nil || state.RequestBodyFile.Path != "/tmp/dropped.bin" {
 		t.Fatalf("%+v", state.RequestBodyFile)
@@ -610,9 +626,10 @@ func TestDropOnOneFormRowOnly(t *testing.T) {
 		{ID: "one", Enabled: true, Name: "first", ItemType: logic.FormDataItemText, Value: "keep"},
 		{ID: "two", Enabled: true, Name: "second", ItemType: logic.FormDataItemFile},
 	}
+	f.publish()
 	f.settle()
 	x, y := f.center(locales.WorkspaceHttpRequestFormDataRowMenuUpload() + " 2")
-	f.tester.DropFiles(x, y, "/tmp/row-two.bin")
+	f.tester.DropFiles(ui.Point{X: x, Y: y}, "/tmp/row-two.bin")
 	f.settle()
 	if state.RequestBodyFormData[1].File == nil || state.RequestBodyFormData[1].File.Path != "/tmp/row-two.bin" {
 		t.Fatalf("%+v", state.RequestBodyFormData)
@@ -631,6 +648,7 @@ func TestFormDataRowMenuActions(t *testing.T) {
 		first,
 		{ID: "two", Enabled: true, Name: "second", ItemType: logic.FormDataItemText, Value: "replace"},
 	}
+	f.publish()
 	f.settle()
 
 	choose := func(label string) {
@@ -679,6 +697,7 @@ func TestSettingsDefaultsAndRouting(t *testing.T) {
 	state.Settings.CustomProxy = "http://127.0.0.1:1"
 	state.Settings.HTTP2Fingerprint = "1:2|3|4|m,a,s,p"
 	state.Settings.SkipVerifyTLS = true
+	f.publish()
 	f.settle()
 	if !f.tester.HasText(locales.WorkspaceHttpRequestCustomProxy()) {
 		t.Fatalf("%v", f.tester.Texts())
@@ -689,6 +708,7 @@ func TestSettingsDefaultsAndRouting(t *testing.T) {
 		t.Fatalf("%+v", sent.config)
 	}
 	state.Settings.ProxyMode = logic.ProxyModeSystem
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	if f.requests.last().config.CustomProxy != "" {
@@ -712,11 +732,13 @@ func TestPythonSwitchesConsoleAndScript(t *testing.T) {
 	state.URL = "http://example.com/"
 	state.ActiveRequestTab = logic.RequestTabScript
 	state.InlineScriptEnabled = true
+	f.publish()
 	f.settle()
 	if !f.tester.HasText(locales.WorkspaceHttpRequestInlineScriptRuntimeDisabled()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	state.ActiveRequestTab = logic.RequestTabHeaders
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	if state.ActiveRequestTab != logic.RequestTabScript || f.requests.sentCount() != 0 {
@@ -724,12 +746,14 @@ func TestPythonSwitchesConsoleAndScript(t *testing.T) {
 	}
 	f.python = true
 	state.InlineScriptSource = "  "
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	if !f.tester.HasText(locales.WorkspaceHttpRequestInlineScriptEmpty()) || f.requests.sentCount() != 0 {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	state.InlineScriptSource = "print(1)"
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	sent := f.requests.last()
@@ -743,6 +767,7 @@ func TestPythonSwitchesConsoleAndScript(t *testing.T) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	state.ScriptConsoleEntries = []logic.PluginLogEntry{{EventID: 1, ExecutionID: state.ScriptExecutionID, PluginID: logic.CurrentRequestScriptPluginID, Level: "info", Stream: "stdout", Message: "line one\nline two", Timestamp: 1000}}
+	f.publish()
 	f.settle()
 	if !f.tester.HasText("line one line two") {
 		t.Fatalf("%v", f.tester.Texts())
@@ -797,6 +822,7 @@ func TestSavedTabsTrackDirtyState(t *testing.T) {
 	workspace := f.data.Workspace
 	tab := f.newHTTP()
 	tab.HTTP.URL = "http://example.com/"
+	f.publish()
 	f.settle()
 	var saved *apicollectionservice.APICollectionRequest
 	workspace.SaveTabAsAPI(tab.Key, "", "Mine", func(request *apicollectionservice.APICollectionRequest, err error) {
@@ -810,6 +836,7 @@ func TestSavedTabsTrackDirtyState(t *testing.T) {
 		t.Fatalf("%+v", tab)
 	}
 	tab.HTTP.URL = "http://example.com/changed"
+	f.publish()
 	f.settle()
 	if !workspace.IsDirty(tab.Key) || tab.Title != "Mine" {
 		t.Fatalf("%+v", tab)
@@ -828,9 +855,11 @@ func TestWebSocketClientMessageStream(t *testing.T) {
 	key := f.data.Workspace.CreateWebSocketClientTab(logic.DraftNew, nil)
 	state := f.data.Workspace.FindTab(key).WebSocket
 	state.URL = "ws://example.com/socket"
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceWebsocketClientConnect())
 	state.ActiveRightTab = socketTabResponse
+	f.publish()
 	f.settle()
 	if !f.tester.HasText(locales.WorkspaceWebsocketClientNoMessages()) {
 		t.Fatalf("no empty state in %v", f.tester.Texts())
@@ -839,6 +868,7 @@ func TestWebSocketClientMessageStream(t *testing.T) {
 		{ID: "m1", Direction: "receive", MsgType: "text", Data: "hello, world", DataSize: 12},
 		{ID: "m2", Direction: "send", MsgType: "binary", Data: "AQID", DataSize: 3},
 	}
+	f.publish()
 	f.settle()
 
 	// Message detail content.
@@ -859,7 +889,7 @@ func TestWebSocketClientMessageStream(t *testing.T) {
 	if !f.tester.HasText(locales.WorkspaceWebsocketClientDraftTypeBinaryFile()) || !f.tester.HasText(locales.WorkspaceWebsocketClientFilterSend()) {
 		t.Fatalf("binary message detail: %v", f.tester.Texts())
 	}
-	if _, ok := f.tester.Access(locales.DetailCopyBody()); ok {
+	if _, ok := f.tester.AccessNamed(locales.DetailCopyBody()); ok {
 		t.Fatal("a binary message offers Copy")
 	}
 	f.click(locales.DetailSaveBody())
@@ -882,11 +912,12 @@ func TestWebSocketClientMessageStream(t *testing.T) {
 	if !f.tester.HasText("hello, world") || !f.tester.HasText(binary) {
 		t.Fatalf("all messages: %v", f.tester.Texts())
 	}
-	if _, ok := f.tester.Access("List Mode"); ok {
+	if _, ok := f.tester.AccessNamed("List Mode"); ok {
 		t.Fatal("the message list offers a view mode toggle")
 	}
 
 	state.Messages = state.Messages[:1]
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceWebsocketClientFilterAll())
 	if f.tester.HasText("hello, world") || !f.tester.HasText(locales.WorkspaceWebsocketClientNoMessages()) {
@@ -909,6 +940,7 @@ func TestWebSocketControls(t *testing.T) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	state.URL = "http://example.com"
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceWebsocketClientConnect())
 	if !f.tester.HasText(locales.WorkspaceWebsocketClientInvalidUrlScheme()) {
@@ -916,6 +948,7 @@ func TestWebSocketControls(t *testing.T) {
 	}
 	state.URL = "ws://example.com/socket"
 	state.Headers = []logic.EditableRow{{Key: "X-B", Value: "1", Enabled: true}, {Key: "X-A", Value: "2", Enabled: true}}
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceWebsocketClientConnect())
 	if state.ConnectionStatus != "connected" {
@@ -928,12 +961,14 @@ func TestWebSocketControls(t *testing.T) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	state.DraftText = "ping"
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceWebsocketClientSendMessage())
 	if len(f.requests.wsSent) != 1 || f.requests.wsSent[0].Text != "ping" || f.requests.wsSent[0].MsgType != "text" {
 		t.Fatalf("%+v", f.requests.wsSent)
 	}
 	state.DraftType = draftTypeBinaryFile
+	f.publish()
 	f.settle()
 	if err := f.tester.Click(locales.WorkspaceWebsocketClientSendMessage()); err != nil {
 		t.Fatal(err)
@@ -953,6 +988,7 @@ func TestSaveShortcutNeedsADirtyRequestTab(t *testing.T) {
 		t.Fatal("a clean tab has nothing to save")
 	}
 	tab.HTTP.URL = "http://example.com/"
+	f.publish()
 	f.settle()
 	if !f.dispatch.Invoke(shortcuts.AppSave) || !slices.Equal(saved, []string{tab.Key}) {
 		t.Fatalf("%v", saved)
@@ -966,7 +1002,7 @@ func (f *fixture) clickTab(label string) {
 	if !ok {
 		f.t.Fatalf("no tab %q in %v", label, f.tester.Texts())
 	}
-	f.tester.ClickAt(tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2)
+	f.tester.ClickAt(ui.Point{X: tab.Bounds.X + tab.Bounds.W/2, Y: tab.Bounds.Y + tab.Bounds.H/2})
 	f.settle()
 }
 
@@ -977,6 +1013,7 @@ func TestResponseTabsSwitchOnClick(t *testing.T) {
 	tab := f.newHTTP()
 	state := tab.HTTP
 	state.URL = "https://example.com/"
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	if state.Response == nil || logic.VisibleResponseTab(state, false) != logic.ResponseTabHeaders {
@@ -997,6 +1034,7 @@ func TestWebSocketResponseTabsSwitchOnClick(t *testing.T) {
 	key := f.data.Workspace.CreateWebSocketClientTab(logic.DraftNew, nil)
 	state := f.data.Workspace.FindTab(key).WebSocket
 	state.URL = "ws://example.com/socket"
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceWebsocketClientConnect())
 	if state.ConnectionStatus != "connected" {
@@ -1017,4 +1055,87 @@ func (f *fixture) setDark(dark bool) {
 		f.t.Fatal(err)
 	}
 	f.settle()
+}
+
+func TestImmediateSendAndSaveAfterUndoRedo(t *testing.T) {
+	f := newFake(t)
+	tab := f.newHTTP()
+	input := locales.WorkspaceHttpRequestUrlPlaceholder()
+	f.click(input)
+	url := "https://demo.test/p?a=1+2&a=%2B&space=hello%20there"
+	f.tester.Type(url)
+	f.tester.Key(ui.Cmd, ui.KeyZ)
+	if tab.HTTP.URL != "" {
+		t.Fatalf("URL undo left %q", tab.HTTP.URL)
+	}
+	f.tester.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	f.tester.Key(0, ui.KeyEnter)
+	f.settle()
+	if f.requests.sentCount() != 1 || f.requests.last().url != url {
+		t.Fatal("Enter did not send the current URL exactly once")
+	}
+	var saved *apicollectionservice.APICollectionRequest
+	count := 0
+	f.editor.Host.SaveTab = func(key string) {
+		count++
+		f.data.Workspace.SaveTabAsAPI(key, "", "saved", func(result *apicollectionservice.APICollectionRequest, err error) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved = result
+		})
+	}
+	f.click(input)
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type("https://saved.test/other")
+	f.tester.Key(ui.Cmd, ui.KeyZ)
+	if tab.HTTP.URL != url {
+		t.Fatalf("undo restored %q", tab.HTTP.URL)
+	}
+	f.tester.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	f.tester.Key(ui.Cmd, ui.KeyS)
+	f.settle()
+	if count != 1 || saved == nil || saved.HTTP.URL != "https://saved.test/other" || f.data.Workspace.IsDirty(tab.Key) {
+		t.Fatalf("save count %d, request %+v, URL %q", count, saved, tab.HTTP.URL)
+	}
+}
+
+func TestRequestBodyUndoIsTabOwned(t *testing.T) {
+	f := newFake(t)
+	ws := f.data.Workspace
+	edit := func(text string) *logic.WorkspaceTab {
+		tab := f.newHTTP()
+		tab.HTTP.URL = "https://body.test/" + text
+		tab.HTTP.Method = "POST"
+		tab.HTTP.ActiveRequestTab = logic.RequestTabBody
+		tab.HTTP.RequestBodyType = logic.BodyTypeText
+		f.publish()
+		f.settle()
+		f.click("Code editor")
+		f.tester.Type(text)
+		if tab.HTTP.RequestBodyText != text {
+			t.Fatalf("body %q", tab.HTTP.RequestBodyText)
+		}
+		return tab
+	}
+	a, b := edit("alpha"), edit("beta")
+	first := f.editor.https[a.Key].body.State().Buffer
+	for range 3 {
+		ws.Activate(a.Key)
+		f.tester.Frame()
+		ws.Activate(b.Key)
+		f.tester.Frame()
+	}
+	ws.Activate(a.Key)
+	f.settle()
+	f.click("Code editor")
+	f.tester.Key(ui.Cmd, ui.KeyZ)
+	if a.HTTP.RequestBodyText != "" || b.HTTP.RequestBodyText != "beta" || first != f.editor.https[a.Key].body.State().Buffer {
+		t.Fatal("tab change lost the original buffer or undo history")
+	}
+	f.tester.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	f.click(locales.WorkspaceHttpRequestSend())
+	if f.requests.sentCount() != 1 || f.requests.last().body.Text != "alpha" {
+		t.Fatal("send did not take the redone body")
+	}
 }

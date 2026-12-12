@@ -3,6 +3,7 @@ package editor
 import (
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/inspect"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -41,19 +42,15 @@ type socketPane struct {
 	tab    *logic.WorkspaceTab
 	state  *logic.WebSocketClientState
 	requestRows
-	draft                               *widgets.CodeView
-	draftText                           string
-	fileGuard                           int
-	split                               float32
-	restoreProxy                        string
-	seenURL                             string
-	draftChoice, proxyChoice, tlsChoice widgets.SelectState[string]
-	timeout                             numberField
-	stream                              *inspect.MessageStream
-	cookiesView                         *inspect.CookieList
-	seenCount                           int
-	seenFirst                           string
-	rightTab                            string
+	draft                 *widgets.CodeView
+	draftText             string
+	fileGuard             int
+	split                 *ui.Signal[float32]
+	restoreProxy, seenURL string
+	stream                *inspect.MessageStream
+	cookiesView           *inspect.CookieList
+	seenCount             int
+	seenFirst, seenLast   string
 }
 
 func draftLanguage(kind string) string {
@@ -69,13 +66,14 @@ func draftLanguage(kind string) string {
 
 func newSocketPane(e *Editor, tab *logic.WorkspaceTab) *socketPane {
 	state := tab.WebSocket
-	p := &socketPane{editor: e, key: tab.Key, tab: tab, state: state, split: defaultEditorSplit, seenCount: -1}
+	p := &socketPane{editor: e, key: tab.Key, tab: tab, state: state, split: ui.NewSignal(defaultEditorSplit), seenCount: -1}
+	p.doc, p.tabKey = e.Data.Workspace, tab.Key
 	p.initQuery(&state.URL, &state.Params)
 	p.seenURL = state.URL
 	p.draft = widgets.NewCodeView(draftLanguage(state.DraftType), false)
 	p.draft.SetText(state.DraftText)
 	p.draftText = state.DraftText
-	p.draft.OnChange = func(text string) { p.draftText, state.DraftText = text, text }
+	p.draft.OnChange = func(text string) { p.draftText, state.DraftText = text, text; p.commit() }
 	p.stream = inspect.NewMessageStream(e.Host.Inspect)
 	p.stream.OnClear = func() { e.Data.Workspace.ClearWebSocketMessages(tab.Key) }
 	p.cookiesView = inspect.NewCookieList(e.Host.Inspect)
@@ -95,11 +93,16 @@ func (p *socketPane) syncState() {
 		p.draft.SetText(state.DraftText)
 	}
 	p.draft.SetLanguage(draftLanguage(state.DraftType))
-	first := ""
+}
+
+func (p *socketPane) syncMessages() {
+	state := p.state
+	first, last := "", ""
 	if len(state.Messages) > 0 {
-		first = state.Messages[0].ID
+		first, last = state.Messages[0].ID, state.Messages[len(state.Messages)-1].ID
 	}
-	if len(state.Messages) != p.seenCount || first != p.seenFirst {
+	if len(state.Messages) != p.seenCount || first != p.seenFirst || last != p.seenLast {
+		p.seenLast = last
 		p.seenCount, p.seenFirst = len(state.Messages), first
 		p.stream.SetMessages(state.Messages)
 	}
@@ -154,6 +157,7 @@ func (p *socketPane) toggleConnection() {
 	}
 	if name, invalid := logic.FindInvalidRequestHeaderName(state.Headers, logic.ProtocolAuto); invalid {
 		state.ActiveLeftTab = socketTabHeaders
+		p.commit()
 		p.editor.Notifier.Error(locales.WorkspaceHttpRequestHeaderInvalidName(name))
 		return
 	}
@@ -173,68 +177,79 @@ func (p *socketPane) declareShortcuts() {
 	})
 }
 
-func (p *socketPane) build(c *ui.Context, theme nui.Theme) {
+func (p *socketPane) build(theme nui.Theme) {
 	p.declareShortcuts()
-	p.syncState()
-	ui.Column(c).Fill().MinHeight(0).Background(theme.Background).Children(func() {
-		p.connectionLine(c, theme)
-		nui.Splitter(c.Key("split"), theme, &p.split, nui.SplitterOptions{Percent: true, Min: nui.Set[float32](30), Max: nui.Set[float32](82)},
-			func() { p.leftPanel(c, theme) },
-			func() { p.rightPanel(c, theme) },
-		).Fill()
+	ui.Watch(p.observe, func(_, _ uint64) { p.syncState() })
+	ui.Watch(func() [2]uint64 { return [2]uint64{p.activity(), p.observe()} }, func(_, _ [2]uint64) { p.syncMessages() })
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+		p.connectionLine(theme)
+		nui.Splitter(theme, p.split, nui.SplitterOptions{Percent: true, Min: nui.Set[float32](30), Max: nui.Set[float32](82)},
+			func() { p.leftPanel(theme) },
+			func() { p.rightPanel(theme) },
+		).Style(s.Width(s.Fill), s.Height(s.Fill))
 	})
 }
 
-func (p *socketPane) connectionLine(c *ui.Context, theme nui.Theme) {
+func (p *socketPane) connectionLine(theme nui.Theme) {
 	state := p.state
-	requestLine(c, theme, "connection-line", func() {
+	requestLine(theme, "connection-line", func() {
 		urlField{
-			url: &state.URL, label: locales.WorkspaceWebsocketClientUrlPlaceholder(), placeholder: locales.WorkspaceWebsocketClientUrlPlaceholder(),
-			mitm: state.Settings.ProxyMode == logic.ProxyModeMITM,
+			url: bindField(&p.requestRows, &state.URL), label: locales.WorkspaceWebsocketClientUrlPlaceholder,
+			mitm: func() bool { p.observe(); return state.Settings.ProxyMode == logic.ProxyModeMITM },
 			toggleMITM: func() {
 				state.Settings.ProxyMode = logic.ToggleMITMProxyMode(state.Settings.ProxyMode, &p.restoreProxy)
+				p.commit()
 			},
-		}.build(c, theme)
-		label, tooltip, icon, color := locales.WorkspaceWebsocketClientConnect(), locales.WorkspaceWebsocketClientConnect(), lucide.Link(), nui.Primary
-		switch state.ConnectionStatus {
-		case socketStatusConnecting:
-			label, tooltip, icon, color = locales.CommonStop(), locales.WorkspaceWebsocketClientStopConnecting(), lucide.Square(), nui.Error
-		case socketStatusConnected:
-			label, tooltip, icon, color = locales.WorkspaceWebsocketClientDisconnect(), locales.WorkspaceWebsocketClientDisconnect(), lucide.CircleStop(), nui.Error
-		}
-		primaryAction(c, theme, label, tooltip, icon, color, nil, p.toggleConnection)
-	})
-}
-
-func (p *socketPane) leftPanel(c *ui.Context, theme nui.Theme) {
-	state := p.state
-	items := []nui.TabItem{
-		{ID: socketTabMessage, Label: locales.WorkspaceWebsocketClientMessage()},
-		{ID: socketTabHeaders, Label: locales.DetailRequestHeaders() + "(" + strconv.Itoa(enabledRowCount(state.Headers)) + ")"},
-		{ID: socketTabQuery, Label: locales.DetailQuery() + "(" + strconv.Itoa(logic.CountRequestQueryRows(state.Params)) + ")"},
-		{ID: socketTabCookies, Label: locales.DetailCookies() + "(" + strconv.Itoa(logic.CountRequestCookieRows(state.Headers)) + ")"},
-		{ID: socketTabSettings, Label: locales.WorkspaceWebsocketClientSettings()},
-	}
-	ui.Column(c.Key("left-panel")).Fill().MinHeight(0).Children(func() {
-		widgets.TabStrip(c.Key("left-tabs"), theme, &state.ActiveLeftTab, items, widgets.TabStripOptions{Label: locales.WorkspaceWebsocketClientMessage(), PaddingX: 10})
-		ui.Column(c.Key(state.ActiveLeftTab)).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-			switch state.ActiveLeftTab {
-			case socketTabHeaders:
-				p.editor.headersPane(c, theme, &state.Headers, logic.ProtocolAuto)
-			case socketTabQuery:
-				p.editor.queryPane(c, theme, &state.Params)
-			case socketTabCookies:
-				p.editor.cookiesPane(c, theme, &p.requestRows, &state.Headers)
-			case socketTabSettings:
-				p.settingsPane(c, theme)
-			default:
-				p.messagePane(c, theme)
+		}.build(theme)
+		primaryAction(theme, func() lineAction {
+			p.activity()
+			label, tooltip, icon, color := locales.WorkspaceWebsocketClientConnect(), locales.WorkspaceWebsocketClientConnect(), lucide.Link(), nui.Primary
+			switch state.ConnectionStatus {
+			case socketStatusConnecting:
+				label, tooltip, icon, color = locales.CommonStop(), locales.WorkspaceWebsocketClientStopConnecting(), lucide.Square(), nui.Error
+			case socketStatusConnected:
+				label, tooltip, icon, color = locales.WorkspaceWebsocketClientDisconnect(), locales.WorkspaceWebsocketClientDisconnect(), lucide.CircleStop(), nui.Error
 			}
+			return lineAction{label, tooltip, icon, color, nil, p.toggleConnection}
 		})
 	})
 }
 
-func (p *socketPane) messagePane(c *ui.Context, theme nui.Theme) {
+func (p *socketPane) leftPanel(theme nui.Theme) {
+	state := p.state
+	selected := p.activePane(&state.ActiveLeftTab)
+	items := func() []nui.TabItem {
+		p.observe()
+		return []nui.TabItem{
+			{ID: socketTabMessage, Label: locales.WorkspaceWebsocketClientMessage()},
+			{ID: socketTabHeaders, Label: locales.DetailRequestHeaders() + "(" + strconv.Itoa(enabledRowCount(state.Headers)) + ")"},
+			{ID: socketTabQuery, Label: locales.DetailQuery() + "(" + strconv.Itoa(logic.CountRequestQueryRows(state.Params)) + ")"},
+			{ID: socketTabCookies, Label: locales.DetailCookies() + "(" + strconv.Itoa(logic.CountRequestCookieRows(state.Headers)) + ")"},
+			{ID: socketTabSettings, Label: locales.WorkspaceWebsocketClientSettings()},
+		}
+	}
+	ui.Column().Key("left-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		widgets.TabStrip(theme, selected, items, widgets.TabStripOptions{Label: locales.WorkspaceWebsocketClientMessage, PaddingX: 10})
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+			ui.DynamicOn(selected.Get, func(tab string) {
+				switch tab {
+				case socketTabHeaders:
+					p.editor.headersPane(theme, &p.requestRows, &state.Headers, func() logic.RequestProtocol { return logic.ProtocolAuto })
+				case socketTabQuery:
+					p.editor.queryPane(theme, &p.requestRows, &state.Params)
+				case socketTabCookies:
+					p.editor.cookiesPane(theme, &p.requestRows, &state.Headers)
+				case socketTabSettings:
+					p.settingsPane(theme)
+				default:
+					p.messagePane(theme)
+				}
+			})
+		})
+	})
+}
+
+func (p *socketPane) messagePane(theme nui.Theme) {
 	state := p.state
 	options := func() []nui.Option[string] {
 		return []nui.Option[string]{
@@ -244,41 +259,36 @@ func (p *socketPane) messagePane(c *ui.Context, theme nui.Theme) {
 			{Value: draftTypeBinaryFile, Label: locales.WorkspaceWebsocketClientDraftTypeBinaryFile()},
 		}
 	}
-	binary := state.DraftType == draftTypeBinaryFile
-	widgets.PaneToolbar(c.Key("draft-type"), func() {
-		paneSelect(c, theme, locales.WorkspaceWebsocketClientDraftType(), &state.DraftType, &p.draftChoice, options)
-	}, func() {
-		if !binary {
-			widgets.WordWrapButton(c, theme, p.draft)
-		}
-	})
-	widgets.PaneContent(c.Key("draft"), func() {
-		ui.Box(c.Key("draft-content")).Fill().MinHeight(0).Children(func() {
-			if binary {
-				p.editor.fileControl(c, theme, p.key+":draft", &state.DraftFile, &p.fileGuard)
-			} else {
-				p.draft.Build(c, theme, p.editor.Data.Settings.CodeFont())
-			}
-			ui.Box(c.Key("send-position")).Absolute().Right(20).Bottom(12).Children(func() {
-				button := nui.Button(c.Key("send-message"), theme, "", nui.ButtonOptions{Size: nui.XL, Square: true, Leading: lucide.Send(), AccessibleLabel: locales.WorkspaceWebsocketClientSendMessage(), Disabled: !p.canSend() || state.IsSendingMessage, Loading: state.IsSendingMessage}).Radius(100)
-				if p.canSend() && !state.IsSendingMessage {
-					button.OnClick(p.send)
-				}
-				nui.Tooltip(c, theme, button, locales.WorkspaceWebsocketClientSendMessage(), nui.TooltipOptions{Kbds: p.editor.kbds(shortcuts.RequestEditorSend)})
+	kind := bindField(&p.requestRows, &state.DraftType)
+	binary := func() bool { return kind.Get() == draftTypeBinaryFile }
+	widgets.PaneToolbar(func() {
+		paneSelect(theme, locales.WorkspaceWebsocketClientDraftType, kind, options)
+	}, func() { ui.Show(func() bool { return !binary() }, func() { widgets.WordWrapButton(theme, p.draft) }) })
+	widgets.PaneContent(func() {
+		ui.Box().Key("draft-content").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+			ui.Show(binary, func() { p.editor.fileControl(theme, &p.requestRows, p.key+":draft", &state.DraftFile, &p.fileGuard) }, func() {
+				p.draft.Build(theme, p.editor.Data.Settings.CodeFont)
+			})
+			ui.Box().Key("send-position").Style(s.Position(s.Absolute), s.Right(20), s.Bottom(12)).Children(func() {
+				button := nui.Button(theme, "", func() nui.ButtonOptions {
+					p.observe()
+					p.activity()
+					return nui.ButtonOptions{Size: nui.XL, Square: true, Leading: lucide.Send(), AccessibleLabel: locales.WorkspaceWebsocketClientSendMessage(),
+						Disabled: !p.canSend() || state.IsSendingMessage, Loading: state.IsSendingMessage,
+						Decoration: nui.Decoration{Slots: nui.Slots{nui.Root: s.Radius(100)}}}
+				}).OnClick(p.send)
+				nui.Tooltip(theme, button, locales.WorkspaceWebsocketClientSendMessage, func() nui.TooltipOptions { return nui.TooltipOptions{Kbds: p.editor.kbds(shortcuts.RequestEditorSend)} })
 			})
 		})
 	})
 }
 
-func (p *socketPane) settingsPane(c *ui.Context, theme nui.Theme) {
+func (p *socketPane) settingsPane(theme nui.Theme) {
 	settings := &p.state.Settings
-	settingsContent(c, theme, locales.WorkspaceWebsocketClientSettings(), func() {
-		proxySettings(c, theme, &settings.ProxyMode, &settings.CustomProxy, &p.proxyChoice)
-		settingRow(c, theme, "skip-tls", locales.WorkspaceHttpRequestSkipVerifyTls(), func() {
-			nui.Switch(c.Key("switch"), theme, &settings.SkipVerifyTLS, nui.SwitchOptions{Size: nui.SM}).Label(locales.WorkspaceHttpRequestSkipVerifyTls())
-		})
-		selectRow(c, theme, "tls", locales.WorkspaceHttpRequestTlsFingerprint(), &settings.TLSClientHelloID, &p.tlsChoice, tlsProfileOptions, nil)
-		p.timeout.build(c, theme, "timeout", locales.WorkspaceHttpRequestRequestTimeout(), locales.WorkspaceHttpRequestRequestTimeoutPlaceholder(), &settings.TimeoutMs, 0, 100)
+	settingsContent(theme, locales.WorkspaceWebsocketClientSettings, func() {
+		p.proxySettings(theme, &settings.ProxyMode, &settings.CustomProxy)
+		p.tlsSettings(theme, &settings.SkipVerifyTLS, &settings.TLSClientHelloID)
+		p.timeoutField(theme, &settings.TimeoutMs)
 	})
 }
 
@@ -312,55 +322,83 @@ func (p *socketPane) statusColor() nui.Color {
 	}
 }
 
-func (p *socketPane) rightPanel(c *ui.Context, theme nui.Theme) {
+func (p *socketPane) rightPanel(theme nui.Theme) {
 	state := p.state
-	fields := logic.EditableRowsToHeaderFields(state.ResponseHeaders)
-	hasCookies := logic.HasCookieHeader(fields, "set-cookie")
-	hasResult := state.ConnectionStatus != socketStatusIdle || len(fields) > 0 || len(state.Messages) > 0 || state.ResponseError != ""
-	failed := state.ConnectionStatus == socketStatusError
-	ui.Column(c.Key("right-panel")).Fill().MinHeight(0).Children(func() {
-		switch {
-		case state.ConnectionStatus == socketStatusConnecting:
-			ui.Column(c).Fill().Center().Gap(8).Children(func() {
-				widgets.Spinner(c, theme)
-				ui.Text(c, locales.WorkspaceWebsocketClientConnectionStatusConnecting()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-			})
-			return
-		case !hasResult:
-			emptyPane(c, theme, lucide.Link2Off(), locales.WorkspaceHttpRequestRequestNotStarted(), "")
-			return
-		case state.ConnectionStatus == socketStatusCancelled:
-			emptyPane(c, theme, lucide.CircleStop(), locales.WorkspaceWebsocketClientConnectionCancelledTitle(), locales.WorkspaceWebsocketClientConnectionCancelledDescription())
-			return
+	type result struct {
+		status           logic.WebSocketConnectionStatus
+		session, problem string
+		hasResult        bool
+		response         *logic.EditableRow
+		count            int
+	}
+	current := func() result {
+		p.activity()
+		p.observe()
+		r := result{status: state.ConnectionStatus, session: state.SessionID, problem: state.ResponseError, count: len(state.ResponseHeaders)}
+		if r.count > 0 {
+			r.response = &state.ResponseHeaders[0]
 		}
-		visible := state.ActiveRightTab
-		switch {
-		case failed:
-			visible = socketTabResponseError
-		case visible == socketTabResponseError, visible == socketTabResponseCookies && !hasCookies:
-			visible = socketTabResponseHeaders
-		}
-		p.rightTabs(c, theme, visible, failed, hasCookies, fields)
-		ui.Column(c.Key(visible)).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-			switch visible {
-			case socketTabResponseError:
-				details := state.ResponseError
-				if details == "" {
-					details = locales.WorkspaceWebsocketClientConnectionStatusError()
+		r.hasResult = r.status != socketStatusIdle || r.count > 0 || len(state.Messages) > 0 || r.problem != ""
+		return r
+	}
+	ui.Column().Key("right-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		ui.DynamicOn(current, func(model result) {
+			fields := logic.EditableRowsToHeaderFields(state.ResponseHeaders)
+			hasCookies := logic.HasCookieHeader(fields, "set-cookie")
+			hasResult := model.hasResult
+			failed := model.status == socketStatusError
+			ui.Dynamic(func() {
+				switch {
+				case state.ConnectionStatus == socketStatusConnecting:
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+						widgets.Spinner(theme)
+						ui.Text(locales.WorkspaceWebsocketClientConnectionStatusConnecting).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
+					})
+					return
+				case !hasResult:
+					emptyPane(theme, lucide.Link2Off(), locales.WorkspaceHttpRequestRequestNotStarted(), "")
+					return
+				case state.ConnectionStatus == socketStatusCancelled:
+					emptyPane(theme, lucide.CircleStop(), locales.WorkspaceWebsocketClientConnectionCancelledTitle(), locales.WorkspaceWebsocketClientConnectionCancelledDescription())
+					return
 				}
-				errorCard(c, theme, p.editor, locales.WorkspaceWebsocketClientResponseErrorTitle(), locales.WorkspaceWebsocketClientResponseErrorDescription(), locales.WorkspaceWebsocketClientResponseErrorSummary(), details, locales.WorkspaceWebsocketClientCopyResponseErrorSummary(), locales.WorkspaceWebsocketClientResponseErrorSummaryCopied())
-			case socketTabResponseCookies:
-				p.cookiesView.Build(c, theme, fields)
-			case socketTabResponse:
-				p.stream.Build(c, theme, false)
-			default:
-				fieldsPane(c, theme, p.editor, locales.WorkspaceHttpRequestResponseHeaderList(), fields, "", locales.DetailCopyResponseHeadersJson(), locales.DetailCopyResponseHeadersText(), locales.DetailResponseHeadersCopiedJson(), locales.DetailResponseHeadersCopiedText())
-			}
+				selected := widgets.EditValue(func() string {
+					p.observe()
+					p.activity()
+					visible := state.ActiveRightTab
+					switch {
+					case failed:
+						return socketTabResponseError
+					case visible == socketTabResponseError, visible == socketTabResponseCookies && !hasCookies:
+						return socketTabResponseHeaders
+					}
+					return visible
+				}, func(id string) { state.ActiveRightTab = id })
+				p.rightTabs(theme, selected, failed, hasCookies, fields)
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+					ui.Dynamic(func() {
+						switch selected.Get() {
+						case socketTabResponseError:
+							details := state.ResponseError
+							if details == "" {
+								details = locales.WorkspaceWebsocketClientConnectionStatusError()
+							}
+							errorCard(theme, p.editor, locales.WorkspaceWebsocketClientResponseErrorTitle(), locales.WorkspaceWebsocketClientResponseErrorDescription(), locales.WorkspaceWebsocketClientResponseErrorSummary(), details, locales.WorkspaceWebsocketClientCopyResponseErrorSummary(), locales.WorkspaceWebsocketClientResponseErrorSummaryCopied())
+						case socketTabResponseCookies:
+							p.cookiesView.Build(theme, fields)
+						case socketTabResponse:
+							p.stream.Build(theme, nil)
+						default:
+							fieldsPane(theme, p.editor, locales.WorkspaceHttpRequestResponseHeaderList(), fields, "", locales.DetailCopyResponseHeadersJson(), locales.DetailCopyResponseHeadersText(), locales.DetailResponseHeadersCopiedJson(), locales.DetailResponseHeadersCopiedText())
+						}
+					})
+				})
+			})
 		})
 	})
 }
 
-func (p *socketPane) rightTabs(c *ui.Context, theme nui.Theme, visible string, failed, hasCookies bool, fields []logic.HeaderField) {
+func (p *socketPane) rightTabs(theme nui.Theme, selected *ui.Signal[string], failed, hasCookies bool, fields []logic.HeaderField) {
 	state := p.state
 	var items []nui.TabItem
 	if failed {
@@ -372,17 +410,10 @@ func (p *socketPane) rightTabs(c *ui.Context, theme nui.Theme, visible string, f
 		}
 		items = append(items, nui.TabItem{ID: socketTabResponse, Label: locales.WorkspaceWebsocketClientResponse()})
 	}
-	// As the HTTP response's tabs: a click lands after the build, so
-	// OnChange records it.
-	p.rightTab = visible
-	widgets.TabStrip(c.Key("right-head"), theme, &p.rightTab, items, widgets.TabStripOptions{
-		Label: locales.WorkspaceWebsocketClientResponse(), PaddingX: 10, Trailing: func() {
-			nui.Badge(c.Key("count"), theme, strconv.Itoa(len(state.Messages)), nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft})
-			nui.Badge(c.Key("status"), theme, p.statusLabel(), nui.BadgeOptions{Color: p.statusColor(), Variant: nui.Soft})
+	widgets.TabStrip(theme, selected, items, widgets.TabStripOptions{
+		Label: locales.WorkspaceWebsocketClientResponse, PaddingX: 10, Trailing: func() {
+			nui.Badge(theme, func() string { p.activity(); return strconv.Itoa(len(state.Messages)) }, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft})
+			nui.Badge(theme, p.statusLabel, nui.BadgeOptions{Color: p.statusColor(), Variant: nui.Soft})
 		},
-		OnChange: func(id string) { state.ActiveRightTab = id },
 	})
-	if p.rightTab != visible {
-		state.ActiveRightTab = p.rightTab
-	}
 }

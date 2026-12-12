@@ -875,3 +875,76 @@ func benchmarkHTTPStreamAppend(b *testing.B, binary bool, size int) {
 		b.Fatalf("body size = %d, want %d", len(body), size)
 	}
 }
+
+func TestClearingOneExecutionKeepsOtherPendingAndPostedConsoleEntries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newWorkspaceHarness(t)
+		var logs serviceruntime.Topic[logic.PluginLogEntry]
+		defer h.store.ConnectPluginLogs(&logs)()
+		one, two := h.logTab("a"), h.logTab("b")
+		for id := range 2 {
+			for _, execution := range []string{"a", "b"} {
+				logs.Publish(logic.PluginLogEntry{EventID: uint64(id + 1), ExecutionID: execution})
+			}
+			if id == 0 {
+				time.Sleep(runtime.CoalesceInterval)
+				synctest.Wait()
+			}
+		}
+		h.store.ClearScriptConsole(h.store.Tabs[1].Key)
+		h.window.Drain()
+		h.flushLogs()
+		if len(one.ScriptConsoleEntries) != 0 {
+			t.Fatal("cleared output returned")
+		}
+		requireConsole(t, two.ScriptConsoleEntries, 1, 2)
+	})
+}
+
+type pausedSave struct {
+	SavedRequestBackend
+	started, release chan struct{}
+}
+
+func (p pausedSave) SaveHTTPRequest(_, name string, request *apicollectionservice.SavedHTTPRequest) (*apicollectionservice.APICollectionRequest, error) {
+	close(p.started)
+	<-p.release
+	return &apicollectionservice.APICollectionRequest{ID: "new", Name: name, HTTP: request}, nil
+}
+
+func TestSaveWhileEditingUsesTheSubmittedDraftAsBaseline(t *testing.T) {
+	h := newWorkspaceHarness(t)
+	save := pausedSave{started: make(chan struct{}), release: make(chan struct{})}
+	h.store.saved = save
+	key := h.store.CreateHTTPRequestTab(logic.DraftNew, nil)
+	tab := h.store.FindTab(key)
+	state := tab.HTTP
+	state.URL = "https://submitted.test/"
+	state.Headers = logic.SynchronizeRequestRouteHeaders([]logic.EditableRow{{Key: "X-Name", Value: "original", Enabled: true}}, logic.ProtocolAuto, state.URL)
+	var result *apicollectionservice.APICollectionRequest
+	h.store.SaveTabAsAPI(key, "", "one", func(req *apicollectionservice.APICollectionRequest, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		result = req
+	})
+	<-save.started
+	state.URL = "https://changed.test/"
+	state.Headers = logic.SynchronizeRequestRouteHeaders(state.Headers, logic.ProtocolAuto, state.URL)
+	state.Headers[1].Value = "changed"
+	h.store.DraftChanged(key)
+	close(save.release)
+	h.settle()
+	if result == nil || result.HTTP.URL != "https://submitted.test/" || result.HTTP.Headers[1].Value != "original" {
+		t.Fatalf("saved %+v", result)
+	}
+	if state.URL != "https://changed.test/" || state.Headers[1].Value != "changed" || !h.store.IsDirty(key) || tab.APIID != "new" {
+		t.Fatal("save overwrote a newer edit or marked it clean")
+	}
+	state.URL = "https://submitted.test/"
+	state.Headers = logic.SynchronizeRequestRouteHeaders(state.Headers, logic.ProtocolAuto, state.URL)
+	state.Headers[1].Value = "original"
+	if h.store.IsDirty(key) {
+		t.Fatal("restoring submitted data did not remove dirty marker")
+	}
+}

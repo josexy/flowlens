@@ -22,6 +22,7 @@ func TestResponseFormViews(t *testing.T) {
 	}
 	state.ActiveResponseTab = logic.ResponseTabBody
 	state.Response = response("application/x-www-form-urlencoded", "access_token=abc&token_type=bearer", false)
+	f.publish()
 	f.settle()
 	for _, text := range []string{locales.DetailForm(), "access_token", "abc", "token_type", "bearer"} {
 		if !f.tester.HasText(text) {
@@ -33,6 +34,7 @@ func TestResponseFormViews(t *testing.T) {
 		"--b\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"C:\\fakepath\\me.png\"\r\nContent-Type: image/png\r\n\r\n" + image + "\r\n" +
 		"--b\r\nContent-Disposition: form-data; name=\"notes\"; filename=\"notes.txt\"\r\nContent-Type: text/plain\r\n\r\nfirst line\nsecond line\r\n--b--\r\n"
 	state.Response = response("multipart/form-data; boundary=b", body, true)
+	f.publish()
 	f.settle()
 	for _, text := range []string{locales.DetailMultipart(), "title", "Hello", "notes.txt"} {
 		if !f.tester.HasText(text) {

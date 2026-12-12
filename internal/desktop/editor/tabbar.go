@@ -2,9 +2,9 @@ package editor
 
 import (
 	"slices"
-	"strconv"
-	"strings"
 	"time"
+
+	s "github.com/egoist/mygo/style"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -33,240 +33,262 @@ type tabDrag struct {
 	width float32
 	// scrolled is how far the strip was scrolled when the drag began.
 	scrolled float32
+	offset   float32
+}
+
+// tabStrip holds only mounted geometry. Drag cancellation cannot reorder
+// a tab after the strip or one of its targets has been replaced.
+type tabStrip struct {
+	*Editor
+	strip  ui.Element
+	widths map[string]float32
+	drag   *ui.Signal[tabDrag]
+	reveal uint64
 }
 
 // TabBar builds the strip of workspace tabs.
-func (e *Editor) TabBar(c *ui.Context, theme nui.Theme) {
+func (e *Editor) TabBar(theme nui.Theme) {
 	e.declareShortcuts()
-	e.prune()
-	workspace := e.Data.Workspace
-	bar := ui.Row(c.Key("workspace-tabs")).FillWidth().Height(max(tabBarHeight, apptheme.TextSize(c, 14)*1.5+8)).Shrink(0).AlignItems(ui.Stretch)
-	bar.Background(theme.Background).BorderWidth(0, 0, 1, 0).BorderColor(theme.Border)
-	bar.Children(func() {
-		if e.tabScroll.X > 0 {
-			e.scrollButton(c, theme, "tabs-left", lucide.ChevronLeft(), -tabScrollStep)
-		}
-		// The strip is as wide as its tabs, so the new tab button follows them.
-		strip := widgets.HorizontalWheel(c, ui.ScrollHorizontal(c.Key("tab-scroll")).Shrink(1).MinWidth(0).FillHeight().Scrollbars(false), &e.tabScroll, func() {
-			// The user scrolling the strip ends bringing the active tab
-			// into view.
-			e.revealUntil = time.Time{}
-		})
-		e.strip = strip.Bounds()
-		strip.Children(func() {
-			ui.Row(c).FillHeight().Children(func() {
-				for index, tab := range workspace.Tabs {
-					e.tab(c, theme, index, tab)
-				}
-				e.tabMenus.Sweep()
+	c := ui.Current()
+	ws := e.Data.Workspace
+	bar := &tabStrip{Editor: e, widths: map[string]float32{}, drag: ui.NewSignal(tabDrag{})}
+	scroll := e.tabScroll
+	ui.Row().Key("workspace-tabs").Style(s.Width(s.Fill), s.Height(func() float32 { return max(tabBarHeight, apptheme.TextSize(c, 14)*1.5+8) }),
+		s.NoShrink(true), s.Align(s.Stretch), s.BorderWidth(0, 0, 1, 0), theme.Style(func(t nui.Tokens) s.Attr { return s.Of(s.Background(t.Background), s.BorderColor(t.Border)) })).Children(func() {
+		ui.Show(func() bool { return scroll.X() > 0 }, func() { bar.scrollButton(theme, "tabs-left", lucide.ChevronLeft(), -tabScrollStep) })
+		bar.strip = widgets.HorizontalWheel(ui.ScrollView().Key("tab-scroll").Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill)).Scrollbars(false), scroll, func() { bar.reveal++ })
+		bar.strip.Children(func() {
+			ui.Row().Style(s.Height(s.Fill)).Children(func() {
+				tabs := ui.NewMemoFunc(func() []*logic.WorkspaceTab { ws.Observe(); return ws.Tabs }, slices.Equal)
+				ui.WatchFunc(tabs.Get, func(_, _ []*logic.WorkspaceTab) { bar.drag.Set(tabDrag{}) }, nil)
+				ui.For(tabs, func(tab *logic.WorkspaceTab) string { return tab.Key }, func(tab *logic.WorkspaceTab) { bar.tab(theme, tab) })
 			})
 		})
-		if e.tabScroll.X < e.tabScroll.MaxX {
-			e.scrollButton(c, theme, "tabs-right", lucide.ChevronRight(), tabScrollStep)
-		}
-		e.newButton(c, theme)
+		ui.Show(func() bool { return scroll.X() < scroll.MaxX() }, func() { bar.scrollButton(theme, "tabs-right", lucide.ChevronRight(), tabScrollStep) })
+		e.newButton(theme)
 	})
 	if e.Host.Dialogs != nil {
-		e.Host.Dialogs(c, theme)
+		e.Host.Dialogs(theme)
 	}
 }
 
-// tabStripButton is a full-height icon button of the tab strip.
-func tabStripButton(c *ui.Context, theme nui.Theme, key, label string, icon *ui.SVG, width float32) ui.Element {
-	button := ui.ButtonBase(c.Key(key)).Width(width).FillHeight().Shrink(0).Center().Label(label)
-	color := theme.Muted
-	if button.Hovered() || button.Pressed() || button.FocusVisible() {
-		button.Background(theme.Elevated)
-		color = theme.Text
-	}
-	button.Children(func() { ui.Icon(c, icon).Size(14, 14).TextColor(color) })
+func tabStripButton(theme nui.Theme, key string, label func() string, icon *ui.SVG, width float32) ui.Element {
+	button := ui.ButtonBase().Key(key).Style(s.Width(width), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+		theme.Style(func(t nui.Tokens) s.Attr {
+			highlight := s.Of(s.Background(t.Elevated), s.TextColor(t.Text))
+			return s.Of(s.TextColor(t.Muted), s.Hover(highlight), s.Pressed(highlight), s.FocusVisible(highlight))
+		})).Label(label)
+	button.Children(func() { ui.Icon(icon).Style(s.Width(14), s.Height(14)) })
 	return button
 }
 
-func (e *Editor) scrollButton(c *ui.Context, theme nui.Theme, key string, icon *ui.SVG, delta float32) {
-	button := tabStripButton(c, theme, key, key, icon, 26)
-	if delta < 0 {
-		button.BorderWidth(0, 1, 0, 0)
-	} else {
-		button.BorderWidth(0, 1, 0, 1)
+func (b *tabStrip) scrollButton(theme nui.Theme, key string, icon *ui.SVG, delta float32) {
+	button := tabStripButton(theme, key, func() string { return key }, icon, 26)
+	var left float32
+	if delta > 0 {
+		left = 1
 	}
-	button.BorderColor(theme.Border).OnClick(func() { e.tabScroll.ScrollTo(max(0, e.tabScroll.X+delta), e.tabScroll.Y, ui.Smooth) })
+	button.Style(s.BorderWidth(0, 1, 0, left), s.BorderColor(func() s.Color { return theme.Get().Border })).OnClick(func() {
+		b.reveal++
+		b.tabScroll.ScrollTo(max(0, b.tabScroll.X()+delta), b.tabScroll.Y(), ui.Smooth)
+	})
 }
 
-func (e *Editor) newButton(c *ui.Context, theme nui.Theme) {
-	workspace := e.Data.Workspace
-	// DropdownMenu opens and closes the menu on the button's click itself;
-	// toggling it here as well would undo each click.
-	anchor := tabStripButton(c, theme, "tabs-new", locales.WorkspaceTabBarNew(), lucide.Plus(), 30)
-	widgets.DropdownMenu(c.Key("tabs-new-menu"), theme, anchor, &e.newMenu, func() []nui.MenuItem {
+func (e *Editor) newButton(theme nui.Theme) {
+	ws := e.Data.Workspace
+	anchor := tabStripButton(theme, "tabs-new", locales.WorkspaceTabBarNew, lucide.Plus(), 30)
+	widgets.DropdownMenu(theme, anchor, e.newMenu, func() []nui.MenuItem {
 		return []nui.MenuItem{
-			{ID: "http", Label: locales.WorkspaceTabBarNewHttp(), Shortcut: e.menuShortcut(shortcuts.WorkspaceNewHTTPRequest), OnSelect: func() { workspace.CreateHTTPRequestTab(logic.DraftNew, nil) }},
-			{ID: "ws", Label: locales.WorkspaceTabBarNewWs(), Shortcut: e.menuShortcut(shortcuts.WorkspaceNewWebSocket), OnSelect: func() { workspace.CreateWebSocketClientTab(logic.DraftNew, nil) }},
+			{ID: "http", Label: locales.WorkspaceTabBarNewHttp(), Shortcut: e.menuShortcut(shortcuts.WorkspaceNewHTTPRequest), OnSelect: func() { ws.CreateHTTPRequestTab(logic.DraftNew, nil) }},
+			{ID: "ws", Label: locales.WorkspaceTabBarNewWs(), Shortcut: e.menuShortcut(shortcuts.WorkspaceNewWebSocket), OnSelect: func() { ws.CreateWebSocketClientTab(logic.DraftNew, nil) }},
 		}
-	}, nui.MenuOptions{Label: locales.WorkspaceTabBarNew(), Placement: nui.Set(nui.BottomEnd)}, e.menuShortcut(shortcuts.WorkspaceNewHTTPRequest), e.menuShortcut(shortcuts.WorkspaceNewWebSocket))
+	}, func() nui.MenuOptions {
+		return nui.MenuOptions{Label: locales.WorkspaceTabBarNew(), Placement: nui.Set(nui.BottomEnd)}
+	})
 }
 
-func (e *Editor) tab(c *ui.Context, theme nui.Theme, index int, tab *logic.WorkspaceTab) {
-	workspace := e.Data.Workspace
-	active := workspace.ActiveKey == tab.Key
-	title := DisplayTitle(tab)
-	// A dropped tab takes a new key, so it shows in its new place at once
-	// rather than gliding from where it was let go.
-	box := ui.Row(c.Key(tab.Key + "#" + strconv.Itoa(e.dropped[tab.Key]))).MinWidth(tabMinWidth).MaxWidth(tabMaxWidth).FillHeight().Shrink(0).AlignItems(ui.Center).Role(ui.RoleTab).Label(title)
-	box.BorderWidth(0, 1, 0, 0).BorderColor(theme.Border)
-	hovered := box.Hovered()
-	switch {
-	case active:
-		box.Background(theme.Background)
-	case hovered:
-		box.Background(theme.Elevated.Alpha(0.82))
-	}
-	if active {
-		e.reveal(c, box, tab.Key)
-	}
+func (b *tabStrip) tab(theme nui.Theme, tab *logic.WorkspaceTab) {
+	ws := b.Data.Workspace
+	key := tab.Key
+	active := ui.NewMemo(func() bool { ws.Observe(); return ws.ActiveKey == key })
+	index := func() int { return slices.Index(ws.Tabs, tab) }
+	title := func() string { ws.Observe(); ws.ObserveDraft(key); return DisplayTitle(tab) }
+	box := ui.Row().Key(key).Group().Role(ui.RoleTab).Label(title).AccessSelected(active).Style(
+		s.MinWidth(tabMinWidth), s.MaxWidth(tabMaxWidth), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(0, 1, 0, 0),
+		theme.Style(func(t nui.Tokens) s.Attr {
+			bg := s.Hover(s.Background(t.Elevated.Alpha(.82)))
+			if active.Get() {
+				bg = s.Background(t.Background)
+			}
+			drag := b.drag.Get()
+			if drag.key == key {
+				return s.Of(s.BorderColor(t.Border), s.Background(t.Background), s.ZIndex(1), s.Opacity(.92), s.Translate(drag.offset, 0))
+			}
+			if drag.key != "" {
+				return s.Of(s.BorderColor(t.Border), bg, s.Translate(drag.slide(index()), 0))
+			}
+			return s.Of(s.BorderColor(t.Border), bg)
+		}))
+	ui.Watch(box.Size().Get, func(size, _ ui.Size) {
+		if size.Width > 0 {
+			b.widths[key] = size.Width
+		}
+	})
+	ui.OnCleanup(func() { delete(b.widths, key) })
+	c := ui.Current()
+	ui.Watch(active.Get, func(on, _ bool) {
+		if !on {
+			return
+		}
+		b.reveal++
+		epoch := b.reveal
+		options := ui.ScrollIntoViewOptions{NearestContainer: true}
+		box.ScrollIntoView(options)
+		// The first scroll can introduce a scroll button and shrink the strip.
+		ui.OnCleanup(c.After(32*time.Millisecond, func() {
+			if epoch == b.reveal && box.Valid() && active.Peek() {
+				box.ScrollIntoView(options)
+			}
+		}))
+	})
 	if tab.Closable {
-		e.dragTab(c, theme, box, index, tab.Key)
-	} else if shift := e.slide(index); shift != 0 {
-		box.Translate(shift, 0)
+		b.dragTab(box, tab)
+	} else {
+		box.OnClick(func() { ws.Activate(key) })
 	}
-	// A press the drag took is no click: one that does not move activates.
-	box.OnClick(func() { workspace.Activate(tab.Key) })
 	box.Children(func() {
-		if active {
-			// Absolute insets start inside the border; cover the right divider too.
-			ui.Box(c.Key("active-line")).Absolute().Top(0).Left(0).Right(-1).Height(2).Background(theme.Primary).IgnoreInput(true)
-		}
-		iconColor := theme.Muted.Alpha(0.72)
-		if active {
-			iconColor = theme.Toned
-		}
-		ui.Row(c).Grow(1).Basis(0).MinWidth(0).FillHeight().AlignItems(ui.Center).Gap(6).PaddingX(8).Children(func() {
-			ui.Icon(c, tabIcon(tab.Type)).Size(14, 14).Shrink(0).TextColor(iconColor)
-			ui.Text(c, title).SingleLine().Shrink(1).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).FontWeight(500).TextColor(theme.Toned)
+		ui.Show(active, func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(-1), s.Height(2), s.Background(func() s.Color { return theme.Get().Primary })).IgnoreInput(true)
 		})
-		if tab.Closable && workspace.IsDirty(tab.Key) {
-			dot := ui.Box(c.Key("dirty")).Size(6, 6).Shrink(0).Radius(3).Margin(0, 4, 0, 0).Background(theme.Primary).Label(locales.WorkspaceTabBarUnsavedChanges())
-			nui.Tooltip(c, theme, dot, locales.WorkspaceTabBarUnsavedChanges(), nui.TooltipOptions{})
-		}
+		ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Padding(0, 8)).Children(func() {
+			ui.Icon(tabIcon(tab.Type)).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(func() s.Color {
+				t := theme.Get()
+				if active.Get() {
+					return t.Toned
+				}
+				return t.Muted.Alpha(.72)
+			}))
+			ui.Text(title).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), apptheme.FontSize(14), s.FontWeight(500), s.TextColor(func() s.Color { return theme.Get().Toned }))
+		})
 		if tab.Closable {
-			e.closeButton(c, theme, tab, title, active || hovered)
+			ui.Show(func() bool { ws.ObserveDraft(key); return ws.IsDirty(key) }, func() {
+				dot := ui.Box().Style(s.Width(6), s.Height(6), s.NoShrink(true), s.Radius(3), s.Margin(0, 4, 0, 0), s.Background(func() s.Color { return theme.Get().Primary })).Label(locales.WorkspaceTabBarUnsavedChanges)
+				nui.Tooltip(theme, dot, locales.WorkspaceTabBarUnsavedChanges, nui.TooltipOptions{})
+			})
+			closeButton := ui.ButtonBase().Style(s.Width(18), s.Height(18), s.NoShrink(true), s.Radius(9), s.Margin(0, 6, 0, 0), s.Align(s.Center), s.Justify(s.Center),
+				theme.Style(func(t nui.Tokens) s.Attr {
+					var opacity float32
+					if active.Get() {
+						opacity = .72
+					}
+					hover := s.Of(s.Background(t.Accented), s.TextColor(t.Text), s.Opacity(1))
+					return s.Of(s.TextColor(t.Muted), s.Opacity(opacity), s.GroupHover(s.Opacity(.72)), s.FocusVisible(s.Opacity(.72)), s.Hover(hover), s.Pressed(hover))
+				})).Label(func() string { return locales.CommonClose() + " " + title() }).OnClick(func() { b.closeWithPrompt(key) })
+			closeButton.Children(func() { ui.Icon(lucide.X()).Style(s.Width(12), s.Height(12)) })
+			nui.Tooltip(theme, closeButton, locales.CommonClose, nui.TooltipOptions{})
 		}
 	})
-	menu := e.tabMenus.For(tab.Key)
-	var menuTabs strings.Builder
-	if menu.Open {
-		for _, entry := range workspace.Tabs {
-			menuTabs.WriteString(entry.Key)
-			menuTabs.WriteByte(0)
+	widgets.ContextMenu(theme, box, nil, func() []nui.MenuItem {
+		ws.Observe()
+		i := index()
+		if i < 0 {
+			return nil
 		}
-	}
-	widgets.ContextMenu(c.Key("menu:"+tab.Key), theme, box, menu, func() []nui.MenuItem { return e.tabMenuItems(index, tab) }, nui.MenuOptions{Label: title}, menuTabs.String(), tab, index, e.canSaveCapture(), e.menuShortcut(shortcuts.AppSave), e.menuShortcut(shortcuts.WorkspaceCloseTab))
+		return b.tabMenuItems(i, tab)
+	}, func() nui.MenuOptions { return nui.MenuOptions{Label: title()} })
 }
 
-// revealTime bounds how long a newly active tab is brought into view.
-const revealTime = 2 * time.Second
-
-// reveal brings the active tab fully into view, by the least scrolling, as
-// 1.0.5's scrollIntoView({inline: 'nearest'}), however it became active. The
-// scroll buttons come and go as the strip scrolls, which moves where the tab
-// must scroll to, so it is revealed until it shows whole and the strip rests,
-// or the user scrolls the strip.
-func (e *Editor) reveal(c *ui.Context, box ui.Element, key string) {
-	now := c.Now()
-	if e.revealed != key {
-		e.revealed, e.revealUntil = key, now.Add(revealTime)
-		if e.tabScroll.Scrolling() {
-			// Turn a glide toward a tab active before back to where the
-			// strip is.
-			e.tabScroll.ScrollTo(e.tabScroll.X, e.tabScroll.Y, ui.Smooth)
-		}
-	}
-	if !now.Before(e.revealUntil) {
-		return
-	}
-	tab, strip := box.Bounds(), e.strip
-	if tab.W <= 0 || strip.W <= 0 {
-		return
-	}
-	var delta float32
-	switch {
-	case tab.X < strip.X:
-		delta = tab.X - strip.X
-	case tab.X+tab.W > strip.X+strip.W:
-		delta = min(tab.X+tab.W-strip.X-strip.W, tab.X-strip.X)
-	}
-	switch {
-	case delta < -0.5 || delta > 0.5:
-		e.tabScroll.ScrollTo(max(0, e.tabScroll.X+delta), e.tabScroll.Y, ui.Smooth)
-	case !e.tabScroll.Scrolling():
-		e.revealUntil = time.Time{}
-	}
-}
-
-// closeButton shows on the active tab and the tab under the pointer.
-func (e *Editor) closeButton(c *ui.Context, theme nui.Theme, tab *logic.WorkspaceTab, title string, shown bool) {
-	button := ui.ButtonBase(c.Key("close")).Size(18, 18).Shrink(0).Radius(9).Margin(0, 6, 0, 0).Center().
-		Label(locales.CommonClose() + " " + title)
-	color := theme.Muted
-	background := ui.Color{}
-	opacity := float32(0)
-	switch {
-	case button.Hovered() || button.Pressed():
-		background = theme.Accented
-		color, opacity = theme.Text, 1
-	case shown || button.FocusVisible():
-		opacity = 0.72
-	}
-	button.Opacity(opacity).OnClick(func() { e.closeWithPrompt(tab.Key) })
-	button.Children(func() {
-		// Keep the hit area while reducing the circle; its even inset also
-		// keeps the icon centered on the pixel grid at 150% display scale.
-		ui.Box(c).Size(16, 16).Shrink(0).Radius(8).Background(background).Center().Children(func() {
-			ui.Icon(c, lucide.X()).Size(12, 12).Shrink(0).TextColor(color)
-		})
-	})
-	nui.Tooltip(c, theme, button, locales.CommonClose(), nui.TooltipOptions{})
-}
-
-// tabEdgeScroll is how far the strip scrolls in a frame while a dragged tab
-// is at its edge, and tabEdge how near the edge that starts.
 const (
 	tabEdgeScroll float32 = 8
 	tabEdge       float32 = 32
 )
 
-// dragTab lets the pointer drag a tab along the strip, as 1.0.5 did: the tab
-// follows the pointer, its neighbors slide aside to open the slot it would
-// drop in, and the strip scrolls while the tab is at its edge. Letting go
-// moves the tab there; the Capture tab stays first.
-func (e *Editor) dragTab(c *ui.Context, theme nui.Theme, box ui.Element, index int, key string) {
-	box.Draggable(nil, ui.DraggableOptions{Axis: ui.Horizontal, Snap: func(ui.Point) ui.Point { return ui.Point{} }})
-	if bounds := box.Bounds(); bounds.W > 0 && e.drag.key != key {
-		e.widths[key] = bounds.W
-	}
-	if !box.Dragging() {
-		if e.drag.key == key {
-			e.drop()
-		} else if shift := e.slide(index); shift != 0 {
-			box.Translate(shift, 0)
+// dragTab keeps the pointer over the same tab as the strip scrolls.
+// A release without movement activates the tab. Cancellation never does.
+func (b *tabStrip) dragTab(box ui.Element, tab *logic.WorkspaceTab) {
+	c := ui.Current()
+	var origin, left, delta float32
+	var held, moved bool
+	var stop func()
+	cancel := func() {
+		held = false
+		if stop != nil {
+			stop()
+			stop = nil
 		}
-		return
 	}
-	if e.drag.key != key {
-		e.drag = tabDrag{key: key, from: index, target: index, width: e.widths[key], scrolled: e.tabScroll.X}
+	ui.OnCleanup(cancel)
+	var track func()
+	track = func() {
+		if stop != nil {
+			stop()
+			stop = nil
+		}
+		drag := b.drag.Peek()
+		if !held || drag.key != tab.Key || !box.Valid() || !b.strip.Valid() {
+			return
+		}
+		drag.offset = delta + b.tabScroll.X() - drag.scrolled
+		drag.target = b.dropTarget(drag, drag.offset)
+		b.drag.Set(drag)
+		strip := b.strip.Bounds()
+		var step float32
+		switch {
+		case left+delta+drag.width > strip.X+strip.W-tabEdge:
+			step = tabEdgeScroll
+		case left+delta < strip.X+tabEdge:
+			step = -tabEdgeScroll
+		}
+		if step != 0 && widgets.ScrollStripBy(b.tabScroll, step) {
+			stop = c.After(16*time.Millisecond, track)
+		}
 	}
-	// The tab stays under the pointer as the strip scrolls under it.
-	scrolled := e.tabScroll.X - e.drag.scrolled
-	box.Translate(scrolled, 0).ZIndex(1).Background(theme.Background).Opacity(0.92)
-	e.drag.target = e.dropTarget(box.DragOffset().X + scrolled)
-	e.edgeScroll(c, box.Bounds())
+	box.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 && ev.Kind != ui.PointerCancel {
+			return
+		}
+		switch ev.Kind {
+		case ui.PointerPress:
+			b.reveal++
+			origin, left, held, moved = ev.Window.X, box.Bounds().X, true, false
+		case ui.PointerMove:
+			if !held {
+				return
+			}
+			delta = ev.Window.X - origin
+			if !moved && (delta > 3 || delta < -3) {
+				moved = true
+				i := slices.Index(b.Data.Workspace.Tabs, tab)
+				if i <= 0 {
+					return
+				}
+				b.drag.Set(tabDrag{key: tab.Key, from: i, target: i, width: box.Bounds().W, scrolled: b.tabScroll.X()})
+			}
+			if moved {
+				track()
+			}
+		case ui.PointerCancel, ui.PointerRelease:
+			drag := b.drag.Peek()
+			cancel()
+			if drag.key == tab.Key {
+				b.drag.Set(tabDrag{})
+				if ev.Kind == ui.PointerRelease {
+					b.drop(drag)
+				}
+			}
+		}
+	}).OnClick(func() {
+		if !moved {
+			b.Data.Workspace.Activate(tab.Key)
+		}
+	})
 }
 
 // dropTarget returns where the dragged tab drops, moved by offset from its
 // place: past every neighbor whose middle it passed, never before Capture.
-func (e *Editor) dropTarget(offset float32) int {
+func (e *tabStrip) dropTarget(drag tabDrag, offset float32) int {
 	tabs := e.Data.Workspace.Tabs
-	target := e.drag.from
+	target := drag.from
 	if offset > 0 {
 		for moved := offset; target+1 < len(tabs) && moved >= e.widths[tabs[target+1].Key]/2; target++ {
 			moved -= e.widths[tabs[target+1].Key]
@@ -280,8 +302,8 @@ func (e *Editor) dropTarget(offset float32) int {
 }
 
 // slide is how far the tab at index moves aside for the dragged tab.
-func (e *Editor) slide(index int) float32 {
-	switch drag := e.drag; {
+func (drag tabDrag) slide(index int) float32 {
+	switch {
 	case drag.key == "":
 		return 0
 	case drag.from < drag.target && index > drag.from && index <= drag.target:
@@ -293,28 +315,8 @@ func (e *Editor) slide(index int) float32 {
 	}
 }
 
-// edgeScroll scrolls the strip while the dragged tab is at its edge.
-func (e *Editor) edgeScroll(c *ui.Context, tab ui.Rect) {
-	strip := e.strip
-	if strip.W <= 0 || tab.W <= 0 {
-		return
-	}
-	switch {
-	case tab.X+tab.W > strip.X+strip.W-tabEdge:
-		if widgets.ScrollStripBy(&e.tabScroll, tabEdgeScroll) {
-			c.Invalidate()
-		}
-	case tab.X < strip.X+tabEdge:
-		if widgets.ScrollStripBy(&e.tabScroll, -tabEdgeScroll) {
-			c.Invalidate()
-		}
-	}
-}
-
-// drop moves the dragged tab where it was let go.
-func (e *Editor) drop() {
-	drag := e.drag
-	e.drag = tabDrag{}
+// drop moves the tab in the original list only.
+func (e *tabStrip) drop(drag tabDrag) {
 	tabs := e.Data.Workspace.Tabs
 	if drag.target == drag.from || drag.from >= len(tabs) || tabs[drag.from].Key != drag.key {
 		return
@@ -329,7 +331,6 @@ func (e *Editor) drop() {
 	at := min(max(drag.target-1, 0), len(keys))
 	keys = slices.Insert(keys, at, drag.key)
 	e.Data.Workspace.Reorder(keys)
-	e.dropped[drag.key]++
 }
 
 func (e *Editor) closeWithPrompt(key string) {

@@ -83,10 +83,11 @@ type webSocketRuntime struct {
 // WorkspaceStore holds the capture, history, and request editor tabs.
 type WorkspaceStore struct {
 	changes
-	rt      Runtime
-	backend RequestBackend
-	saved   SavedRequestBackend
-	clock   Clock
+	bindings map[string]*tabBindings
+	rt       Runtime
+	backend  RequestBackend
+	saved    SavedRequestBackend
+	clock    Clock
 
 	Tabs      []*logic.WorkspaceTab
 	ActiveKey string
@@ -94,6 +95,8 @@ type WorkspaceStore struct {
 	// OnResponseChanged releases derived response views on the main thread,
 	// including when the request tab is not being rendered.
 	OnResponseChanged func(key string)
+	// OnTabClosed releases tab-owned editors even while the workspace is hidden.
+	OnTabClosed func(key string)
 
 	// streams and sockets hold each tab's current request operation.
 	streams map[string]*httpStreamRuntime
@@ -103,6 +106,43 @@ type WorkspaceStore struct {
 	logs          *runtime.Coalescer[logic.PluginLogEntry]
 	messageSeed   uint64
 	recoveryEpoch uint64
+}
+
+// tabBindings separates draft edits from service traffic. Stream updates
+// need not reserialize the URL, request headers or dirty snapshot.
+type tabBindings struct{ draft, activity changes }
+
+func (s *WorkspaceStore) binding(key string) *tabBindings {
+	if s.bindings == nil {
+		s.bindings = make(map[string]*tabBindings)
+	}
+	if b := s.bindings[key]; b != nil {
+		return b
+	}
+	b := &tabBindings{}
+	if s.FindTab(key) != nil {
+		s.bindings[key] = b
+	}
+	return b
+}
+
+// ObserveDraft follows the editable fields and clean baseline of a single tab.
+func (s *WorkspaceStore) ObserveDraft(key string) uint64 { return s.binding(key).draft.Observe() }
+
+// ObserveTab follows a tab's request activity and response independently.
+func (s *WorkspaceStore) ObserveTab(key string) uint64 { return s.binding(key).activity.Observe() }
+
+// DraftChanged publishes a committed edit or programmatic replacement.
+func (s *WorkspaceStore) DraftChanged(key string) {
+	if b := s.bindings[key]; b != nil {
+		b.draft.publish()
+	}
+}
+
+func (s *WorkspaceStore) activityChanged(key string) {
+	if b := s.bindings[key]; b != nil {
+		b.activity.publish()
+	}
 }
 
 // NewWorkspaceStore returns a store holding only the capture tab.
@@ -245,6 +285,7 @@ func (s *WorkspaceStore) OpenSavedAPI(request *apicollectionservice.APICollectio
 	tab := s.FindTab(key)
 	tab.Title = request.Name
 	logic.ApplySavedMetadata(tab, request)
+	s.DraftChanged(key)
 	return key, nil
 }
 
@@ -295,7 +336,13 @@ func (s *WorkspaceStore) OpenFromTraffic(entry *logic.TrafficEntry, body *proxys
 // ClearRequestDraftCacheFileReferences forgets files in a cleared draft cache.
 func (s *WorkspaceStore) ClearRequestDraftCacheFileReferences(root string) int {
 	s.recoveryEpoch++
-	return logic.ClearRequestDraftCacheFileReferences(s.Tabs, root)
+	n := logic.ClearRequestDraftCacheFileReferences(s.Tabs, root)
+	if n != 0 {
+		for _, tab := range s.Tabs {
+			s.DraftChanged(tab.Key)
+		}
+	}
+	return n
 }
 
 // IsDirty reports whether a tab holds unsaved changes.
@@ -386,6 +433,10 @@ func (s *WorkspaceStore) CloseTab(key string) (closedHistoryKey string) {
 			s.ActiveKey = logic.CaptureTabKey
 		}
 	}
+	delete(s.bindings, key)
+	if s.OnTabClosed != nil {
+		s.OnTabClosed(key)
+	}
 	s.publish()
 	return closedHistoryKey
 }
@@ -472,55 +523,85 @@ func (s *WorkspaceStore) UpdateRequestTabTitle(key, rawURL string) {
 
 // SaveTabAsAPI stores a tab in the collection.
 func (s *WorkspaceStore) SaveTabAsAPI(key, parentID, name string, done func(*apicollectionservice.APICollectionRequest, error)) {
-	s.persistTab(key, done, func(tab *logic.WorkspaceTab) (*apicollectionservice.APICollectionRequest, error) {
-		if tab.HTTP != nil {
-			return s.saved.SaveHTTPRequest(parentID, name, logic.BuildSavedHTTPRequest(tab.HTTP))
-		}
-		return s.saved.SaveWebSocketRequest(parentID, name, logic.BuildSavedWebSocketRequest(tab.WebSocket))
-	})
+	s.persistTab(key, parentID, name, false, done)
 }
 
 // SaveExistingTab updates a tab's saved request.
 func (s *WorkspaceStore) SaveExistingTab(key string, done func(*apicollectionservice.APICollectionRequest, error)) {
-	tab := s.FindTab(key)
-	if tab == nil || tab.APIID == "" {
-		done(nil, fmt.Errorf("tab %s is not linked to a saved API", key))
-		return
-	}
-	id := tab.APIID
-	s.persistTab(key, done, func(tab *logic.WorkspaceTab) (*apicollectionservice.APICollectionRequest, error) {
-		if tab.HTTP != nil {
-			return s.saved.UpdateHTTPRequest(id, logic.BuildSavedHTTPRequest(tab.HTTP))
-		}
-		return s.saved.UpdateWebSocketRequest(id, logic.BuildSavedWebSocketRequest(tab.WebSocket))
-	})
+	s.persistTab(key, "", "", true, done)
 }
 
-func (s *WorkspaceStore) persistTab(key string, done func(*apicollectionservice.APICollectionRequest, error), save func(*logic.WorkspaceTab) (*apicollectionservice.APICollectionRequest, error)) {
+func (s *WorkspaceStore) persistTab(key, parentID, name string, update bool, done func(*apicollectionservice.APICollectionRequest, error)) {
 	tab := s.FindTab(key)
 	if tab == nil || !isRequestTab(tab) {
 		done(nil, fmt.Errorf("tab %s is not a request editor tab", key))
 		return
 	}
+	id := tab.APIID
+	if update && id == "" {
+		done(nil, fmt.Errorf("tab %s is not linked to a saved API", key))
+		return
+	}
+	// Capture all nested rows and file references before dispatch. The worker
+	// must never read a draft while the user is editing it.
+	var http *apicollectionservice.SavedHTTPRequest
+	var socket *apicollectionservice.SavedWebSocketRequest
+	if tab.HTTP != nil {
+		http = logic.BuildSavedHTTPRequest(tab.HTTP)
+	} else {
+		socket = logic.BuildSavedWebSocketRequest(tab.WebSocket)
+	}
+	// Even edits ignored for dirty marking (such as temporarily disabled
+	// rows) must survive an in-flight save.
+	submitted := s.ObserveDraft(key)
+	backend := s.saved
 	runtime.Run(s.rt.Jobs, "workspace:save:"+key, func(context.Context) (*apicollectionservice.APICollectionRequest, error) {
-		request, err := save(tab)
+		switch {
+		case update && http != nil:
+			return backend.UpdateHTTPRequest(id, http)
+		case update:
+			return backend.UpdateWebSocketRequest(id, socket)
+		case http != nil:
+			return backend.SaveHTTPRequest(parentID, name, http)
+		default:
+			return backend.SaveWebSocketRequest(parentID, name, socket)
+		}
+	}, func(request *apicollectionservice.APICollectionRequest, err error) {
 		if err == nil && request == nil {
 			err = errors.New("save returned no request")
 		}
-		return request, err
-	}, func(request *apicollectionservice.APICollectionRequest, err error) {
 		if err != nil {
 			done(nil, err)
 			return
 		}
-		if tab.HTTP != nil && request.HTTP != nil {
-			logic.ApplySavedHTTPRequest(tab.HTTP, request.HTTP, request.Name)
+		if s.FindTab(key) == tab {
+			// A successful save may normalize file paths. Keep subsequent
+			// edits dirty against the actual persisted baseline.
+			target := tab
+			if submitted != s.ObserveDraft(key) {
+				copy := *tab
+				if tab.HTTP != nil {
+					state := *tab.HTTP
+					copy.HTTP = &state
+					tab.HTTP.Name = request.Name
+				}
+				if tab.WebSocket != nil {
+					state := *tab.WebSocket
+					copy.WebSocket = &state
+					tab.WebSocket.Name = request.Name
+				}
+				target = &copy
+			}
+			if target.HTTP != nil && request.HTTP != nil {
+				logic.ApplySavedHTTPRequest(target.HTTP, request.HTTP, request.Name)
+			}
+			if target.WebSocket != nil && request.WebSocket != nil {
+				logic.ApplySavedWebSocketRequest(target.WebSocket, request.WebSocket, request.Name)
+			}
+			logic.ApplySavedMetadata(target, request)
+			tab.Title, tab.APIID, tab.APIUpdatedAt, tab.SavedSnapshot = request.Name, target.APIID, target.APIUpdatedAt, target.SavedSnapshot
+			s.DraftChanged(key)
 		}
-		if tab.WebSocket != nil && request.WebSocket != nil {
-			logic.ApplySavedWebSocketRequest(tab.WebSocket, request.WebSocket, request.Name)
-		}
-		tab.Title = request.Name
-		logic.ApplySavedMetadata(tab, request)
 		done(request, nil)
 	})
 }
@@ -587,6 +668,7 @@ func (s *WorkspaceStore) scheduleStreamFlush(stream *httpStreamRuntime) {
 	stream.stopFlush = s.clock.After(streamFlushInterval, func() {
 		stream.stopFlush = nil
 		s.flushStream(stream)
+		s.activityChanged(stream.key)
 	})
 }
 
@@ -715,6 +797,7 @@ func (s *WorkspaceStore) DisconnectHTTPTab(key string) {
 		s.endHTTPOperation(operation)
 	}
 	state.IsStreaming, state.StreamSessionID = false, ""
+	defer s.activityChanged(key)
 	if state.Response != nil && state.Response.Kind == "success" {
 		state.Response.StreamState = logic.StreamStateStopped
 		state.Response.ElapsedMicros = time.Since(state.SentAt).Microseconds()
@@ -736,6 +819,7 @@ func (s *WorkspaceStore) SendTab(key string, pythonEnabled bool) string {
 		return ""
 	}
 	state := tab.HTTP
+	defer s.activityChanged(key)
 	if problem := logic.ValidateRequestURL(state.URL); problem != "" {
 		return problem
 	}
@@ -763,9 +847,6 @@ func (s *WorkspaceStore) SendTab(key string, pythonEnabled bool) string {
 		executionID = newExecutionID()
 		state.ActiveResponseTab = logic.ResponseTabConsole
 	}
-	if s.logs != nil {
-		s.logs.Discard()
-	}
 	state.ScriptExecutionID = executionID
 	state.ScriptConsoleEntries = nil
 	config := logic.BuildSendConfig(state, executionID)
@@ -785,6 +866,12 @@ func (s *WorkspaceStore) SendTab(key string, pythonEnabled bool) string {
 		if s.sends[key] == operation {
 			delete(s.sends, key)
 		}
+		if !stream.active || s.FindTab(key) != tab {
+			if err == nil && response.StreamSessionID != "" {
+				s.disconnectStream(response.StreamSessionID)
+			}
+			return
+		}
 		state.IsSending = false
 		s.finishSend(stream, response, err, operation.requested)
 	})
@@ -796,6 +883,7 @@ func (s *WorkspaceStore) finishSend(stream *httpStreamRuntime, response proxyser
 		if s.OnResponseChanged != nil {
 			s.OnResponseChanged(stream.key)
 		}
+		s.activityChanged(stream.key)
 	}()
 	state := stream.state
 	elapsed := time.Since(state.SentAt).Microseconds()
@@ -851,9 +939,11 @@ func (s *WorkspaceStore) StopTab(key string) {
 func (s *WorkspaceStore) ClearScriptConsole(key string) {
 	if tab := s.FindTab(key); tab != nil && tab.HTTP != nil {
 		if s.logs != nil {
-			s.logs.Discard()
+			execution := tab.HTTP.ScriptExecutionID
+			s.logs.DiscardWhere(func(entry logic.PluginLogEntry) bool { return entry.ExecutionID == execution })
 		}
 		tab.HTTP.ScriptConsoleEntries = nil
+		s.activityChanged(key)
 	}
 }
 
@@ -909,6 +999,7 @@ func (s *WorkspaceStore) applyPluginLogs(batch []logic.PluginLogEntry) {
 		}
 		if matching := logic.FilterPythonLogBatch(batch, tab.HTTP.ScriptExecutionID); len(matching) > 0 {
 			tab.HTTP.ScriptConsoleEntries = logic.AppendPythonLogBatch(tab.HTTP.ScriptConsoleEntries, matching, logic.MaxRequestConsoleEntries)
+			s.activityChanged(tab.Key)
 		}
 	}
 }
@@ -940,6 +1031,7 @@ func (s *WorkspaceStore) receiveWebSocket(operation *webSocketRuntime, event pro
 		return
 	}
 	s.applyWebSocketEvent(operation, event)
+	s.activityChanged(operation.key)
 }
 
 func isTerminalWebSocket(state *logic.WebSocketClientState) bool {
@@ -965,6 +1057,7 @@ func (s *WorkspaceStore) applyWebSocketEvent(operation *webSocketRuntime, event 
 		}
 	case event.EventType == proxyservice.WebSocketEventClosed || event.EventType == proxyservice.WebSocketEventError:
 		s.endWebSocketOperation(operation)
+		state.IsSendingMessage = false
 		failed := event.Status == "error" || event.EventType == proxyservice.WebSocketEventError
 		state.ConnectionStatus, state.SessionID, state.ResponseError = logic.WebSocketClosed, "", ""
 		if failed {
@@ -978,6 +1071,7 @@ func (s *WorkspaceStore) endWebSocketSession(key, session string, state *logic.W
 	if operation := s.sockets[key]; operation != nil && operation.sessionID == session {
 		s.endWebSocketOperation(operation)
 	}
+	state.IsSendingMessage = false
 	state.SessionID, state.ConnectionStatus, state.ResponseError = "", logic.WebSocketClosed, ""
 }
 
@@ -985,6 +1079,7 @@ func (s *WorkspaceStore) endWebSocketSession(key, session string, state *logic.W
 func (s *WorkspaceStore) ClearWebSocketMessages(key string) {
 	if tab := s.FindTab(key); tab != nil && tab.WebSocket != nil {
 		tab.WebSocket.Messages = nil
+		s.activityChanged(key)
 	}
 }
 
@@ -1005,6 +1100,7 @@ func (s *WorkspaceStore) ConnectWebSocket(key string, done func(error)) {
 		s.endWebSocketOperation(previous)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	defer s.activityChanged(key)
 	operation := &webSocketRuntime{key: key, state: state, active: true, connecting: cancel}
 	s.sockets[key] = operation
 	sink := func(event proxyservice.WebSocketSessionEvent) { s.receiveWebSocket(operation, event) }
@@ -1021,6 +1117,7 @@ func (s *WorkspaceStore) ConnectWebSocket(key string, done func(error)) {
 			}
 			return
 		}
+		defer s.activityChanged(key)
 		switch {
 		case errors.Is(err, context.Canceled):
 			s.endWebSocketOperation(operation)
@@ -1077,6 +1174,7 @@ func (s *WorkspaceStore) SendWebSocketMessage(key string, done func(error)) {
 		return
 	}
 	state.IsSendingMessage = true
+	s.activityChanged(key)
 	request := proxyservice.WebSocketSendRequest{SessionID: state.SessionID, MsgType: "text", Text: state.DraftText}
 	if state.DraftType == "binary-file" {
 		request.MsgType, request.Text = "binary", ""
@@ -1088,7 +1186,11 @@ func (s *WorkspaceStore) SendWebSocketMessage(key string, done func(error)) {
 	runtime.Run(s.rt.Jobs, "workspace:ws-send:"+key, func(context.Context) (struct{}, error) {
 		return struct{}{}, s.backend.SendWebSocketMessage(request)
 	}, func(_ struct{}, err error) {
+		if s.FindTab(key) != tab || state.SessionID != session {
+			return
+		}
 		state.IsSendingMessage = false
+		defer s.activityChanged(key)
 		if err != nil && strings.Contains(err.Error(), webSocketSessionGone) {
 			s.endWebSocketSession(key, session, state)
 		}
@@ -1108,11 +1210,16 @@ func (s *WorkspaceStore) DisconnectWebSocket(key string, done func(error)) {
 	session := strings.TrimSpace(state.SessionID)
 	if session == "" {
 		state.ConnectionStatus, state.ResponseError = logic.WebSocketClosed, ""
+		s.activityChanged(key)
 		return
 	}
 	runtime.Run(s.rt.Jobs, "workspace:ws-close:"+key, func(context.Context) (struct{}, error) {
 		return struct{}{}, s.backend.DisconnectWebSocket(session)
 	}, func(_ struct{}, err error) {
+		if s.FindTab(key) != tab || state.SessionID != session {
+			return
+		}
+		defer s.activityChanged(key)
 		if err == nil {
 			s.endWebSocketSession(key, session, state)
 		}

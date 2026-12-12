@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -22,6 +23,7 @@ type Coalescer[T any] struct {
 
 	mu       sync.Mutex
 	pending  []T
+	posted   []T
 	boundAt  int
 	timer    *time.Timer
 	inFlight bool
@@ -60,12 +62,22 @@ func (c *Coalescer[T]) Discard() {
 	c.pending, c.boundAt = nil, 0
 }
 
-// Close stops delivery and drops pending values without waiting for the main
-// thread. A batch already posted still runs if the dispatcher runs it.
+// DiscardWhere drops matching values until delivery begins, including
+// a batch waiting in the dispatcher. The predicate runs under the lock.
+func (c *Coalescer[T]) DiscardWhere(drop func(T) bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pending = slices.DeleteFunc(c.pending, drop)
+	c.posted = slices.DeleteFunc(c.posted, drop)
+	c.boundAt = 2 * len(c.pending)
+}
+
+// Close stops delivery and releases queued batches without waiting for the main thread.
 func (c *Coalescer[T]) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.closed = true
+	c.posted = nil
 	c.pending, c.boundAt = nil, 0
 	if c.timer != nil {
 		c.timer.Stop()
@@ -93,15 +105,18 @@ func (c *Coalescer[T]) flush() {
 	}
 	c.pending, c.boundAt = nil, 0
 	c.inFlight = true
+	c.posted = batch
 	c.mu.Unlock()
 	c.post(func() {
 		c.mu.Lock()
 		c.inFlight = false
+		ready := c.posted
+		c.posted = nil
 		closed := c.closed
 		c.armLocked()
 		c.mu.Unlock()
-		if !closed {
-			c.deliver(batch)
+		if !closed && len(ready) > 0 {
+			c.deliver(ready)
 		}
 	})
 }

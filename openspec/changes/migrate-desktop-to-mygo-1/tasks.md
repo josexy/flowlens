@@ -50,10 +50,10 @@ Work from the repository root in the migration branch. Use Go 1.27.4 and `CGO_EN
 
 ## 6. Request workspace and editing acceptance
 
-- [ ] 6.1 Migrate `pythonapi` attachment and tab-owned HTTP/WebSocket drafts, tab identities, reveal and drag behavior. Verify Capture stays first, unsaved prompts still apply, and repeated tab changes preserve independent buffers and undo.
-- [ ] 6.2 Bind method, URL, query, cookies, ordered headers, body types, file, protocol, redirect, proxy and TLS controls. Test round trips of plus signs, spaces, escapes and duplicate fields. Exercise edit → undo → redo → immediate Send or Save and assert a single operation with the visible committed values.
-- [ ] 6.3 Bind sending, Stop, response replacement, WebSocket connect/disconnect and ordered stream events. Verify late or out-of-order events, early data, repeated sends and closing an inactive tab cannot contaminate another operation. Confirm hidden response viewers release their previous bodies.
-- [ ] 6.4 Migrate script controls and console details. Verify per-tab switch defaults, execution IDs, ordered 16 ms batches, copy/save and clearing an open detail. Run `go test -count=1 ./internal/desktop/editor ./internal/desktop/store ./internal/desktop/pythonapi` and check the editor instructions against the user guide.
+- [x] 6.1 Migrate `pythonapi` attachment and tab-owned HTTP/WebSocket drafts, tab identities, reveal and drag behavior. Verify Capture stays first, unsaved prompts still apply, and repeated tab changes preserve independent buffers and undo.
+- [x] 6.2 Bind method, URL, query, cookies, ordered headers, body types, file, protocol, redirect, proxy and TLS controls. Test round trips of plus signs, spaces, escapes and duplicate fields. Exercise edit → undo → redo → immediate Send or Save and assert a single operation with the visible committed values.
+- [x] 6.3 Bind sending, Stop, response replacement, WebSocket connect/disconnect and ordered stream events. Verify late or out-of-order events, early data, repeated sends and closing an inactive tab cannot contaminate another operation. Confirm hidden response viewers release their previous bodies.
+- [x] 6.4 Migrate script controls and console details. Verify per-tab switch defaults, execution IDs, ordered 16 ms batches, copy/save and clearing an open detail. Run `go test -count=1 ./internal/desktop/editor ./internal/desktop/store ./internal/desktop/pythonapi` and check the editor instructions against the user guide.
 
 ## 7. Live capture, history and table acceptance
 
