@@ -33,8 +33,7 @@ type View struct {
 	Data     *store.Store
 	Host     Host
 	Notifier *widgets.Notifier
-	// Application actions survive close. Detach their window-only error sink on unmount.
-	actionError func(error)
+	mounted  bool
 }
 
 // New returns the window's content.
@@ -43,7 +42,9 @@ func New(data *store.Store, host Host, notifier *widgets.Notifier) *View {
 }
 
 func (v *View) report(err error) {
-	if err != nil {
+	// A pending action can finish after a language change remounts this
+	// window. A closed window stays unmounted, even if another one opens.
+	if err != nil && v.mounted {
 		v.Notifier.Error(locales.UpdaterActionFailed(err.Error()))
 	}
 }
@@ -68,24 +69,24 @@ func (v *View) runPrimary() {
 	switch updater.Phase() {
 	case appservice.UpdatePhaseAvailable:
 		if updater.SelfUpdate() {
-			updater.Download(v.actionError)
+			updater.Download(v.report)
 		} else {
 			v.openRelease()
 		}
 	case appservice.UpdatePhaseReady:
-		updater.Restart(v.actionError)
+		updater.Restart(v.report)
 	case appservice.UpdatePhaseError:
 		failure := updater.Snapshot.Failure
 		switch {
 		case failure != nil && failure.Stage == appservice.UpdatePhaseChecking:
-			updater.Check(v.actionError)
+			updater.Check(v.report)
 		case failure != nil && failure.Stage == appservice.UpdatePhaseReady:
-			updater.Restart(v.actionError)
+			updater.Restart(v.report)
 		default:
-			updater.Download(v.actionError)
+			updater.Download(v.report)
 		}
 	default:
-		updater.Check(v.actionError)
+		updater.Check(v.report)
 	}
 }
 
@@ -298,7 +299,7 @@ func (v *View) footerActions(theme nui.Theme) {
 		nui.Button(theme, locales.CommonCancel, func() nui.ButtonOptions {
 			u.Observe()
 			return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Loading: u.ActionPending, Disabled: u.ActionPending}
-		}).OnClick(func() { u.Cancel(v.actionError) })
+		}).OnClick(func() { u.Cancel(v.report) })
 	}, func() {
 		type action struct {
 			label string
@@ -334,13 +335,8 @@ func (v *View) footerActions(theme nui.Theme) {
 
 // Build shows the window. Operations belong to the service, not this view.
 func (v *View) Build() {
-	report := v.report
-	v.actionError = func(err error) {
-		if report != nil {
-			report(err)
-		}
-	}
-	ui.OnCleanup(func() { report = nil; v.actionError = nil })
+	v.mounted = true
+	ui.OnCleanup(func() { v.mounted = false })
 	theme := apptheme.Begin(func() nui.AppConfig { return v.Data.Settings.Theme().Config })
 	ui.Column().Key("update").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
 		v.Host.Frame.Build(theme)

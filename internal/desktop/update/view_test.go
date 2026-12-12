@@ -390,6 +390,22 @@ func TestClosedWindowReopensAtLatestProgress(t *testing.T) {
 	}
 }
 
+func TestRemountedUpdateViewReportsPendingErrorInCurrentLanguage(t *testing.T) {
+	f := newFixture(t, appservice.UpdatePhaseIdle, self)
+	f.backend.fail = errors.New("offline")
+	f.view.runPrimary()
+	f.data.Runtime.Jobs.Wait()
+	// The window stays open while its content is replaced.
+	f.tester.Close()
+	f.tester = rendertest.New(t, f.view.Build, 520, 520)
+	f.tester.SetLocale("zh-Hans")
+	f.settle()
+	f.want(locales.UpdaterActionFailed("offline"))
+	if f.data.Updater.ActionPending || f.backend.checks != 1 {
+		t.Fatal("remount repeated or stalled the update check")
+	}
+}
+
 func TestLateActionErrorDoesNotReachClosedOrReplacementWindow(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseIdle, self)
 	f.backend.fail = errors.New("late failure")
