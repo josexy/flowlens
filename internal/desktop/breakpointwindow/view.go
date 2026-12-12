@@ -37,12 +37,21 @@ type View struct {
 	now            *ui.Signal[time.Time]
 	tickGeneration uint64
 	tab            *ui.Signal[string]
+	document       bodyDocument
 	code           *widgets.CodeView
 	codePlain      bool
 	queueWidth     *ui.Signal[float32]
 	active         bool
 	prompt         *ui.Signal[bool]
 	quit           func(bool)
+}
+
+// The editor belongs to a particular draft until a revert or a change
+// in body eligibility. A new view of the same document keeps its buffer.
+type bodyDocument struct {
+	draft    *store.BreakpointMessageDraft
+	revision uint64
+	locked   bool
 }
 
 func New(data *store.Store) *View {
@@ -85,7 +94,17 @@ func (v *View) ResetBody() {
 	v.code = nil
 	v.Data.Runtime.Jobs.Cancel("breakpoint-window:file")
 }
-func (v *View) Cleanup() { v.SetActive(false); v.ResetBody(); v.quit = nil; v.prompt.Set(false) }
+
+// Cleanup runs on native window close. A view remount keeps the pending
+// decision, file choice and elapsed-time ticker alive.
+func (v *View) Cleanup() {
+	v.SetActive(false)
+	v.ResetBody()
+	v.document = bodyDocument{}
+	v.quit = nil
+	v.prompt.Set(false)
+}
+
 func (v *View) AskClose() {
 	if !v.PromptPending() {
 		v.quit = nil
@@ -98,10 +117,22 @@ func (v *View) PromptPending() bool     { return v.prompt.Peek() }
 func (v *View) Build() {
 	theme := apptheme.Begin(func() nui.AppConfig { return v.Data.Settings.Theme().Config })
 	queue := v.Data.BreakpointQueue
-	ui.OnCleanup(v.Cleanup)
-	ui.Watch(queue.Selected, func(_, _ *store.BreakpointMessageDraft) {
+	ui.Watch(func() bodyDocument {
+		d := queue.Selected()
+		if d == nil {
+			return bodyDocument{}
+		}
+		d.Observe()
+		return bodyDocument{d, d.BodyRevision, d.BodyLocked()}
+	}, func(next, _ bodyDocument) {
+		if next == v.document {
+			return
+		}
+		if next.draft != v.document.draft {
+			v.tab.Set("headers")
+		}
+		v.document = next
 		v.ResetBody()
-		v.tab.Set("headers")
 	})
 	ui.Watch(func() bool { queue.Observe(); return len(queue.Items) == 0 }, func(empty, _ bool) {
 		if empty {
@@ -211,15 +242,6 @@ func (v *View) editor(theme nui.Theme, d *store.BreakpointMessageDraft) {
 	c := ui.Current()
 	queue := v.Data.BreakpointQueue
 	busy := func() bool { d.Observe(); queue.Observe(); return d.Resolving || queue.BulkBusy }
-	type document struct {
-		revision uint64
-		locked   bool
-	}
-	ui.Watch(func() document { d.Observe(); return document{d.BodyRevision, d.BodyLocked()} }, func(next, prior document) {
-		if next != prior {
-			v.ResetBody()
-		}
-	})
 	request := d.Original.Phase == breakpointservice.Request
 	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(6), s.Padding(4, 8), s.Background(func() s.Color { return theme.Get().MutedBackground }), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
 		widgets.RequestLineBox(theme).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(func() float32 { return max(32, apptheme.TextSize(c, 14)*1.5+8) })).Children(func() {
@@ -536,16 +558,10 @@ func (v *View) bodyEditor(d *store.BreakpointMessageDraft) *widgets.CodeView {
 	if v.code != nil {
 		return v.code
 	}
-	code := widgets.NewCodeView("plaintext", false)
+	v.codePlain = widgets.RequiresPlainText(d.BodyText)
+	code := widgets.NewCodeViewWithWrap(codeLanguage(v.codePlain, draftContentType(d)), false, !v.codePlain)
 	v.code = code
 	code.SetText(d.BodyText)
-	v.codePlain = widgets.RequiresPlainText(d.BodyText)
-	code.SetLanguage(codeLanguage(v.codePlain, draftContentType(d)))
-	ui.Watch(func() bool { d.Observe(); return !v.codePlain }, func(plainOK, _ bool) {
-		if v.code == code {
-			code.SetWordWrap(plainOK)
-		}
-	})
 	code.OnChange = func(text string) {
 		if v.code == code && v.Data.BreakpointQueue.Selected() == d {
 			d.BodyText, d.BodyEdited = text, true
@@ -649,10 +665,11 @@ func codeLanguage(plain bool, contentType string) string {
 }
 
 func (v *View) configureCode(text, contentType string) {
+	wasPlain := v.codePlain
 	v.codePlain = widgets.RequiresPlainText(text)
 	v.code.SetLanguage(codeLanguage(v.codePlain, contentType))
-	if v.codePlain {
-		v.code.SetWordWrap(false)
+	if v.codePlain || wasPlain {
+		v.code.SetWordWrap(!v.codePlain)
 	}
 }
 

@@ -129,6 +129,15 @@ func (f *fixture) await(t *testing.T, ready func() bool) {
 	f.tester.Frame()
 }
 
+// MyGo can replace the mounted tree without a native window close.
+func (f *fixture) remount(t *testing.T) {
+	t.Helper()
+	f.tester.Close()
+	f.tester = rendertest.New(t, f.view.Build, 1180, 780)
+	f.tester.SetLocale("zh-Hans")
+	f.tester.Advance(time.Second)
+}
+
 func TestExecutorValidationRetryAndBodyIdentity(t *testing.T) {
 	f := newFixture(t)
 	q := f.data.BreakpointQueue
@@ -174,6 +183,36 @@ func TestExecutorValidationRetryAndBodyIdentity(t *testing.T) {
 	f.tester.Frame()
 	if f.view.code == nil {
 		t.Fatal("body editor not restored")
+	}
+}
+
+func TestExecutorRemountKeepsSelectedBodyTickerAndQuitPrompt(t *testing.T) {
+	f := newFixture(t)
+	v := f.view
+	v.SetActive(true)
+	v.tab.Set("body")
+	f.tester.Frame()
+	code := v.code
+	if !code.WordWrap() || !code.State().SoftWrap {
+		t.Fatal("short body did not start with wrapping enabled")
+	}
+	code.SetWordWrap(false)
+	code.State().Buffer.Edit(codeeditor.Edit{Text: "edited"})
+	code.State().Refresh()
+	f.tester.Frame()
+	canceled := false
+	v.AskQuit(func(ok bool) { canceled = !ok })
+	f.tester.Advance(time.Second)
+	f.remount(t)
+	if !v.PromptPending() || !f.tester.HasText(locales.BreakpointsQuitPrompt()) || !f.data.Runtime.Jobs.Active("breakpoint-window:ticker") {
+		t.Fatal("remount dismissed the quit prompt or stopped the timer")
+	}
+	if err := f.tester.Click(locales.CommonCancel()); err != nil {
+		t.Fatal(err)
+	}
+	f.tester.Advance(time.Second)
+	if !canceled || v.tab.Peek() != "body" || v.code != code || v.code.WordWrap() || !strings.HasPrefix(v.code.Text(), "edited") {
+		t.Fatal("remount lost the quit response, tab or edited buffer")
 	}
 }
 
@@ -329,6 +368,14 @@ func TestLargeEditableBodyUsesPlainEditor(t *testing.T) {
 	f.tester.Frame()
 	if f.view.code.WordWrap() {
 		t.Fatal("large body wraps")
+	}
+	f.remount(t)
+	state := f.view.code.State()
+	state.Buffer.Edit(codeeditor.Edit{End: state.Buffer.Len(), Text: "short"})
+	state.Refresh()
+	f.tester.Frame()
+	if f.view.codePlain || !f.view.code.WordWrap() {
+		t.Fatal("shortening the body after a remount did not restore wrapping")
 	}
 }
 
@@ -819,14 +866,14 @@ func TestExecutorFileChoiceDiscardsStaleAndOversizedResults(t *testing.T) {
 		}
 		return &logic.RequestFileValue{Path: path, Name: filepath.Base(path), Size: size}, nil
 	}
-	pick := func(path string, discard func()) {
+	pick := func(path string, beforeReturn func()) {
 		t.Helper()
 		if err := f.tester.Click(locales.WorkspaceHttpRequestFileChoose()); err != nil {
 			t.Fatal(err)
 		}
 		f.tester.Frame()
-		if discard != nil {
-			discard()
+		if beforeReturn != nil {
+			beforeReturn()
 		}
 		release <- path
 		f.await(t, func() bool { return !f.data.Runtime.Jobs.Active("breakpoint-window:file") })
@@ -852,7 +899,7 @@ func TestExecutorFileChoiceDiscardsStaleAndOversizedResults(t *testing.T) {
 	if d.BodyFile != nil || !f.tester.HasText(locales.BreakpointsFileTooLarge("large.bin")) {
 		t.Fatal("oversized file accepted")
 	}
-	pick("/tmp/ok.json", nil)
+	pick("/tmp/ok.json", func() { f.remount(t) })
 	if d.BodyFile == nil || d.BodyFile.Path != "/tmp/ok.json" {
 		t.Fatal("fresh pick not applied", d.BodyFile)
 	}

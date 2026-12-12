@@ -51,9 +51,15 @@ type CodeView struct {
 // NewCodeView returns an empty view of a language, named as the old editor
 // named it: json, xml, html, javascript, css, python, and so on.
 func NewCodeView(language string, readOnly bool) *CodeView {
-	view := &CodeView{language: language, wrap: ui.NewSignal(false)}
+	return NewCodeViewWithWrap(language, readOnly, false)
+}
+
+// NewCodeViewWithWrap sets the initial wrapping mode before the view is mounted.
+func NewCodeViewWithWrap(language string, readOnly, wrap bool) *CodeView {
+	view := &CodeView{language: language, wrap: ui.NewSignal(wrap)}
 	view.state.Buffer = editor.NewBuffer("")
 	view.state.ReadOnly = readOnly
+	view.state.SoftWrap = wrap
 	// As 1.0.5's Monaco: scrolling stops at the last line.
 	view.state.NoScrollPastEnd = true
 	view.applyLanguage()
