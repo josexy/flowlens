@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
@@ -92,8 +93,8 @@ func Resolve(appearance Appearance) Resolved {
 	palettes.Primary, _ = nui.PaletteByName(resolved.PrimaryColor)
 	palettes.Neutral, _ = nui.PaletteByName(resolved.NeutralColor)
 
-	apply := func(dark bool) nui.Theme {
-		theme := nui.NewTheme(dark, palettes)
+	apply := func(dark bool) nui.Tokens {
+		theme := nui.NewTokens(dark, palettes)
 		if dark {
 			// The default dark border matches muted and elevated surfaces.
 			// Keep card outlines and separators visible on those surfaces too.
@@ -104,9 +105,9 @@ func Resolve(appearance Appearance) Resolved {
 		theme.FontSize = float32(resolved.AppFontSize) * interfaceTextRatio
 		// Compact control padding without reducing text or accessibility scaling.
 		theme.Density = 0.8
-		theme = theme.WithComponent(nui.ComponentModal, nui.ComponentTheme{UI: nui.Styles{
-			nui.Header: {BorderColor: nui.Set(theme.BorderMuted)},
-			nui.Footer: {BorderColor: nui.Set(theme.BorderMuted)},
+		theme = theme.WithComponent(nui.ComponentModal, nui.ComponentTheme{Slots: nui.Slots{
+			nui.Header: s.BorderColor(theme.BorderMuted),
+			nui.Footer: s.BorderColor(theme.BorderMuted),
 		}})
 		return theme
 	}

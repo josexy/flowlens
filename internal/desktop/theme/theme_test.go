@@ -5,7 +5,9 @@ import (
 	"slices"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
@@ -140,10 +142,10 @@ func TestWebSocketPalette(t *testing.T) {
 	} {
 		got := WebSocketPalette(tc.dark)
 		for _, pair := range []struct {
-			got  ui.Color
+			got  s.Color
 			want string
 		}{{got.Send, tc.send}, {got.SendTag, tc.sendTag}, {got.Receive, tc.receive}, {got.ReceiveTag, tc.receiveTag}} {
-			if pair.got != ui.Hex(pair.want) {
+			if pair.got != s.Hex(pair.want) {
 				t.Errorf("dark %v: %v, want %s", tc.dark, pair.got, pair.want)
 			}
 		}
@@ -152,15 +154,14 @@ func TestWebSocketPalette(t *testing.T) {
 
 func TestCustomTextMatchesControlsAcrossSizesAndDPI(t *testing.T) {
 	appearance := Appearance{AppFont: "Arial", AppFontSize: 16}
-	tester := ui.NewTester(func(c *ui.Context) {
-		palette := Begin(c, Resolve(appearance).Config)
-		ui.Column(c).AlignItems(ui.Start).Children(func() {
-			ui.Text(c, "Alphabet 123").FontSize(TextSize(c, 14)).FontWeight(500).LineHeight(20.0 / 14).Label("custom body")
-			ui.Text(c, "Alphabet 123").FontSize(TextSize(c, 12)).Label("caption")
-			ui.Text(c, "Alphabet 123").FontSize(TextSize(c, 18)).Label("heading")
-			nui.Button(c, palette, "Alphabet 123", nui.ButtonOptions{Style: func(_, label, _, _ ui.Element) {
-				label.Label("control body")
-			}})
+	config := ui.NewSignalFunc(Resolve(appearance).Config, nil)
+	tester := rendertest.New(t, func() {
+		palette := Begin(config.Get)
+		ui.Column().Style(s.Align(s.Start)).Children(func() {
+			nui.Button(palette, "Alphabet 123", nui.ButtonOptions{AccessibleLabel: "control"})
+			ui.Text("Alphabet 123").Style(FontSize(14), s.FontWeight(500), s.LineHeight(20.0/14)).Label("custom body")
+			ui.Text("Alphabet 123").Style(FontSize(12)).Label("caption")
+			ui.Text("Alphabet 123").Style(FontSize(18)).Label("heading")
 		})
 	}, 900, 700)
 	for _, dpi := range []float32{1, 1.5, 2} {
@@ -170,11 +171,12 @@ func TestCustomTextMatchesControlsAcrossSizesAndDPI(t *testing.T) {
 			var small ui.Rect
 			for _, size := range []int{12, 16, 24, 16} {
 				appearance.AppFontSize = size
+				config.Set(Resolve(appearance).Config)
 				for range 3 {
 					tester.Frame()
 				}
 				body, _ := tester.Find("custom body")
-				control, _ := tester.Find("control body")
+				control, _ := tester.Find("Alphabet 123")
 				caption, _ := tester.Find("caption")
 				heading, _ := tester.Find("heading")
 				if body.W <= 0 || math.Abs(float64(body.W-control.W)) > 1 || math.Abs(float64(body.H-control.H)) > 1 {

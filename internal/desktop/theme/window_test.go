@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
@@ -14,32 +16,43 @@ func TestWindowBordersRemainVisibleAcrossThemeChanges(t *testing.T) {
 	for _, name := range neutralColors {
 		t.Run(name, func(t *testing.T) {
 			config := Resolve(Appearance{Mode: ModeAuto, NeutralColor: name}).Config
-			var applied nui.Theme
-			tester := ui.NewTester(func(c *ui.Context) {
-				applied = Begin(c, config)
-				ui.Column(c).Fill().Padding(10).Gap(10).Background(applied.Background).Children(func() {
+			var palette nui.Theme
+			tester := rendertest.New(t, func() {
+				palette = Begin(func() nui.AppConfig { return config })
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10), s.Gap(10), palette.Style(func(t nui.Tokens) s.Attr { return s.Background(t.Background) })).Children(func() {
 					for _, surface := range []struct {
 						name  string
-						color ui.Color
+						color func(nui.Tokens) s.Color
 					}{
-						{"background", applied.Background},
-						{"muted", applied.MutedBackground},
-						{"elevated", applied.Elevated},
+						{"background", func(t nui.Tokens) s.Color { return t.Background }},
+						{"muted", func(t nui.Tokens) s.Color { return t.MutedBackground }},
+						{"elevated", func(t nui.Tokens) s.Color { return t.Elevated }},
 					} {
-						ui.Box(c.Key(surface.name)).Size(120, 40).Border(1, applied.Border).Background(surface.color).Label(surface.name)
+						ui.Box().Style(s.Width(120), s.Height(40), palette.Style(func(t nui.Tokens) s.Attr {
+							return s.Of(s.BorderWidth(1), s.BorderColor(t.Border), s.Background(surface.color(t)))
+						})).Label(surface.name)
 					}
+					nui.Badge(palette, "404", nui.BadgeOptions{Color: nui.Warning, Variant: nui.Soft}).Label("status")
 				})
-			}, 160, 180)
+			}, 160, 220)
 			for _, dark := range []bool{false, true, false} {
 				tester.SetDark(dark)
-				tester.Frame()
+				rendertest.SettleTheme(tester)
+				applied := palette.Peek()
 				if applied.Dark != dark {
 					t.Fatalf("theme did not switch: dark=%v, want %v", applied.Dark, dark)
 				}
-				if !dark && applied.Border != nui.NewTheme(false, applied.Palettes).Border {
+				if !dark && applied.Border != nui.NewTokens(false, applied.Palettes).Border {
 					t.Fatal("light border changed")
 				}
 				frame := tester.Image()
+				badge, ok := tester.Find("status")
+				if !ok || badge.W == 0 || badge.H == 0 {
+					t.Fatal("missing status badge")
+				}
+				if frame.RGBAAt(int(badge.X+3), int(badge.Center().Y)) == frame.RGBAAt(1, 1) {
+					t.Fatal("status badge lost its tint")
+				}
 				border := applied.Border
 				want := color.RGBA{R: border.R, G: border.G, B: border.B, A: border.A}
 				for _, surface := range []string{"background", "muted", "elevated"} {
@@ -63,49 +76,55 @@ func TestWindowBordersRemainVisibleAcrossThemeChanges(t *testing.T) {
 func TestWindowAnimationPreference(t *testing.T) {
 	for _, mode := range []string{ModeLight, ModeDark} {
 		t.Run(mode, func(t *testing.T) {
-			config := Resolve(Appearance{Mode: mode}).Config
-			var goal, shown float32
+			config := ui.NewSignalFunc(Resolve(Appearance{Mode: mode}).Config, nil)
+			goal, open := ui.NewSignal(float32(0)), ui.NewSignal(false)
+			var shown *ui.Animated
 			var applied nui.Theme
-			open := false
-			tester := ui.NewTester(func(c *ui.Context) {
-				applied = Begin(c, config)
-				box := ui.Box(c.Key("position")).Size(10, 10)
-				shown = box.Animate("x", goal, time.Second)
-				box.Translate(shown, 0)
-				nui.ModalWithOptions(c.Key("modal"), applied, &open, nui.ModalOptions{Title: "Dialog"}, func(nui.Theme) {
-					ui.Text(c, "Dialog content")
+			tester := rendertest.New(t, func() {
+				applied = Begin(config.Get)
+				shown = ui.AnimateTo(goal.Get, ui.Animation{Duration: time.Second})
+				ui.Box().Style(s.Width(10), s.Height(10), ui.LivePose(ui.AnimatedPose{X: shown}))
+				nui.Modal(applied, open, nui.ModalOptions{Title: "Dialog"}, func(nui.Theme) {
+					ui.Text("Dialog content")
 				})
 			}, 600, 400)
-			goal, open = 100, true
+			goal.Set(100)
+			open.Set(true)
 			tester.Frame()
 			tester.Advance(50 * time.Millisecond)
-			if shown <= 0 || shown >= goal {
-				t.Fatalf("native animation did not start: %v", shown)
+			if v := shown.Peek(); v <= 0 || v >= goal.Peek() {
+				t.Fatalf("native animation did not start: %v", v)
 			}
-			config.DisableAnimations, open, goal = true, false, 200
+			saved := config.Peek()
+			preview := saved
+			preview.DisableAnimations = true
+			config.Set(preview)
+			open.Set(false)
+			goal.Set(200)
 			tester.Frame()
-			if !applied.Motion.Disabled || shown != goal || tester.HasText("Dialog content") || tester.FramePending() {
-				t.Fatal("disabling animations did not finish native motion and dismiss the modal immediately")
+			if !applied.Peek().Motion.Disabled || shown.Peek() != goal.Peek() || tester.HasText("Dialog content") || tester.FrameRequested() {
+				t.Fatalf("disabling animations left native motion at %v, modal=%v pending=%v", shown.Peek(), tester.HasText("Dialog content"), tester.FrameRequested())
 			}
-			open = true
+			open.Set(true)
 			tester.Frame()
-			if !tester.HasText("Dialog content") || tester.FramePending() {
+			if !tester.HasText("Dialog content") || tester.FrameRequested() {
 				t.Fatal("modal did not reopen immediately with animation disabled")
 			}
-			open = false
+			open.Set(false)
 			tester.Frame()
-			config.DisableAnimations, goal = false, 300
+			config.Set(saved)
+			goal.Set(300)
 			tester.Frame()
 			tester.Advance(50 * time.Millisecond)
-			if applied.Motion.Disabled || shown <= 200 || shown >= goal {
-				t.Fatalf("native motion did not resume: %v", shown)
+			if v := shown.Peek(); applied.Peek().Motion.Disabled || v <= 200 || v >= goal.Peek() {
+				t.Fatalf("native motion did not resume: %v", v)
 			}
 			tester.Advance(time.Second)
-			if shown != goal || tester.FramePending() {
+			if shown.Peek() != goal.Peek() || tester.FrameRequested() {
 				t.Fatal("resumed animation did not finish")
 			}
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-			if !applied.Motion.Reduce || applied.Motion.Disabled {
+			if !applied.Peek().Motion.Reduce || applied.Peek().Motion.Disabled {
 				t.Fatal("system reduced motion must remain distinct from disabling animations")
 			}
 		})
@@ -114,35 +133,70 @@ func TestWindowAnimationPreference(t *testing.T) {
 
 func TestWindowTextScaleKeepsControlsAndGeometryTogether(t *testing.T) {
 	config := Resolve(Appearance{}).Config
-	var applied nui.Theme
-	tester := ui.NewTester(func(c *ui.Context) {
-		applied = Begin(c, config)
-		ui.Column(c).Children(func() {
-			ui.Box(c).Size(52, 38).Label("fixed geometry")
-			nui.Button(c, applied, "control", nui.ButtonOptions{})
+	for _, name := range []string{"open", "reopen"} {
+		t.Run(name, func(t *testing.T) {
+			var applied nui.Theme
+			tester := rendertest.New(t, func() {
+				applied = Begin(func() nui.AppConfig { return config })
+				ui.Column().Children(func() {
+					ui.Box().Style(s.Width(52), s.Height(38)).Label("fixed geometry")
+					nui.Button(applied, "control", nui.ButtonOptions{})
+				})
+			}, 800, 600)
+			tester.SetPreferences(ui.Preferences{TextScale: 1, ReduceMotion: true})
+			tester.Frame()
+			baseline, _ := tester.Find("control")
+			for _, dpi := range []float32{1, 1.5, 2, 1} {
+				tester.SetScale(dpi)
+				for _, scale := range []float32{1, 1.19, 1.5, 2, 1} {
+					contrast := scale == 1.5
+					tester.SetPreferences(ui.Preferences{TextScale: scale, ReduceMotion: true, HighContrast: contrast})
+					tester.Frame()
+					fixed, _ := tester.Find("fixed geometry")
+					control, _ := tester.Find("control")
+					if math.Abs(float64(fixed.W-52*scale)) > 0.1 || math.Abs(float64(fixed.H-38*scale)) > 0.1 {
+						t.Fatalf("DPI %v scale %v geometry %+v", dpi, scale, fixed)
+					}
+					if math.Abs(float64(control.H-baseline.H*scale)) > 1 {
+						t.Fatalf("DPI %v scale %v height %v baseline %v", dpi, scale, control.H, baseline.H)
+					}
+					tokens := applied.Peek()
+					if tokens.HighContrast != contrast || !tokens.Motion.Reduce || math.Abs(float64(tokens.TextScale-1)) > 0.0001 {
+						t.Fatalf("preferences lost or double scaling at %v", scale)
+					}
+					if got := tokens.Native().FontSize * scale; math.Abs(float64(got-14*scale)) > 0.001 {
+						t.Fatalf("effective text %v want %v", got, 14*scale)
+					}
+				}
+			}
 		})
-	}, 800, 600)
-	tester.SetPreferences(ui.Preferences{TextScale: 1, ReduceMotion: true})
+	}
+}
+
+func TestEditorSurvivesPreviewAndRollback(t *testing.T) {
+	saved := Resolve(Appearance{Mode: ModeAuto}).Config
+	cfg := ui.NewSignalFunc(saved, nil)
+	draft := ui.NewSignal("saved")
+	var field *ui.TextInputElement
+	tester := rendertest.New(t, func() {
+		palette := Begin(cfg.Get)
+		field = nui.Input(palette, draft, nui.InputOptions{Label: "draft"})
+	}, 620, 340)
+	tester.Key(0, ui.KeyTab)
+	tester.Key(ui.Cmd, ui.KeyA)
+	tester.Type("unsaved")
+	tester.Key(ui.Shift, ui.KeyLeft)
+	before := field
+	cfg.Set(Resolve(Appearance{Mode: ModeDark, AppFontSize: 24, PrimaryColor: "rose", DisableAnimations: true}).Config)
 	tester.Frame()
-	baseline, _ := tester.Find("control")
-	for _, dpi := range []float32{1, 1.5, 2} {
-		tester.SetScale(dpi)
-		for _, scale := range []float32{1.19, 1.5, 1} {
-			tester.SetPreferences(ui.Preferences{TextScale: scale, ReduceMotion: true})
-			for range 3 {
-				tester.Frame()
-			}
-			fixed, _ := tester.Find("fixed geometry")
-			control, _ := tester.Find("control")
-			if math.Abs(float64(fixed.W-52*scale)) > 0.1 || math.Abs(float64(fixed.H-38*scale)) > 0.1 {
-				t.Fatalf("DPI %v text scale %v: geometry %+v", dpi, scale, fixed)
-			}
-			if math.Abs(float64(control.H-baseline.H*scale)) > 1 {
-				t.Fatalf("DPI %v text scale %v: control height %v, baseline %v", dpi, scale, control.H, baseline.H)
-			}
-			if applied.TextScale != 1 || !applied.Motion.Reduce {
-				t.Fatalf("preferences were dropped or text scaled twice: %+v", applied)
-			}
-		}
+	cfg.Set(saved)
+	tester.SetDark(true)
+	tester.SetDark(false)
+	if a, b := field.TextSelection(); field != before || a != 6 || b != 7 || draft.Peek() != "unsaved" || !tester.Focused("draft") {
+		t.Fatalf("lost focused draft or selection %q [%d,%d]", draft.Peek(), a, b)
+	}
+	tester.Key(ui.Cmd, ui.KeyZ)
+	if draft.Peek() != "saved" {
+		t.Fatalf("lost undo history %q", draft.Peek())
 	}
 }

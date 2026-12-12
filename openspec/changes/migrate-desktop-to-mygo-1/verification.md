@@ -29,3 +29,10 @@ Evidence is organized by the groups in [tasks](tasks.md) and the [requirements m
 | 8 | breakpointwindow, collection, plugins, rewrite |
 | 9 | memstats, settings, update |
 | 10 | app (all five root attachments) |
+
+## 2. Retained test harness, theme and locale (M03–M05)
+
+- `go test -count=1 ./internal/desktop/internal/... ./internal/desktop/theme ./locales ./internal/desktop/locale` passed. `TestReturningMenuAnchor` exercises actual Tab traversal, removal during an open menu, remount, one label-driven action and serialized parallel testers. The shared tester checks untracked reads, static effects and owned writes on cleanup.
+- `TestWindowBordersRemainVisibleAcrossThemeChanges` sampled borders and status badge tint in both modes across nine neutral palettes. `TestCustomTextMatchesControlsAcrossSizesAndDPI` confirmed matching control and custom text. Capturing the window context at mount is important because a style binding can rerun outside a window handler.
+- `TestWindowTextScaleKeepsControlsAndGeometryTogether` exercised scale and DPI changes including 100%, 150%, 200%, return to 100%, reopening and high contrast. The 14-unit baseline reached 21 at 150%. `TestWindowAnimationPreference` exercised modal changes, native movement and rollback. `TestEditorSurvivesPreviewAndRollback` retained the focused field, text, selection and undo across preview and automatic changes. These are tester results. Monitor moves and real IME remain in phase 12.
+- Two `task i18n:generate` runs produced the same SHA-256. All 1,273 messages use generated i18n.Say accessors. `task i18n:check` passed. `TestMessagesAndComponentsSwitchAtRuntime` checked the Chinese → English → Chinese round trip, component and composed labels, a single mount, the original field and its selection and undo. `go tool mygo vet ./internal/desktop/theme` reported no diagnostics. The complete UI check requires the remaining consumers.

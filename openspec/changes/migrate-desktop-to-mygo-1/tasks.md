@@ -13,11 +13,11 @@ Work from the repository root in the migration branch. Use Go 1.27.4 and `CGO_EN
 
 ## 2. Test harness, appearance and language
 
-- [ ] 2.1 Port `internal/desktop/internal/{keytest,menutest,rendertest}` and their fixtures to parameterless testers, point-based pointer events, `AccessNamed`, `AccessRole` and `MoveTo`. Verify keyboard traversal still reaches the actual control, menu selection works by label, and `go test -count=1 ./internal/desktop/internal/...` passes.
-- [ ] 2.2 Close testers on cleanup, serialize parallel signal/recorder tests with `ui.TakeTurn` where required, use `Advance` for timers, and add shared checks of `Untracked`, `StaticEffects` and `OwnedWrites`. Exercise a disappearing and returning control and verify cleanup preserves subsequent tests.
-- [ ] 2.3 Migrate `theme.Resolve`, token colors, font registration, editor styling, compact density and modal slots. Verify light/dark pane borders and badges with `go test -count=1 ./internal/desktop/theme`.
-- [ ] 2.4 Implement one reactive `theme.Begin` per root with normalization of zoom, desktop preferences and animation suppression. Extend `TestWindowTextScaleKeepsControlsAndGeometryTogether` and `TestWindowAnimationPreference` for 100→150→200→100%, reopening, high contrast and rollback. Verify the 14-unit baseline reaches 21 at 150%.
-- [ ] 2.5 Run `task i18n:generate` and inspect the generated accessors. Port locale tests covering direct and composed text, language round trips, unchanged input identity, selection and undo. Run `task i18n:check` and `go test -count=1 ./locales ./internal/desktop/locale`. Confirm regenerating twice produces the same files.
+- [x] 2.1 Port `internal/desktop/internal/{keytest,menutest,rendertest}` and their fixtures to parameterless testers, point-based pointer events, `AccessNamed`, `AccessRole` and `MoveTo`. Verify keyboard traversal still reaches the actual control, menu selection works by label, and `go test -count=1 ./internal/desktop/internal/...` passes.
+- [x] 2.2 Close testers on cleanup, serialize parallel signal/recorder tests with `ui.TakeTurn` where required, use `Advance` for timers, and add shared checks of `Untracked`, `StaticEffects` and `OwnedWrites`. Exercise a disappearing and returning control and verify cleanup preserves subsequent tests.
+- [x] 2.3 Migrate `theme.Resolve`, token colors, font registration, editor styling, compact density and modal slots. Verify light/dark pane borders and badges with `go test -count=1 ./internal/desktop/theme`.
+- [x] 2.4 Implement one reactive `theme.Begin` per root with normalization of zoom, desktop preferences and animation suppression. Extend `TestWindowTextScaleKeepsControlsAndGeometryTogether` and `TestWindowAnimationPreference` for 100→150→200→100%, reopening, high contrast and rollback. Verify the 14-unit baseline reaches 21 at 150%.
+- [x] 2.5 Run `task i18n:generate` and inspect the generated accessors. Port locale tests covering direct and composed text, language round trips, unchanged input identity, selection and undo. Run `task i18n:check` and `go test -count=1 ./locales ./internal/desktop/locale`. Confirm regenerating twice produces the same files.
 
 ## 3. Main-thread publication and command dispatch
 

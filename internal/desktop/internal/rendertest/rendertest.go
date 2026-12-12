@@ -21,6 +21,32 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
+// New mounts a headless window and checks its bindings before disposal.
+// Tests using t.Parallel must call ui.TakeTurn(t) before creating any signals.
+func New(t testing.TB, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	tester := ui.NewTester(view, width, height)
+	t.Cleanup(func() {
+		defer tester.Close()
+		CheckBindings(t, tester)
+	})
+	return tester
+}
+
+// CheckBindings rejects one-shot reads, inert effects and writes from bindings.
+func CheckBindings(t testing.TB, tester *ui.Tester) {
+	t.Helper()
+	if reads := tester.Untracked(); len(reads) > 0 {
+		t.Errorf("untracked signal reads: %v", reads)
+	}
+	if effects := tester.StaticEffects(); len(effects) > 0 {
+		t.Errorf("static effects: %v", effects)
+	}
+	if writes := tester.OwnedWrites(); len(writes) > 0 {
+		t.Errorf("owned writes: %v", writes)
+	}
+}
+
 // EnvDir names the environment variable that enables writing renders.
 const EnvDir = "FLOWLENS_RENDER_DIR"
 

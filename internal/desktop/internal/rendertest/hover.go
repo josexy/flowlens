@@ -19,13 +19,13 @@ func RequireTooltip(t testing.TB, tester *ui.Tester, label, want string) {
 	if !ok {
 		t.Fatalf("no control %q in %v", label, tester.Texts())
 	}
-	tester.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tester.MoveTo(rect.Center())
 	tester.Advance(1500 * time.Millisecond)
 	tester.Frame()
 	if after := countText(tester, want); after <= before {
 		t.Fatalf("hovering %q shows no tooltip %q (%d before, %d after) in %v", label, want, before, after, tester.Texts())
 	}
-	tester.Move(1, 1)
+	tester.MoveTo(ui.Point{X: 1, Y: 1})
 	tester.Advance(time.Second)
 }
 
