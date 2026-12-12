@@ -135,6 +135,63 @@ func TestCategoryLeafMenusUseCurrentSource(t *testing.T) {
 	}
 }
 
+func TestCategoryTreeStartsBelowHeaderAfterClearingHostFilter(t *testing.T) {
+	h := newHistoryFixture(t)
+	f := h.fixture
+	h.history.entries["k1"] = manyEntries(150)
+	f.click("session one")
+	f.tester.SetScale(1.5)
+	f.showCategories.Set(true)
+	f.settle()
+	v := &f.workspace.category
+	first := v.filteredRoots[0].Label
+	// The filtered host is temporarily the first tree row. On clearing the
+	// filter, two rows return above it while the tree is still offscreen.
+	filter := v.filteredRoots[2].Label
+	f.click(filter)
+	if len(v.filteredRoots) != 1 {
+		t.Fatalf("host filter left %d roots", len(v.filteredRoots))
+	}
+	f.click(filter)
+	f.click(locales.CategoryHost())
+	header, ok := f.tester.AccessByRole(ui.RoleDisclosure, locales.CategoryStructure())
+	if !ok || header.Offscreen {
+		t.Fatal("missing Structure header")
+	}
+	start, _ := v.tree.Visible()
+	row, ok := f.tester.AccessByRole(ui.RoleTreeItem, first)
+	if start != 0 || !ok || row.Offscreen || row.Bounds.Y != header.Bounds.Y+header.Bounds.H {
+		t.Fatalf("tree starts at index %d, row %v, header %v", start, row.Bounds, header.Bounds)
+	}
+	f.tester.ClickAt(header.Bounds.Center())
+	if v.tree != nil || v.expanded.PeekLen() != 0 {
+		t.Fatal("a tree row intercepted the Structure header click")
+	}
+}
+
+func TestCategoryListsKeepOuterOffsetAfterClearingSearch(t *testing.T) {
+	entries := manyEntries(150)
+	for _, entry := range entries {
+		entry.Metadata = &proxyservice.Metadata{Process: &proxyservice.ProcessInfo{
+			Status: proxyservice.ProcessStatusResolved, AppID: entry.Host, DisplayName: "App " + entry.Host,
+		}}
+	}
+	f := newFixture(t, entries...)
+	f.showCategories.Set(true)
+	f.settle()
+	v := &f.workspace.category
+	v.search.Set(v.hosts[12].Host)
+	f.settle()
+	v.search.Set("")
+	f.settle()
+	host, _ := v.hostList.Visible()
+	f.click(locales.CategoryHost())
+	process, _ := v.processList.Visible()
+	if host != 0 || process != 0 || v.scroll.Y() != 0 {
+		t.Fatalf("first host %d, first process %d, outer offset %v", host, process, v.scroll.Y())
+	}
+}
+
 func TestCategoryGroupsShareOuterScroll(t *testing.T) {
 	entries := manyEntries(5000)
 	for i, entry := range entries[:80] {
@@ -412,6 +469,119 @@ func TestCategoryAccordionCollapsesAndRestoresItems(t *testing.T) {
 	f.click(locales.CategoryHost())
 	if _, ok := f.tester.Find(locales.CategoryTitle() + ": " + locales.CategoryHost()); !ok {
 		t.Fatal("expanding did not bring the hosts back")
+	}
+}
+
+func TestCategoryHeadersAndContentMoveTogether(t *testing.T) {
+	// Keep normal motion enabled. The section below a closing virtual list
+	// must be ready for the next click, even before a transition would finish.
+	f := newFixture(t, manyEntries(1000)...)
+	f.showCategories.Set(true)
+	f.settle()
+	f.tester.Advance(time.Second)
+	header := func(label string) ui.AccessInfo {
+		t.Helper()
+		item, ok := f.tester.AccessByRole(ui.RoleDisclosure, label)
+		if !ok || item.Offscreen || item.Bounds.H != 32 || item.Bounds.W != 240 {
+			t.Fatalf("expected a full-width 32 DIP header for %q, got %v", label, item.Bounds)
+		}
+		return item
+	}
+	hosts := header(locales.CategoryHost()).Bounds
+	if pixel := f.tester.Image().RGBAAt(int(hosts.Center().X), int(hosts.Center().Y)); pixel != rgba(f.theme().Background) {
+		t.Fatalf("section header background = %v, want sidebar background", pixel)
+	}
+	arrow := ui.Point{X: hosts.X + hosts.W - 20, Y: hosts.Center().Y}
+	f.tester.ClickAt(arrow)
+	processes := header(locales.CategoryProcess()).Bounds
+	if processes.Y != hosts.Y+hosts.H+1 || f.workspace.category.hostList != nil {
+		t.Fatalf("closing hosts left a gap between %v and %v or retained its list", hosts, processes)
+	}
+	f.tester.ClickAt(processes.Center())
+	structure := header(locales.CategoryStructure()).Bounds
+	if structure.Y != processes.Y+processes.H+1 || f.workspace.category.processList != nil {
+		t.Fatal("second click did not collapse processes")
+	}
+	for range 3 {
+		f.tester.ClickAt(arrow)
+		if !header(locales.CategoryHost()).Expanded || f.workspace.category.hostList == nil {
+			t.Fatal("reopening hosts did not restore the list")
+		}
+		f.tester.ClickCount(arrow, 2)
+		if header(locales.CategoryStructure()).Bounds != structure {
+			t.Fatal("rapidly toggling hosts displaced Structure")
+		}
+	}
+	f.tester.Advance(time.Second)
+	if header(locales.CategoryProcess()).Expanded || !header(locales.CategoryStructure()).Expanded ||
+		header(locales.CategoryStructure()).Bounds != structure {
+		t.Fatal("a delayed transition changed the visible sections")
+	}
+}
+
+func TestCategorySearchShowsEmptyGroups(t *testing.T) {
+	f := categoryFixture(t)
+	f.workspace.category.search.Set("cdn")
+	f.settle()
+	f.requireText(locales.CategoryEmptyFiltered())
+	f.tabToCategory(ui.RoleTreeItem, "cdn.test")
+	f.tester.Key(0, ui.KeySpace)
+	f.settle()
+	f.requireText("assets")
+	f.click(locales.CategoryProcess())
+	f.requireNoText(locales.CategoryEmptyFiltered())
+	f.click(locales.CategoryProcess())
+	f.workspace.category.search.Set("")
+	f.settle()
+	f.requireNoText(locales.CategoryEmptyFiltered())
+	f.requireText("Browser")
+}
+
+func TestCategoryStructureBranchClicksKeepScrolledPosition(t *testing.T) {
+	f := newFixture(t, manyEntries(200)...)
+	f.showCategories.Set(true)
+	f.settle()
+	f.click(locales.CategoryHost())
+	f.click(locales.CategoryProcess())
+	v := &f.workspace.category
+	v.scroll.ScrollTo(0, 1207)
+	f.settle()
+	root := v.filteredRoots[42]
+	row := func(node *logic.StructureNode) ui.AccessInfo {
+		t.Helper()
+		item, ok := f.tester.AccessByRole(ui.RoleTreeItem, node.Label)
+		if !ok || item.Offscreen {
+			t.Fatalf("missing tree row %q", node.Label)
+		}
+		return item
+	}
+	bounds := row(root).Bounds
+	f.tester.ClickAt(ui.Point{X: bounds.X + bounds.W - 18, Y: bounds.Center().Y})
+	f.settle()
+	if !row(root).Expanded || row(root).Selected || row(root).Bounds != bounds || v.scroll.Y() != 1207 {
+		t.Fatalf("clicking an arrow moved or selected its branch: %+v, scroll=%v", row(root), v.scroll.Y())
+	}
+	leaf := root.Children[0]
+	f.tester.ClickAt(row(leaf).Bounds.Center())
+	f.settle()
+	if v.activeLeaf.Peek() != leaf.Key {
+		t.Fatal("leaf click did not select the request")
+	}
+	f.tester.ClickAt(bounds.Center())
+	f.settle()
+	if row(root).Expanded || v.activeLeaf.Peek() != leaf.Key || row(root).Bounds != bounds {
+		t.Fatal("collapse lost the selected leaf or moved the branch")
+	}
+	f.tester.Key(0, ui.KeySpace)
+	f.settle()
+	if !row(root).Expanded || !row(leaf).Selected || row(root).Selected {
+		t.Fatal("reopening the branch with Space did not restore the selected leaf")
+	}
+	f.tester.ClickAt(bounds.Center())
+	f.tester.ClickCount(bounds.Center(), 2)
+	f.settle()
+	if !row(root).Expanded || !row(leaf).Selected {
+		t.Fatal("two consecutive clicks must toggle the branch exactly twice")
 	}
 }
 

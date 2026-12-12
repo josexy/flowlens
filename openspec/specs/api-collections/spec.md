@@ -38,6 +38,12 @@ Editor tabs SHALL be savable into a chosen folder from the tab context menu, and
 - **WHEN** the user saves an unsaved tab with a name and destination folder
 - **THEN** the request appears in the tree and the tab becomes linked to it
 
+#### Scenario: Browsing save destinations
+- **WHEN** the user opens the save dialog
+- **THEN** the tree shows only folders, reveals the last chosen folder if it still exists, and shows a trailing chevron only for folders with subfolders
+- **AND** clicking a folder chooses it and toggles its subfolders, while clicking its chevron changes only expansion
+- **AND** moving keyboard focus leaves the destination unchanged until the user presses Enter or Space
+
 #### Scenario: Saving a linked tab
 - **WHEN** the user presses Save on a linked tab with changes
 - **THEN** the existing entry is updated without a save dialog

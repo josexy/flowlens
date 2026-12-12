@@ -310,11 +310,12 @@ A redacted HAR SHALL carry a log-level `_redacted: true` extension and a `log.co
 - **THEN** the import succeeds and the history shows `[REDACTED]` wherever a value was replaced
 
 ### Requirement: Category section headers
-Each category section header, such as Hosts, Processes, and Structure, SHALL be a full-width 32 px band on the sidebar header tint, with semibold muted text, a bottom border, and a top border after the first section. Its chevron SHALL sit at the end of the row.
+Host, Process, and Structure SHALL have full-width headers on the normal sidebar background, with a single divider between groups. At the default text size each header SHALL be 32 px tall. Its end-aligned chevron SHALL point down when collapsed and up when expanded.
 
 #### Scenario: Collapsing a section
-- **WHEN** the user clicks the Hosts section header
-- **THEN** the section collapses, and its end-aligned chevron points right
+- **WHEN** the user clicks the Host header or its chevron
+- **THEN** the host list disappears and the Process header immediately follows the divider
+- **AND** the other groups keep their expansion state and remain clickable at their displayed positions
 
 ### Requirement: Category filter check marks
 A selected host or process filter SHALL show an accent check mark at the end of its row, beside its 20 px globe or process icon. Rows SHALL NOT show entry counts.
@@ -324,7 +325,7 @@ A selected host or process filter SHALL show an accent check mark at the end of 
 - **THEN** both rows show an accent check mark, and the traffic list shows entries for either host
 
 ### Requirement: Structure tree rows
-Structure folders SHALL show a 20 px folder icon and an end-aligned chevron that rotates when the folder opens. Rows SHALL be rounded and SHALL show a hover background.
+Structure folders SHALL show a 20 px folder icon and an end-aligned chevron that rotates when the folder opens. Nested rows SHALL show ancestor guides. Rows SHALL be rounded and SHALL show a hover background.
 
 #### Scenario: Expanding a folder
 - **WHEN** the user expands a path segment in the structure tree

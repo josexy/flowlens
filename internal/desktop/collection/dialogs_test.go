@@ -2,6 +2,7 @@ package collection
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -9,6 +10,82 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/locales"
 )
+
+func TestSaveTreeSeparatesExpansionFromDestination(t *testing.T) {
+	f := newFixture(t)
+	root := f.folder("", "Root")
+	child := f.folder(root, "Branch")
+	leaf := f.folder(child, "Requests")
+	f.request(leaf, "Saved request", "https://example.test/")
+	f.folder(child, "Empty")
+	f.reload()
+	f.data.Collection.LastSelectedFolderID = leaf
+	f.view.SaveTab(f.data.Workspace.CreateHTTPRequestTab(logic.DraftNew, nil))
+	f.settle()
+	f.tester.Advance(time.Second)
+	item := func(name string) ui.AccessInfo {
+		t.Helper()
+		row, ok := f.tester.AccessByRole(ui.RoleTreeItem, name)
+		if !ok || row.Offscreen {
+			t.Fatalf("missing destination %q", name)
+		}
+		return row
+	}
+	if f.has("Saved request") || item("Requests").Expandable || item("Empty").Expandable {
+		t.Fatal("folders without subfolders must be leaves in the destination picker")
+	}
+	branch := item("Branch")
+	if !branch.Expanded || !item("Requests").Selected {
+		t.Fatal("the remembered folder was not revealed")
+	}
+	arrow := ui.Point{X: branch.Bounds.X + branch.Bounds.W - 18, Y: branch.Bounds.Center().Y}
+	f.tester.ClickAt(arrow)
+	f.settle()
+	if _, visible := f.tester.AccessByRole(ui.RoleTreeItem, "Requests"); visible || item("Branch").Expanded {
+		t.Fatal("clicking the trailing arrow did not collapse the branch")
+	}
+	if f.view.save.parent.Peek() != leaf || item("Branch").Selected || !f.has("/Root/Branch/Requests") {
+		t.Fatal("collapsing a branch changed the selected destination")
+	}
+	f.tester.ClickCount(arrow, 2)
+	f.settle()
+	if !item("Requests").Selected || !item("Branch").Expanded {
+		t.Fatal("reopening lost the selected folder")
+	}
+	f.tester.Key(0, ui.KeyHome)
+	f.settle()
+	if f.view.save.parent.Peek() != leaf || !item("Requests").Selected {
+		t.Fatal("keyboard navigation changed the destination before activation")
+	}
+	f.tester.Key(0, ui.KeyDown)
+	f.tester.Key(0, ui.KeySpace)
+	f.settle()
+	if f.view.save.parent.Peek() != child || !item("Branch").Expanded {
+		t.Fatal("Space must select without toggling expansion")
+	}
+	f.tester.ClickAt(branch.Bounds.Center())
+	f.settle()
+	if item("Branch").Expanded || !item("Branch").Selected || f.data.Collection.Expanded.PeekLen() != 0 {
+		t.Fatal("row click must select and toggle only the dialog branch")
+	}
+}
+
+func TestSaveTreeRevealsDistantDestination(t *testing.T) {
+	f := newFixture(t)
+	root := f.folder("", "Root")
+	var last string
+	for i := range 40 {
+		last = f.folder(root, fmt.Sprintf("Folder %02d", i))
+	}
+	f.reload()
+	f.data.Collection.LastSelectedFolderID = last
+	f.view.SaveTab(f.data.Workspace.CreateHTTPRequestTab(logic.DraftNew, nil))
+	f.settle()
+	f.tester.Advance(time.Second)
+	if row, ok := f.tester.AccessByRole(ui.RoleTreeItem, "Folder 39"); !ok || !row.Selected || row.Offscreen || row.Bounds.H < 28 {
+		t.Fatalf("last destination not fully revealed: %+v", row)
+	}
+}
 
 func TestCreateChildDialogAutofocusAndFailureRetry(t *testing.T) {
 	f := newFixture(t)

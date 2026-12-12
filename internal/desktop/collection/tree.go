@@ -43,7 +43,9 @@ func treeData(collection *store.CollectionStore, foldersOnly bool) *ui.Memo[*hie
 			}
 			n := &node{row: row}
 			h.index[row.ID] = n
-			if row.Folder {
+			// TreeBase treats an empty non-nil slice as expandable. In the
+			// destination picker only an actual subfolder makes a branch.
+			if row.Folder && !foldersOnly {
 				n.children = []*node{}
 			}
 			if parent := h.index[row.ParentID]; parent != nil {
@@ -223,47 +225,17 @@ func (v *View) row(theme nui.Theme, row store.CollectionRow, r ui.TreeRow) {
 		v.Data.Collection.Observe()
 		return v.Data.Collection.SelectedNodeID == id
 	}
-	item := r.Element().AccessSelected(selected)
-	// Use the nested Nuxt Tree spacing. Guides span the whole virtual row,
-	// while only the inset surface shows hover, selection and drop feedback.
-	const indent, guideInset = 26, 6
-	depth := r.Depth()
-	if depth > 0 {
-		ui.Effect(func() { theme.Get(); item.Repaint() })
-		item.Draw(func(p *ui.Painter, bounds ui.Rect) {
-			t := theme.Peek()
-			for level := range depth {
-				offset := float32((level+1)*indent-guideInset) * t.Density
-				if offset >= bounds.W {
-					break
-				}
-				p.Fill(ui.Rect{X: bounds.X + offset, Y: bounds.Y, W: 1, H: bounds.H}, t.Border, 0)
-			}
-		})
-	}
-	hovered := ui.NewSignal(false)
-	line := ui.Row().Style(s.Grow(1), s.Basis(0), s.AlignSelf(s.Stretch), s.MinWidth(0), s.Align(s.Center),
-		s.MarginY(1), s.MarginStart(func() float32 { return float32(depth*indent) * theme.Get().Density }),
-		s.Gap(6), s.Padding(0, 7), s.Radius(6), s.Dynamic(func() s.Attr {
-			t, d := theme.Get(), v.drag.Get()
-			fg, bg, ring, opacity := t.Text, s.Transparent, s.Transparent, float32(1)
-			if hovered.Get() {
-				fg, bg = t.Highlighted, t.Elevated.Alpha(.5)
-			}
-			if selected() {
-				fg, bg = t.Primary, t.Elevated
-			}
-			if r.Selected() && v.list != nil && v.list.FocusVisible() {
-				ring = t.Primary
-			}
-			if d.active && d.source.id == id {
-				opacity = .5
-			}
-			if d.active && d.target == id {
-				bg, ring = t.Primary.Alpha(.1).Over(t.Background), t.Primary
-			}
-			return s.Of(s.TextColor(fg), s.Background(bg), s.BorderWidth(1), s.BorderColor(ring), s.Opacity(opacity))
-		})).OnHover(hovered.Set).OnMenuPress(func(ui.Point) { v.menuID = id })
+	line := widgets.TreeRow(theme, v.list.Element, r, selected).Style(s.Dynamic(func() s.Attr {
+		d := v.drag.Get()
+		if d.active && d.source.id == id {
+			return s.Opacity(.5)
+		}
+		if d.active && d.target == id {
+			t := theme.Get()
+			return s.Of(s.Background(t.Primary.Alpha(.1).Over(t.Background)), s.BorderColor(t.Primary))
+		}
+		return s.Attr{}
+	})).OnMenuPress(func(ui.Point) { v.menuID = id })
 	v.bindRowDrag(line, id, func(mods ui.Modifiers) {
 		v.list.Focus()
 		v.choose(id, mods)
@@ -291,12 +263,7 @@ func (v *View) row(theme nui.Theme, row store.CollectionRow, r ui.TreeRow) {
 			})
 			if row.HasChildren {
 				ui.Box().Style(s.Grow(1))
-				ui.Icon(lucide.ChevronDown()).Style(s.Width(20), s.Height(20), s.NoShrink(true), s.Rotate(func() float32 {
-					if r.Expanded() {
-						return 180
-					}
-					return 0
-				})).OnClick(func() {
+				widgets.TreeChevron(r).OnClick(func() {
 					v.list.Focus()
 					v.cursor.Set(id)
 					r.Toggle()

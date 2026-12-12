@@ -329,33 +329,50 @@ func (w *Workspace) categoryBody(theme nui.Theme, source *categorySource) {
 	v := &w.category
 	outer := ui.ScrollView().TrackScroll(v.scroll).Style(s.Width(s.Fill), s.Height(s.Fill)).Label(locales.CategoryTitle)
 	outer.Children(func() {
+		hosts := func() []logic.HostSummaryItem { v.facetVersion.Get(); return v.filteredHosts }
+		processes := func() []logic.ProcessSummaryItem { v.facetVersion.Get(); return v.filteredProcesses }
+		section := func(id, label string, empty func() bool, build func(nui.Theme)) nui.AccordionItem {
+			item := nui.AccordionItem{ID: id, Label: label, Content: func(theme nui.Theme) {
+				ui.Show(empty, func() {
+					ui.Text(locales.CategoryEmptyFiltered).Style(s.Width(s.Fill), s.TextAlign(s.Center), apptheme.FontSize(14),
+						theme.Style(func(t nui.Tokens) s.Attr { return s.Of(s.Padding(24*t.Density, 8), s.TextColor(t.Muted)) }))
+				}, func() { build(theme) })
+			}}
+			if id != sectionStructure {
+				item.Slots = nui.Slots{nui.Body: s.Padding(func() float32 { return 4 * theme.Get().Density })}
+			}
+			return item
+		}
 		nui.Accordion(theme, v.sections, func() []nui.AccordionItem {
 			return []nui.AccordionItem{
-				{ID: sectionHost, Label: locales.CategoryHost(), Content: func(theme nui.Theme) {
-					items := func() []logic.HostSummaryItem { v.facetVersion.Get(); return v.filteredHosts }
-					v.hostList = categoryList(theme, outer, v.scroll, &v.hostView, locales.CategoryHost, items, v.hostActive, v.hostSelection,
+				section(sectionHost, locales.CategoryHost(), func() bool { return len(hosts()) == 0 }, func(theme nui.Theme) {
+					v.hostList = categoryList(theme, outer, v.scroll, &v.hostView, locales.CategoryHost, hosts, v.hostActive, v.hostSelection,
 						func(host logic.HostSummaryItem) string { return host.Host }, func(host logic.HostSummaryItem) string { return host.Host }, source.filter.ToggleHost,
 						func(logic.HostSummaryItem) { categoryIcon(theme, lucide.Globe()) })
 					ui.OnCleanup(func() { v.hostList = nil })
-				}},
-				{ID: sectionProcess, Label: locales.CategoryProcess(), Content: func(theme nui.Theme) {
-					items := func() []logic.ProcessSummaryItem { v.facetVersion.Get(); return v.filteredProcesses }
-					v.processList = categoryList(theme, outer, v.scroll, &v.processView, locales.CategoryProcess, items, v.processActive, v.processSelection,
+				}),
+				section(sectionProcess, locales.CategoryProcess(), func() bool { return len(processes()) == 0 }, func(theme nui.Theme) {
+					v.processList = categoryList(theme, outer, v.scroll, &v.processView, locales.CategoryProcess, processes, v.processActive, v.processSelection,
 						func(p logic.ProcessSummaryItem) string { return p.ProcessKey }, func(p logic.ProcessSummaryItem) string { return p.Label }, source.filter.ToggleProcess,
 						func(p logic.ProcessSummaryItem) {
 							if p.Kind == logic.ProcessResolved && w.Table.deps.Icons != nil {
-								widgets.ProcessIcon(w.Table.deps.Icons, func() string { return p.IconKey }, 20, theme).Style(s.NoShrink(true))
+								widgets.ProcessIcon(w.Table.deps.Icons, func() string { return p.IconKey }, 20, theme).Style(appthemeSize(20))
 							} else {
 								categoryIcon(theme, lucide.AppWindow())
 							}
 						})
 					ui.OnCleanup(func() { v.processList = nil })
-				}},
-				{ID: sectionStructure, Label: locales.CategoryStructure(), Content: func(theme nui.Theme) { w.categoryStructure(theme, source, outer) }},
+				}),
+				section(sectionStructure, locales.CategoryStructure(), func() bool {
+					v.treeVersion.Get()
+					return len(v.filteredRoots) == 0
+				}, func(theme nui.Theme) { w.categoryStructure(theme, source, outer) }),
 			}
-		}, nui.AccordionOptions{Multiple: true, Collapsible: nui.Set(true), Decoration: nui.Decoration{Slots: nui.Slots{
-			nui.Trigger: s.Of(s.Padding(6, 12), s.MinHeight(32), s.FontWeight(600), s.Background(func() s.Color { return theme.Get().Elevated }), s.TextColor(func() s.Color { return theme.Get().Muted }), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })),
-			nui.Body:    s.Padding(0),
+		}, nui.AccordionOptions{Multiple: true, Decoration: nui.Decoration{Slots: nui.Slots{
+			nui.Trigger: s.Padding(6, 12),
+			// A virtual list can occupy thousands of rows in the shared scroll
+			// range. Do not animate a snapshot of it after its controls unmount.
+			nui.Body: s.Of(s.Padding(0), ui.Animate(nil)),
 		}}}).Style(s.Width(s.Fill), s.NoShrink(true))
 	})
 }
@@ -429,18 +446,17 @@ func (w *Workspace) categoryStructure(theme nui.Theme, source *categorySource, o
 			return node.Children
 		}, func(node *logic.StructureNode, r ui.TreeRow) {
 			active := func() bool { return v.activeLeaf.Get() == node.Key }
-			row := categoryRow(theme, active).Style(s.Padding(0, 12, 0, 12+float32(16*r.Depth())))
-			row.OnClick(func() { v.tree.Focus(); v.activeNode.Set(node.Key); activate(node) })
+			row := widgets.TreeRow(theme, v.tree.Element, r, active)
+			row.OnClick(func() {
+				v.tree.Focus(ui.FocusOptions{PreventScroll: true})
+				v.activeNode.Set(node.Key)
+				activate(node)
+			})
 			row.Children(func() {
 				ui.DynamicOn(r.Expanded, func(open bool) { categoryIcon(theme, structureIcon(node, open)) })
-				categoryLabel(theme, node.Label)
+				categoryLabel(node.Label)
 				if r.HasChildren() {
-					ui.Icon(lucide.ChevronRight()).Style(appthemeSize(16), s.NoShrink(true), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Rotate(func() float32 {
-						if r.Expanded() {
-							return 90
-						}
-						return 0
-					}))
+					widgets.TreeChevron(r)
 				}
 			})
 			if node.Type == logic.StructureLeaf {
@@ -454,11 +470,19 @@ func (w *Workspace) categoryStructure(theme nui.Theme, source *categorySource, o
 		}).Expanded(v.expanded).Select(v.activeNode).RowLabel(func(node *logic.StructureNode) string { return node.Label }).
 			Label(func() string { return locales.CategoryTitle() + ": " + locales.CategoryStructure() })
 		v.tree = tree
-		tree.SelectionColor(s.Transparent)
+		tree.KeepOffset(true).SelectionColor(s.Transparent)
 		tree.OnActivate(activate)
+		tree.OnShortcut(0, ui.KeySpace, func() {
+			if node := structureByKey(v.filteredRoots, v.activeNode.Peek()); node != nil {
+				activate(node)
+			}
+		})
 		ui.Watch(func() float32 { return apptheme.TextSize(c, 20) + 12*theme.Get().Density }, func(h, _ float32) { tree.RowHeight(h) })
 		ui.WatchFunc(nodes, func(items, _ []*logic.StructureNode) {
-			if len(items) > 0 && v.activeNode.Peek() == "" {
+			// Search can hide the keyboard cursor while the selected request
+			// and its expansion path still belong to the same source.
+			id := v.activeNode.Peek()
+			if len(items) > 0 && (id == "" || structureByKey(items, id) == nil) {
 				v.activeNode.Set(items[0].Key)
 			}
 		}, nil)

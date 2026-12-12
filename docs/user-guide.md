@@ -104,7 +104,7 @@ Capture, Request Editor, resend, and WebSocket connections share up to 1,024 suc
 
 ### Categories
 
-Filter traffic by domain, process, or URL structure. Multiple filters can remain active, including filters hidden by sidebar search.
+Filter traffic by domain, process, or URL structure. Click a group header to expand or collapse it independently. Multiple filters can remain active, including filters hidden by sidebar search.
 
 Use `Tab` to enter lists, `Up`/`Down` to move, and `Enter`/`Space` to toggle filters. In the URL tree, `Left`/`Right` collapses or expands branches. Right-click or use `Menu` / `Shift+F10` for request actions.
 
@@ -217,7 +217,9 @@ Open a new **HTTP Request Editor** or **WebSocket Client** tab using the **+** b
 
 ## API Collections
 
-Use a request tab’s menu to save it into an API Collection folder. The dialog remembers the last folder; saving a linked tab updates its existing entry. Saved requests preserve transport settings, ordered headers, body, and Python script source. Script enable switches default to off when reopened.
+Use a request tab’s menu to save it into an API Collection folder. The dialog reveals the last chosen folder. Click a folder to choose it, or use its arrow to browse subfolders without changing the destination. Check the path below the tree before saving.
+
+Saving a linked tab updates its existing entry. Saved requests preserve transport settings, ordered headers, body, and Python script source. Script enable switches default to off when reopened.
 
 - **Request types:** HTTP entries show a braces (`{}`) icon and their method (such as `GET` or `POST`). WebSocket entries show a chat icon and `WS`.
 - **Organize:** **New Folder** (toolbar) and **New Child Folder** (folder menu) open a name dialog (`Enter` or **Create** saves). Drag a request or folder directly from its row onto a folder to move it. Exit multi-select mode before dragging. Hold over a collapsed folder to expand it or drag near the edges to scroll. Move nested folders to the top level with **Move to Root** via the menu or root drop zone (requests must live inside a folder). Press `Esc` to cancel a drag.

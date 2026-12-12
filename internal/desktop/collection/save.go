@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/store"
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/locales"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -32,15 +34,23 @@ func (d *saveDialog) destinationTree(theme nui.Theme, collection *store.Collecti
 		initial = append(initial, id)
 	}
 	expanded := ui.NewSet(initial...)
+	cursor := ui.NewSignal(d.parent.Peek())
 	data := treeData(collection, true)
 	ui.Watch(data.Get, func(h, _ *hierarchy) {
 		if h.index[d.parent.Peek()] == nil {
 			d.parent.Set("")
 		}
 		for _, id := range expanded.PeekKeys() {
-			if h.index[id] == nil {
+			if n := h.index[id]; n == nil || len(n.children) == 0 {
 				expanded.Delete(id)
 			}
+		}
+		if h.index[cursor.Peek()] == nil {
+			id := ""
+			if len(h.roots) > 0 {
+				id = nodeID(h.roots[0])
+			}
+			cursor.Set(id)
 		}
 	})
 	nui.FormField(theme, func() nui.FormFieldOptions {
@@ -51,20 +61,34 @@ func (d *saveDialog) destinationTree(theme nui.Theme, collection *store.Collecti
 		return nui.FormFieldOptions{Label: locales.ApiCollectionDestinationFolder(), Help: help}
 	}, func(field nui.Theme) {
 		ui.Box().Style(s.Width(s.Fill), s.Height(folderTreeHeight+10), s.Padding(4), s.Radius(func() float32 { return field.Get().Radius }), s.BorderWidth(1), s.BorderColor(func() s.Color { return field.Get().Border }), s.Overflow(s.Clip)).Children(func() {
+			c := ui.Current()
 			var tree *ui.TreeElement[*node, string]
-			tree = ui.Tree(func() []*node { return data.Get().roots }, nodeID, nodeChildren, func(n *node, r ui.TreeRow) {
-				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6)).OnClick(func() {
+			tree = ui.TreeBase(func() []*node { return data.Get().roots }, nodeID, nodeChildren, func(n *node, r ui.TreeRow) {
+				focus := func() {
 					tree.Focus()
+					cursor.Set(n.row.ID)
+				}
+				selected := func() bool { return d.parent.Get() == n.row.ID }
+				widgets.TreeRow(field, tree.Element, r, selected).OnClick(func() {
+					focus()
 					d.parent.Set(n.row.ID)
 					if r.HasChildren() {
 						r.Toggle()
 					}
 				}).Children(func() {
 					folderIcon(n.row, r)
-					ui.Text(n.row.Name).Style(s.SingleLine(true), s.MinWidth(0))
+					ui.Text(n.row.Name).Style(apptheme.FontSize(14), s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0))
+					if r.HasChildren() {
+						widgets.TreeChevron(r).OnClick(func() { focus(); r.Toggle() })
+					}
 				})
-			}).Expanded(expanded).Select(d.parent).RowLabel(nodeLabel).Label(locales.ApiCollectionDestinationFolder).RowHeight(34).Style(s.Width(s.Fill), s.Height(s.Fill))
+			}).Expanded(expanded).Select(cursor).RowLabel(nodeLabel).Label(locales.ApiCollectionDestinationFolder).
+				Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Scroll))
+			tree.SelectionColor(s.Transparent)
+			tree.OnActivate(func(n *node) { d.parent.Set(n.row.ID) })
+			tree.OnShortcut(0, ui.KeySpace, func() { d.parent.Set(cursor.Peek()) })
 			tree.Disabled(d.busy.Get).DimDisabled(false)
+			ui.Watch(func() float32 { return apptheme.TextSize(c, 20) + 12*field.Get().Density }, func(h, _ float32) { tree.RowHeight(h) })
 			ui.Watch(data.Get, func(h, _ *hierarchy) {
 				if row := h.position(d.parent.Peek(), expanded); row >= 0 {
 					tree.ScrollTo(row, 0)

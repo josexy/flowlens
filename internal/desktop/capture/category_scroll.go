@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/locales"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -52,14 +53,15 @@ func (p *categoryLayout) Place(width, height float32) {
 	p.list.Place(0, y, width, limit)
 }
 
-// Keep one scroll range across all accordion sections. Native row navigation
-// reveals its target through the same outer scroll state as wheel input.
+// Keep one scroll range across all accordion sections. The lists and tree
+// use KeepOffset so a data change cannot move their top row independently
+// of the outer offset. Clip any overscan to its own section.
 func (v *categoryViewport) build(theme nui.Theme, outer ui.Element, scroll *ui.ScrollState, count func() int, content func() (ui.Element, func(int, s.Alignment, ...ui.Animation))) {
 	c := ui.Current()
 	rowHeight := func() float32 { return apptheme.TextSize(c, 20) + 12*theme.Get().Density }
 	height := func() float32 { return float32(max(1, count())) * rowHeight() }
 	p := &categoryLayout{outer: outer, inner: ui.NewScrollState(), size: v, offset: -1, rowHeight: rowHeight}
-	p.frame = ui.Box().Style(s.Width(s.Fill), s.Height(height), s.NoShrink(true)).Placer(p)
+	p.frame = ui.Box().Style(s.Width(s.Fill), s.Height(height), s.NoShrink(true), s.Overflow(s.Clip)).Placer(p)
 	v.bounds = p.frame.LayoutBounds
 	p.frame.Children(func() { p.list, p.align = content(); p.list.TrackScroll(p.inner).Scrollbars(false) })
 	p.list.OnScroll(func(ev ui.ScrollEvent) bool {
@@ -97,19 +99,8 @@ func appthemeSize(size float32) s.Attr {
 	return s.Dynamic(func() s.Attr { x := apptheme.TextSize(c, size); return s.Of(s.Width(x), s.Height(x)) })
 }
 
-func categoryRow(theme nui.Theme, active func() bool) ui.Element {
-	return ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Radius(6), s.Padding(0, 12), s.Gap(6),
-		s.Dynamic(func() s.Attr {
-			t := theme.Get()
-			if active() {
-				return s.Background(selectionBackground(t))
-			}
-			return s.Of(s.Background(t.Background), s.Hover(s.Background(t.Elevated)))
-		}))
-}
-
-func categoryLabel(theme nui.Theme, label string) {
-	ui.Text(label).Style(apptheme.FontSize(14), s.Grow(1), s.Basis(0), s.MinWidth(0), s.SingleLine(true), s.TextColor(func() s.Color { return theme.Get().Text }))
+func categoryLabel(label string) {
+	ui.Text(label).Style(apptheme.FontSize(14), s.Grow(1), s.Basis(0), s.MinWidth(0), s.SingleLine(true))
 }
 
 // The list cursor is independent of the applied multi-selection. Filtering
@@ -133,15 +124,38 @@ func categoryList[T any](theme nui.Theme, outer ui.Element, scroll *ui.ScrollSta
 		list = ui.List(items, key, func(item T, r ui.ListRow) {
 			id := key(item)
 			chosen := func() bool { return selected.Has(id) }
-			categoryRow(theme, chosen).OnClick(func() { list.Focus(); active.Set(id); toggle(id) }).Children(func() {
+			widgets.RowSelection(list.Element, r, chosen)
+			row := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Radius(6),
+				theme.Style(func(t nui.Tokens) s.Attr {
+					fg, bg, ring := t.Text, s.Transparent, s.Transparent
+					if r.Selected() {
+						fg, bg = t.Highlighted, t.Elevated.Alpha(.5)
+						if list.FocusVisible() {
+							ring = t.Primary
+						}
+					}
+					return s.Of(s.Padding(0, 6*t.Density-1), s.Gap(6*t.Density), s.TextColor(fg),
+						s.BorderWidth(1), s.BorderColor(ring), s.Background(bg))
+				}))
+			row.OnHover(func(hovered bool) {
+				if hovered {
+					active.Set(id)
+				}
+			})
+			row.OnClick(func() {
+				list.Focus(ui.FocusOptions{PreventScroll: true})
+				active.Set(id)
+				toggle(id)
+			}).Children(func() {
 				icon(item)
-				categoryLabel(theme, text(item))
+				categoryLabel(text(item))
 				ui.Show(chosen, func() {
 					ui.Icon(lucide.Check()).Style(appthemeSize(16), s.NoShrink(true), s.TextColor(func() s.Color { return theme.Get().Primary }))
 				})
 			})
 		}).Select(active).RowLabel(text).Label(func() string { return locales.CategoryTitle() + ": " + label() })
-		list.SelectionColor(s.Transparent)
+		list.KeepOffset(true).SelectionColor(s.Transparent)
+		list.Multiselectable(true)
 		ui.Watch(func() float32 { return apptheme.TextSize(c, 20) + 12*theme.Get().Density }, func(h, _ float32) { list.RowHeight(h) })
 		list.OnActivate(func(item T) { toggle(key(item)) })
 		list.OnShortcut(0, ui.KeySpace, func() {
