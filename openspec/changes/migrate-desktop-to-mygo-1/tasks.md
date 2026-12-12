@@ -109,8 +109,8 @@ Work from the repository root in the migration branch. Use Go 1.27.4 and `CGO_EN
 
 ## 13. Final integration and review
 
-- [ ] 13.1 Run `go test -mod=readonly -run '^$' ./...`, `task vet:ui`, `task i18n:check`, `task verify` and `go mod tidy -diff`. Confirm no package was excluded, both pins are correct, the catalogs are current, there are no unresolved migration TODOs and application checks remain independent of Node.js.
-- [ ] 13.2 Review `git diff --check`, `git status --short`, changed paths, links and release metadata. Run `openspec validate migrate-desktop-to-mygo-1 --strict --no-interactive`. Compare implementation, canonical contracts, all nine deltas and M01–M19 with test, benchmark and native evidence. Identify pre-existing mismatches separately and retain unverified tasks as open.
+- [x] 13.1 Run `go test -mod=readonly -run '^$' ./...`, `task vet:ui`, `task i18n:check`, `task verify` and `go mod tidy -diff`. Confirm no package was excluded, both pins are correct, the catalogs are current, there are no unresolved migration TODOs and application checks remain independent of Node.js.
+- [x] 13.2 Review `git diff --check`, `git status --short`, changed paths, links and release metadata. Run `openspec validate migrate-desktop-to-mygo-1 --strict --no-interactive`. Compare implementation, canonical contracts, all nine deltas and M01–M19 with test, benchmark and native evidence. Identify pre-existing mismatches separately and retain unverified tasks as open.
 
 ## Workflow follow-up
 
