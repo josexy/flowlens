@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
@@ -24,7 +26,7 @@ func beginRetainedSwitch(f *fixture, next *logic.TrafficEntry) {
 	f.data.retained = &store.HistoryDetailSnapshot{Entry: f.data.entry, Body: f.data.body, Version: f.data.version, Loading: f.data.loading}
 	f.data.release = f.panel.Release
 	f.data.entry, f.data.body, f.data.pending, f.data.loading = nil, nil, next, false
-	f.data.version++
+	f.data.publish()
 	f.tester.Frame()
 }
 
@@ -37,13 +39,14 @@ func TestRenderHistoryRetainedTransition(t *testing.T) {
 					f := newFixture(t, httpEntry(), &proxyservice.TrafficBodyView{ResponseBody: "old body"})
 					i18n.SetLocaleFunc(func() string { return language })
 					f.tester.SetLocale(language)
-					f.tester.SetSize(1200, 640)
+					f.tester.Resize(1200, 640)
 					if f.settings.TrafficDetailLayout() != layout {
 						f.settings.ToggleTrafficDetailLayout(nil)
 					}
 					f.setDark(dark)
 					closed := false
 					f.panel.OnClose = func() { closed = true }
+					f.data.publish()
 					rendertest.SettleTheme(f.tester)
 					before := f.tester.Image()
 					texts := f.tester.Texts()
@@ -58,22 +61,23 @@ func TestRenderHistoryRetainedTransition(t *testing.T) {
 					}
 					assertLoadingIndicator(t, f, false)
 					for _, label := range []string{locales.DetailOverview(), countLabel(locales.DetailResponseHeaders(), len(f.data.retained.Entry.Response.HeaderFields)), locales.DetailCopyResponseHeadersText()} {
-						info, ok := f.tester.Access(label)
+						info, ok := f.tester.AccessNamed(label)
 						if !ok || !info.Disabled {
 							t.Fatalf("retained control %q is actionable: %+v", label, info)
 						}
 					}
-					if info, ok := f.tester.Access(locales.DetailClosePanel()); !ok || info.Disabled {
+					if info, ok := f.tester.AccessNamed(locales.DetailClosePanel()); !ok || info.Disabled {
 						t.Fatal("retained view disabled close")
 					}
 					rendertest.Shoot(t, f.tester, name+"-pending")
 					f.click(locales.DetailCopyResponseHeadersText())
 					f.click(locales.DetailRequestBody())
 					f.tester.Key(ui.Ctrl, ui.KeyC)
-					if f.panel.clipboard != nil || f.panel.requestTab != tabOverview {
+					if f.tester.Clipboard() != "" || f.panel.requestTab != tabOverview {
 						t.Fatal("retained view accepted content input")
 					}
 					f.data.pending, f.data.entry = nil, next
+					f.data.publish()
 					f.tester.Frame()
 					if f.panel.entryID != next.ID || f.data.retained != nil || f.panel.retained != nil {
 						t.Fatal("ready metadata did not immediately replace the old view")
@@ -107,12 +111,14 @@ func TestHistoryTransitionWaitsForRequiredBody(t *testing.T) {
 			} else {
 				f.panel.responseTab = tab
 			}
+			f.data.publish()
 			f.settle()
 			before := f.tester.Texts()
 			beginRetainedSwitch(f, next)
 			requested := false
 			f.data.request = func() { requested, f.data.loading = true, true }
 			f.data.pending, f.data.entry = nil, next
+			f.data.publish()
 			f.tester.Advance(60 * time.Millisecond)
 			f.tester.Frame()
 			if requested != (tab != tabResponseHeaders) {
@@ -125,6 +131,7 @@ func TestHistoryTransitionWaitsForRequiredBody(t *testing.T) {
 				f.data.request = nil
 				f.data.loading = false
 				f.data.body = &proxyservice.TrafficBodyView{RequestBody: "new request", ResponseBody: "new response"}
+				f.data.publish()
 				f.tester.Advance(40 * time.Millisecond)
 				f.tester.Frame()
 			}
@@ -147,6 +154,7 @@ func TestHistoryTransitionTimeoutKeepsLoadingDeadline(t *testing.T) {
 		t.Run(fmt.Sprintf("body=%t", bodyPending), func(t *testing.T) {
 			f := newFixture(t, httpEntry(), &proxyservice.TrafficBodyView{ResponseBody: "old body"})
 			f.panel.responseTab = tabResponseBody
+			f.data.publish()
 			f.settle()
 			next := httpEntry()
 			next.ID = 200
@@ -158,6 +166,7 @@ func TestHistoryTransitionTimeoutKeepsLoadingDeadline(t *testing.T) {
 				// Further selections cannot extend retention of the original view.
 				f.data.pending = &logic.TrafficEntry{ID: 201, Type: "https"}
 			}
+			f.data.publish()
 			f.tester.Frame()
 			f.tester.Advance(loadingIndicatorDelay - 100*time.Millisecond)
 			// Store tests verify the deadline fires even without a panel frame.
@@ -167,6 +176,7 @@ func TestHistoryTransitionTimeoutKeepsLoadingDeadline(t *testing.T) {
 			assertLoadingIndicator(t, f, true)
 			f.data.pending, f.data.loading = nil, false
 			f.panel.Release()
+			f.data.publish()
 			f.tester.Advance(loadingIndicatorDelay)
 			assertLoadingIndicator(t, f, false)
 		})
@@ -178,13 +188,14 @@ func TestRetainedTCPContentIsDisabledAndClosable(t *testing.T) {
 	f := newFixture(t, entry, nil)
 	closed := false
 	f.panel.OnClose = func() { closed = true }
+	f.data.publish()
 	f.settle()
 	before := f.tester.Texts()
 	beginRetainedSwitch(f, &logic.TrafficEntry{ID: 2, Type: "https"})
 	if !slices.Equal(before, f.tester.Texts()) {
 		t.Fatal("TCP transition cleared the previous content")
 	}
-	if info, ok := f.tester.Access(logic.TrafficTarget(entry)); !ok || !info.Disabled {
+	if info, ok := f.tester.AccessNamed(logic.TrafficTarget(entry)); !ok || !info.Disabled {
 		t.Fatalf("retained TCP value remains selectable: %+v found=%t texts=%v", info, ok, f.tester.Texts())
 	}
 	f.click(locales.DetailClosePanel())
@@ -201,9 +212,9 @@ func TestRetainedCookiePopoverCannotCopy(t *testing.T) {
 	next := httpEntry()
 	next.ID = 200
 	beginRetainedSwitch(f, next)
-	f.tester.ClickAt(head.X+head.W-12, raw.Y+raw.H/2)
+	f.tester.ClickAt(ui.Point{X: head.X + head.W - 12, Y: raw.Y + raw.H/2})
 	f.tester.Frame()
-	if f.tester.Clipboard() != "" || f.panel.clipboard != nil {
+	if f.tester.Clipboard() != "" {
 		t.Fatal("an existing popover copied stale content during replacement")
 	}
 }
@@ -212,12 +223,13 @@ func TestRetainedBodyBlocksKeyboardCopy(t *testing.T) {
 	f := newFixture(t, httpEntry(), &proxyservice.TrafficBodyView{ResponseBody: "previous selected text"})
 	f.panel.OnClose = func() {}
 	f.panel.responseTab = tabResponseBody
+	f.data.publish()
 	f.settle()
 	editor, ok := f.tester.AccessByRole(ui.RoleTextField, "")
 	if !ok || editor.Value != "previous selected text" {
 		t.Fatalf("body editor missing: %+v", editor)
 	}
-	f.tester.ClickAt(editor.Bounds.X+30, editor.Bounds.Y+10)
+	f.tester.ClickAt(ui.Point{X: editor.Bounds.X + 30, Y: editor.Bounds.Y + 10})
 	f.tester.Key(ui.Ctrl, ui.KeyA)
 	f.tester.Key(ui.Cmd, ui.KeyA)
 	f.tester.SetClipboard("unchanged")
@@ -225,7 +237,7 @@ func TestRetainedBodyBlocksKeyboardCopy(t *testing.T) {
 	next.ID = 200
 	beginRetainedSwitch(f, next)
 	editor, ok = f.tester.AccessByRole(ui.RoleTextField, "")
-	if !ok || !editor.Disabled || editor.Focusable {
+	if !ok || !editor.Disabled || editor.Focused {
 		t.Fatalf("retained editor still accepts input: %+v", editor)
 	}
 	f.tester.Key(ui.Ctrl, ui.KeyC)
@@ -250,7 +262,9 @@ func TestRetainedViewKeepsPendingBodyLoading(t *testing.T) {
 				} else {
 					f.panel.responseTab = tab
 				}
+				f.tester.SetReduceMotion(true)
 				f.data.loading = true
+				f.data.publish()
 				f.settle()
 				if shown {
 					f.tester.Advance(loadingIndicatorDelay)
@@ -269,6 +283,7 @@ func TestRetainedViewKeepsPendingBodyLoading(t *testing.T) {
 				assertLoadingIndicator(t, f, shown)
 				f.data.pending, f.data.entry = nil, next
 				f.data.body = &proxyservice.TrafficBodyView{RequestBody: "new request", ResponseBody: "new response"}
+				f.data.publish()
 				f.tester.Frame()
 				if f.data.retained != nil || f.panel.entryID != next.ID {
 					t.Fatal("ready detail did not replace the retained view")
@@ -285,6 +300,7 @@ func TestLoadingHistoryDetailRemainsClosable(t *testing.T) {
 		f.data.loading = true
 		closed := false
 		f.panel.OnClose = func() { closed = true }
+		f.data.publish()
 		f.settle()
 		f.click(locales.DetailClosePanel())
 		if !closed {
@@ -304,15 +320,17 @@ func TestRenderHistoryLoadingTransitions(t *testing.T) {
 					if f.settings.TrafficDetailLayout() != layout {
 						f.settings.ToggleTrafficDetailLayout(nil)
 					}
-					f.tester = ui.NewTester(func(c *ui.Context) {
-						palette := nui.App(c, f.settings.Theme().Config)
-						f.panel.Build(c, palette)
+					f.tester.Close()
+					f.tester = rendertest.New(t, func() {
+						palette := apptheme.Begin(func() nui.AppConfig { return f.settings.Theme().Config })
+						f.panel.Build(palette)
 					}, 1200, 640)
 					f.tester.SetLocale(language)
 					f.setDark(dark)
 					rendertest.SettleTheme(f.tester)
 					closed := false
 					f.panel.OnClose = func() { closed = true }
+					f.data.publish()
 					f.tester.Frame()
 					before, ok := f.tester.AccessByRole(ui.RoleSplitter, "")
 					if !ok {
@@ -322,6 +340,7 @@ func TestRenderHistoryLoadingTransitions(t *testing.T) {
 					f.panel.Release()
 					f.data.entry, f.data.body = nil, nil
 					f.data.pending = &logic.TrafficEntry{ID: 200, Type: "https"}
+					f.data.publish()
 					f.tester.Frame()
 					assertPanelPayloadsReleased(t, f.panel)
 					after, ok := f.tester.AccessByRole(ui.RoleSplitter, "")
@@ -334,23 +353,27 @@ func TestRenderHistoryLoadingTransitions(t *testing.T) {
 							t.Fatalf("pending tab %s is missing or enabled: %+v", label, info)
 						}
 					}
-					if info, ok := f.tester.Access(locales.DetailClosePanel()); !ok || info.Disabled {
+					if info, ok := f.tester.AccessNamed(locales.DetailClosePanel()); !ok || info.Disabled {
 						t.Fatal("pending close is unavailable")
 					}
-					f.tester.Advance(loadingIndicatorDelay - time.Millisecond)
+					// The mount frame and Advance each consume 16 ms. Stop a
+					// single frame short, then hit the 180 ms deadline exactly.
+					f.tester.Advance(loadingIndicatorDelay - 3*16*time.Millisecond)
 					assertLoadingIndicator(t, f, false)
 					rendertest.Shoot(t, f.tester, name+"-fast")
-					f.tester.Advance(time.Millisecond)
+					f.tester.Frame()
 					assertLoadingIndicator(t, f, true)
 					rendertest.Shoot(t, f.tester, name+"-slow")
 					// A different pending row receives a fresh deadline even if no
 					// complete entry was shown between the two selections.
 					f.data.pending = &logic.TrafficEntry{ID: 201, Type: "https"}
+					f.data.publish()
 					f.tester.Frame()
 					assertLoadingIndicator(t, f, false)
 					f.data.pending = nil
 					f.data.entry = httpEntry()
 					f.data.entry.ID = 201
+					f.data.publish()
 					f.tester.Frame()
 					assertLoadingIndicator(t, f, false)
 					f.has(locales.DetailOverview())
@@ -361,6 +384,7 @@ func TestRenderHistoryLoadingTransitions(t *testing.T) {
 					f.panel.Release()
 					f.data.entry = nil
 					f.data.pending = &logic.TrafficEntry{ID: 202, Type: "https"}
+					f.data.publish()
 					f.tester.Frame()
 					f.click(locales.DetailClosePanel())
 					if !closed {
@@ -368,6 +392,7 @@ func TestRenderHistoryLoadingTransitions(t *testing.T) {
 					}
 					f.panel.Release()
 					f.data.pending = nil
+					f.data.publish()
 					f.tester.Advance(loadingIndicatorDelay)
 					f.tester.Frame()
 					assertLoadingIndicator(t, f, false)
@@ -396,6 +421,7 @@ func TestDeferredBodiesLoadOnlyForDependentPanes(t *testing.T) {
 			} else {
 				f.panel.responseTab = tab
 			}
+			f.data.publish()
 			f.tester.Frame()
 			if requested != (tab != tabResponseHeaders) {
 				t.Fatalf("unexpected demand from %s", tab)
@@ -405,7 +431,7 @@ func TestDeferredBodiesLoadOnlyForDependentPanes(t *testing.T) {
 			}
 			assertLoadingIndicator(t, f, false)
 			if tab == tabResponseRaw || tab == tabRequestRaw {
-				if info, ok := f.tester.Access(locales.DetailCopyRawHttp()); !ok || !info.Disabled {
+				if info, ok := f.tester.AccessNamed(locales.DetailCopyRawHttp()); !ok || !info.Disabled {
 					t.Fatal("incomplete Raw copy is enabled")
 				}
 			}
@@ -413,11 +439,11 @@ func TestDeferredBodiesLoadOnlyForDependentPanes(t *testing.T) {
 			assertLoadingIndicator(t, f, true)
 			f.data.loading = false
 			f.data.body = &proxyservice.TrafficBodyView{RequestBody: "request complete", ResponseBody: "response complete"}
-			f.data.version++
+			f.data.publish()
 			f.tester.Frame()
 			assertLoadingIndicator(t, f, false)
 			if tab == tabResponseRaw || tab == tabRequestRaw {
-				if info, ok := f.tester.Access(locales.DetailCopyRawHttp()); !ok || info.Disabled {
+				if info, ok := f.tester.AccessNamed(locales.DetailCopyRawHttp()); !ok || info.Disabled {
 					t.Fatal("complete Raw copy remains disabled")
 				}
 			}
@@ -437,11 +463,13 @@ func TestDeferredBodyCompletesBeforeLoadingIndicator(t *testing.T) {
 	f := newFixture(t, httpEntry(), nil)
 	f.panel.responseTab = tabResponseBody
 	f.data.loading = true
+	f.data.publish()
 	f.tester.Frame()
 	f.tester.Advance(70 * time.Millisecond)
 	assertLoadingIndicator(t, f, false)
 	f.data.body = &proxyservice.TrafficBodyView{ResponseBody: "ready"}
 	f.data.loading = false
+	f.data.publish()
 	f.tester.Frame()
 	if f.panel.responseBody.content.Body != "ready" {
 		t.Fatal("ready content was delayed by the spinner deadline")

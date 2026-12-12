@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/theme"
@@ -20,14 +22,14 @@ func TestHexColumnsFitAfterResize(t *testing.T) {
 	}
 	viewer := NewBodyViewer(Dependencies{}, false)
 	viewer.active = logic.BodyTabHex
-	tester := ui.NewTester(func(c *ui.Context) {
-		palette := nui.App(c, theme.Resolve(theme.Appearance{}).Config)
-		viewer.Build(c, palette, BodyContent{Identity: 1, Body: strings.Repeat("A", 160), ContentType: "text/plain"})
+	tester := rendertest.New(t, func() {
+		palette := nui.App(theme.Resolve(theme.Appearance{}).Config)
+		viewer.Build(palette, ui.NewSignal(BodyContent{Identity: 1, Body: strings.Repeat("A", 160), ContentType: "text/plain"}).Get)
 	}, 525, 300)
 	for _, width := range []int{525, 320, 900, 525} {
-		tester.SetSize(width, 700)
+		tester.Resize(float32(width), 700)
 		tester.Frame()
-		for frame := 0; tester.FramePending() && frame < 8; frame++ {
+		for frame := 0; tester.FrameRequested() && frame < 8; frame++ {
 			tester.Frame()
 		}
 		found := false
@@ -49,7 +51,7 @@ func TestHexColumnsFitAfterResize(t *testing.T) {
 
 func TestBodyTabsKeepWholeLabelsInNarrowPane(t *testing.T) {
 	f := bodyFixture(t, "application/json", `{"ok":true}`, false)
-	f.tester.SetSize(525, 700)
+	f.tester.Resize(525, 700)
 	f.settle()
 	label, ok := f.tester.Find(locales.DetailFormatted())
 	if !ok {
@@ -57,11 +59,10 @@ func TestBodyTabsKeepWholeLabelsInNarrowPane(t *testing.T) {
 	}
 	// A label must have room for its text, not merely be present in the tree.
 	var textWidth float32
-	measure := ui.NewTester(func(c *ui.Context) {
-		palette := nui.App(c, f.settings.Theme().Config)
-		textWidth, _ = c.MeasureText(0, ui.Span{Text: locales.DetailFormatted(), Font: palette.Font, Size: 12, Weight: 500})
-	}, 525, 100)
-	measure.Frame()
+	font := ui.Font{Family: f.settings.Theme().Config.Resolve(false, ui.Preferences{}).Font, Size: 12, Weight: 500}
+	for _, g := range ui.Shape(locales.DetailFormatted(), font) {
+		textWidth += g.Advance
+	}
 	if label.W < textWidth {
 		t.Fatalf("Formatted width %v cannot fit %v", label.W, textWidth)
 	}
@@ -70,7 +71,7 @@ func TestBodyTabsKeepWholeLabelsInNarrowPane(t *testing.T) {
 	}
 	// Let the window become idle, without forcing extra frames that can hide
 	// a delayed handoff between the tab strip and the body renderer.
-	for frame := 0; f.tester.FramePending() && frame < 8; frame++ {
+	for frame := 0; f.tester.FrameRequested() && frame < 8; frame++ {
 		f.tester.Frame()
 	}
 	if f.panel.responseBody.Active() != logic.BodyTabFormatted {
@@ -102,7 +103,7 @@ func TestBodyEditorFollowsCodeFontPreviewAndDiscard(t *testing.T) {
 
 func TestDetailTabStripBorderSpansPane(t *testing.T) {
 	f := newFixture(t, httpEntry(), &proxyservice.TrafficBodyView{})
-	f.tester.SetSize(1400, 700)
+	f.tester.Resize(1400, 700)
 	f.settle()
 	strip, ok := f.tester.Find("tab-strip")
 	if !ok {
@@ -125,13 +126,13 @@ func TestDetailTabStripBorderSpansPane(t *testing.T) {
 
 func TestWheelScrollsOverflowingDetailTabs(t *testing.T) {
 	f := newFixture(t, httpEntry(), nil)
-	f.tester.SetSize(300, 900)
+	f.tester.Resize(300, 900)
 	f.settle()
 	before, ok := f.tester.Find("Overview")
 	if !ok {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	f.tester.Wheel(before.X+before.W/2, before.Y+before.H/2, 0, 80)
+	f.tester.Wheel(ui.Point{X: before.X + before.W/2, Y: before.Y + before.H/2}, 0, 80, false, 0)
 	f.settle()
 	// Find clips to the strip, so the tab's visible right edge shows the move.
 	after, _ := f.tester.Find("Overview")
@@ -143,7 +144,7 @@ func TestWheelScrollsOverflowingDetailTabs(t *testing.T) {
 func TestWheelOverFittingDetailTabsPassesOn(t *testing.T) {
 	f := newFixture(t, httpEntry(), nil)
 	before, _ := f.tester.Find("Overview")
-	f.tester.Wheel(before.X+before.W/2, before.Y+before.H/2, 0, 80)
+	f.tester.Wheel(ui.Point{X: before.X + before.W/2, Y: before.Y + before.H/2}, 0, 80, false, 0)
 	f.settle()
 	after, _ := f.tester.Find("Overview")
 	if after != before {
@@ -153,7 +154,7 @@ func TestWheelOverFittingDetailTabsPassesOn(t *testing.T) {
 
 func TestSSEHeaderDividerIsOnePixel(t *testing.T) {
 	f := sseFixture(t, "data: hello\n\n")
-	f.tester.SetSize(800, 500)
+	f.tester.Resize(800, 500)
 	for _, dark := range []bool{false, true} {
 		f.setDark(dark)
 		palette := f.settings.Theme().Config.Resolve(dark, ui.Preferences{})

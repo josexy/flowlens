@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
@@ -23,84 +24,84 @@ const (
 )
 
 type environmentDialog struct {
-	open    bool
-	loading bool
-	info    *appservice.EnvironmentInfo
+	open    *ui.Signal[bool]
+	loading *ui.Signal[bool]
+	info    *ui.Signal[*appservice.EnvironmentInfo]
 }
 
-func (a *App) statusBar(c *ui.Context, theme nui.Theme) {
-	row := ui.Row(c).FillWidth().MinHeight(statusBarHeight).Shrink(0).AlignItems(ui.Center).Justify(ui.End).PaddingX(16).Background(theme.Background)
+func (a *App) statusBar(theme nui.Theme) {
+	row := ui.Row().Style(s.Width(s.Fill), s.MinHeight(statusBarHeight), s.NoShrink(true), s.Align(s.Center), s.Justify(s.End), s.Padding(0, 16, 0, 16), s.Background(func() s.Color { return theme.Get().Background }))
 	row.Draw(func(p *ui.Painter, bounds ui.Rect) {
-		p.Fill(ui.Rect{X: bounds.X, Y: bounds.Y, W: bounds.W, H: 1 / p.Scale()}, theme.Border, 0)
+		p.Fill(ui.Rect{X: bounds.X, Y: bounds.Y, W: bounds.W, H: 1 / p.Scale()}, theme.Peek().Border, 0)
 	})
 	row.Children(func() {
-		if queue := a.Store.BreakpointQueue; queue != nil && (len(queue.Items) > 0 || queue.CapacityWarning) {
-			label := locales.BreakpointsWaiting(strconv.Itoa(len(queue.Items)))
-			if queue.CapacityWarning {
-				label = locales.BreakpointsQueueFull()
-			}
-			ui.Box(c.Key("breakpoints")).Absolute().Left(16).Top(0).Bottom(0).Center().Children(func() {
-				nui.Button(c, theme, label, nui.ButtonOptions{Leading: lucide.CirclePause(), Color: nui.Warning, Variant: nui.Soft, Size: nui.XS}).OnClick(func() {
-					if a.Host.OpenBreakpoints != nil {
-						a.Host.OpenBreakpoints()
+		if queue := a.Store.BreakpointQueue; queue != nil {
+			ui.Show(func() bool { queue.Observe(); return len(queue.Items) > 0 || queue.CapacityWarning }, func() {
+				label := func() string {
+					queue.Observe()
+					if queue.CapacityWarning {
+						return locales.BreakpointsQueueFull()
 					}
+					return locales.BreakpointsWaiting(strconv.Itoa(len(queue.Items)))
+				}
+				ui.Box().Key("breakpoints").Style(s.Position(s.Absolute), s.Left(16), s.Top(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					nui.Button(theme, label, nui.ButtonOptions{Leading: lucide.CirclePause(), Color: nui.Warning, Variant: nui.Soft, Size: nui.XS}).OnClick(func() {
+						if a.Host.OpenBreakpoints != nil {
+							a.Host.OpenBreakpoints()
+						}
+					})
 				})
 			})
 		}
-		total, selected := 0, 0
-		if a.Counts != nil {
-			total, selected = a.Counts()
-		}
-		text := locales.StatusTotal(strconv.Itoa(total))
-		if selected > 0 {
-			text += " " + locales.StatusSelected(strconv.Itoa(selected))
-		}
-		ui.Row(c).Absolute().Left(192).Right(192).Top(0).Bottom(0).Center().IgnoreInput(true).Children(func() {
-			ui.Text(c, text).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).FontWeight(500).TextColor(theme.Muted)
-		})
-		ui.Row(c).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() {
-			a.statusButton(c, theme, "environment", locales.StatusActionEnvironment(), lucide.Info(), false, a.showEnvironment)
-			a.statusButton(c, theme, "github", locales.StatusActionGithub(), widgets.GitHubIcon(), false, a.openGithub)
-			if updater := a.Store.Updater; updater != nil && updater.Phase() == appservice.UpdatePhaseAvailable {
-				a.availableUpdateButton(c, theme)
-			} else {
-				updateLabel, updateIcon, updateColor := a.updateStatus()
-				a.colorStatusButton(c, theme, "update", updateLabel, updateIcon, updateColor, false, a.openUpdate)
+		counts := func() string {
+			total, selected := 0, 0
+			if a.Counts != nil {
+				total, selected = a.Counts()
 			}
-			if a.showLayoutToggle() {
-				settings := a.Store.Settings
-				layoutLabel, layoutIcon := locales.StatusSwitchHorizontalLayout(), lucide.Rows2()
-				if settings.TrafficDetailLayout() == settingservice.TrafficDetailLayoutHorizontal {
-					layoutLabel, layoutIcon = locales.StatusSwitchVerticalLayout(), lucide.Columns2()
+			text := locales.StatusTotal(strconv.Itoa(total))
+			if selected > 0 {
+				text += " " + locales.StatusSelected(strconv.Itoa(selected))
+			}
+			return text
+		}
+		ui.Row().Style(s.Position(s.Absolute), s.Left(192), s.Right(192), s.Top(0), s.Bottom(0), s.Align(s.Center), s.Justify(s.Center)).IgnoreInput(true).Children(func() {
+			ui.Text(counts).Style(s.SingleLine(true), s.Shrink(1), apptheme.FontSize(14), s.FontWeight(500), s.TextColor(func() s.Color { return theme.Get().Muted }))
+		})
+		ui.Row().Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
+			a.statusButton(theme, "environment", func() statusAction {
+				return statusAction{label: locales.StatusActionEnvironment(), icon: lucide.Info()}
+			}, a.showEnvironment)
+			a.statusButton(theme, "github", func() statusAction {
+				return statusAction{label: locales.StatusActionGithub(), icon: widgets.GitHubIcon()}
+			}, a.openGithub)
+			a.statusButton(theme, "update", func() statusAction {
+				label, icon, color := a.updateStatus()
+				available := a.Store.Updater != nil && a.Store.Updater.Phase() == appservice.UpdatePhaseAvailable
+				if available {
+					if release := a.Store.Updater.Snapshot.Release; release != nil && release.Version != "" {
+						label = locales.StatusUpdateAvailableVersion("v" + release.Version)
+					}
 				}
-				a.statusButton(c, theme, "layout", layoutLabel, layoutIcon, settings.Current == nil || settings.SavingTrafficDetailConfig, a.toggleDetailLayout)
-			}
+				return statusAction{label: label, icon: icon, color: color, notification: available}
+			}, a.openUpdate)
+			ui.Show(a.showLayoutToggle, func() {
+				a.statusButton(theme, "layout", func() statusAction {
+					settings := a.Store.Settings
+					label, icon := locales.StatusSwitchHorizontalLayout(), lucide.Rows2()
+					if settings.TrafficDetailLayout() == settingservice.TrafficDetailLayoutHorizontal {
+						label, icon = locales.StatusSwitchVerticalLayout(), lucide.Columns2()
+					}
+					return statusAction{label: label, icon: icon, disabled: settings.Current == nil || settings.SavingTrafficDetailConfig}
+				}, a.toggleDetailLayout)
+			})
 		})
 	})
-}
-
-func (a *App) availableUpdateButton(c *ui.Context, theme nui.Theme) {
-	label := locales.StatusUpdateAvailable()
-	if release := a.Store.Updater.Snapshot.Release; release != nil && release.Version != "" {
-		label = locales.StatusUpdateAvailableVersion("v" + release.Version)
-	}
-	button := ui.ButtonBase(c.Key("update")).Size(24, 24).Radius(6).Center().Label(label).OnClick(a.openUpdate)
-	if button.Pressed() {
-		button.Background(theme.Primary.Alpha(0.08))
-	} else if button.Hovered() {
-		button.Background(theme.Primary.Alpha(0.06))
-	}
-	button.Children(func() {
-		ui.Icon(c, lucide.Download()).Size(16, 16).TextColor(theme.Primary)
-		ui.Box(c.Key("notification")).Absolute().Top(1).Right(1).Size(7, 7).Radius(3.5).
-			Border(1, theme.Background).Background(theme.Success).IgnoreInput(true).AccessHidden(true)
-	})
-	nui.Tooltip(c, theme, button, label, nui.TooltipOptions{Placement: nui.Set(nui.TopCenter)})
 }
 
 // showLayoutToggle reports whether a traffic table, which the layout applies
 // to, is on show.
 func (a *App) showLayoutToggle() bool {
+	a.Store.Workbench.Observe()
 	if a.Store.Workbench.ActiveContent != store.ContentTraffic {
 		return false
 	}
@@ -135,36 +136,35 @@ func (a *App) updateStatus() (string, *ui.SVG, nui.Color) {
 	return locales.UpdaterActionCheck(), lucide.RefreshCw(), nui.Neutral
 }
 
-func (a *App) statusButton(c *ui.Context, theme nui.Theme, key, label string, icon *ui.SVG, disabled bool, run func()) {
-	a.colorStatusButton(c, theme, key, label, icon, nui.Neutral, disabled, run)
+type statusAction struct {
+	label                  string
+	icon                   *ui.SVG
+	color                  nui.Color
+	disabled, notification bool
 }
 
-// colorStatusButton is a small icon button, muted until hovered unless color
-// calls attention to it.
-func (a *App) colorStatusButton(c *ui.Context, theme nui.Theme, key, label string, icon *ui.SVG, color nui.Color, disabled bool, run func()) {
-	button := ui.ButtonBase(c.Key(key)).Size(24, 24).Radius(6).Center().Label(label).Disabled(disabled)
-	foreground := theme.Muted
-	switch color {
-	case nui.Primary:
-		foreground = theme.Primary
-	case nui.Error:
-		foreground = theme.Error
-	}
-	switch {
-	case disabled:
-		foreground = foreground.Alpha(0.5)
-	case button.Pressed():
-		button.Background(theme.Primary.Alpha(0.08))
-		foreground = theme.Primary
-	case button.Hovered():
-		button.Background(theme.Primary.Alpha(0.06))
-		foreground = theme.Primary
-	}
-	if !disabled {
-		button.OnClick(run)
-	}
-	button.Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(foreground) })
-	nui.Tooltip(c, theme, button, label, nui.TooltipOptions{Placement: nui.Set(nui.TopCenter)})
+func (a *App) statusButton(theme nui.Theme, key string, read func() statusAction, run func()) {
+	action := ui.NewMemo(read)
+	label := func() string { return action.Get().label }
+	button := ui.ButtonBase().Key(key).Style(s.Width(24), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
+		theme.Style(func(t nui.Tokens) s.Attr {
+			fg := t.Muted
+			switch action.Get().color {
+			case nui.Primary:
+				fg = t.Primary
+			case nui.Error:
+				fg = t.Error
+			}
+			return s.Of(s.TextColor(fg), s.Hover(s.Background(t.Primary.Alpha(.06)), s.TextColor(t.Primary)), s.Pressed(s.Background(t.Primary.Alpha(.08)), s.TextColor(t.Primary)))
+		})).Label(label).Disabled(func() bool { return action.Get().disabled }).OnClick(run)
+	button.Children(func() {
+		ui.Icon(func() *ui.SVG { return action.Get().icon }).Style(s.Width(16), s.Height(16))
+		ui.Show(func() bool { return action.Get().notification }, func() {
+			ui.Box().Key("notification").Style(s.Position(s.Absolute), s.Top(1), s.Right(1), s.Width(7), s.Height(7), s.Radius(3.5), s.BorderWidth(1),
+				theme.Style(func(t nui.Tokens) s.Attr { return s.Of(s.BorderColor(t.Background), s.Background(t.Success)) })).IgnoreInput(true).AccessHidden(true)
+		})
+	})
+	nui.Tooltip(theme, button, label, nui.TooltipOptions{})
 }
 
 func (a *App) openGithub() {
@@ -191,8 +191,8 @@ func (a *App) toggleDetailLayout() {
 }
 
 func (a *App) showEnvironment() {
-	a.environment.open = true
-	if a.environment.info == nil && !a.environment.loading {
+	a.environment.open.Set(true)
+	if a.environment.info.Peek() == nil && !a.environment.loading.Peek() {
 		a.loadEnvironment()
 	}
 }
@@ -201,41 +201,41 @@ func (a *App) loadEnvironment() {
 	if a.Host.Environment == nil {
 		return
 	}
-	a.environment.loading = true
+	a.environment.loading.Set(true)
+	load := a.Host.Environment
 	runtime.Run(a.Store.Runtime.Jobs, "shell/environment", func(context.Context) (appservice.EnvironmentInfo, error) {
-		return a.Host.Environment(), nil
+		return load(), nil
 	}, func(info appservice.EnvironmentInfo, err error) {
-		a.environment.loading = false
+		a.environment.loading.Set(false)
 		if err != nil {
 			a.Notifier.Error(locales.StatusEnvironmentLoadFailed(err.Error()))
 			return
 		}
-		a.environment.info = &info
+		a.environment.info.Set(&info)
 	})
 }
 
-func (a *App) environmentModal(c *ui.Context, theme nui.Theme) {
-	if !a.environment.open {
-		return
-	}
-	a.Dispatcher.NoteModal()
-	nui.Modal(c.Key("environment"), theme, &a.environment.open, locales.StatusEnvironmentTitle(), func(theme nui.Theme) {
-		info := a.environment.info
-		if info == nil {
-			if a.environment.loading {
-				ui.Row(c).FillWidth().MinHeight(112).Center().Gap(8).Children(func() {
-					widgets.Spinner(c, theme).Size(16, 16).TextColor(theme.Muted)
-					ui.Text(c, locales.AppLoading()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-				})
+func (a *App) environmentModal(theme nui.Theme) {
+	nui.Modal(theme, a.environment.open, func() nui.ModalOptions { return nui.ModalOptions{Title: locales.StatusEnvironmentTitle()} }, func(palette nui.Theme) {
+		a.Dispatcher.NoteModal()
+		ui.Show(a.environment.loading, func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinHeight(112), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+				widgets.Spinner(palette).Style(s.Width(16), s.Height(16), s.TextColor(func() s.Color { return palette.Get().Muted }))
+				ui.Text(locales.AppLoading).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return palette.Get().Muted }))
+			})
+		})
+		ui.Dynamic(func() {
+			info := a.environment.info.Get()
+			if info == nil {
+				return
 			}
-			return
-		}
-		widgets.KeyValueTable(c, theme, []widgets.KeyValue{
-			{Key: locales.StatusEnvironmentAppVersion(), Value: info.AppVersion},
-			{Key: locales.StatusEnvironmentGo(), Value: info.GoVersion},
-			{Key: locales.StatusEnvironmentMygo(), Value: info.MyGoVersion},
-			{Key: locales.StatusEnvironmentBuildCommit(), Value: info.BuildCommit},
-			{Key: locales.StatusEnvironmentPlatform(), Value: info.GOOS + "/" + info.GOARCH},
+			widgets.KeyValueTable(palette, []widgets.KeyValue{
+				{Key: locales.StatusEnvironmentAppVersion(), Value: info.AppVersion},
+				{Key: locales.StatusEnvironmentGo(), Value: info.GoVersion},
+				{Key: locales.StatusEnvironmentMygo(), Value: info.MyGoVersion},
+				{Key: locales.StatusEnvironmentBuildCommit(), Value: info.BuildCommit},
+				{Key: locales.StatusEnvironmentPlatform(), Value: info.GOOS + "/" + info.GOARCH},
+			})
 		})
 	})
 }

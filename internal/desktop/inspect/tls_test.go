@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
@@ -20,8 +22,8 @@ func tlsEntryFixture(t *testing.T) *fixture {
 	entry := renderEntry()
 	entry.Metadata.Certificate = &proxyservice.ServerCertificate{Version: 3, Sha1Fingerprint: "AA:BB", Sha256Fingerprint: "CC:DD", DNSNames: []string{"a", "b"}}
 	f := newFixture(t, entry, &proxyservice.TrafficBodyView{})
-	f.panel.overview.tls, f.panel.overview.cert = true, true
-	f.settle()
+	f.click(locales.DetailTlsInfo())
+	f.click(locales.DetailCertInfo())
 	return f
 }
 
@@ -52,13 +54,15 @@ func TestTLSListsKeepNaturalHeight(t *testing.T) {
 				entry.Metadata.Certificate = &proxyservice.ServerCertificate{Version: 3}
 				panel := &Panel{overview: overviewState{tls: true, cert: true}}
 				var lineHeight float32
-				tester := ui.NewTester(func(c *ui.Context) {
-					palette := nui.App(c, desktoptheme.Resolve(desktoptheme.Appearance{Mode: mode, AppFontSize: size}).Config)
-					lineHeight = desktoptheme.TextSize(c, 14) * 1.45
-					ui.Scroll(c).Fill().Children(func() {
-						ui.Column(c).FillWidth().Padding(10).Children(func() {
-							panel.tlsSection(c, palette, entry)
-							panel.certificateSection(c, palette, entry)
+				tester := rendertest.New(t, func() {
+					palette := nui.App(desktoptheme.Resolve(desktoptheme.Appearance{Mode: mode, AppFontSize: size}).Config)
+					lineHeight = ui.Untrack(func() float32 { return desktoptheme.TextSize(ui.Current(), 14) }) * 1.45
+					ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(10)).Children(func() {
+							ui.Dynamic(func() {
+								panel.tlsSection(palette, entry)
+								panel.certificateSection(palette, entry)
+							})
 						})
 					})
 				}, 525, 1100)

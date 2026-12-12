@@ -1,6 +1,7 @@
 package inspect
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
@@ -30,7 +31,6 @@ func (p *Panel) loadedBody(entry *logic.TrafficEntry) *proxyservice.TrafficBodyV
 	if p.displayData().SelectedEntry() != entry {
 		return nil
 	}
-	p.requestBodyIfNeeded()
 	return p.displayData().BodyView()
 }
 
@@ -64,49 +64,54 @@ func responseRawText(entry *logic.TrafficEntry, body *proxyservice.TrafficBodyVi
 	return logic.FormatRawHTTPResponse(input)
 }
 
-func (p *Panel) requestRawPane(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
-	body := p.loadedBody(entry)
-	p.requestRaw.set(requestRawText(entry, body))
-	unavailable := body != nil && body.RequestBodyUnavailable
-	p.buildRaw(c, theme, p.requestRaw, unavailable, body == nil, false)
+func (p *Panel) requestRawPane(theme nui.Theme, entry *logic.TrafficEntry) {
+	p.buildRaw(theme, entry, p.requestRaw, false)
 }
 
-func (p *Panel) responseRawPane(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
-	body := p.loadedBody(entry)
-	waiting := !hasRawResponse(entry)
-	if !waiting {
-		p.responseRaw.set(responseRawText(entry, body))
-	}
-	unavailable := body != nil && body.ResponseBodyUnavailable
-	p.buildRaw(c, theme, p.responseRaw, unavailable, body == nil, waiting)
-}
-
-func (p *Panel) buildRaw(c *ui.Context, theme nui.Theme, pane *rawPane, unavailable, copyDisabled, waiting bool) {
-	if waiting {
-		emptyState(c, theme, lucide.Clock3(), locales.DetailRawHttpWaiting())
+func (p *Panel) responseRawPane(theme nui.Theme, entry *logic.TrafficEntry) {
+	if !hasRawResponse(entry) {
+		emptyState(theme, lucide.Clock3(), locales.DetailRawHttpWaiting())
 		return
 	}
-	ui.Column(c).Fill().MinHeight(0).Children(func() {
-		widgets.PaneToolbar(c, func() {
-			if p.displayData().BodyLoading() && p.bodyWait.visible(c) {
-				widgets.Spinner(c, theme).Size(16, 16).TextColor(theme.Muted).
-					Role(ui.RoleStatus).Label(locales.AppLoading()).Busy(true)
-			}
-		}, func() {
-			wrap := pane.view.WordWrap()
-			wrapColor := nui.Neutral
-			if wrap {
-				wrapColor = nui.Primary
-			}
-			button := nui.Button(c.Key("wrap"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: wrapColor, Size: nui.SM, Square: true, Leading: lucide.TextWrap(), AccessibleLabel: locales.DetailWrapBody()})
-			button.OnClick(func() { pane.view.SetWordWrap(!wrap) })
-			nui.Tooltip(c, theme, button, locales.DetailWrapBody(), nui.TooltipOptions{})
-			iconButton(c, theme, "copy", lucide.Copy(), locales.DetailCopyRawHttp(), pane.text == "" || unavailable || copyDisabled, func() { p.copyText(pane.text, locales.DetailRawHttpCopied()) })
-		})
-		widgets.PaneContent(c, func() { pane.view.Build(c, theme, p.deps.Settings.CodeFont()) })
-		if unavailable {
-			widgets.PaneWarning(c, theme, locales.DetailBodyUnavailable())
+	p.buildRaw(theme, entry, p.responseRaw, true)
+}
+
+func wrapButton(theme nui.Theme, view *widgets.CodeView) {
+	button := nui.Button(theme, "", func() nui.ButtonOptions {
+		color := nui.Neutral
+		if view.WordWrap() {
+			color = nui.Primary
 		}
+		return nui.ButtonOptions{Variant: nui.Ghost, Color: color, Size: nui.SM, Square: true, Leading: lucide.TextWrap(), AccessibleLabel: locales.DetailWrapBody()}
+	}).OnClick(func() { view.SetWordWrap(!view.WordWrap()) })
+	nui.Tooltip(theme, button, locales.DetailWrapBody, nui.TooltipOptions{})
+}
+
+func (p *Panel) buildRaw(theme nui.Theme, entry *logic.TrafficEntry, pane *rawPane, response bool) {
+	unavailable := ui.NewSignal(false)
+	canCopy := ui.NewSignal(false)
+	ui.Watch(p.payload.Get, func(_, _ bodyRevision) {
+		body := p.loadedBody(entry)
+		if response {
+			pane.set(responseRawText(entry, body))
+			unavailable.Set(body != nil && body.ResponseBodyUnavailable)
+		} else {
+			pane.set(requestRawText(entry, body))
+			unavailable.Set(body != nil && body.RequestBodyUnavailable)
+		}
+		canCopy.Set(body != nil && pane.text != "" && !unavailable.Peek())
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		widgets.PaneToolbar(func() {
+			ui.Show(func() bool { return p.payload.Get().loading }, func() { p.bodyWait.indicator(theme, 16) })
+		}, func() {
+			wrapButton(theme, pane.view)
+			ui.Dynamic(func() {
+				iconButton(theme, "copy", lucide.Copy(), locales.DetailCopyRawHttp(), !canCopy.Get(), func() { p.copyText(pane.text, locales.DetailRawHttpCopied()) })
+			})
+		})
+		widgets.PaneContent(func() { pane.view.Build(theme, p.deps.Settings.CodeFont) })
+		ui.Show(unavailable, func() { widgets.PaneWarning(theme, locales.DetailBodyUnavailable) })
 	})
 }
 
@@ -123,7 +128,7 @@ func tcpSourceLabel(source proxyservice.RawTCPTunnelSource) string {
 	}
 }
 
-func (p *Panel) rawTCP(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
+func (p *Panel) rawTCP(theme nui.Theme, entry *logic.TrafficEntry) {
 	source := proxyservice.RawTCPTunnelSourceUnknown
 	tls := false
 	if entry.RawTCP != nil {
@@ -136,59 +141,59 @@ func (p *Panel) rawTCP(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry
 	if metadata == nil {
 		metadata = &proxyservice.Metadata{}
 	}
-	ui.Scroll(c).Fill().Bind(&p.detailHandle).Children(func() {
-		ui.Column(c).FillWidth().PaddingX(12).PaddingY(14).Gap(2).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).Padding(0, 8, 4, 8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, lucide.Network()).Size(16, 16).TextColor(theme.Primary)
-				ui.Text(c, locales.DetailRawTcpTunnelInfo()).FontSize(apptheme.TextSize(c, 14)).Bold()
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(14, 12, 14, 12), s.Gap(2)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Padding(0, 8, 4, 8), s.Align(s.Center)).Children(func() {
+				ui.Icon(lucide.Network()).Style(s.Width(16), s.Height(16), s.TextColor(func() s.Color { return theme.Get().Primary }))
+				ui.Text(locales.DetailRawTcpTunnelInfo).Style(apptheme.FontSize(14), s.FontWeight(s.Bold))
 				label, color := "TCP", nui.Neutral
 				if tls {
 					label, color = "TCP/TLS", nui.Info
 				}
-				nui.Badge(c, theme, label, nui.BadgeOptions{Color: color, Variant: nui.Subtle, Size: nui.SM})
-				ui.Box(c).Grow(1)
-				p.closeButton(c, theme)
+				nui.Badge(theme, label, nui.BadgeOptions{Color: color, Variant: nui.Subtle, Size: nui.SM})
+				ui.Box().Style(s.Grow(1))
+				p.closeButton(theme)
 			})
-			ui.Column(c.Key("tunnel-content")).FillWidth().Gap(2).Disabled(p.retained != nil).DimDisabled(false).Busy(p.retained != nil).Children(func() {
-				detailRow(c, theme, "target", locales.DetailRawTcpTarget(), orDash(logic.TrafficTarget(entry)))
-				detailRow(c, theme, "source", locales.DetailRawTcpSource(), tcpSourceLabel(source))
-				detailRow(c, theme, "protocol", locales.DetailProtocol(), orDash(logic.TrafficProtocol(entry)))
+			ui.Column().Key("tunnel-content").Style(s.Width(s.Fill), s.Gap(2)).Disabled(p.retaining).DimDisabled(false).Busy(p.retaining).Children(func() {
+				detailRow(theme, "target", locales.DetailRawTcpTarget(), orDash(logic.TrafficTarget(entry)))
+				detailRow(theme, "source", locales.DetailRawTcpSource(), tcpSourceLabel(source))
+				detailRow(theme, "protocol", locales.DetailProtocol(), orDash(logic.TrafficProtocol(entry)))
 				if source == proxyservice.RawTCPTunnelSourceHTTPConnect && entry.Request != nil && entry.Request.Proto != "" {
-					detailRow(c, theme, "outer", locales.DetailRawTcpOuterConnectProtocol(), entry.Request.Proto)
+					detailRow(theme, "outer", locales.DetailRawTcpOuterConnectProtocol(), entry.Request.Proto)
 				}
-				optionalRow(c, theme, "local-src", locales.DetailLocalSourceAddress(), metadata.LocalSourceAddr)
-				optionalRow(c, theme, "local-dst", locales.DetailLocalDestinationAddress(), metadata.LocalDestinationAddr)
-				optionalRow(c, theme, "remote-src", locales.DetailRemoteSourceAddress(), metadata.RemoteSourceAddr)
-				optionalRow(c, theme, "remote-dst", locales.DetailRemoteDestinationAddress(), metadata.RemoteDestinationAddr)
-				timeRow(c, theme, "observed", locales.DetailRawTcpObservedAt(), entry.StartedAt)
-				timeRow(c, theme, "local-time", locales.DetailLocalConnectionTime(), metadata.LocalConnectionEstablishedAt)
-				timeRow(c, theme, "remote-time", locales.DetailRemoteConnectionTime(), metadata.RemoteConnectionEstablishedAt)
-				timeRow(c, theme, "tls-time", locales.DetailSslHandshake(), metadata.SSLHandshakeCompletedAt)
-				p.processSection(c, theme, entry)
-				p.tlsSection(c, theme, entry)
-				p.certificateSection(c, theme, entry)
+				optionalRow(theme, "local-src", locales.DetailLocalSourceAddress(), metadata.LocalSourceAddr)
+				optionalRow(theme, "local-dst", locales.DetailLocalDestinationAddress(), metadata.LocalDestinationAddr)
+				optionalRow(theme, "remote-src", locales.DetailRemoteSourceAddress(), metadata.RemoteSourceAddr)
+				optionalRow(theme, "remote-dst", locales.DetailRemoteDestinationAddress(), metadata.RemoteDestinationAddr)
+				timeRow(theme, "observed", locales.DetailRawTcpObservedAt(), entry.StartedAt)
+				timeRow(theme, "local-time", locales.DetailLocalConnectionTime(), metadata.LocalConnectionEstablishedAt)
+				timeRow(theme, "remote-time", locales.DetailRemoteConnectionTime(), metadata.RemoteConnectionEstablishedAt)
+				timeRow(theme, "tls-time", locales.DetailSslHandshake(), metadata.SSLHandshakeCompletedAt)
+				p.processSection(theme, entry)
+				p.tlsSection(theme, entry)
+				p.certificateSection(theme, entry)
 				if source == proxyservice.RawTCPTunnelSourceHTTPConnect {
-					p.connectHeaders(c, theme, entry)
+					p.connectHeaders(theme, entry)
 				}
 			})
 		})
 	})
 }
 
-func (p *Panel) connectHeaders(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
-	ui.Column(c.Key("connect")).FillWidth().Gap(8).Padding(4, 0, 0, 0).Children(func() {
-		ui.Row(c).Gap(8).PaddingX(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, lucide.Rows3()).Size(16, 16).TextColor(theme.Primary)
-			ui.Text(c, locales.DetailRawTcpOuterConnectHeaders()).FontSize(apptheme.TextSize(c, 14)).Bold()
+func (p *Panel) connectHeaders(theme nui.Theme, entry *logic.TrafficEntry) {
+	ui.Column().Key("connect").Style(s.Width(s.Fill), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Padding(0, 8, 0, 8), s.Align(s.Center)).Children(func() {
+			ui.Icon(lucide.Rows3()).Style(s.Width(16), s.Height(16), s.TextColor(func() s.Color { return theme.Get().Primary }))
+			ui.Text(locales.DetailRawTcpOuterConnectHeaders).Style(apptheme.FontSize(14), s.FontWeight(s.Bold))
 		})
 		if entry.Request == nil || len(entry.Request.HeaderFields) == 0 {
-			ui.Text(c, locales.DetailNoHeaders()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
+			ui.Text(locales.DetailNoHeaders).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
 			return
 		}
 		rows := make([]widgets.KeyValue, len(entry.Request.HeaderFields))
 		for index, field := range entry.Request.HeaderFields {
 			rows[index] = widgets.KeyValue{Key: field.Name, Value: field.Value}
 		}
-		widgets.KeyValueTable(c, theme, rows)
+		widgets.KeyValueTable(theme, rows)
 	})
 }

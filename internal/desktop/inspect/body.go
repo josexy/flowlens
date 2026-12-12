@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
@@ -43,30 +44,24 @@ type BodyViewer struct {
 	tabs     []logic.BodyTab
 	active   logic.BodyTab
 	category logic.BodyCategory
-	// tabChoice is the tab the tab bar edits.
-	tabChoice string
 
 	formatted                *widgets.CodeView
 	raw                      *widgets.CodeView
 	bodyText                 string
 	rawReady, formattedReady bool
 
-	hex   *HexView
-	sse   *SSEView
-	form  *formView
-	image imagePreview
-	// imageMenu is the image's context menu, kept apart from image, which
-	// is reset as a whole.
-	imageMenu widgets.PointMenu
-
-	exporting bool
-	clipboard *string
+	hex       *HexView
+	sse       *SSEView
+	form      *formView
+	image     imagePreview
+	exporting *ui.Signal[bool]
+	choice    *ui.Signal[string]
 }
 
 // NewBodyViewer returns an empty viewer.
 func NewBodyViewer(deps Dependencies, enableSSE bool) *BodyViewer {
 	return &BodyViewer{
-		deps: deps, enableSSE: enableSSE, active: logic.BodyTabRaw,
+		deps: deps, enableSSE: enableSSE, active: logic.BodyTabRaw, exporting: ui.NewSignal(false), choice: ui.NewSignal(""),
 		formatted: widgets.NewCodeView("plaintext", true), raw: widgets.NewCodeView("plaintext", true),
 		hex: NewHexView(deps), sse: NewSSEView(deps), form: newFormView(deps),
 	}
@@ -91,10 +86,10 @@ func (b *BodyViewer) Reset() {
 }
 
 func (b *BodyViewer) copyPreferences(previous *BodyViewer) {
-	b.active, b.tabChoice, b.tabs = previous.active, previous.tabChoice, previous.tabs
+	b.active, b.tabs = previous.active, previous.tabs
 	b.raw.SetWordWrap(previous.raw.WordWrap())
 	b.formatted.SetWordWrap(previous.formatted.WordWrap())
-	b.sse.table.List.Columns = previous.sse.table.List.Columns
+	b.sse.columnsLayout = previous.sse.columnsLayout
 }
 
 // Active returns the viewing mode on show.
@@ -122,7 +117,10 @@ func (b *BodyViewer) set(content BodyContent) {
 		// A hidden Hex, SSE, form, or image tab must not keep the previous
 		// body's payload or accept its queued result after replacement.
 		b.release()
-		*b.hex = *NewHexView(b.deps)
+		if b.hex.source != nil {
+			b.hex.clearChoice()
+			b.hex.first, b.hex.source, b.hex.body = 0, nil, ""
+		}
 		b.sse.reset()
 		b.sse.identity, b.sse.body, b.sse.binary = 0, "", false
 		b.form.reset()
@@ -182,93 +180,117 @@ func tabLabel(tab logic.BodyTab) string {
 	}
 }
 
-func (p *Panel) bodyPane(c *ui.Context, theme nui.Theme, viewer *BodyViewer, entry *logic.TrafficEntry, response bool) {
-	body := p.loadedBody(entry)
-	if body == nil {
-		if p.displayData().BodyLoading() {
-			ui.Column(c).Fill().Center().Children(func() { p.bodyWait.spinner(c, theme) })
-			return
-		}
-		emptyState(c, theme, lucide.FileX(), locales.DetailBodyEmpty())
-		return
-	}
-	content := BodyContent{Identity: entry.ID, SourcePath: entry.Path}
-	message := entry.Request
-	if response {
-		message = entry.Response
-		content.Body, content.Binary, content.Unavailable = body.ResponseBody, body.ResponseBodyBinary, body.ResponseBodyUnavailable
-	} else {
-		content.Body, content.Binary, content.Unavailable = body.RequestBody, body.RequestBodyBinary, body.RequestBodyUnavailable
-	}
-	if message != nil {
-		content.ContentType, _ = logic.FirstHeaderValue(message.HeaderFields, "Content-Type")
-	}
-	viewer.Build(c, theme, content)
-}
-
-// Build shows content.
-func (b *BodyViewer) Build(c *ui.Context, theme nui.Theme, content BodyContent) {
-	if b.clipboard != nil {
-		c.WriteClipboard(*b.clipboard)
-		b.clipboard = nil
-	}
-	if content.Unavailable {
-		b.set(BodyContent{Identity: content.Identity, ContentType: content.ContentType})
-		emptyState(c, theme, lucide.TriangleAlert(), locales.DetailBodyUnavailable())
-		return
-	}
-	if b.tabChoice != "" {
-		b.active = logic.BodyTab(b.tabChoice)
-	}
-	b.set(content)
-	b.tabChoice = string(b.active)
-	ui.Column(c).Fill().MinHeight(0).Children(func() {
-		b.toolbar(c, theme)
-		widgets.PaneContent(c, func() {
-			if content.Body == "" && b.active != logic.BodyTabSSE {
-				emptyState(c, theme, lucide.File(), locales.DetailBodyEmpty())
-				return
+func (p *Panel) bodyPane(theme nui.Theme, viewer *BodyViewer, entry *logic.TrafficEntry, response bool) {
+	ui.Show(func() bool { return p.payload.Get().ready }, func() {
+		viewer.Build(theme, func() BodyContent {
+			p.payload.Get()
+			content := BodyContent{Identity: entry.ID, SourcePath: entry.Path}
+			body := p.loadedBody(entry)
+			if body == nil {
+				return content
 			}
-			switch b.active {
-			case logic.BodyTabForm, logic.BodyTabMultipart:
-				b.form.build(c, theme, content, b.active)
-			case logic.BodyTabImage:
-				b.image.build(c, theme, b.deps.Runtime.Jobs, b.imageSource())
-			case logic.BodyTabSSE:
-				b.sse.Build(c, theme, content)
-			case logic.BodyTabHex:
-				ui.Box(c).Fill().MinHeight(0).Border(1, theme.Border).Clip().Children(func() {
-					b.hex.Build(c, theme, content.Identity, content.Body, content.Binary)
-				})
-			default:
-				view := b.raw
-				if b.active == logic.BodyTabFormatted {
-					view = b.formatted
-				}
-				view.Build(c, theme, b.deps.Settings.CodeFont())
+			message := entry.Request
+			if response {
+				message = entry.Response
+				content.Body, content.Binary, content.Unavailable = body.ResponseBody, body.ResponseBodyBinary, body.ResponseBodyUnavailable
+			} else {
+				content.Body, content.Binary, content.Unavailable = body.RequestBody, body.RequestBodyBinary, body.RequestBodyUnavailable
 			}
+			if message != nil {
+				content.ContentType, _ = logic.FirstHeaderValue(message.HeaderFields, "Content-Type")
+			}
+			return content
 		})
-		if content.Body != "" && (b.active == logic.BodyTabForm || b.active == logic.BodyTabMultipart) {
-			for _, notice := range b.form.notices(b.active) {
-				widgets.PaneWarning(c, theme, notice)
-			}
-		}
+	}, func() {
+		ui.Show(func() bool { return p.payload.Get().loading }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { p.bodyWait.spinner(theme) })
+		}, func() { ui.Dynamic(func() { emptyState(theme, lucide.FileX(), locales.DetailBodyEmpty()) }) })
 	})
 }
 
-func (b *BodyViewer) toolbar(c *ui.Context, theme nui.Theme) {
-	widgets.PaneToolbar(c, func() {
-		items := make([]widgets.PillTab, len(b.tabs))
-		for index, tab := range b.tabs {
-			items[index] = widgets.PillTab{ID: string(tab), Label: tabLabel(tab)}
+// Build follows the active mode independently of incoming chunks. Append
+// directly to a materialized editor, keeping its selection and scroll state.
+func (b *BodyViewer) Build(theme nui.Theme, read func() BodyContent) {
+	type input struct {
+		body BodyContent
+		tab  string
+	}
+	type presentation struct {
+		mode               logic.BodyTab
+		empty, unavailable bool
+	}
+	content := ui.NewMemo(read)
+	mode := ui.NewSignal(presentation{})
+	choices := ui.NewSignalFunc([]logic.BodyTab(nil), slices.Equal)
+	ui.Watch(func() input {
+		return input{content.Get(), b.choice.Get()}
+	}, func(v, _ input) {
+		current := v.body
+		if current.Unavailable {
+			current = BodyContent{Identity: current.Identity, ContentType: current.ContentType}
 		}
-		strip := ui.ScrollHorizontal(c.Key("body-tabs-scroll")).Grow(1).Basis(0).MinWidth(0).Scrollbars(false)
-		widgets.WheelScroll(c, strip).Children(func() {
-			widgets.PillTabs(c.Key("body-tabs"), theme, &b.tabChoice, items, locales.DetailBodyViews())
+		if v.tab != "" {
+			b.active = logic.BodyTab(v.tab)
+		}
+		b.set(current)
+		b.choice.Set(string(b.active))
+		choices.Set(b.tabs)
+		mode.Set(presentation{b.active, current.Body == "", v.body.Unavailable})
+	})
+	ui.Show(func() bool { return mode.Get().unavailable }, func() {
+		ui.Dynamic(func() { emptyState(theme, lucide.TriangleAlert(), locales.DetailBodyUnavailable()) })
+	}, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+			widgets.PaneToolbar(func() {
+				strip := ui.ScrollView().Key("body-tabs-scroll").Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.Basis(0), s.MinWidth(0)).Scrollbars(false)
+				widgets.WheelScroll(strip).Children(func() {
+					widgets.PillTabs(theme, b.choice, func() []nui.TabItem {
+						tabs := choices.Get()
+						items := make([]nui.TabItem, len(tabs))
+						for i, tab := range tabs {
+							items[i] = nui.TabItem{ID: string(tab), Label: tabLabel(tab)}
+						}
+						return items
+					}, locales.DetailBodyViews)
+				})
+			}, func() { ui.Dynamic(func() { mode.Get(); b.actions(theme) }) })
+			widgets.PaneContent(func() {
+				ui.DynamicOn(mode.Get, func(state presentation) {
+					if state.empty && state.mode != logic.BodyTabSSE {
+						ui.Dynamic(func() { emptyState(theme, lucide.File(), locales.DetailBodyEmpty()) })
+						return
+					}
+					switch state.mode {
+					case logic.BodyTabForm, logic.BodyTabMultipart:
+						ui.DynamicOn(content.Get, func(v BodyContent) { b.form.build(theme, v, state.mode) })
+					case logic.BodyTabImage:
+						ui.DynamicOn(content.Get, func(_ BodyContent) { b.image.build(theme, b.deps.Runtime.Jobs, b.imageSource()) })
+					case logic.BodyTabSSE:
+						b.sse.Build(theme, content.Get)
+					case logic.BodyTabHex:
+						ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.BorderWidth(1), s.BorderColor(func() s.Color { return theme.Get().Border }), s.Overflow(s.Clip)).Children(func() {
+							b.hex.bind(theme, content.Get)
+						})
+					default:
+						view := b.raw
+						if state.mode == logic.BodyTabFormatted {
+							view = b.formatted
+						}
+						view.Build(theme, b.deps.Settings.CodeFont)
+					}
+				})
+			})
+			ui.Dynamic(func() {
+				state := mode.Get()
+				if !state.empty && (state.mode == logic.BodyTabForm || state.mode == logic.BodyTabMultipart) {
+					b.form.changed.Get()
+					for _, notice := range b.form.notices(state.mode) {
+						widgets.PaneWarning(theme, func() string { return notice })
+					}
+				}
+			})
 		})
-		b.active = logic.BodyTab(b.tabChoice)
-		b.prepareText()
-	}, func() { b.actions(c, theme) })
+	})
 }
 
 func (b *BodyViewer) wrapTarget() *widgets.CodeView {
@@ -310,34 +332,28 @@ func (b *BodyViewer) saveTarget() (body string, ok bool) {
 	return b.content.Body, true
 }
 
-func (b *BodyViewer) actions(c *ui.Context, theme nui.Theme) {
+func (b *BodyViewer) actions(theme nui.Theme) {
 	if b.content.Body == "" {
 		return
 	}
 	if target := b.wrapTarget(); target != nil {
-		color := nui.Neutral
-		if target.WordWrap() {
-			color = nui.Primary
-		}
-		button := nui.Button(c.Key("wrap"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: color, Size: nui.SM, Square: true, Leading: lucide.TextWrap(), AccessibleLabel: locales.DetailWrapBody()})
-		button.OnClick(func() { target.SetWordWrap(!target.WordWrap()) })
-		nui.Tooltip(c, theme, button, locales.DetailWrapBody(), nui.TooltipOptions{})
+		wrapButton(theme, target)
 	}
 	if b.active == logic.BodyTabFormatted || (b.active == logic.BodyTabRaw || b.active == logic.BodyTabSSE || b.active == logic.BodyTabForm) && !b.content.Binary {
-		iconButton(c, theme, "copy", lucide.Copy(), locales.DetailCopyBody(), false, func() {
+		iconButton(theme, "copy", lucide.Copy(), locales.DetailCopyBody(), false, func() {
 			text := b.copyable()
-			b.clipboard = &text
+			ui.Current().WriteClipboard(text)
 			b.deps.Notifier.Success(locales.DetailBodyCopied())
 		})
 	}
-	iconButton(c, theme, "save", lucide.Download(), locales.DetailSaveBody(), b.exporting, b.saveCurrent)
+	iconButton(theme, "save", lucide.Download(), locales.DetailSaveBody(), b.exporting.Get(), b.saveCurrent)
 }
 
 // imageSource is the body as the Image view shows it.
 func (b *BodyViewer) imageSource() imageSource {
 	return imageSource{
 		identity: b.content.Identity, body: b.content.Body, contentType: b.content.ContentType,
-		svg: b.category == logic.BodySVG, menu: &b.imageMenu, save: b.saveCurrent, saving: b.exporting, framed: true,
+		svg: b.category == logic.BodySVG, save: b.saveCurrent, saving: b.exporting.Get, framed: true,
 	}
 }
 
@@ -351,19 +367,19 @@ func (b *BodyViewer) suggestedName() string {
 
 func (b *BodyViewer) saveCurrent() {
 	body, ok := b.saveTarget()
-	if !ok || b.exporting {
+	if !ok || b.exporting.Peek() {
 		return
 	}
-	saveToFile(b.deps, &b.exporting, b.suggestedName(), proxyservice.SaveBodyToFileRequest{Body: body, ContentType: b.content.ContentType})
+	saveToFile(b.deps, b.exporting, b.suggestedName(), proxyservice.SaveBodyToFileRequest{Body: body, ContentType: b.content.ContentType})
 }
 
 // saveToFile asks for a path and writes request there, off the main thread. A
 // canceled dialog is not an error.
-func saveToFile(deps Dependencies, busy *bool, filename string, request proxyservice.SaveBodyToFileRequest) {
-	if deps.PickSavePath == nil || deps.SaveBody == nil {
+func saveToFile(deps Dependencies, busy *ui.Signal[bool], filename string, request proxyservice.SaveBodyToFileRequest) {
+	if busy.Peek() || deps.PickSavePath == nil || deps.SaveBody == nil {
 		return
 	}
-	*busy = true
+	busy.Set(true)
 	runtime.Run(deps.Runtime.Jobs, fmt.Sprintf("inspect:save:%p", busy), func(context.Context) (struct{}, error) {
 		path, err := deps.PickSavePath(filename)
 		if err != nil || strings.TrimSpace(path) == "" {
@@ -372,7 +388,7 @@ func saveToFile(deps Dependencies, busy *bool, filename string, request proxyser
 		request.Path = path
 		return struct{}{}, deps.SaveBody(request)
 	}, func(_ struct{}, err error) {
-		*busy = false
+		busy.Set(false)
 		if err != nil {
 			deps.Notifier.Error(locales.DetailBodySaveFailed(err.Error()))
 		}

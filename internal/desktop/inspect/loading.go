@@ -3,6 +3,7 @@ package inspect
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -26,7 +27,7 @@ func (p *Panel) displayData() Data {
 	return p.data
 }
 
-func (p *Panel) prepareTransition(c *ui.Context) {
+func (p *Panel) prepareTransition() {
 	p.retained = nil
 	data, ok := p.data.(transitionData)
 	if !ok || data.RetainedDetail() == nil {
@@ -41,19 +42,25 @@ func (p *Panel) prepareTransition(c *ui.Context) {
 		return
 	}
 	p.retained = data.RetainedDetail()
-	p.clipboard = nil
-	// Editors keep their own copy commands even under a disabled ancestor.
-	// Move focus only when it is still inside the previous detail; row
-	// selection normally already focused the table, which must keep its keys.
-	if p.OnClose != nil && p.detailHandle.FocusWithin(c) {
-		p.closeHandle.Focus(c)
+	// Menus and dialogs are hosted outside the disabled pane. Retire their
+	// actions before a shortcut or a click could copy the previous record.
+	if !p.retaining.Peek() {
+		p.messages.closeDetail()
+		for _, viewer := range []*BodyViewer{p.requestBody, p.responseBody} {
+			viewer.sse.closeDetail()
+			viewer.form.detail.release()
+			viewer.hex.menu.Set(false)
+			if menu := viewer.image.menu; menu != nil {
+				menu.Set(false)
+			}
+		}
 	}
 	if pending := data.PendingEntry(); pending != nil {
 		// Keep the original deadline across rapid selections of pending rows.
 		p.pendingID = pending.ID
 	}
-	p.detailWait.visible(c)
-	p.bodyWait.visible(c)
+	p.detailWait.start()
+	p.bodyWait.start()
 }
 
 func (p *Panel) needsBody(entry *logic.TrafficEntry) bool {
@@ -69,23 +76,26 @@ func (p *Panel) needsBody(entry *logic.TrafficEntry) bool {
 
 type loadingDelay struct{ started time.Time }
 
-func (d *loadingDelay) visible(c *ui.Context) bool {
+func (d *loadingDelay) start() time.Duration {
+	now := ui.Current().Now()
 	if d.started.IsZero() {
-		d.started = c.Now()
+		d.started = now
 	}
-	remaining := loadingIndicatorDelay - c.Now().Sub(d.started)
-	if remaining > 0 {
-		c.After(remaining)
-		return false
-	}
-	return true
+	return loadingIndicatorDelay - now.Sub(d.started)
 }
 
-func (d *loadingDelay) spinner(c *ui.Context, theme nui.Theme) {
-	if d.visible(c) {
-		widgets.Spinner(c, theme).Size(24, 24).TextColor(theme.Muted).
-			Role(ui.RoleStatus).Label(locales.AppLoading()).Busy(true)
+func (d *loadingDelay) spinner(theme nui.Theme) { d.indicator(theme, 24) }
+
+func (d *loadingDelay) indicator(theme nui.Theme, size float32) {
+	remaining := d.start()
+	ready := ui.NewSignal(remaining <= 0)
+	if remaining > 0 {
+		ui.OnCleanup(ui.Current().After(remaining, func() { ready.Set(true) }))
 	}
+	ui.Show(ready, func() {
+		widgets.Spinner(theme).Style(s.Width(size), s.Height(size), s.TextColor(func() s.Color { return theme.Get().Muted })).
+			Role(ui.RoleStatus).Label(locales.AppLoading).Busy(true)
+	})
 }
 
 func rememberTabIDs(ids []string, items []nui.TabItem) []string {
@@ -125,29 +135,29 @@ func pendingTabLabel(id string) string {
 	}
 }
 
-func (p *Panel) pendingDetail(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
+func (p *Panel) pendingDetail(theme nui.Theme, entry *logic.TrafficEntry) {
 	if p.pendingID != entry.ID {
 		p.pendingID, p.detailWait = entry.ID, loadingDelay{}
 	}
 	if logic.IsRawTCP(entry) {
-		ui.Column(c).Fill().Children(func() {
-			widgets.PaneToolbar(c, nil, func() { p.closeButton(c, theme) })
-			ui.Column(c).Fill().Center().Children(func() { p.detailWait.spinner(c, theme) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			widgets.PaneToolbar(nil, func() { p.closeButton(theme) })
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { p.detailWait.spinner(theme) })
 		})
 		return
 	}
-	p.splitPanes(c, theme,
-		func() { p.pendingPane(c, theme, false) },
-		func() { p.pendingPane(c, theme, true) },
+	p.splitPanes(theme,
+		func() { p.pendingPane(theme, false) },
+		func() { p.pendingPane(theme, true) },
 	)
 }
 
-func (p *Panel) pendingPane(c *ui.Context, theme nui.Theme, response bool) {
+func (p *Panel) pendingPane(theme nui.Theme, response bool) {
 	key, selected, ids := "request-tabs", p.requestTab, p.requestTabIDs
 	var trailing func()
 	if response {
 		key, selected, ids = "response-tabs", p.responseTab, p.responseTabIDs
-		trailing = func() { p.closeButton(c, theme) }
+		trailing = func() { p.closeButton(theme) }
 	}
 	if len(ids) == 0 {
 		ids = []string{tabOverview, tabRequestRaw, tabRequestHeaders, tabRequestBody}
@@ -159,11 +169,11 @@ func (p *Panel) pendingPane(c *ui.Context, theme nui.Theme, response bool) {
 	for _, id := range ids {
 		items = append(items, nui.TabItem{ID: id, Label: pendingTabLabel(id), Disabled: true})
 	}
-	ui.Column(c).Fill().MinHeight(0).Background(theme.Background).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
 		// Bind a local selection: disabled pending tabs cannot alter preferences.
-		p.tabBar(c, theme, key, &selected, items, trailing)
-		ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Center().Children(func() {
-			p.detailWait.spinner(c, theme)
+		p.tabBar(theme, key, ui.NewSignal(selected), items, trailing)
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			p.detailWait.spinner(theme)
 		})
 	})
 }

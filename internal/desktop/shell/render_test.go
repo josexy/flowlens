@@ -5,6 +5,8 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -14,10 +16,11 @@ import (
 )
 
 func TestRenderAvailableUpdateButton(t *testing.T) {
-	f := newFixture(t)
+	f := prepareFixture(t)
 	f.data.Updater = store.NewUpdaterStore(f.data.Runtime, nil)
 	f.data.Updater.Snapshot = appservice.UpdateSnapshot{Phase: appservice.UpdatePhaseAvailable, Release: &appservice.UpdateRelease{Version: "1.2.0"}}
 	f.app.Counts = func() (int, int) { return 128, 3 }
+	f.mount(t)
 	label := locales.StatusUpdateAvailableVersion("v1.2.0")
 	for _, dark := range []bool{false, true} {
 		setRenderTheme(t, f.data, dark)
@@ -72,7 +75,7 @@ func setRenderTheme(t *testing.T, data *store.Store, dark bool) {
 func TestStatusBarDividerUsesOneDevicePixel(t *testing.T) {
 	const height = 480
 	f := newFixture(t)
-	f.tester.SetSize(960, height)
+	f.tester.Resize(960, height)
 	for _, dark := range []bool{false, true} {
 		setRenderTheme(t, f.data, dark)
 		palette := f.data.Settings.Theme().Config.Resolve(dark, ui.Preferences{})
@@ -83,7 +86,7 @@ func TestStatusBarDividerUsesOneDevicePixel(t *testing.T) {
 				f.tester.Frame()
 				y := int(math.Round(float64((height - statusBarHeight*zoom) * scale)))
 				frame := f.tester.Image()
-				for offset, want := range []ui.Color{palette.Elevated, palette.Border, palette.Background} {
+				for offset, want := range []s.Color{palette.Elevated, palette.Border, palette.Background} {
 					pixel := color.RGBA{R: want.R, G: want.G, B: want.B, A: want.A}
 					if got := frame.RGBAAt(4, y+offset-1); got != pixel {
 						t.Fatalf("dark=%v scale=%v zoom=%v pixel %d: got %v, want %v", dark, scale, zoom, y+offset-1, got, pixel)

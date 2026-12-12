@@ -4,6 +4,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
+	"github.com/josexy/flowlens/internal/desktop/logic"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/keytest"
@@ -37,6 +40,13 @@ func (f *fixture) settle() {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	f := prepareFixture(t)
+	f.mount(t)
+	return f
+}
+
+func prepareFixture(t *testing.T) *fixture {
+	t.Helper()
 	i18n.SetLocaleFunc(func() string { return "en" })
 	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -55,6 +65,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	rt := store.NewRuntime()
+	t.Cleanup(rt.Close)
 	window := &runtimetest.Window{}
 	rt.Dispatcher.SetMain(window)
 	data := store.New(rt, store.Dependencies{Settings: store.SettingsDependencies{Backend: service}})
@@ -74,16 +85,20 @@ func newFixture(t *testing.T) *fixture {
 	})
 	f.app.MacOS = false
 	f.app.Surfaces[store.WorkspaceCapture] = Surface{
-		Sidebar: func(c *ui.Context, _ nui.Theme) { ui.Text(c, "capture-sidebar") },
-		Content: func(c *ui.Context, _ nui.Theme) { ui.Text(c, "capture-content") },
+		Sidebar: func(_ nui.Theme) { ui.Text("capture-sidebar") },
+		Content: func(_ nui.Theme) { ui.Text("capture-content") },
 	}
 	f.app.Surfaces[store.WorkspaceRewriteRules] = Surface{
-		Sidebar: func(c *ui.Context, _ nui.Theme) { ui.Text(c, "rewrite-sidebar") },
-		Content: func(c *ui.Context, _ nui.Theme) { ui.Text(c, "rewrite-content") },
+		Sidebar: func(_ nui.Theme) { ui.Text("rewrite-sidebar") },
+		Content: func(_ nui.Theme) { ui.Text("rewrite-content") },
 	}
-	f.tester = ui.NewTester(f.app.View, 1280, 800)
-	f.tester.SetLocale("en")
 	return f
+}
+
+func (f *fixture) mount(t *testing.T) {
+	t.Helper()
+	f.tester = rendertest.New(t, f.app.View, 1280, 800)
+	f.tester.SetLocale("en")
 }
 
 func TestSwitchingSectionsChangesSurfaces(t *testing.T) {
@@ -102,7 +117,7 @@ func TestSwitchingSectionsChangesSurfaces(t *testing.T) {
 
 func TestCollapsingTheSecondarySidebarKeepsItsWidth(t *testing.T) {
 	f := newFixture(t)
-	f.data.Workbench.SecondarySidebarPercent = 30
+	f.data.Workbench.ResizeSidebar(30)
 	if err := f.tester.Click(locales.MenuCapture()); err != nil {
 		t.Fatal(err)
 	}
@@ -146,8 +161,9 @@ func TestCustomTitleBarShowsControlsOnWindowsAndLinux(t *testing.T) {
 }
 
 func TestMacOSKeepsNativeWindowControls(t *testing.T) {
-	f := newFixture(t)
+	f := prepareFixture(t)
 	f.app.MacOS = true
+	f.mount(t)
 	f.tester.Frame()
 	if _, found := f.tester.Find("Minimize"); found {
 		t.Fatal("macOS draws no window controls of its own")
@@ -155,8 +171,9 @@ func TestMacOSKeepsNativeWindowControls(t *testing.T) {
 }
 
 func TestSystemTitleBarHidesTheCustomOne(t *testing.T) {
-	f := newFixture(t)
+	f := prepareFixture(t)
 	f.data.Settings.ActiveFrameMode = settingservice.WindowFrameModeSystem
+	f.mount(t)
 	f.tester.Frame()
 	if f.tester.HasText(locales.AppTitle()) {
 		t.Fatalf("texts %q", f.tester.Texts())
@@ -176,8 +193,11 @@ func TestChangingTheFrameModeWaitsForRestart(t *testing.T) {
 }
 
 func TestStatusBarShowsCounts(t *testing.T) {
-	f := newFixture(t)
-	f.app.Counts = func() (int, int) { return 12, 3 }
+	f := prepareFixture(t)
+	counts := ui.NewSignal([2]int{})
+	f.app.Counts = func() (int, int) { n := counts.Get(); return n[0], n[1] }
+	f.mount(t)
+	counts.Set([2]int{12, 3})
 	f.tester.Frame()
 	want := locales.StatusTotal("12") + " " + locales.StatusSelected("3")
 	if !f.tester.HasText(want) {
@@ -224,12 +244,13 @@ func TestShutdownIndicatorReportsWhenDrawn(t *testing.T) {
 }
 
 func TestStatusBarFollowsUpdateState(t *testing.T) {
-	f := newFixture(t)
+	f := prepareFixture(t)
 	opened := 0
 	f.app.Host.OpenUpdate = func() { opened++ }
 	rt := store.NewRuntime()
 	t.Cleanup(rt.Close)
 	f.data.Updater = store.NewUpdaterStore(rt, nil)
+	f.mount(t)
 	cases := map[appservice.UpdatePhase]string{
 		appservice.UpdatePhaseIdle:       locales.UpdaterActionCheck(),
 		appservice.UpdatePhaseUpToDate:   locales.UpdaterActionCheck(),
@@ -240,7 +261,7 @@ func TestStatusBarFollowsUpdateState(t *testing.T) {
 		appservice.UpdatePhaseError:      locales.StatusUpdateError(),
 	}
 	for phase, label := range cases {
-		f.data.Updater.Snapshot.Phase = phase
+		f.data.Updater.ApplySnapshot(appservice.UpdateSnapshot{Phase: phase})
 		f.tester.Frame()
 		f.tester.Frame()
 		if !f.tester.HasText(label) {
@@ -257,17 +278,18 @@ func TestStatusBarFollowsUpdateState(t *testing.T) {
 }
 
 func TestStatusBarUpdateButtonVersionAndFallback(t *testing.T) {
-	f := newFixture(t)
+	f := prepareFixture(t)
 	rt := store.NewRuntime()
 	t.Cleanup(rt.Close)
 	f.data.Updater = store.NewUpdaterStore(rt, nil)
 	opened := 0
 	f.app.Host.OpenUpdate = func() { opened++ }
 	f.app.Counts = func() (int, int) { return 1000000, 1000000 }
-	f.tester.SetSize(1024, 768)
+	f.mount(t)
+	f.tester.Resize(1024, 768)
 	for _, release := range []*appservice.UpdateRelease{nil, {}, {Version: "1.2.0"}, {Version: "2026.12.01-preview-with-a-very-long-version"}} {
-		f.tester.Move(1, 1)
-		f.data.Updater.Snapshot = appservice.UpdateSnapshot{Phase: appservice.UpdatePhaseAvailable, Release: release}
+		f.tester.MoveTo(ui.Point{X: 1, Y: 1})
+		f.data.Updater.ApplySnapshot(appservice.UpdateSnapshot{Phase: appservice.UpdatePhaseAvailable, Release: release})
 		f.tester.Frame()
 		f.tester.Frame()
 		label := locales.StatusUpdateAvailable()
@@ -294,7 +316,7 @@ func TestStatusBarUpdateButtonVersionAndFallback(t *testing.T) {
 		}
 		f.tester.Frame()
 		// The decorative dot must pass clicks through to the update button.
-		f.tester.ClickAt(button.Bounds.X+button.Bounds.W-4.5, button.Bounds.Y+4.5)
+		f.tester.ClickAt(ui.Point{X: button.Bounds.X + button.Bounds.W - 4.5, Y: button.Bounds.Y + 4.5})
 		f.tester.Frame()
 	}
 	if opened != 8 {
@@ -336,7 +358,7 @@ func TestShutdownCardBlocksWorkbench(t *testing.T) {
 	if _, ok := f.tester.AccessByRole(ui.RoleProgress, ""); !ok {
 		t.Fatal("no spinner")
 	}
-	f.tester.ClickAt(rewrite.X+rewrite.W/2, rewrite.Y+rewrite.H/2)
+	f.tester.ClickAt(rewrite.Center())
 	f.tester.Frame()
 	f.tester.Key(0, ui.KeyEscape)
 	f.tester.Frame()
@@ -353,21 +375,21 @@ func TestShutdownCardBlocksWorkbench(t *testing.T) {
 }
 
 func TestSidebarHiddenNotifiesEachTransitionOnce(t *testing.T) {
-	f := newFixture(t)
+	f := prepareFixture(t)
 	calls := 0
 	f.app.Surfaces[store.WorkspaceCategory] = Surface{
-		Sidebar:       func(c *ui.Context, _ nui.Theme) { ui.Text(c, "categories") },
+		Sidebar:       func(_ nui.Theme) { ui.Text("categories") },
 		SidebarHidden: func() { calls++ },
 	}
+	f.mount(t)
 	for _, section := range store.WorkspaceSections {
 		if section == store.WorkspaceCategory {
 			continue
 		}
-		f.data.Workbench.ActiveSection = store.WorkspaceCategory
-		f.data.Workbench.SecondarySidebarVisible = true
+		f.data.Workbench.ShowSection(store.WorkspaceCategory)
 		f.settle()
 		before := calls
-		f.data.Workbench.ActiveSection = section
+		f.data.Workbench.ShowSection(section)
 		for range 3 {
 			f.settle()
 		}
@@ -375,18 +397,17 @@ func TestSidebarHiddenNotifiesEachTransitionOnce(t *testing.T) {
 			t.Fatalf("%s: hide called %d times", section, calls-before)
 		}
 	}
-	f.data.Workbench.ActiveSection = store.WorkspaceCategory
-	f.data.Workbench.SecondarySidebarVisible = true
+	f.data.Workbench.ShowSection(store.WorkspaceCategory)
 	f.settle()
 	before := calls
-	f.data.Workbench.SecondarySidebarVisible = false
+	f.data.Workbench.ActivateSection(store.WorkspaceCategory)
 	for range 3 {
 		f.settle()
 	}
 	if calls != before+1 {
 		t.Fatal("collapse did not notify exactly once")
 	}
-	f.data.Workbench.SecondarySidebarVisible = true
+	f.data.Workbench.ShowSection(store.WorkspaceCategory)
 	f.settle()
 	if calls != before+1 {
 		t.Fatal("reopen notified hidden")
@@ -394,11 +415,12 @@ func TestSidebarHiddenNotifiesEachTransitionOnce(t *testing.T) {
 }
 
 func TestHiddenSidebarCannotKeepKeyboardActivation(t *testing.T) {
-	f := newFixture(t)
+	f := prepareFixture(t)
 	activated := 0
-	f.app.Surfaces[store.WorkspaceCapture] = Surface{Sidebar: func(c *ui.Context, _ nui.Theme) {
-		ui.ButtonBase(c).Label("sidebar-entry").Size(100, 40).OnClick(func() { activated++ })
+	f.app.Surfaces[store.WorkspaceCapture] = Surface{Sidebar: func(_ nui.Theme) {
+		ui.ButtonBase().Label("sidebar-entry").Style(s.Width(100), s.Height(40)).OnClick(func() { activated++ })
 	}}
+	f.mount(t)
 	f.settle()
 	keytest.TabTo(t, f.tester, "sidebar-entry")
 	f.data.Workbench.ActivateSection(store.WorkspaceCapture)
@@ -430,7 +452,7 @@ func (fakeMemStatsBackend) StartMonitoring(int64) {}
 func (fakeMemStatsBackend) StopMonitoring()       {}
 
 func TestMemStatsSamplesOnlyRedrawWhenSectionIsActive(t *testing.T) {
-	f := newFixture(t)
+	f := prepareFixture(t)
 	settingsWin := &runtimetest.Window{}
 	f.data.Runtime.Dispatcher.Register("settings", settingsWin)
 
@@ -442,9 +464,10 @@ func TestMemStatsSamplesOnlyRedrawWhenSectionIsActive(t *testing.T) {
 	t.Cleanup(memStore.Cleanup)
 
 	f.app.Surfaces[store.WorkspaceMemStats] = Surface{
-		Sidebar: func(c *ui.Context, _ nui.Theme) { ui.Text(c, "memstats-sidebar") },
-		Content: func(c *ui.Context, _ nui.Theme) { ui.Text(c, "memstats-content") },
+		Sidebar: func(_ nui.Theme) { ui.Text("memstats-sidebar") },
+		Content: func(_ nui.Theme) { ui.Text("memstats-content") },
 	}
+	f.mount(t)
 	f.settle()
 
 	baseUpdates := f.window.Updated()
@@ -487,5 +510,38 @@ func TestMemStatsSamplesOnlyRedrawWhenSectionIsActive(t *testing.T) {
 	samples.Publish(memstatsservice.MemSnapshot{Timestamp: 4000})
 	if f.window.Updated() != beforeLeave {
 		t.Fatalf("leaving memstats still scheduled %d redraws", f.window.Updated()-beforeLeave)
+	}
+}
+
+func TestTabChangesKeepSidebarAndUpdateLayoutAction(t *testing.T) {
+	f := prepareFixture(t)
+	w := f.data.Workbench
+	w.ShowSection(store.WorkspaceCategory)
+	w.ResizeSidebar(32)
+	ws := store.NewWorkspaceStore(f.data.Runtime, nil, nil, nil)
+	f.data.Workspace = ws
+	f.mount(t)
+	for _, visible := range []bool{true, false} {
+		if !visible {
+			w.ActivateSection(store.WorkspaceCategory)
+		}
+		check := func(traffic bool) {
+			t.Helper()
+			f.tester.Frame()
+			if f.tester.HasText(locales.StatusSwitchHorizontalLayout()) != traffic || w.SecondarySidebarVisible != visible || w.SecondarySidebarPercent != 32 || w.ActiveSection != store.WorkspaceCategory {
+				t.Fatalf("sidebar=%+v, traffic=%v, texts=%q", w, traffic, f.tester.Texts())
+			}
+		}
+		ws.OpenHistoryTab("one", "one")
+		check(true)
+		req := ws.CreateHTTPRequestTab(logic.DraftNew, nil)
+		check(false)
+		ws.ActivateCapture()
+		check(true)
+		ws.Activate(req)
+		ws.CloseTab(logic.HistoryTabKey)
+		check(false)
+		ws.CloseTab(req)
+		check(true)
 	}
 }

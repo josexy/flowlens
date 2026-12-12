@@ -20,7 +20,7 @@ func uploadFixture(t *testing.T) (*fixture, *partDetail, []formPart) {
 	t.Helper()
 	parts := uploadParts(t)
 	f := requestBodyFixture(t, multipartType, multipartBody(parts...), true)
-	f.tester.SetSize(1600, 1000)
+	f.tester.Resize(1600, 1000)
 	f.settle()
 	return f, f.panel.requestBody.form.detail, parts
 }
@@ -35,18 +35,18 @@ func (f *fixture) openPart(name string) {
 func TestPartDetailShowsAnImagePart(t *testing.T) {
 	f, detail, parts := uploadFixture(t)
 	f.openPart("avatar")
-	if !detail.open || detail.tab != partTabImage || detail.image.image.bitmap == nil {
-		t.Fatalf("open %v, tab %q", detail.open, detail.tab)
+	if !detail.open.Peek() || detail.tab != partTabImage || detail.image.image.bitmap == nil {
+		t.Fatalf("open %v, tab %q", detail.open.Peek(), detail.tab)
 	}
 	for _, text := range []string{locales.DetailMultipartPart(), "avatar", "me.png", "image/png", logic.FormatFileSize(int64(len(parts[1].value))), locales.DetailPreview(), locales.DetailHex(), "PNG | 40 x 30"} {
 		f.has(text)
 	}
 	// Only Save is offered.
-	if _, ok := f.tester.Access(locales.DetailSavePart()); !ok {
+	if _, ok := f.tester.AccessNamed(locales.DetailSavePart()); !ok {
 		t.Fatal("no Save")
 	}
 	for _, label := range []string{locales.DetailWrapBody(), locales.DetailCopyBody(), locales.DetailCopyPartText()} {
-		if _, ok := f.tester.Access(label); ok {
+		if _, ok := f.tester.AccessNamed(label); ok {
 			t.Fatalf("the part detail offers %q", label)
 		}
 	}
@@ -61,17 +61,14 @@ func TestPartDetailShowsAnImagePart(t *testing.T) {
 	}
 	// Ctrl+wheel zooms one step.
 	x, y := area.X+area.W/2, area.Y+area.H/2
-	f.tester.Move(x, y)
-	f.tester.HoldModifiers(ui.Ctrl)
-	f.settle()
-	f.tester.Wheel(x, y, 0, -100)
-	f.tester.HoldModifiers(0)
+	f.tester.MoveTo(ui.Point{X: x, Y: y})
+	f.tester.Wheel(ui.Point{X: x, Y: y}, 0, -100, false, ui.Ctrl)
 	f.settle()
 	if detail.image.scale != 1+logic.ImageScaleStep {
 		t.Fatalf("scale %v after one Ctrl+wheel notch", detail.image.scale)
 	}
 	// The context menu zooms, resets, and saves the part.
-	f.tester.RightClickAt(x, y)
+	f.tester.RightClickAt(ui.Point{X: x, Y: y})
 	f.settle()
 	for _, label := range []string{locales.DetailImageZoomIn(), locales.DetailImageZoomOut(), locales.DetailImageReset(), locales.CommonSave()} {
 		if item, ok := menutest.Item(f.tester, label); !ok || item.Disabled {
@@ -103,7 +100,7 @@ func TestPartDetailShowsABinaryPart(t *testing.T) {
 	detail.hex.anchor, detail.hex.focus, detail.hex.hasChoice = 0, 1, true
 	f.settle()
 	row, _ := f.tester.Find("50 4B 03 04 00 FF")
-	f.tester.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+	f.tester.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	f.settle()
 	if err := menutest.Choose(f.tester, f.settle, locales.DetailHexCopyHex()); err != nil {
 		t.Fatal(err)
@@ -111,7 +108,7 @@ func TestPartDetailShowsABinaryPart(t *testing.T) {
 	if f.tester.Clipboard() != "50 4B" {
 		t.Fatalf("copied %q", f.tester.Clipboard())
 	}
-	f.tester.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+	f.tester.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	f.settle()
 	if err := menutest.Choose(f.tester, f.settle, locales.DetailHexExport()); err != nil {
 		t.Fatal(err)
@@ -149,7 +146,7 @@ func TestPartDetailShowsATextFile(t *testing.T) {
 		formPart{disposition: `name="blank"; filename="empty.txt"`, contentType: "text/plain"},
 	)
 	f := requestBodyFixture(t, multipartType, body, true)
-	f.tester.SetSize(1600, 1000)
+	f.tester.Resize(1600, 1000)
 	f.settle()
 	f.lacks(locales.DetailFormValuesShortened())
 	f.openPart("notes")
@@ -161,7 +158,7 @@ func TestPartDetailShowsATextFile(t *testing.T) {
 		f.has(label)
 	}
 	for _, label := range []string{locales.DetailWrapBody(), locales.DetailCopyPartText(), locales.DetailSavePart()} {
-		if info, ok := f.tester.Access(label); !ok || info.Disabled {
+		if info, ok := f.tester.AccessNamed(label); !ok || info.Disabled {
 			t.Fatalf("%q missing or disabled", label)
 		}
 	}
@@ -184,7 +181,7 @@ func TestPartDetailShowsATextFile(t *testing.T) {
 	f.tester.Key(0, ui.KeyEscape)
 	f.tester.Advance(time.Second)
 	f.settle()
-	if detail.open || detail.textReady || detail.text.Text() != "" || detail.hex.source != nil {
+	if detail.open.Peek() || detail.textReady || detail.text.Text() != "" || detail.hex.source != nil {
 		t.Fatal("closing the text file kept its text")
 	}
 	// Wrap is off again on the next opening, and an empty file has nothing
@@ -193,7 +190,7 @@ func TestPartDetailShowsATextFile(t *testing.T) {
 	if detail.wrap.On() || detail.tab != partTabText {
 		t.Fatal("the next opening kept Wrap on")
 	}
-	if info, ok := f.tester.Access(locales.DetailSavePart()); !ok || !info.Disabled {
+	if info, ok := f.tester.AccessNamed(locales.DetailSavePart()); !ok || !info.Disabled {
 		t.Fatalf("Save of an empty file: %+v", info)
 	}
 }
@@ -212,13 +209,13 @@ func TestPartDetailActionsWaitForItsSave(t *testing.T) {
 	f, detail, _ := uploadFixture(t)
 	f.openPart("avatar")
 	// A Save of the part is in progress.
-	detail.saving = true
+	detail.saving.Set(true)
 	f.settle()
-	if info, ok := f.tester.Access(locales.DetailSavePart()); !ok || !info.Disabled {
+	if info, ok := f.tester.AccessNamed(locales.DetailSavePart()); !ok || !info.Disabled {
 		t.Fatalf("Save during a save: %+v", info)
 	}
 	area, _ := f.imageRects()
-	f.tester.RightClickAt(area.X+area.W/2, area.Y+area.H/2)
+	f.tester.RightClickAt(ui.Point{X: area.X + area.W/2, Y: area.Y + area.H/2})
 	f.settle()
 	if item, ok := menutest.Item(f.tester, locales.CommonSave()); !ok || !item.Disabled {
 		t.Fatalf("menu Save during a save: %+v", item)
@@ -231,15 +228,15 @@ func TestPartDetailActionsWaitForItsSave(t *testing.T) {
 	if !ok {
 		t.Fatalf("no hex row: tab %q, texts %v", detail.tab, f.tester.Texts())
 	}
-	f.tester.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+	f.tester.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	f.settle()
 	if item, ok := menutest.Item(f.tester, locales.DetailHexExport()); !ok || !item.Disabled {
 		t.Fatalf("Export during a save: %+v", item)
 	}
 	menutest.Close(f.tester, f.settle)
-	detail.saving = false
+	detail.saving.Set(false)
 	f.settle()
-	if info, _ := f.tester.Access(locales.DetailSavePart()); info.Disabled {
+	if info, _ := f.tester.AccessNamed(locales.DetailSavePart()); info.Disabled {
 		t.Fatal("Save stays disabled after the save")
 	}
 }
@@ -254,16 +251,16 @@ func TestPartDetailClosesWhenTheSelectionChanges(t *testing.T) {
 	entry.ID = 2
 	entry.Request.HeaderFields = []logic.HeaderField{{Name: "Content-Type", Value: "text/plain"}}
 	f.data.entry, f.data.body = entry, &proxyservice.TrafficBodyView{RequestBody: "next"}
-	f.data.version++
+	f.data.publish()
 	f.settle()
-	if detail.open || detail.value != "" || detail.image.body != "" || detail.image.image.bitmap != nil || detail.hex.source != nil {
+	if detail.open.Peek() || detail.value != "" || detail.image.body != "" || detail.image.image.bitmap != nil || detail.hex.source != nil {
 		t.Fatal("the part detail outlived its entry")
 	}
 	f.lacks(locales.DetailMultipartPart())
 	// Closing the dialog releases the part too.
 	f.data.entry, f.data.body = httpEntry(), &proxyservice.TrafficBodyView{RequestBody: multipartBody(uploadParts(t)...), RequestBodyBinary: true}
 	f.data.entry.Request.HeaderFields = []logic.HeaderField{{Name: "Content-Type", Value: multipartType}}
-	f.data.version++
+	f.data.publish()
 	f.settle()
 	f.openPart("archive")
 	if detail.hex.source == nil {
@@ -272,7 +269,7 @@ func TestPartDetailClosesWhenTheSelectionChanges(t *testing.T) {
 	f.tester.Key(0, ui.KeyEscape)
 	f.tester.Advance(time.Second)
 	f.settle()
-	if detail.open || detail.value != "" || detail.hex.source != nil {
+	if detail.open.Peek() || detail.value != "" || detail.hex.source != nil {
 		t.Fatal("closing the part detail kept its bytes")
 	}
 }
@@ -284,7 +281,7 @@ func TestRenderFormBodyModes(t *testing.T) {
 				f := requestBodyFixture(t, "application/x-www-form-urlencoded; charset=utf-8", "user=alice&password=p%40ss+word&remember=&tag=a&Tag=b", false)
 				i18n.SetLocaleFunc(func() string { return language })
 				f.tester.SetLocale(language)
-				f.tester.SetSize(1200, 760)
+				f.tester.Resize(1200, 760)
 				f.setDark(dark)
 				rendertest.SettleTheme(f.tester)
 				f.settle()
@@ -300,7 +297,7 @@ func TestRenderFormBodyModes(t *testing.T) {
 				entry.ID, entry.Method = 2, "POST"
 				entry.Request.HeaderFields = []logic.HeaderField{{Name: "Content-Type", Value: multipartType}}
 				f.data.entry, f.data.body = entry, &proxyservice.TrafficBodyView{RequestBody: body, RequestBodyBinary: true}
-				f.data.version++
+				f.data.publish()
 				f.settle()
 				f.has(locales.DetailMultipartTruncated())
 				f.has(locales.DetailMultipartNoFileName())

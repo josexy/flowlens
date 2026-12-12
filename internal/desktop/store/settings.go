@@ -178,6 +178,7 @@ type SettingsStore struct {
 	resolved        *ui.Signal[theme.Resolved]
 	shortcutChanges changes
 	languageChanges changes
+	detailChanges   changes
 }
 
 // NewSettingsStore returns an unloaded settings store.
@@ -205,6 +206,7 @@ func (s *SettingsStore) Load() error {
 	s.refreshTheme()
 	s.shortcutChanges.publish()
 	s.languageChanges.publish()
+	s.detailChanges.publish()
 	return nil
 }
 
@@ -261,6 +263,7 @@ func (s *SettingsStore) UsesCustomFrame() bool {
 
 // TrafficDetailLayout returns the saved detail panel layout.
 func (s *SettingsStore) TrafficDetailLayout() settingservice.TrafficDetailLayout {
+	s.detailChanges.Observe()
 	if s.Current == nil || s.Current.TrafficDetailConfig == nil {
 		return settingservice.TrafficDetailLayoutVertical
 	}
@@ -566,6 +569,7 @@ func (s *SettingsStore) applySaveOutcome(outcome saveOutcome, err error) {
 	s.refreshTheme()
 	s.shortcutChanges.publish()
 	s.languageChanges.publish()
+	s.detailChanges.publish()
 	s.rt.Dispatcher.InvalidateAll()
 }
 
@@ -620,6 +624,7 @@ func (s *SettingsStore) ToggleTrafficDetailLayout(done func(error)) bool {
 	splits := s.trafficDetailSplits()
 	s.Current.TrafficDetailConfig = &settingservice.TrafficDetailConfig{Layout: next, Splits: splits}
 	s.SavingTrafficDetailConfig = true
+	s.detailChanges.publish()
 	runtime.Run(s.rt.Jobs, trafficDetailJob, func(context.Context) (struct{}, error) {
 		return struct{}{}, s.deps.Backend.SaveTrafficDetailConfig(&settingservice.TrafficDetailConfig{Layout: next, Splits: splits})
 	}, func(_ struct{}, err error) {
@@ -627,6 +632,7 @@ func (s *SettingsStore) ToggleTrafficDetailLayout(done func(error)) bool {
 		if err != nil {
 			s.Current.TrafficDetailConfig = &settingservice.TrafficDetailConfig{Layout: previous, Splits: splits}
 		}
+		s.detailChanges.publish()
 		if done != nil {
 			done(err)
 		}
@@ -806,9 +812,10 @@ func (s *SettingsStore) scheduleDetailSave() {
 		}
 		config := settingservice.TrafficDetailConfig{Layout: s.TrafficDetailLayout(), Splits: s.trafficDetailSplits()}
 		s.SavingTrafficDetailConfig = true
+		s.detailChanges.publish()
 		runtime.Run(s.rt.Jobs, trafficDetailJob, func(context.Context) (struct{}, error) {
 			return struct{}{}, s.deps.Backend.SaveTrafficDetailConfig(&config)
-		}, func(_ struct{}, _ error) { s.SavingTrafficDetailConfig = false })
+		}, func(_ struct{}, _ error) { s.SavingTrafficDetailConfig = false; s.detailChanges.publish() })
 	})
 }
 

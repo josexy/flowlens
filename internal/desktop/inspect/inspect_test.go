@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/keytest"
@@ -33,10 +35,10 @@ import (
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	"github.com/josexy/flowlens/locales"
 	nui "github.com/josexy/nuxt-ui-go/ui"
-	"golang.org/x/image/bmp"
 )
 
 type fakeData struct {
+	changed  *ui.Signal[uint64]
 	entry    *logic.TrafficEntry
 	body     *proxyservice.TrafficBodyView
 	version  uint64
@@ -46,6 +48,10 @@ type fakeData struct {
 	retained *store.HistoryDetailSnapshot
 	release  func()
 }
+
+func (d *fakeData) ObserveDetail() uint64 { return d.changed.Get() }
+
+func (d *fakeData) publish() { d.version++; d.changed.Set(d.changed.Peek() + 1) }
 
 func (d *fakeData) SelectedEntry() *logic.TrafficEntry           { return d.entry }
 func (d *fakeData) BodyView() *proxyservice.TrafficBodyView      { return d.body }
@@ -58,6 +64,7 @@ func (d *fakeData) ReleaseRetainedDetail() {
 	if d.release != nil {
 		d.release()
 	}
+	d.publish()
 }
 func (d *fakeData) RequestBody() {
 	if d.request != nil {
@@ -123,7 +130,7 @@ func newFixture(t testing.TB, entry *logic.TrafficEntry, body *proxyservice.Traf
 	if err := settings.Load(); err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{t: t, data: &fakeData{entry: entry, body: body}, window: window, rt: rt, settings: settings, service: service, path: "/tmp/out"}
+	f := &fixture{t: t, data: &fakeData{entry: entry, body: body, changed: ui.NewSignal(uint64(0))}, window: window, rt: rt, settings: settings, service: service, path: "/tmp/out"}
 	notifier := &widgets.Notifier{}
 	f.panel = NewPanel(f.data, Dependencies{
 		Runtime: rt, Settings: settings, Notifier: notifier,
@@ -138,11 +145,10 @@ func newFixture(t testing.TB, entry *logic.TrafficEntry, body *proxyservice.Traf
 			return nil
 		},
 	})
-	f.tester = ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, settings.Theme().Config)
-		ui.Column(c).Fill().Children(func() { f.panel.Build(c, theme) })
-		notifier.Show(c, theme)
-		nui.ToastViewport(c, theme, nui.ToastViewportOptions{Limit: 3})
+	f.tester = rendertest.New(t, func() {
+		theme := apptheme.Begin(func() nui.AppConfig { return settings.Theme().Config })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { f.panel.Build(theme) })
+		notifier.Show(theme)
 	}, 1400, 2200)
 	f.tester.SetLocale("en")
 	f.settle()
@@ -195,7 +201,7 @@ func TestPanelWithoutCloseHandler(t *testing.T) {
 	if _, ok := f.tester.Find("Close details"); ok {
 		t.Fatal("the panel offers a close button")
 	}
-	if _, ok := f.tester.Access("Close details"); ok {
+	if _, ok := f.tester.AccessNamed("Close details"); ok {
 		t.Fatal("the panel offers a close button")
 	}
 }
@@ -209,6 +215,7 @@ func TestCloseActionOnHTTPErrorAndRawTCP(t *testing.T) {
 			f := newFixture(t, entry, nil)
 			closed := 0
 			f.panel.OnClose = func() { closed++ }
+			f.data.publish()
 			f.settle()
 			keytest.TabTo(t, f.tester, locales.DetailClosePanel())
 			f.tester.Key(0, ui.KeyEnter)
@@ -234,6 +241,7 @@ func TestActiveTabSurvivesLiveUpdates(t *testing.T) {
 	updated := *f.data.entry
 	updated.Revision = 2
 	f.data.entry = &updated
+	f.data.publish()
 	f.settle()
 	if f.panel.requestTab != tabRequestQuery {
 		t.Fatal(f.panel.requestTab)
@@ -246,6 +254,7 @@ func TestTabFallsBackWhenItDisappears(t *testing.T) {
 	replaced := *f.data.entry
 	replaced.ID, replaced.URL = 2, "https://a.test/x"
 	f.data.entry = &replaced
+	f.data.publish()
 	f.settle()
 	if f.panel.requestTab != tabRequestHeaders {
 		t.Fatal(f.panel.requestTab)
@@ -326,7 +335,7 @@ func TestWebSocketMessageDetailContent(t *testing.T) {
 		t.Fatalf("editor bounds %v, want left edge at %v", field.Bounds, title.Bounds.X+1)
 	}
 	for _, label := range []string{locales.DetailWrapBody(), locales.DetailCopyBody(), locales.DetailSaveBody()} {
-		if _, ok := f.tester.Access(label); !ok {
+		if _, ok := f.tester.AccessNamed(label); !ok {
 			t.Fatalf("text message without %q", label)
 		}
 	}
@@ -334,7 +343,7 @@ func TestWebSocketMessageDetailContent(t *testing.T) {
 	if got := f.tester.Clipboard(); got != "hello, world" {
 		t.Fatalf("clipboard %q", got)
 	}
-	f.panel.messages.open = false
+	f.panel.messages.open.Set(false)
 	f.settle()
 
 	f.openMessage(locales.WorkspaceWebsocketClientBinarySize("3"))
@@ -344,11 +353,11 @@ func TestWebSocketMessageDetailContent(t *testing.T) {
 	f.has("01 02 03")
 	// Only Save is offered for a binary message.
 	for _, label := range []string{locales.DetailWrapBody(), locales.DetailCopyBody()} {
-		if _, ok := f.tester.Access(label); ok {
+		if _, ok := f.tester.AccessNamed(label); ok {
 			t.Fatalf("binary message offers %q", label)
 		}
 	}
-	if _, ok := f.tester.Access(locales.DetailSaveBody()); !ok {
+	if _, ok := f.tester.AccessNamed(locales.DetailSaveBody()); !ok {
 		t.Fatal("binary message without Save")
 	}
 }
@@ -364,6 +373,7 @@ func TestRenderWebSocketMessageMenuHover(t *testing.T) {
 			if err := f.settings.SetThemeMode(mode); err != nil {
 				t.Fatal(err)
 			}
+			rendertest.SettleTheme(f.tester)
 			f.openMessage(locales.WorkspaceWebsocketClientBinarySize("3"))
 			hex := f.panel.messages.hex
 			hex.anchor, hex.focus, hex.hasChoice = 0, 1, true
@@ -372,7 +382,7 @@ func TestRenderWebSocketMessageMenuHover(t *testing.T) {
 			if !ok {
 				t.Fatal("missing hex row")
 			}
-			f.tester.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+			f.tester.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 			f.tester.Advance(time.Second)
 			f.settle()
 			item, ok := menutest.Item(f.tester, locales.DetailHexCopyHex())
@@ -381,7 +391,7 @@ func TestRenderWebSocketMessageMenuHover(t *testing.T) {
 			}
 			x, y := item.Bounds.X+item.Bounds.W-8, item.Bounds.Y+item.Bounds.H/2
 			before := f.tester.Image().RGBAAt(int(x), int(y))
-			f.tester.Move(x, y)
+			f.tester.MoveTo(ui.Point{X: x, Y: y})
 			f.tester.Advance(time.Second)
 			f.settle()
 			after := f.tester.Image().RGBAAt(int(x), int(y))
@@ -392,7 +402,7 @@ func TestRenderWebSocketMessageMenuHover(t *testing.T) {
 			}
 			f.tester.Key(0, ui.KeyEnter)
 			f.settle()
-			if f.tester.Clipboard() != "01 02" || hex.menu.Open || !f.panel.messages.open {
+			if f.tester.Clipboard() != "01 02" || f.tester.HasText(locales.DetailHexCopyHex()) || !f.panel.messages.open.Peek() {
 				t.Fatal("keyboard copy did not close only the menu and copy the selected bytes")
 			}
 		})
@@ -406,7 +416,7 @@ func TestWebSocketMessageFileNames(t *testing.T) {
 	)
 	f.openMessage("hello")
 	f.click(locales.DetailSaveBody())
-	f.panel.messages.open = false
+	f.panel.messages.open.Set(false)
 	f.settle()
 	f.openMessage(locales.WorkspaceWebsocketClientBinarySize("3"))
 	f.click(locales.DetailSaveBody())
@@ -419,7 +429,7 @@ func TestWebSocketMessageFileNames(t *testing.T) {
 	if !ok {
 		t.Fatalf("no hex row in %v", f.tester.Texts())
 	}
-	f.tester.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+	f.tester.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	f.settle()
 	if err := menutest.Choose(f.tester, f.settle, locales.DetailHexExport()); err != nil {
 		t.Fatalf("%v: %v", err, f.tester.Texts())
@@ -465,18 +475,18 @@ func TestWebSocketHexExportWaitsForTheDialogsSave(t *testing.T) {
 	stream := f.panel.messages
 	stream.hex.anchor, stream.hex.focus, stream.hex.hasChoice = 0, 1, true
 	// A Save of the message is in progress.
-	stream.exporting = true
+	stream.exporting.Set(true)
 	f.settle()
 	row, ok := f.tester.Find("01 02 03")
 	if !ok {
 		t.Fatalf("no hex row in %v", f.tester.Texts())
 	}
-	f.tester.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+	f.tester.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	f.settle()
 	if err := menutest.Choose(f.tester, f.settle, locales.DetailHexExport()); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("Export during a Save: %v", err)
 	}
-	if info, ok := f.tester.Access(locales.DetailSaveBody()); !ok || !info.Disabled {
+	if info, ok := f.tester.AccessNamed(locales.DetailSaveBody()); !ok || !info.Disabled {
 		t.Fatalf("Save %+v", info)
 	}
 }
@@ -486,14 +496,16 @@ func TestWebSocketPaneWithoutABodyView(t *testing.T) {
 	entry.Type = "ws"
 	f := newFixture(t, entry, nil)
 	f.panel.responseTab = tabWebSocket
+	f.data.publish()
 	f.settle()
 	// As 1.0.5: the stream, with its toolbar, says there are no messages.
 	f.has(locales.WorkspaceWebsocketClientNoMessages())
 	f.lacks(locales.CommonNoContent())
-	if _, ok := f.tester.Access(locales.WorkspaceWebsocketClientFilterAll()); !ok {
+	if _, ok := f.tester.AccessNamed(locales.WorkspaceWebsocketClientFilterAll()); !ok {
 		t.Fatalf("no direction filter in %v", f.tester.Texts())
 	}
 	f.data.loading = true
+	f.data.publish()
 	f.settle()
 	f.lacks(locales.WorkspaceWebsocketClientNoMessages())
 }
@@ -546,6 +558,7 @@ func TestHeadersKeepOrderDuplicatesAndCase(t *testing.T) {
 	f := newFixture(t, httpEntry(), &proxyservice.TrafficBodyView{})
 	f.panel.requestTab = tabOverview
 	f.panel.responseTab = tabResponseHeaders
+	f.data.publish()
 	f.settle()
 	texts := strings.Join(f.tester.Texts(), "|")
 	first := strings.Index(texts, "Set-Cookie")
@@ -579,6 +592,7 @@ func TestQueryAndCookiePanes(t *testing.T) {
 func TestRawHTTPSynthesizesHTTP2Lines(t *testing.T) {
 	f := newFixture(t, httpEntry(), &proxyservice.TrafficBodyView{RequestBody: "payload"})
 	f.panel.requestTab = tabRequestRaw
+	f.data.publish()
 	f.settle()
 	text := f.panel.requestRaw.text
 	if !strings.HasPrefix(text, "GET /x?q=1 HTTP/2.0") || !strings.Contains(text, "payload") {
@@ -610,6 +624,7 @@ func bodyFixture(t testing.TB, contentType, body string, binary bool) *fixture {
 	entry.Response.HeaderFields = []logic.HeaderField{{Name: "Content-Type", Value: contentType}}
 	f := newFixture(t, entry, &proxyservice.TrafficBodyView{ResponseBody: body, ResponseBodyBinary: binary})
 	f.panel.responseTab = tabResponseBody
+	f.data.publish()
 	f.settle()
 	return f
 }
@@ -642,6 +657,7 @@ func TestEmptyIsDistinctFromUnavailable(t *testing.T) {
 	f.has(locales.DetailBodyEmpty())
 	f.lacks(locales.DetailBodyUnavailable())
 	f.data.body = &proxyservice.TrafficBodyView{ResponseBodyUnavailable: true}
+	f.data.publish()
 	f.settle()
 	f.has(locales.DetailBodyUnavailable())
 	f.lacks(locales.DetailBodyEmpty())
@@ -670,6 +686,16 @@ func imageFixture(t *testing.T, encode func(*bytes.Buffer, image.Image) error) s
 	return data.String()
 }
 
+// Use encoded bytes so only production imports register the BMP decoder.
+func bmpFixture(t *testing.T) string {
+	t.Helper()
+	data, err := base64.StdEncoding.DecodeString("Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAGVDwAA==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 // webpFixture is a 1 x 1 lossy WebP image.
 func webpFixture(t *testing.T) string {
 	t.Helper()
@@ -685,7 +711,7 @@ func TestImageFormatsDecode(t *testing.T) {
 		"image/png":  imageFixture(t, func(w *bytes.Buffer, i image.Image) error { return png.Encode(w, i) }),
 		"image/jpeg": imageFixture(t, func(w *bytes.Buffer, i image.Image) error { return jpeg.Encode(w, i, nil) }),
 		"image/gif":  imageFixture(t, func(w *bytes.Buffer, i image.Image) error { return gif.Encode(w, i, nil) }),
-		"image/bmp":  imageFixture(t, func(w *bytes.Buffer, i image.Image) error { return bmp.Encode(w, i) }),
+		"image/bmp":  bmpFixture(t),
 		"image/webp": webpFixture(t),
 	}
 	for contentType, body := range cases {
@@ -699,6 +725,10 @@ func TestImageFormatsDecode(t *testing.T) {
 				t.Fatalf("%+v", preview)
 			}
 			f.has(logic.ImageFormatLabel(contentType))
+			f.click(locales.DetailSaveBody())
+			if len(f.saved) != 1 || f.saved[0].Body != body {
+				t.Fatal("image save changed the original bytes")
+			}
 		})
 	}
 }
@@ -733,7 +763,7 @@ func TestInvalidBinaryImageKeepsHexWithoutRaw(t *testing.T) {
 				t.Fatal("binary image offers a Raw tab after decoding fails")
 			}
 			// A delayed choice from an earlier text body must not reopen Raw.
-			f.panel.responseBody.tabChoice = string(logic.BodyTabRaw)
+			f.panel.responseBody.choice.Set(string(logic.BodyTabRaw))
 			f.settle()
 			if f.panel.responseBody.Active() != logic.BodyTabImage || f.panel.responseBody.raw.Text() != "" {
 				t.Fatal("stale Raw selection did not fall back to the image")
@@ -757,7 +787,7 @@ func TestImageZoomBounds(t *testing.T) {
 		t.Fatal(preview.scale)
 	}
 	area, _ := f.tester.Find("image-area")
-	f.tester.RightClickAt(area.X+area.W/2, area.Y+area.H/2)
+	f.tester.RightClickAt(ui.Point{X: area.X + area.W/2, Y: area.Y + area.H/2})
 	f.settle()
 	if err := menutest.Choose(f.tester, f.settle, locales.DetailImageReset()); err != nil {
 		t.Fatalf("%v: %v", err, f.tester.Texts())
@@ -808,9 +838,9 @@ func TestHexShowsBinaryBytesOnTheFirstFrame(t *testing.T) {
 	}
 	// No job runner: the bytes must not wait for background work.
 	h := NewHexView(Dependencies{})
-	tester := ui.NewTester(func(c *ui.Context) {
-		palette := nui.App(c, apptheme.Resolve(apptheme.Appearance{}).Config)
-		h.Build(c, palette, 1, string([]byte{0x00, 0x41, 0xff, 0x80}), true)
+	tester := rendertest.New(t, func() {
+		palette := nui.App(apptheme.Resolve(apptheme.Appearance{}).Config)
+		h.Build(palette, 1, string([]byte{0x00, 0x41, 0xff, 0x80}), true)
 	}, 720, 300)
 	tester.Frame()
 	if !tester.HasText("00 41 FF 80") || !tester.HasText(".A..") {
@@ -850,13 +880,13 @@ func TestHexPointerSelectsBytes(t *testing.T) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	x, y := row.X+200, row.Y+row.H/2
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
-	f.tester.Move(x+60, y+22)
+	f.tester.MoveTo(ui.Point{X: x + 60, Y: y + 22})
 	f.tester.Frame()
-	f.tester.Move(x+60, y+22)
+	f.tester.MoveTo(ui.Point{X: x + 60, Y: y + 22})
 	f.tester.Frame()
-	f.tester.Release(x+60, y+22)
+	f.tester.Release(ui.Point{X: x + 60, Y: y + 22})
 	f.settle()
 	start, end, selected := hex.SelectionRange()
 	if !selected || end-start < 2 {
@@ -872,12 +902,14 @@ func TestHexResetsOnReplacement(t *testing.T) {
 	body := *f.data.body
 	body.ResponseBody = "hello world"
 	f.data.body = &body
+	f.data.publish()
 	f.settle()
 	if _, _, selected := hex.SelectionRange(); !selected {
 		t.Fatal("an append keeps the selection")
 	}
 	body.ResponseBody = "other text"
 	f.data.body = &body
+	f.data.publish()
 	f.settle()
 	if _, _, selected := hex.SelectionRange(); selected {
 		t.Fatal("a replacement clears the selection")
@@ -887,15 +919,17 @@ func TestHexResetsOnReplacement(t *testing.T) {
 func TestHexBuildsOnlyVisibleRowsOf500MB(t *testing.T) {
 	f := bodyFixture(t, "text/plain", "x", false)
 	f.click(locales.DetailHex())
-	// Frame does not advance the clock: let control transitions finish before
-	// measuring the work of two settled frames.
+	// Let transitions finish before measuring two idle frames.
 	f.tester.Advance(time.Second)
 	hex := f.panel.responseBody.hex
-	hex.source = hugeSource{500 * 1024 * 1024}
+	hex.setSource(hugeSource{500 * 1024 * 1024})
+	if hex.RowBuilds == 0 || hex.RowBuilds > 200 {
+		t.Fatalf("mounted %d visible rows", hex.RowBuilds)
+	}
 	hex.RowBuilds = 0
 	f.tester.Frame()
 	f.tester.Frame()
-	if hex.RowBuilds == 0 || hex.RowBuilds > 200 {
+	if hex.RowBuilds != 0 || !f.tester.HasText("00000000") || !f.tester.HasText("00 01 02 03") {
 		t.Fatalf("built %d rows", hex.RowBuilds)
 	}
 }
@@ -913,9 +947,9 @@ func (s hugeSource) Range(int64, int64) iter.Seq[[]byte] { return func(func([]by
 
 func BenchmarkHexFrame500MB(b *testing.B) {
 	f := bodyFixture(b, "text/plain", "x", false)
-	f.panel.responseBody.active = logic.BodyTabHex
+	f.panel.responseBody.choice.Set(string(logic.BodyTabHex))
 	f.settle()
-	f.panel.responseBody.hex.source = hugeSource{500 * 1024 * 1024}
+	f.panel.responseBody.hex.setSource(hugeSource{500 * 1024 * 1024})
 	f.settle()
 	for b.Loop() {
 		f.tester.Frame()
@@ -972,25 +1006,25 @@ func TestSSEMessageListResizesColumns(t *testing.T) {
 			t.Fatalf("missing cell %q", column.nextCell)
 		}
 		x, y := header.Bounds.X+header.Bounds.W-2, header.Bounds.Y+header.Bounds.H/2
-		f.tester.Move(x, y)
+		f.tester.MoveTo(ui.Point{X: x, Y: y})
 		f.settle()
-		if got := f.tester.Cursor(); got != ui.CursorResizeEW {
+		if got := f.tester.Cursor(); got != s.CursorResizeColumn {
 			t.Fatalf("%q resize edge has cursor %v", column.title, got)
 		}
 		const delta = 40
-		f.tester.Press(x, y)
+		f.tester.Press(ui.Point{X: x, Y: y}, 0)
 		f.tester.Frame()
-		f.tester.Move(x+delta, y)
+		f.tester.MoveTo(ui.Point{X: x + delta, Y: y})
 		f.tester.Frame()
-		f.tester.Release(x+delta, y)
+		f.tester.Release(ui.Point{X: x + delta, Y: y})
 		f.settle()
-		if got, want := view.table.List.Columns.Widths[column.id], header.Bounds.W+delta; got != want {
+		if got, want := view.columnsLayout.Peek().Widths[column.id], header.Bounds.W+delta; got != want {
 			t.Fatalf("column %q width = %v, want %v", column.title, got, want)
 		}
 		if moved, ok := f.tester.Find(column.nextCell); !ok || moved.X != cell.X+delta {
 			t.Fatalf("column resize did not move cell %q: before %v, after %v", column.nextCell, cell, moved)
 		}
-		if view.open {
+		if view.open.Peek() {
 			t.Fatal("resizing opened the message detail")
 		}
 	}
@@ -998,11 +1032,12 @@ func TestSSEMessageListResizesColumns(t *testing.T) {
 	f.has(locales.DetailSseMessageDetail())
 
 	// Replacing the stream closes its detail and keeps the column widths.
-	widths := view.table.List.Columns.Widths
+	widths := view.columnsLayout.Peek().Widths
 	f.data.body = &proxyservice.TrafficBodyView{ResponseBody: "data: replacement\n\n"}
+	f.data.publish()
 	f.settle()
-	if view.open || !maps.Equal(view.table.List.Columns.Widths, widths) {
-		t.Fatalf("stream reset: detail open %v, widths %v", view.open, view.table.List.Columns.Widths)
+	if view.open.Peek() || !maps.Equal(view.columnsLayout.Peek().Widths, widths) {
+		t.Fatalf("stream reset: detail open %v, widths %v", view.open.Peek(), view.columnsLayout.Peek().Widths)
 	}
 }
 
@@ -1010,27 +1045,27 @@ func TestSSEMessagesOpenByKeyboard(t *testing.T) {
 	f := sseFixture(t, "data: first\n\ndata: second\n\n")
 	view := f.panel.responseBody.sse
 	f.openMessage(locales.DetailSseOpenMessage("1"))
-	if !view.open || view.selected.Sequence != 1 {
-		t.Fatalf("open %v selected %+v", view.open, view.selected)
+	if !view.open.Peek() || view.selected.Sequence != 1 {
+		t.Fatalf("open %v selected %+v", view.open.Peek(), view.selected)
 	}
 	// Closing gives the focus back to the list, whose keys move from the
 	// message opened, and Enter opens the one they reach.
 	f.tester.Key(0, ui.KeyEscape)
 	f.tester.Advance(time.Second)
 	f.settle()
-	if view.open {
+	if view.open.Peek() {
 		t.Fatal("Escape left the detail open")
 	}
 	f.tester.Key(0, ui.KeyDown)
 	f.settle()
-	if view.open {
+	if view.open.Peek() {
 		t.Fatal("a key opened a message")
 	}
 	f.tester.Key(0, ui.KeyEnter)
 	f.tester.Advance(time.Second)
 	f.settle()
-	if !view.open || view.selected.Sequence != 2 {
-		t.Fatalf("open %v selected %+v", view.open, view.selected)
+	if !view.open.Peek() || view.selected.Sequence != 2 {
+		t.Fatalf("open %v selected %+v", view.open.Peek(), view.selected)
 	}
 }
 
@@ -1056,12 +1091,14 @@ func TestSSEAppendKeepsEvents(t *testing.T) {
 	body := *f.data.body
 	body.ResponseBody += "data: next\n\n"
 	f.data.body = &body
+	f.data.publish()
 	f.settle()
 	if len(view.events) != 2 || view.events[0] != first {
 		t.Fatalf("%d", len(view.events))
 	}
 	body.ResponseBody = "data: replacement\n\n"
 	f.data.body = &body
+	f.data.publish()
 	f.settle()
 	if len(view.events) != 1 || view.events[0].Preview != "replacement" {
 		t.Fatalf("%+v", view.events)
@@ -1076,15 +1113,12 @@ func TestSSEDetailCopiesAndSavesSelectedView(t *testing.T) {
 	if got := f.tester.Clipboard(); got != `{"a":1}` {
 		t.Fatalf("%q", got)
 	}
-	view := f.panel.responseBody.sse
-	view.detailTab = "raw"
-	f.settle()
+	f.click(locales.DetailSseRawEvent())
 	f.click(locales.DetailSseCopyMessage())
 	if got := f.tester.Clipboard(); got != "id: 1\ndata: {\"a\":1}\n\n" {
 		t.Fatalf("%q", got)
 	}
-	view.detailTab = "formatted"
-	f.settle()
+	f.click(locales.DetailFormatted())
 	f.click(locales.DetailSseSaveMessage())
 	if len(f.saved) != 1 || f.saved[0].Body != "{\n  \"a\": 1\n}" || f.saved[0].ContentType != "application/json" {
 		t.Fatalf("%+v", f.saved)
@@ -1106,7 +1140,7 @@ func TestSSEMessageDetailContent(t *testing.T) {
 
 	// Turning on wrap wraps the text and shows Wrap as pressed.
 	f.click(locales.DetailWrapBody())
-	if info, ok := f.tester.Access(locales.DetailWrapBody()); !ok || !info.Checked || !f.panel.responseBody.sse.detailView.WordWrap() {
+	if info, ok := f.tester.AccessNamed(locales.DetailWrapBody()); !ok || !info.Checked || !f.panel.responseBody.sse.detailView.WordWrap() {
 		t.Fatalf("wrap %+v", info)
 	}
 
@@ -1115,7 +1149,7 @@ func TestSSEMessageDetailContent(t *testing.T) {
 	if view := f.panel.responseBody.sse; view.detailTab != "formatted" || view.detailView.State().Buffer.Language() == nil {
 		t.Fatalf("tab %q", view.detailTab)
 	}
-	f.panel.responseBody.sse.open = false
+	f.panel.responseBody.sse.open.Set(false)
 	f.settle()
 
 	f.click(locales.DetailSseOpenMessage("1"))
@@ -1151,12 +1185,13 @@ func TestSSEFollowAndJumpToLatest(t *testing.T) {
 	f.has("row-499")
 	checkVirtualized := func() {
 		t.Helper()
-		if cells := view.table.CellBuilds; cells == 0 || cells > 50*len(sseColumnIDs) {
+		if cells := view.cellBuilds; cells == 0 || cells > 50*len(sseColumnIDs) {
 			t.Fatalf("built %d cells for a 500-event stream", cells)
 		}
+		view.cellBuilds = 0
 	}
 	checkVirtualized()
-	view.table.List.ScrollTo(0, ui.Start)
+	view.rows.ScrollTo(0, s.Start)
 	f.settle()
 	f.settle()
 	f.has("row-0")
@@ -1171,9 +1206,11 @@ func TestSSEFollowAndJumpToLatest(t *testing.T) {
 func TestLoadingAndMissingBody(t *testing.T) {
 	f := newFixture(t, httpEntry(), nil)
 	f.panel.responseTab = tabResponseBody
+	f.data.publish()
 	f.settle()
 	f.has(locales.DetailBodyEmpty())
 	f.data.loading = true
+	f.data.publish()
 	f.settle()
 	f.lacks(locales.DetailBodyEmpty())
 }
@@ -1240,4 +1277,62 @@ func TestWebSocketDirectionFilterShowsTooltip(t *testing.T) {
 func TestSSEJumpToLatestShowsTooltip(t *testing.T) {
 	f := sseFixture(t, "data: first\n\ndata: second\n\n")
 	rendertest.RequireTooltip(t, f.tester, locales.DetailSseJumpToLatest(), locales.DetailSseJumpToLatest())
+}
+
+func TestSSECompletesQueuedChunkAndDropsRetiredParser(t *testing.T) {
+	f := sseFixture(t, "data: start\n\n")
+	view := f.panel.responseBody.sse
+	payload := strings.Repeat("x", asyncParseThreshold)
+	f.data.body.ResponseBody += "data: " + payload + "\n\n"
+	f.data.publish()
+	f.rt.Jobs.Wait()
+	if !view.parsing {
+		t.Fatal("large chunk was not dispatched")
+	}
+	f.data.body.ResponseBody += "data: last\n\n"
+	f.data.publish()
+	f.settle()
+	if len(view.events) != 3 || view.events[2].Preview != "last" {
+		t.Fatal("chunk arriving during parse was lost")
+	}
+	f.data.body.ResponseBody += "data: " + payload + "\n\n"
+	f.data.publish()
+	f.rt.Jobs.Wait()
+	f.data.body.ResponseBody = "data: reset\n\n"
+	f.data.publish()
+	f.settle()
+	if len(view.events) != 1 || view.events[0].Preview != "reset" {
+		t.Fatal("obsolete parse appeared in replacement stream")
+	}
+	f.has("reset")
+}
+
+func TestRetainedHistoryClosesMessageActions(t *testing.T) {
+	f := sseFixture(t, "data: old\n\n")
+	f.openMessage(locales.DetailSseOpenMessage("1"))
+	f.has(locales.DetailSseSaveMessage())
+	next := httpEntry()
+	next.ID = 42
+	beginRetainedSwitch(f, next)
+	f.tester.Advance(time.Second)
+	if f.panel.responseBody.sse.open.Peek() {
+		t.Fatal("previous message still open")
+	}
+	f.lacks(locales.DetailSseSaveMessage())
+	f.lacks(locales.DetailSseCopyMessage())
+}
+
+func TestWebSocketKeyboardReopensCurrentMessage(t *testing.T) {
+	f := wsFixture(t, &proxyservice.WebSocketMessage{Direction: "receive", MsgType: "text", Data: "payload", DataSize: 7})
+	f.openMessage("payload")
+	f.tester.Key(0, ui.KeyEscape)
+	f.tester.Advance(time.Second)
+	f.lacks(locales.WorkspaceWebsocketClientMessageDetailReceive())
+	if err := f.tester.Focus("payload"); err != nil {
+		t.Fatal(err)
+	}
+	f.tester.Key(0, ui.KeyHome)
+	f.tester.Key(0, ui.KeyEnter)
+	f.settle()
+	f.has(locales.WorkspaceWebsocketClientMessageDetailReceive())
 }

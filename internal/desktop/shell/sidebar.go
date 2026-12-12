@@ -1,6 +1,7 @@
 package shell
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -61,53 +62,52 @@ func themeModeIcon(mode string) *ui.SVG {
 	}
 }
 
-func (a *App) primarySidebar(c *ui.Context, palette nui.Theme) {
-	column := ui.Column(c).Width(primarySidebarWidth).Shrink(0).FillHeight().Padding(6, 4, 4, 4).Background(palette.Elevated)
-	column.BorderWidth(0, 1, 0, 0).BorderColor(palette.Border).Shadow(8, 0, 20, -18, ui.RGBA(15, 23, 42, 0.32))
+func (a *App) primarySidebar(palette nui.Theme) {
+	column := ui.Column().Style(s.Width(primarySidebarWidth), s.NoShrink(true), s.Height(s.Fill), s.Padding(6, 4, 4, 4),
+		s.BorderWidth(0, 1, 0, 0), s.Shadow(s.BoxShadow{X: 8, Blur: 20, Spread: -18, Color: s.RGBA(15, 23, 42, 0.32)}),
+		palette.Style(func(t nui.Tokens) s.Attr { return s.Of(s.Background(t.Elevated), s.BorderColor(t.Border)) }))
 	column.Children(func() {
-		ui.Column(c).FillWidth().Grow(1).Basis(0).Gap(2).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.Gap(2)).Children(func() {
 			for _, item := range sidebarItems {
-				active := a.Store.Workbench.ActiveSection == item.section
-				a.sidebarButton(c, palette, string(item.section), item.label(), item.icon(), active, true, a.kbds(sectionCommands[item.section]), func() {
+				active := func() bool { a.Store.Workbench.Observe(); return a.Store.Workbench.ActiveSection == item.section }
+				a.sidebarButton(palette, string(item.section), item.label, item.icon, active, sectionCommands[item.section], func() {
 					a.Store.Workbench.ActivateSection(item.section)
 				})
 			}
 		})
-		ui.Column(c).FillWidth().Gap(2).Margin(6, 0, 0, 0).PaddingY(4).Children(func() {
-			a.sidebarButton(c, palette, "theme", themeModeLabelText(a.currentThemeMode()), themeModeIcon(a.currentThemeMode()), false, false, nil, a.toggleThemeMode)
-			a.sidebarButton(c, palette, "language", locales.LanguageSwitch(), lucide.Languages(), false, false, nil, a.toggleLanguage)
-			a.sidebarButton(c, palette, "settings", locales.MenuSettings(), lucide.Settings(), false, false, a.kbds(shortcuts.AppOpenSettings), a.openSettings)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Margin(6, 0, 0, 0), s.Padding(4, 0, 4, 0)).Children(func() {
+			a.sidebarButton(palette, "theme", func() string { return themeModeLabelText(a.currentThemeMode()) }, func() *ui.SVG { return themeModeIcon(a.currentThemeMode()) }, nil, "", a.toggleThemeMode)
+			a.sidebarButton(palette, "language", locales.LanguageSwitch, lucide.Languages, nil, "", a.toggleLanguage)
+			a.sidebarButton(palette, "settings", locales.MenuSettings, lucide.Settings, nil, shortcuts.AppOpenSettings, a.openSettings)
 		})
 	})
 }
 
 func themeModeLabelText(mode string) string { return locales.ThemeTooltip(themeModeLabel(mode)) }
 
-// sidebarButton is a square button of the primary sidebar. A section button
-// marks the active section with the accent and a bar along its left edge.
-func (a *App) sidebarButton(c *ui.Context, palette nui.Theme, key, label string, icon *ui.SVG, active, section bool, kbds []string, run func()) {
-	button := ui.ButtonBase(c.Key(key)).FillWidth().Height(primarySidebarWidth - 8).Radius(6).Center().Label(label).OnClick(run)
-	hovered := button.Hovered() || button.Pressed()
-	color := palette.Muted
-	switch {
-	case active:
-		button.Background(palette.Primary.Alpha(0.12).Over(palette.Elevated))
-		color = palette.Primary
-	case hovered:
-		color = palette.Text
-	}
-	button.Children(func() {
-		if section && (active || hovered) {
-			// The bar is shorter and fainter while it only previews the choice.
-			inset, alpha := float32(9), float32(1)
-			if !active {
-				inset, alpha = 12, 0.38
+func (a *App) sidebarButton(palette nui.Theme, key string, label func() string, icon func() *ui.SVG, active func() bool, command string, run func()) {
+	button := ui.ButtonBase().Key(key).Group().Style(s.Width(s.Fill), s.Height(primarySidebarWidth-8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
+		palette.Style(func(t nui.Tokens) s.Attr {
+			if active != nil && active() {
+				return s.Of(s.Background(t.Primary.Alpha(0.12).Over(t.Elevated)), s.TextColor(t.Primary))
 			}
-			ui.Box(c.Key("indicator")).Absolute().Left(3).Top(inset).Bottom(inset).Width(2).Radius(1).Background(palette.Primary.Alpha(alpha)).IgnoreInput(true)
+			return s.Of(s.TextColor(t.Muted), s.Hover(s.TextColor(t.Text)), s.Pressed(s.TextColor(t.Text)))
+		})).Label(label).OnClick(run)
+	button.Children(func() {
+		if active != nil {
+			ui.Box().Key("indicator").Style(s.Position(s.Absolute), s.Left(3), s.Width(2), s.Radius(1), palette.Style(func(t nui.Tokens) s.Attr {
+				if active() {
+					return s.Of(s.Top(9), s.Bottom(9), s.Background(t.Primary))
+				}
+				preview := s.Background(t.Primary.Alpha(.38))
+				return s.Of(s.Top(12), s.Bottom(12), s.GroupHover(preview), s.GroupPressed(preview))
+			})).IgnoreInput(true)
 		}
-		ui.Icon(c, icon).Size(18, 18).Shrink(0).TextColor(color)
+		ui.Icon(icon).Style(s.Width(18), s.Height(18), s.NoShrink(true))
 	})
-	nui.Tooltip(c, palette, button, label, nui.TooltipOptions{Kbds: kbds, Placement: nui.Set(nui.RightCenter)})
+	nui.Tooltip(palette, button, label, func() nui.TooltipOptions {
+		return nui.TooltipOptions{Kbds: a.kbds(command)}
+	})
 }
 
 // sectionCommands are the shortcuts that show each section.

@@ -47,8 +47,9 @@ type HistoryBackend interface {
 
 // HistoryTraffic holds the entries of the opened history.
 type HistoryTraffic struct {
-	rt      Runtime
-	backend HistoryBackend
+	detailChanges changes
+	rt            Runtime
+	backend       HistoryBackend
 
 	Key             string
 	Entries         []*logic.TrafficEntry
@@ -135,12 +136,14 @@ func (t *HistoryTraffic) retainDetail() {
 	t.stopRetention = t.clock.After(HistoryDetailTransitionDelay, func() {
 		if t.retained == retained {
 			t.releaseRetained()
+			t.detailChanges.publish()
 		}
 	})
 }
 
 // Select makes entry the selected one; nil closes the detail panel.
 func (t *HistoryTraffic) Select(entry *logic.TrafficEntry) {
+	defer t.detailChanges.publish()
 	var previous uint64
 	if t.Selected != nil {
 		previous = t.Selected.ID
@@ -160,6 +163,7 @@ func (t *HistoryTraffic) Select(entry *logic.TrafficEntry) {
 
 // SetShowDetailPanel opens or closes the detail panel.
 func (t *HistoryTraffic) SetShowDetailPanel(show bool) {
+	defer t.detailChanges.publish()
 	t.ShowDetailPanel = show
 	if !show {
 		t.clearBody()
@@ -185,6 +189,7 @@ func (t *HistoryTraffic) loadDetail() {
 		if token != t.bodyToken {
 			return
 		}
+		defer t.detailChanges.publish()
 		t.DetailLoading = false
 		if err == nil && (detail == nil || detail.ID != id) {
 			err = fmt.Errorf("history detail %d was not returned", id)
@@ -212,6 +217,7 @@ func (t *HistoryTraffic) RequestBody() {
 		return
 	}
 	t.bodyAttempted, t.BodyViewLoading = true, true
+	defer t.detailChanges.publish()
 	token, key, id := t.bodyToken, t.Key, t.Selected.ID
 	runtime.Run(t.rt.Jobs, jobHistoryBody, func(ctx context.Context) (*proxyservice.TrafficBodyView, error) {
 		return t.backend.GetHistoryBody(ctx, key, id)
@@ -219,6 +225,7 @@ func (t *HistoryTraffic) RequestBody() {
 		if token != t.bodyToken {
 			return
 		}
+		defer t.detailChanges.publish()
 		t.BodyViewLoading = false
 		if err == nil && body == nil {
 			err = fmt.Errorf("history body %d was not returned", id)
@@ -262,6 +269,7 @@ func (t *HistoryTraffic) Load(key string, entries []*logic.TrafficEntry) {
 
 // Reset empties the store.
 func (t *HistoryTraffic) Reset() {
+	defer t.detailChanges.publish()
 	if t.rt.Jobs != nil {
 		t.rt.Jobs.CancelPrefix(jobHistoryAction)
 	}
@@ -285,9 +293,7 @@ func (t *HistoryTraffic) Delete(ids []uint64) {
 	t.Entries = slices.DeleteFunc(slices.Clone(t.Entries), func(entry *logic.TrafficEntry) bool { return remove[entry.ID] })
 	t.EntriesVersion++
 	if t.Selected != nil && remove[t.Selected.ID] {
-		t.Selected = nil
-		t.clearBody()
-		t.ShowDetailPanel = false
+		t.Select(nil)
 	}
 }
 
@@ -610,3 +616,6 @@ func (d HistoryDetailData) BodyVersion() uint64 { return d.History.Traffic.BodyV
 
 // BodyLoading reports whether bodies are loading.
 func (d HistoryDetailData) BodyLoading() bool { return d.History.Traffic.BodyViewLoading }
+
+// ObserveDetail follows accepted metadata, body and retention transitions.
+func (d HistoryDetailData) ObserveDetail() uint64 { return d.History.Traffic.detailChanges.Observe() }

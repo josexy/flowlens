@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	desktoptheme "github.com/josexy/flowlens/internal/desktop/theme"
@@ -33,27 +34,20 @@ type MessageStream struct {
 	source   []logic.WebSocketDisplayMessage
 	filtered []logic.WebSocketDisplayMessage
 
-	list ui.ListState
-	// listHeight is the list's height in the last frame: rows that leave
-	// room under them draw a line under the last one too.
-	listHeight float32
-
-	open      bool
+	changed   *ui.Signal[uint64]
+	open      *ui.Signal[bool]
 	active    *logic.WebSocketDisplayMessage
 	view      *widgets.CodeView
 	wrap      widgets.DetailWrap
-	exporting bool
-	clipboard *string
+	exporting *ui.Signal[bool]
 	hex       *HexView
-	showHex   bool
 }
 
 // NewMessageStream returns an empty stream.
 func NewMessageStream(deps Dependencies) *MessageStream {
-	stream := &MessageStream{deps: deps, filter: DirectionAll, view: widgets.NewCodeView("plaintext", true), hex: NewHexView(deps)}
+	stream := &MessageStream{deps: deps, filter: DirectionAll, changed: ui.NewSignal(uint64(0)), open: ui.NewSignal(false), exporting: ui.NewSignal(false), view: widgets.NewCodeView("plaintext", true), hex: NewHexView(deps)}
 	stream.hex.SelectionFilename = "websocket-selection.bin"
-	stream.hex.Exporting = &stream.exporting
-	stream.list.FollowEnd = true
+	stream.hex.Exporting = stream.exporting
 	return stream
 }
 
@@ -67,23 +61,27 @@ func (m *MessageStream) SetMessages(messages []logic.WebSocketDisplayMessage) {
 }
 
 func (m *MessageStream) closeDetail() {
-	m.open, m.active, m.showHex = false, nil, false
+	if m.open.Peek() {
+		m.open.Set(false)
+	}
+	m.active = nil
 	if m.view.Text() != "" {
 		m.view = widgets.NewCodeView("plaintext", true)
 	}
 	if m.hex.source != nil {
 		m.hex = NewHexView(m.deps)
 		m.hex.SelectionFilename = "websocket-selection.bin"
-		m.hex.Exporting = &m.exporting
+		m.hex.Exporting = m.exporting
 	}
 }
 
 func (m *MessageStream) applyFilter() {
+	defer m.changed.Set(m.changed.Peek() + 1)
 	if m.filter == DirectionAll {
 		m.filtered = m.source
 		return
 	}
-	m.filtered = m.filtered[:0:0]
+	m.filtered = nil
 	for _, message := range m.source {
 		if message.Direction == m.filter {
 			m.filtered = append(m.filtered, message)
@@ -103,7 +101,7 @@ func (m *MessageStream) cycleFilter() {
 	m.applyFilter()
 }
 
-func (m *MessageStream) filterButton(c *ui.Context, theme nui.Theme) {
+func (m *MessageStream) filterButton(theme nui.Theme) {
 	icon, label := lucide.ArrowUpDown(), locales.WorkspaceWebsocketClientFilterAll()
 	switch m.filter {
 	case DirectionSend:
@@ -111,49 +109,52 @@ func (m *MessageStream) filterButton(c *ui.Context, theme nui.Theme) {
 	case DirectionReceive:
 		icon, label = lucide.ArrowDown(), locales.WorkspaceWebsocketClientFilterReceive()
 	}
-	iconButton(c, theme, "filter", icon, label, false, m.cycleFilter)
+	iconButton(theme, "filter", icon, label, false, m.cycleFilter)
 }
 
 // Build shows the stream. truncated tells that older messages were dropped.
-func (m *MessageStream) Build(c *ui.Context, theme nui.Theme, truncated bool) {
-	if m.clipboard != nil {
-		c.WriteClipboard(*m.clipboard)
-		m.clipboard = nil
-	}
-	ui.Column(c).Fill().MinHeight(0).Children(func() {
-		widgets.PaneToolbar(c, nil, func() {
-			m.filterButton(c, theme)
+func (m *MessageStream) Build(theme nui.Theme, truncated func() bool) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		widgets.PaneToolbar(nil, func() {
+			filter := ui.NewMemo(func() string { m.changed.Get(); return m.filter })
+			ui.Dynamic(func() { filter.Get(); m.filterButton(theme) })
 			if m.OnClear != nil {
-				iconButton(c, theme, "clear", lucide.Trash(), locales.WorkspaceWebsocketClientClearMessages(), len(m.source) == 0, m.OnClear)
+				empty := ui.NewMemo(func() bool { m.changed.Get(); return len(m.source) == 0 })
+				ui.Dynamic(func() {
+					iconButton(theme, "clear", lucide.Trash(), locales.WorkspaceWebsocketClientClearMessages(), empty.Get(), m.OnClear)
+				})
 			}
 		})
-		widgets.PaneContent(c, func() {
-			if len(m.filtered) == 0 {
-				emptyState(c, theme, lucide.MessagesSquare(), locales.WorkspaceWebsocketClientNoMessages())
-				return
-			}
-			list := ui.List(c.Key("messages"), &m.list, len(m.filtered), func(index int) {
-				m.row(c, theme, index)
-			}).Fill().MinHeight(0).Border(1, theme.Border)
-			m.listHeight = list.Bounds().H
+		widgets.PaneContent(func() {
+			rows := func() []logic.WebSocketDisplayMessage { m.changed.Get(); return m.filtered }
+			ui.Show(func() bool { return len(rows()) == 0 }, func() {
+				ui.Dynamic(func() { emptyState(theme, lucide.MessagesSquare(), locales.WorkspaceWebsocketClientNoMessages()) })
+			}, func() {
+				var height ui.Reader[ui.Size]
+				list := ui.List(rows, func(msg logic.WebSocketDisplayMessage) string { return msg.ID }, func(msg logic.WebSocketDisplayMessage, row ui.ListRow) {
+					ui.Dynamic(func() { m.row(theme, msg, row, height) })
+				}).RowHeight(44).FollowEnd().Select(ui.NewSignal("")).OnActivate(m.open_)
+				height = list.Size()
+				list.Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.BorderWidth(1), s.BorderColor(func() s.Color { return theme.Get().Border }))
+			})
 		})
-		if truncated {
-			widgets.PaneWarning(c, theme, locales.TrafficWsMsgsTruncated())
+		if truncated != nil {
+			ui.Show(truncated, func() { widgets.PaneWarning(theme, locales.TrafficWsMsgsTruncated) })
 		}
 	})
-	m.detail(c, theme)
+	m.detail(theme)
 }
 
 // directionTag is a message's Send or Receive tag, in 1.0.5's direction
 // colors.
-func directionTag(c *ui.Context, theme nui.Theme, direction string) {
-	colors := desktoptheme.WebSocketPalette(theme.Dark)
+func directionTag(theme nui.Theme, direction string) {
+	colors := desktoptheme.WebSocketPalette(theme.Get().Dark)
 	label, tint, text := locales.WorkspaceWebsocketClientFilterReceive(), colors.Receive, colors.ReceiveTag
 	if direction == DirectionSend {
 		label, tint, text = locales.WorkspaceWebsocketClientFilterSend(), colors.Send, colors.SendTag
 	}
-	ui.Row(c).Shrink(0).MinHeight(20).AlignItems(ui.Center).PaddingX(8).Radius(999).Background(tint.Alpha(0.12)).Children(func() {
-		ui.Text(c, label).SingleLine().FontSize(desktoptheme.TextSize(c, 12)).FontWeight(700).TextColor(text)
+	ui.Row().Style(s.NoShrink(true), s.MinHeight(20), s.Align(s.Center), s.Padding(0, 8, 0, 8), s.Radius(999), s.Background(tint.Alpha(0.12))).Children(func() {
+		ui.Text(label).Style(s.SingleLine(true), desktoptheme.FontSize(12), s.FontWeight(700), s.TextColor(text))
 	})
 }
 
@@ -165,8 +166,15 @@ func directionIcon(direction string) *ui.SVG {
 }
 
 func (m *MessageStream) open_(message logic.WebSocketDisplayMessage) {
+	if m.open.Peek() {
+		return
+	}
 	active := message
-	m.active, m.open, m.showHex = &active, true, false
+	m.active = &active
+	if active.MsgType != "binary" {
+		m.view.SetText(active.Data)
+	}
+	m.open.Set(true)
 }
 
 func (m *MessageStream) preview(message logic.WebSocketDisplayMessage) string {
@@ -179,27 +187,28 @@ func (m *MessageStream) preview(message logic.WebSocketDisplayMessage) string {
 // row is a message of the list as 1.0.5 drew it: its direction's arrow and
 // tag, then its text or its size, with a line under it but the last when the
 // rows fill the list.
-func (m *MessageStream) row(c *ui.Context, theme nui.Theme, index int) {
-	message := m.filtered[index]
-	colors := desktoptheme.WebSocketPalette(theme.Dark)
+func (m *MessageStream) row(theme nui.Theme, message logic.WebSocketDisplayMessage, cell ui.ListRow, size ui.Reader[ui.Size]) {
+	colors := desktoptheme.WebSocketPalette(theme.Get().Dark)
 	color := colors.Receive
 	if message.Direction == DirectionSend {
 		color = colors.Send
 	}
-	row := ui.Row(c.Key(message.ID)).FillWidth().Height(44).Gap(10).PaddingX(12).AlignItems(ui.Center)
-	if index < len(m.filtered)-1 || float32(len(m.filtered)*44) < m.listHeight {
-		row.BorderWidth(0, 0, 1, 0).BorderColor(theme.Border)
-	}
-	if row.Hovered() {
-		row.Background(theme.Elevated)
-	}
+	row := ui.Row().Key(message.ID).Style(s.Width(s.Fill), s.Height(44), s.Gap(10), s.Padding(0, 12, 0, 12), s.Align(s.Center))
+	row.Style(theme.Style(func(t nui.Tokens) s.Attr {
+		m.changed.Get()
+		var line float32
+		if cell.Index() < len(m.filtered)-1 || float32(len(m.filtered)*44) < size.Get().Height {
+			line = 1
+		}
+		return s.Of(s.BorderWidth(0, 0, line, 0), s.BorderColor(t.Border), s.Hover(s.Background(t.Elevated)))
+	}))
 	row.OnClick(func() { m.open_(message) })
 	row.Children(func() {
-		ui.Row(c).Width(28).Shrink(0).Justify(ui.Center).Children(func() {
-			ui.Icon(c, directionIcon(message.Direction)).Size(16, 16).TextColor(color)
+		ui.Row().Style(s.Width(28), s.NoShrink(true), s.Justify(s.Center)).Children(func() {
+			ui.Icon(directionIcon(message.Direction)).Style(s.Width(16), s.Height(16), s.TextColor(color))
 		})
-		ui.Row(c).Width(88).Shrink(0).Children(func() { directionTag(c, theme, message.Direction) })
-		ui.Text(c, m.preview(message)).Grow(1).Basis(0).MinWidth(0).SingleLine().FontSize(desktoptheme.TextSize(c, 14)).TextColor(theme.Text)
+		ui.Row().Style(s.Width(88), s.NoShrink(true)).Children(func() { directionTag(theme, message.Direction) })
+		ui.Text(m.preview(message)).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.SingleLine(true), desktoptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Text }))
 	})
 }
 
@@ -215,61 +224,67 @@ func (m *MessageStream) detailTitle() string {
 
 // detail shows the open message as 1.0.5 did: its direction, type and size,
 // then its text, or a hex view of a binary message.
-func (m *MessageStream) detail(c *ui.Context, theme nui.Theme) {
-	if m.active == nil {
-		m.open = false
-	}
-	active := m.active
-	binary := active != nil && active.MsgType == "binary"
-	saving := m.exporting
-	var actions []widgets.DetailAction
-	if !binary {
-		actions = append(actions, m.wrap.Action(locales.DetailWrapBody()), widgets.DetailAction{Key: "copy", Icon: lucide.Copy(), Label: locales.DetailCopyBody(), Run: func() {
-			text := active.Data
-			m.clipboard = &text
-			m.deps.Notifier.Success(locales.DetailBodyCopied())
-		}})
-	}
-	actions = append(actions, widgets.DetailAction{Key: "save", Icon: lucide.Download(), Label: locales.DetailSaveBody(), Disabled: saving, Run: func() { m.save(active) }})
-	options := widgets.DetailDialogOptions{
-		Title:   m.detailTitle(),
-		Actions: actions,
-		Wrap:    &m.wrap,
-		Header: func(c *ui.Context, palette nui.Theme) {
-			direction, color := locales.WorkspaceWebsocketClientFilterReceive(), nui.Info
-			if active.Direction == DirectionSend {
-				direction, color = locales.WorkspaceWebsocketClientFilterSend(), nui.Warning
-			}
-			nui.Badge(c, palette, direction, nui.BadgeOptions{Color: color, Size: nui.LG}).Shrink(0)
-			kind := locales.WorkspaceWebsocketClientDraftTypeText()
-			if binary {
-				kind = locales.WorkspaceWebsocketClientDraftTypeBinaryFile()
-			}
-			nui.Badge(c, palette, kind, nui.BadgeOptions{Color: nui.Neutral, Size: nui.LG}).Shrink(0)
-			ui.Text(c, locales.WorkspaceWebsocketClientBinarySize(strconv.Itoa(active.DataSize))).FontSize(desktoptheme.TextSize(c, 14)).MinWidth(0).TextColor(palette.Muted)
-		},
-		Content: func(c *ui.Context, palette nui.Theme) {
-			if binary {
-				m.hex.Build(c, palette, 1, active.Data, true)
-				return
-			}
-			if m.view.Text() != active.Data {
-				m.view.SetText(active.Data)
-			}
-			m.view.SetWordWrap(m.wrap.On())
-			m.view.BuildUnframed(c, ui.Font{Family: palette.Font, Size: desktoptheme.TextSize(c, 14)})
-		},
-	}
-	if active != nil && active.Error != "" {
-		// Native messages carry their send error, which 1.0.5's had not.
-		options.Lead = func(c *ui.Context, palette nui.Theme) {
-			nui.Alert(c, palette, nui.AlertOptions{Description: active.Error, Color: nui.Warning, Variant: nui.Soft, Icon: lucide.TriangleAlert()}).FillWidth()
+func (m *MessageStream) detail(theme nui.Theme) {
+	ui.Watch(m.open.Get, func(open, wasOpen bool) {
+		if !open && wasOpen {
+			m.closeDetail()
 		}
-	}
-	widgets.DetailDialog(c.Key("ws-detail"), theme, &m.open, options)
-	if !m.open {
-		m.closeDetail()
-	}
+	})
+	widgets.DetailDialog(theme, m.open, func() widgets.DetailDialogOptions {
+		m.open.Get()
+		if m.active == nil {
+			return widgets.DetailDialogOptions{Title: m.detailTitle(), Wrap: &m.wrap}
+		}
+		active := m.active
+		binary := active != nil && active.MsgType == "binary"
+		saving := m.exporting.Get()
+		var actions []widgets.DetailAction
+		if !binary {
+			actions = append(actions, m.wrap.Action(locales.DetailWrapBody()), widgets.DetailAction{Key: "copy", Icon: lucide.Copy(), Label: locales.DetailCopyBody(), Run: func() {
+				text := active.Data
+				ui.Current().WriteClipboard(text)
+				m.deps.Notifier.Success(locales.DetailBodyCopied())
+			}})
+		}
+		actions = append(actions, widgets.DetailAction{Key: "save", Icon: lucide.Download(), Label: locales.DetailSaveBody(), Disabled: saving, Run: func() { m.save(active) }})
+		options := widgets.DetailDialogOptions{
+			Title:   m.detailTitle(),
+			Actions: actions,
+			Wrap:    &m.wrap,
+			Header: func(palette nui.Theme) {
+				ui.Dynamic(func() {
+					direction, color := locales.WorkspaceWebsocketClientFilterReceive(), nui.Info
+					if active.Direction == DirectionSend {
+						direction, color = locales.WorkspaceWebsocketClientFilterSend(), nui.Warning
+					}
+					nui.Badge(palette, direction, nui.BadgeOptions{Color: color, Size: nui.LG}).Style(s.NoShrink(true))
+					kind := locales.WorkspaceWebsocketClientDraftTypeText()
+					if binary {
+						kind = locales.WorkspaceWebsocketClientDraftTypeBinaryFile()
+					}
+					nui.Badge(palette, kind, nui.BadgeOptions{Color: nui.Neutral, Size: nui.LG}).Style(s.NoShrink(true))
+					ui.Text(locales.WorkspaceWebsocketClientBinarySize(strconv.Itoa(active.DataSize))).Style(desktoptheme.FontSize(14), s.MinWidth(0), s.TextColor(func() s.Color { return palette.Get().Muted }))
+				})
+			},
+			Content: func(palette nui.Theme) {
+				if binary {
+					m.hex.Build(palette, 1, active.Data, true)
+					return
+				}
+				view := m.view
+				ui.Watch(m.wrap.On, func(on, _ bool) { view.SetWordWrap(on) })
+				c := ui.Current()
+				view.BuildUnframed(func() ui.Font { return ui.Font{Family: palette.Get().Font, Size: desktoptheme.TextSize(c, 14)} })
+			},
+		}
+		if active != nil && active.Error != "" {
+			// Native messages carry their send error, which 1.0.5's had not.
+			options.Lead = func(palette nui.Theme) {
+				nui.Alert(palette, nui.AlertOptions{Description: active.Error, Color: nui.Warning, Variant: nui.Soft, Icon: lucide.TriangleAlert()}).Style(s.Width(s.Fill))
+			}
+		}
+		return options
+	})
 }
 
 func (m *MessageStream) save(message *logic.WebSocketDisplayMessage) {
@@ -277,29 +292,31 @@ func (m *MessageStream) save(message *logic.WebSocketDisplayMessage) {
 	if message.MsgType == "binary" {
 		name, contentType = "websocket-message.bin", "application/octet-stream"
 	}
-	saveToFile(m.deps, &m.exporting, name, proxyservice.SaveBodyToFileRequest{Body: message.Data, ContentType: contentType})
+	saveToFile(m.deps, m.exporting, name, proxyservice.SaveBodyToFileRequest{Body: message.Data, ContentType: contentType})
 }
 
 // webSocketPane lists the entry's messages. Without a body view, once it is
 // not loading, the stream shows its toolbar and "No messages", as in 1.0.5.
-func (p *Panel) webSocketPane(c *ui.Context, theme nui.Theme) {
-	p.requestBodyIfNeeded()
-	body := p.displayData().BodyView()
-	if body == nil && p.displayData().BodyLoading() {
-		ui.Column(c).Fill().Center().Children(func() { p.bodyWait.spinner(c, theme) })
-		return
-	}
-	var messages []logic.WebSocketDisplayMessage
-	truncated := false
-	if body != nil {
-		messages = make([]logic.WebSocketDisplayMessage, 0, len(body.WebSocketMessages))
-		for index, item := range body.WebSocketMessages {
-			if item != nil {
-				messages = append(messages, logic.ToWebSocketDisplayMessage(item, fmt.Sprintf("detail-ws-msg:%d:%d", p.entryID, index), time.Time{}))
+func (p *Panel) webSocketPane(theme nui.Theme) {
+	stream := p.messages
+	truncation := ui.NewSignal(false)
+	ui.Watch(p.payload.Get, func(_, _ bodyRevision) {
+		body := p.displayData().BodyView()
+		var messages []logic.WebSocketDisplayMessage
+		truncated := false
+		if body != nil {
+			messages = make([]logic.WebSocketDisplayMessage, 0, len(body.WebSocketMessages))
+			for index, item := range body.WebSocketMessages {
+				if item != nil {
+					messages = append(messages, logic.ToWebSocketDisplayMessage(item, fmt.Sprintf("detail-ws-msg:%d:%d", p.entryID, index), time.Time{}))
+				}
 			}
+			truncated = body.WsMsgsTruncated
 		}
-		truncated = body.WsMsgsTruncated
-	}
-	p.messages.SetMessages(messages)
-	p.messages.Build(c, theme, truncated)
+		stream.SetMessages(messages)
+		truncation.Set(truncated)
+	})
+	ui.Show(func() bool { state := p.payload.Get(); return !state.ready && state.loading }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { p.bodyWait.spinner(theme) })
+	}, func() { stream.Build(theme, truncation.Get) })
 }

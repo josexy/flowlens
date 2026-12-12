@@ -98,10 +98,11 @@ func (d *utf8StreamDecoder) decode(chunk []byte) string {
 // ascending ID order. Newer events and backend snapshots are reconciled by
 // revision, and a lost event leads to recovery from a backend snapshot.
 type TrafficStore struct {
-	rt      Runtime
-	backend TrafficBackend
-	clock   Clock
-	router  *EventRouter
+	detailChanges changes
+	rt            Runtime
+	backend       TrafficBackend
+	clock         Clock
+	router        *EventRouter
 
 	// Entries is in ascending ID order. Treat it as read-only.
 	Entries []*logic.TrafficEntry
@@ -215,6 +216,7 @@ func (s *TrafficStore) syncDetail() {
 	if (id != s.watchEntry || !s.ShowDetailPanel) && s.OnDetailReset != nil {
 		s.OnDetailReset()
 	}
+	defer s.detailChanges.publish()
 	s.watched, s.watchEntry, s.watchPanel, s.watchSurface = true, id, s.ShowDetailPanel, s.surfaceActive
 
 	canShowLive := logic.CapabilitiesOf(s.Selected).CanSubscribeLiveDetail
@@ -265,6 +267,9 @@ func (s *TrafficStore) SetShowDetailPanel(show bool) {
 // detail panel.
 func (s *TrafficStore) Select(entry *logic.TrafficEntry) {
 	previous := s.selectedID()
+	if entry != nil && previous == entry.ID && s.Selected != entry {
+		defer s.detailChanges.publish()
+	}
 	s.Selected = entry
 	if entry == nil {
 		s.terminalRefresh.Cancel()
@@ -347,6 +352,7 @@ func (s *TrafficStore) finishBodyLoad(entryID, token uint64, force bool, view *p
 	if !current {
 		return
 	}
+	defer s.detailChanges.publish()
 	s.BodyViewLoading = false
 	if len(s.pendingLive) > 0 {
 		s.scheduleLiveFlush(0)
@@ -364,6 +370,7 @@ func (s *TrafficStore) refreshBodyForTerminalMessages(previous, next *logic.Traf
 	s.terminalRefresh.Activate(next.ID)
 	if s.terminalRefresh.Request(next.ID, sides, s.BodyViewLoading) {
 		s.ensureBodyLoaded(true, nil)
+		s.detailChanges.publish()
 	}
 }
 
@@ -463,6 +470,7 @@ func (s *TrafficStore) recoverBodyView() {
 	}
 	s.liveRecovering = true
 	s.ensureBodyLoaded(true, func() { s.liveRecovering = false })
+	s.detailChanges.publish()
 }
 
 func (s *TrafficStore) flushLive() {
@@ -503,6 +511,7 @@ func (s *TrafficStore) flushLive() {
 	}
 	if changed && s.selectedID() == entryID && s.ShowDetailPanel {
 		s.setBodyView(next)
+		s.detailChanges.publish()
 	}
 }
 
@@ -980,6 +989,7 @@ func (s *TrafficStore) applyBatch(batch []*logic.TrafficEntry) {
 	if len(batch) == 0 {
 		return
 	}
+	previousSelection := s.Selected
 	changed, needsSort := false, false
 	for _, entry := range batch {
 		if position, ok := s.index[entry.ID]; ok {
@@ -1027,6 +1037,9 @@ func (s *TrafficStore) applyBatch(batch []*logic.TrafficEntry) {
 	}
 	if changed {
 		s.entriesChanged()
+	}
+	if previousSelection != s.Selected {
+		s.detailChanges.publish()
 	}
 	s.scheduleStatistics()
 }
@@ -1375,3 +1388,6 @@ func (s *TrafficStore) Cleanup() {
 	s.releaseListeners()
 	s.resetLiveReconciliation()
 }
+
+// ObserveDetail follows the selected record independently of unrelated traffic.
+func (s *TrafficStore) ObserveDetail() uint64 { return s.detailChanges.Observe() }

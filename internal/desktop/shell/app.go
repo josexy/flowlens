@@ -3,6 +3,7 @@
 package shell
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -30,8 +31,8 @@ type Host struct {
 
 // Surface is the sidebar and content of a workbench section.
 type Surface struct {
-	Sidebar func(c *ui.Context, theme nui.Theme)
-	Content func(c *ui.Context, theme nui.Theme)
+	Sidebar func(theme nui.Theme)
+	Content func(theme nui.Theme)
 	// SidebarHidden runs on the main thread once when this visible sidebar
 	// is replaced or collapsed, before building its successor.
 	SidebarHidden func()
@@ -41,9 +42,8 @@ type Surface struct {
 // Slideover: the window behind it takes no input while it shows.
 type SidePanel interface {
 	Visible() bool
-	// Build builds the panel. It is called every frame, shown or not, so
-	// the panel can slide out.
-	Build(c *ui.Context, theme nui.Theme)
+	// Build mounts the panel once so it can slide in and out.
+	Build(theme nui.Theme)
 }
 
 // TrafficCounts supplies the status bar's numbers.
@@ -57,19 +57,16 @@ type App struct {
 	Notifier   widgets.Notifier
 	Confirm    widgets.ConfirmDialog
 	Surfaces   map[store.WorkspaceSection]Surface
-	// Overlays are built every frame, whichever section is on show.
-	Overlays []func(c *ui.Context, theme nui.Theme)
+	// Overlays remain mounted across section changes.
+	Overlays []func(theme nui.Theme)
 	// SidePanel, when set, slides over the window while it is visible.
 	SidePanel SidePanel
 	Counts    TrafficCounts
 	// MacOS selects the platform's title bar layout.
 	MacOS bool
 
-	environment   environmentDialog
-	shutdownUI    bool
-	sidebarShown  bool
-	sidebarOwner  store.WorkspaceSection
-	sidebarHidden func()
+	environment environmentDialog
+	shutdownUI  bool
 }
 
 // New returns the main window's interface.
@@ -80,116 +77,109 @@ func New(data *store.Store, host Host) *App {
 		Surfaces: map[store.WorkspaceSection]Surface{},
 		MacOS:    shortcuts.IsMacOS(),
 	}
+	app.environment = environmentDialog{open: ui.NewSignal(false), loading: ui.NewSignal(false), info: ui.NewSignal((*appservice.EnvironmentInfo)(nil))}
 	app.Dispatcher = shortcuts.NewDispatcher(data.Settings.Shortcuts)
 	return app
 }
 
 // View builds the main window.
-func (a *App) View(c *ui.Context) {
-	theme := theme.Begin(c, a.Store.Settings.Theme().Config)
-	a.Dispatcher.Begin()
+func (a *App) View() {
+	palette := theme.Begin(func() nui.AppConfig { return a.Store.Settings.Theme().Config })
 	a.declareShortcuts()
-	ui.Column(c).Fill().Background(theme.Background).Children(func() {
-		a.titleBar(c, theme)
-		ui.Row(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-			a.primarySidebar(c, theme)
-			a.workspace(c, theme)
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return palette.Get().Background })).Children(func() {
+		a.titleBar(palette)
+		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+			a.primarySidebar(palette)
+			a.workspace(palette)
 		})
-		a.statusBar(c, theme)
+		a.statusBar(palette)
 	})
-	a.Notifier.Show(c, theme)
-	widgets.ToastViewport(c, theme)
-	if a.Confirm.Open() {
-		a.Dispatcher.NoteModal()
-	}
-	a.Confirm.Build(c, theme)
-	a.environmentModal(c, theme)
+	a.Notifier.Show(palette)
+	ui.Show(a.Confirm.Open, a.Dispatcher.NoteModal)
+	a.Confirm.Build(palette)
+	a.environmentModal(palette)
 	if a.SidePanel != nil {
-		if a.SidePanel.Visible() {
-			a.Dispatcher.NoteModal()
-		}
-		a.SidePanel.Build(c, theme)
+		ui.Show(a.SidePanel.Visible, a.Dispatcher.NoteModal)
+		a.SidePanel.Build(palette)
 	}
 	for _, overlay := range a.Overlays {
-		overlay(c, theme)
+		overlay(palette)
 	}
-	a.shutdownOverlay(c, theme)
-	a.Dispatcher.Install(c)
+	ui.Show(a.Store.ShuttingDown, func() { a.shutdownOverlay(palette) })
+	a.Dispatcher.Install(root)
 }
 
-func (a *App) workspace(c *ui.Context, theme nui.Theme) {
-	ui.Row(c.Key("workspace-row")).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() {
-		a.workspaceMain(c, theme)
-	})
-}
-
-func (a *App) workspaceMain(c *ui.Context, theme nui.Theme) {
-	workbench := a.Store.Workbench
-	if a.Store.MemStats != nil {
-		a.Store.MemStats.SetActive(workbench.ActiveSection == store.WorkspaceMemStats)
+func (a *App) workspace(theme nui.Theme) {
+	w := a.Store.Workbench
+	section := func() store.WorkspaceSection { w.Observe(); return w.ActiveSection }
+	if mem := a.Store.MemStats; mem != nil {
+		ui.Watch(func() bool { return section() == store.WorkspaceMemStats }, func(active, _ bool) { mem.SetActive(active) })
+		ui.OnCleanup(func() { mem.SetActive(false) })
 	}
-	surface := a.Surfaces[workbench.ActiveSection]
-	visible := workbench.SecondarySidebarVisible && surface.Sidebar != nil
-	if a.sidebarShown && (!visible || a.sidebarOwner != workbench.ActiveSection) {
-		if a.sidebarHidden != nil {
-			a.sidebarHidden()
-		}
+	sidebar := func() {
+		// Retire the old sidebar cache before mounting the next section.
+		ui.Watch(section, func(id, _ store.WorkspaceSection) {
+			if surface := a.Surfaces[id]; surface.Sidebar != nil && surface.SidebarHidden != nil {
+				ui.OnCleanup(surface.SidebarHidden)
+			}
+		})
+		ui.DynamicOn(section, func(id store.WorkspaceSection) {
+			surface := a.Surfaces[id]
+			ui.Column().Key(string(id)).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+				if surface.Sidebar != nil {
+					surface.Sidebar(theme)
+				}
+			})
+		})
 	}
-	a.sidebarShown, a.sidebarOwner, a.sidebarHidden = visible, workbench.ActiveSection, surface.SidebarHidden
+	// Capture, Categories and Collections share a content pane. Changing
+	// only the sidebar must leave the active request editor mounted.
 	content := func() {
-		ui.Column(c).Fill().MinHeight(0).Background(theme.MutedBackground).Children(func() {
-			if surface.Content != nil {
-				surface.Content(c, theme)
-				return
-			}
-			emptyContent(c, theme)
+		ui.DynamicOn(func() store.ContentSurface { w.Observe(); return w.ActiveContent }, func(id store.ContentSurface) {
+			ui.Column().Key(string(id)).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().MutedBackground })).Children(func() {
+				if build := a.Surfaces[w.ActiveSection].Content; build != nil {
+					build(theme)
+					return
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(locales.CommonNoContent).Style(s.TextColor(func() s.Color { return theme.Get().Muted }))
+				})
+			})
 		})
 	}
-	if !workbench.SecondarySidebarVisible {
-		ui.Box(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(content)
-		return
-	}
-	nui.Splitter(c.Key("secondary-sidebar"), theme, &workbench.SecondarySidebarPercent, nui.SplitterOptions{
-		Percent: true,
-		Min:     nui.Set[float32](15),
-		Max:     nui.Set[float32](42),
-	}, func() {
-		ui.Column(c).Fill().MinHeight(0).Background(theme.Background).Children(func() {
-			if surface.Sidebar != nil {
-				surface.Sidebar(c, theme)
-			}
-		})
-	}, content).Grow(1).Basis(0).MinWidth(0).FillHeight()
-}
-
-func emptyContent(c *ui.Context, theme nui.Theme) {
-	ui.Column(c).Fill().Center().Children(func() {
-		ui.Text(c, locales.CommonNoContent()).TextColor(theme.Muted)
+	fill := s.Of(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill))
+	ui.Row().Key("workspace-row").Style(fill).Children(func() {
+		width := widgets.EditValue(func() float32 { w.Observe(); return w.SecondarySidebarPercent }, w.ResizeSidebar)
+		ui.Show(func() bool { w.Observe(); return w.SecondarySidebarVisible }, func() {
+			nui.Splitter(theme, width, nui.SplitterOptions{
+				Percent: true, Min: nui.Set[float32](15), Max: nui.Set[float32](42),
+			}, sidebar, content).Style(fill)
+		}, func() { ui.Box().Style(fill).Children(content) })
 	})
 }
 
-func (a *App) shutdownOverlay(c *ui.Context, theme nui.Theme) {
-	if !a.Store.ShuttingDown() {
-		return
-	}
-	// As 1.0.5's: a modal the user cannot dismiss, with the title, what is
-	// happening, and a spinner, over a workbench that takes no input.
+func (a *App) shutdownOverlay(theme nui.Theme) {
 	a.Dispatcher.NoteModal()
-	open := true
-	nui.ModalWithOptions(c.Key("shutdown"), theme, &open, nui.ModalOptions{
-		Title: locales.AppShutdownTitle(), Description: locales.AppShutdownDescription(),
-		Width: nui.Set[float32](384), Dismissible: nui.Set(false), CloseButton: nui.Set(false),
+	nui.Modal(theme, ui.NewSignal(true), func() nui.ModalOptions {
+		return nui.ModalOptions{
+			Title: locales.AppShutdownTitle(), Description: locales.AppShutdownDescription(),
+			Width: nui.Set[float32](384), Dismissible: nui.Set(false), CloseButton: nui.Set(false),
+		}
 	}, func(palette nui.Theme) {
-		ui.Row(c.Key("shutdown-progress")).FillWidth().Justify(ui.Center).Padding(8).Children(func() {
-			widgets.Spinner(c, palette).Size(32, 32).TextColor(palette.Primary).Label(locales.AppShutdownTitle())
+		row := ui.Row().Key("shutdown-progress").Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(8))
+		row.Children(func() {
+			widgets.Spinner(palette).Style(s.Width(32), s.Height(32), s.TextColor(func() s.Color { return palette.Get().Primary })).Label(locales.AppShutdownTitle)
+		})
+		// A mounted overlay may still be hidden. Acknowledge its first paint.
+		row.Draw(func(_ *ui.Painter, bounds ui.Rect) {
+			if !a.shutdownUI && bounds.W > 0 && bounds.H > 0 {
+				a.shutdownUI = true
+				if a.Host.ShutdownUIReady != nil {
+					a.Host.ShutdownUIReady()
+				}
+			}
 		})
 	})
-	if !a.shutdownUI {
-		a.shutdownUI = true
-		if a.Host.ShutdownUIReady != nil {
-			a.Host.ShutdownUIReady()
-		}
-	}
 }
 
 func (a *App) declareShortcuts() {

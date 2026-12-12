@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
@@ -60,11 +61,12 @@ type formView struct {
 	shortened  bool
 	rowsLocale string
 
-	detail *partDetail
+	detail  *partDetail
+	changed *ui.Signal[uint64]
 }
 
 func newFormView(deps Dependencies) *formView {
-	return &formView{deps: deps, detail: newPartDetail(deps)}
+	return &formView{deps: deps, detail: newPartDetail(deps), changed: ui.NewSignal(uint64(0))}
 }
 
 func (f *formView) jobKey() string { return fmt.Sprintf("inspect:form:%p", f) }
@@ -140,6 +142,7 @@ func (f *formView) ensure(content BodyContent, mode logic.BodyTab) {
 		}
 		f.parsing = false
 		f.apply(result, err)
+		f.changed.Set(f.changed.Peek() + 1)
 	})
 }
 
@@ -205,44 +208,55 @@ func (f *formView) notices(mode logic.BodyTab) []string {
 }
 
 // build shows content's fields or parts for mode.
-func (f *formView) build(c *ui.Context, theme nui.Theme, content BodyContent, mode logic.BodyTab) {
+func (f *formView) build(theme nui.Theme, content BodyContent, mode logic.BodyTab) {
 	f.ensure(content, mode)
-	f.detail.build(c, theme)
-	if f.parsing || f.result == nil {
-		ui.Column(c).Fill().Center().Children(func() { widgets.Spinner(c, theme).Size(24, 24).TextColor(theme.Muted) })
-		return
-	}
-	if mode == logic.BodyTabForm {
-		if len(f.result.rows) == 0 {
-			emptyState(c, theme, lucide.ListX(), locales.DetailFormEmpty())
+	f.detail.build(theme)
+	ui.Dynamic(func() {
+		f.changed.Get()
+		if f.parsing || f.result == nil {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				widgets.Spinner(theme).Style(s.Width(24), s.Height(24), s.TextColor(func() s.Color { return theme.Get().Muted }))
+			})
 			return
 		}
-		widgets.FieldGrid(c, theme, f.result.rows, widgets.FieldGridOptions{Label: locales.DetailForm()})
-		return
-	}
-	if f.result.multipart.Problem == logic.MultipartUnreadable {
-		emptyState(c, theme, lucide.FileX(), locales.DetailMultipartUnreadable())
-		return
-	}
-	body := content.Body
-	rows := f.multipartRows(body)
-	if len(rows) == 0 {
-		emptyState(c, theme, lucide.ListX(), locales.DetailFormEmpty())
-		return
-	}
-	widgets.FieldGrid(c, theme, rows, widgets.FieldGridOptions{Label: locales.DetailMultipart(), ValueOpen: func(row int) *widgets.FieldGridOpen {
-		var icon *ui.SVG
-		switch f.kinds[row] {
-		case logic.MultipartImage:
-			icon = lucide.Image()
-		case logic.MultipartBinary:
-			icon = lucide.File()
-		case logic.MultipartTextFile:
-			icon = lucide.FileText()
-		default:
-			return nil
+		if mode == logic.BodyTabForm {
+			if len(f.result.rows) == 0 {
+				emptyState(theme, lucide.ListX(), locales.DetailFormEmpty())
+				return
+			}
+			rows := f.result.rows
+			widgets.FieldGrid(theme, func() []widgets.KeyValue { return rows }, widgets.FieldGridOptions{Label: locales.DetailForm()})
+			return
 		}
-		part := f.result.multipart.Parts[row]
-		return &widgets.FieldGridOpen{Icon: icon, Label: locales.DetailOpenPart(rows[row].Key), Run: func() { f.detail.show(part, body) }}
-	}})
+		if f.result.multipart.Problem == logic.MultipartUnreadable {
+			emptyState(theme, lucide.FileX(), locales.DetailMultipartUnreadable())
+			return
+		}
+		body := content.Body
+		rows := f.multipartRows(body)
+		if len(rows) == 0 {
+			emptyState(theme, lucide.ListX(), locales.DetailFormEmpty())
+			return
+		}
+		result, kinds := f.result, f.kinds
+		widgets.FieldGrid(theme, func() []widgets.KeyValue { return rows }, widgets.FieldGridOptions{Label: locales.DetailMultipart(), ValueOpen: func(row int) *widgets.FieldGridOpen {
+			var icon *ui.SVG
+			switch kinds[row] {
+			case logic.MultipartImage:
+				icon = lucide.Image()
+			case logic.MultipartBinary:
+				icon = lucide.File()
+			case logic.MultipartTextFile:
+				icon = lucide.FileText()
+			default:
+				return nil
+			}
+			part := result.multipart.Parts[row]
+			return &widgets.FieldGridOpen{Icon: icon, Label: locales.DetailOpenPart(rows[row].Key), Run: func() {
+				if f.result == result {
+					f.detail.show(part, body)
+				}
+			}}
+		}})
+	})
 }

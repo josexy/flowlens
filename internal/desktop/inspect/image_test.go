@@ -11,6 +11,8 @@ import (
 	"os"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
@@ -68,9 +70,9 @@ func TestAVIFPreview(t *testing.T) {
 				f.imageRects()
 				// Rendering over black checks both color and alpha after MyGo's
 				// conversion to premultiplied bitmap pixels.
-				tester := ui.NewTester(func(c *ui.Context) {
-					ui.Box(c).Size(64, 48).Background(ui.RGB(0, 0, 0)).Children(func() {
-						ui.Image(c, preview.image.bitmap).Size(64, 48)
+				tester := rendertest.New(t, func() {
+					ui.Box().Style(s.Width(64), s.Height(48), s.Background(s.RGB(0, 0, 0))).Children(func() {
+						ui.Image(preview.image.bitmap).Style(s.Width(64), s.Height(48))
 					})
 				}, 64, 48)
 				pixels := tester.Image()
@@ -112,12 +114,10 @@ func TestImageCentersAsSoonAsLoadingFinishes(t *testing.T) {
 			viewer.content = BodyContent{Identity: 1, Body: format.body}
 			preview := &viewer.image
 			*preview = imagePreview{identity: 1, body: format.body, started: true, loading: true, scale: 1}
-			shown, mode := true, apptheme.ModeLight
-			tester := ui.NewTester(func(c *ui.Context) {
-				palette := nui.App(c, apptheme.Resolve(apptheme.Appearance{Mode: mode}).Config)
-				if shown {
-					preview.build(c, palette, nil, viewer.imageSource())
-				}
+			shown, mode := ui.NewSignal(true), ui.NewSignal(apptheme.ModeLight)
+			tester := rendertest.New(t, func() {
+				palette := nui.App(func() nui.AppConfig { return apptheme.Resolve(apptheme.Appearance{Mode: mode.Get()}).Config })
+				ui.Show(shown, func() { preview.build(palette, nil, viewer.imageSource()) })
 			}, 525, 300)
 			if _, ok := tester.Find("image-picture"); ok {
 				t.Fatal("picture shown before decoding finishes")
@@ -128,6 +128,7 @@ func TestImageCentersAsSoonAsLoadingFinishes(t *testing.T) {
 			if decoded.bitmap != nil {
 				preview.width, preview.height = decoded.bitmap.Size()
 			}
+			preview.publish()
 			tester.Frame()
 			check := func() {
 				t.Helper()
@@ -143,6 +144,13 @@ func TestImageCentersAsSoonAsLoadingFinishes(t *testing.T) {
 					math.Abs(float64(picture.Y+picture.H/2-area.Y-area.H/2)) > 0.5 {
 					t.Fatalf("picture %+v is not centered in %+v", picture, area)
 				}
+				if format.svg {
+					pt := picture.Center()
+					got := tester.Image().RGBAAt(int(pt.X), int(pt.Y))
+					if got.R != 255 || got.G != 102 || got.B != 0 {
+						t.Fatalf("SVG fill was tinted: %v", got)
+					}
+				}
 				if picture.W > area.W-2*imagePanePadding+0.5 || picture.H > area.H-2*imagePanePadding+0.5 {
 					t.Fatalf("picture %+v does not fit %+v", picture, area)
 				}
@@ -150,17 +158,18 @@ func TestImageCentersAsSoonAsLoadingFinishes(t *testing.T) {
 			check()
 			rendertest.Shoot(t, tester, "image-first-visible-"+format.name+"-light")
 			// Reopening the tab after its container changes must measure again.
-			shown = false
+			shown.Set(false)
 			tester.Frame()
-			tester.SetSize(400, 220)
-			shown, mode = true, apptheme.ModeDark
+			tester.Resize(400, 220)
+			mode.Set(apptheme.ModeDark)
+			shown.Set(true)
 			tester.Frame()
 			check()
 			rendertest.Shoot(t, tester, "image-reopened-"+format.name+"-dark")
 			// A collapsed pane must not keep requesting frames forever.
-			tester.SetSize(400, 1)
+			tester.Resize(400, 1)
 			tester.Frame()
-			if tester.FramePending() {
+			if tester.FrameRequested() {
 				t.Fatal("collapsed image pane keeps redrawing")
 			}
 		})
@@ -174,8 +183,8 @@ func largeImageFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := bodyFixture(t, "image/png", data.String(), true)
-	f.tester.SetSize(1400, 1000)
-	f.panel.responseBody.active = logic.BodyTabImage
+	f.tester.Resize(1400, 1000)
+	f.panel.responseBody.choice.Set(string(logic.BodyTabImage))
 	f.settle()
 	return f
 }
@@ -210,7 +219,7 @@ func TestLargeImageFitsThePane(t *testing.T) {
 
 func TestSmallImageIsNotUpscaled(t *testing.T) {
 	f := bodyFixture(t, "image/png", imageFixture(t, func(w *bytes.Buffer, i image.Image) error { return png.Encode(w, i) }), true)
-	f.panel.responseBody.active = logic.BodyTabImage
+	f.panel.responseBody.choice.Set(string(logic.BodyTabImage))
 	f.settle()
 	_, picture := f.imageRects()
 	if picture.W != 4 || picture.H != 3 {
@@ -223,16 +232,13 @@ func TestCtrlWheelZoomsOneStepAndDragPans(t *testing.T) {
 	preview := &f.panel.responseBody.image
 	area, before := f.imageRects()
 	x, y := area.X+area.W/2, area.Y+area.H/2
-	f.tester.Move(x, y)
-	f.tester.Wheel(x, y, 0, -100)
+	f.tester.MoveTo(ui.Point{X: x, Y: y})
+	f.tester.Wheel(ui.Point{X: x, Y: y}, 0, -100, false, 0)
 	f.settle()
 	if preview.scale != 1 {
 		t.Fatalf("plain wheel zoomed to %v", preview.scale)
 	}
-	f.tester.HoldModifiers(ui.Ctrl)
-	f.settle()
-	f.tester.Wheel(x, y, 0, -100)
-	f.tester.HoldModifiers(0)
+	f.tester.Wheel(ui.Point{X: x, Y: y}, 0, -100, false, ui.Ctrl)
 	f.settle()
 	if preview.scale != 1+logic.ImageScaleStep {
 		t.Fatalf("scale %v after one Ctrl+wheel notch", preview.scale)
@@ -242,33 +248,33 @@ func TestCtrlWheelZoomsOneStepAndDragPans(t *testing.T) {
 	if zoomed.W <= before.W {
 		t.Fatalf("picture %v not larger than %v", zoomed, before)
 	}
-	f.tester.Move(x, y)
+	f.tester.MoveTo(ui.Point{X: x, Y: y})
 	f.settle()
-	if f.tester.Cursor() != ui.CursorGrab {
+	if f.tester.Cursor() != s.CursorGrab {
 		t.Fatalf("cursor %v while zoomed", f.tester.Cursor())
 	}
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
 	for step := float32(1); step <= 5; step++ {
-		f.tester.Move(x+8*step, y+4*step)
+		f.tester.MoveTo(ui.Point{X: x + 8*step, Y: y + 4*step})
 		f.tester.Frame()
 	}
-	if f.tester.Cursor() != ui.CursorGrabbing {
+	if f.tester.Cursor() != s.CursorGrabbing {
 		t.Fatalf("cursor %v while dragging", f.tester.Cursor())
 	}
-	f.tester.Release(x+40, y+20)
+	f.tester.Release(ui.Point{X: x + 40, Y: y + 20})
 	f.settle()
 	if preview.offsetX < 30 || preview.offsetY < 15 {
 		t.Fatalf("offset %v,%v after dragging 40,20", preview.offsetX, preview.offsetY)
 	}
-	f.tester.Pinch(x, y, 0.5)
+	f.tester.Pinch(ui.Point{X: x, Y: y}, 0.5)
 	f.settle()
 	if preview.scale != 1 || preview.offsetX != 0 {
 		t.Fatalf("pinch out: scale %v offset %v", preview.scale, preview.offsetX)
 	}
-	f.tester.Move(x, y)
+	f.tester.MoveTo(ui.Point{X: x, Y: y})
 	f.settle()
-	if f.tester.Cursor() == ui.CursorGrab {
+	if f.tester.Cursor() == s.CursorGrab {
 		t.Fatal("grab cursor at 100%")
 	}
 }
@@ -381,7 +387,7 @@ func TestICOPreview(t *testing.T) {
 			t.Run(name+"/"+contentType, func(t *testing.T) {
 				body := icoTestBody(frame)
 				f := bodyFixture(t, contentType, body, true)
-				f.tester.SetSize(1200, 650)
+				f.tester.Resize(1200, 650)
 				f.settle()
 				preview := &f.panel.responseBody.image
 				if preview.failed || preview.image.bitmap == nil || preview.width != 64 || preview.height != 64 {
@@ -408,9 +414,9 @@ func TestICOPreview(t *testing.T) {
 				}
 				f.click(locales.DetailPreview())
 				// Compare composited pixels, including premultiplied alpha.
-				tester := ui.NewTester(func(c *ui.Context) {
-					ui.Box(c).Size(64, 64).Background(ui.RGB(0, 0, 0)).Children(func() {
-						ui.Image(c, preview.image.bitmap).Size(64, 64)
+				tester := rendertest.New(t, func() {
+					ui.Box().Style(s.Width(64), s.Height(64), s.Background(s.RGB(0, 0, 0))).Children(func() {
+						ui.Image(preview.image.bitmap).Style(s.Width(64), s.Height(64))
 					})
 				}, 64, 64)
 				pixels := tester.Image()
@@ -494,27 +500,27 @@ func TestImageMenuSaveWaitsForTheBodySave(t *testing.T) {
 	openMenu := func() {
 		t.Helper()
 		area, _ := f.imageRects()
-		f.tester.RightClickAt(area.X+area.W/2, area.Y+area.H/2)
+		f.tester.RightClickAt(ui.Point{X: area.X + area.W/2, Y: area.Y + area.H/2})
 		f.settle()
 	}
 	// A Save of the body is in progress.
-	viewer.exporting = true
+	viewer.exporting.Set(true)
 	f.settle()
 	openMenu()
 	if item, ok := menutest.Item(f.tester, locales.CommonSave()); !ok || !item.Disabled {
 		t.Fatalf("menu Save during a body save: %+v, %v", item, ok)
 	}
-	if info, ok := f.tester.Access(locales.DetailSaveBody()); !ok || !info.Disabled {
+	if info, ok := f.tester.AccessNamed(locales.DetailSaveBody()); !ok || !info.Disabled {
 		t.Fatalf("toolbar Save during a body save: %+v", info)
 	}
 	menutest.Close(f.tester, f.settle)
-	viewer.exporting = false
+	viewer.exporting.Set(false)
 	f.settle()
 	openMenu()
 	if err := menutest.Choose(f.tester, f.settle, locales.CommonSave()); err != nil {
 		t.Fatalf("menu Save after the body save: %v", err)
 	}
-	if len(f.saved) != 1 || f.saved[0].Body != body || viewer.exporting {
-		t.Fatalf("saved %+v, exporting %v", f.saved, viewer.exporting)
+	if len(f.saved) != 1 || f.saved[0].Body != body || viewer.exporting.Peek() {
+		t.Fatalf("saved %+v, exporting %v", f.saved, viewer.exporting.Peek())
 	}
 }

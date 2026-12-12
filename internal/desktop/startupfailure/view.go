@@ -3,6 +3,7 @@
 package startupfailure
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/locales"
@@ -38,41 +39,59 @@ type View struct {
 	Spawn func(func())
 	Post  func(func())
 
-	failure  Failure
-	retrying bool
-	opening  bool
-	notice   string
+	state *ui.Signal[retryState]
+}
+
+type retryState struct {
+	failure           Failure
+	retrying, opening bool
+	notice            string
+}
+
+func (v *View) current() *ui.Signal[retryState] {
+	if v.state == nil {
+		v.state = ui.NewSignal(retryState{})
+	}
+	return v.state
 }
 
 // Fail shows why the latest attempt failed and allows another.
 func (v *View) Fail(failure Failure) {
-	v.failure, v.retrying, v.notice = failure, false, ""
+	state := v.current().Peek()
+	state.failure, state.retrying, state.notice = failure, false, ""
+	v.state.Set(state)
 }
 
-// Retrying reports whether an attempt is running. The window cannot be closed
-// meanwhile: what the attempt opens has to be released first.
-func (v *View) Retrying() bool { return v.retrying }
+// Retrying reports whether resources from an attempt still need releasing.
+func (v *View) Retrying() bool { return v.current().Get().retrying }
 
 func (v *View) retry() {
-	if v.retrying {
+	state := v.current().Peek()
+	if state.retrying {
 		return
 	}
-	v.retrying, v.notice = true, ""
+	state.retrying, state.notice = true, ""
+	v.state.Set(state)
 	v.Spawn(v.Retry)
 }
 
 func (v *View) openLogs() {
-	if v.opening {
+	state := v.current().Peek()
+	if state.opening {
 		return
 	}
-	v.opening, v.notice = true, ""
+	state.opening, state.notice = true, ""
+	v.state.Set(state)
+	open, post := v.OpenLogs, v.Post
 	v.Spawn(func() {
-		err := v.OpenLogs()
-		v.Post(func() {
-			v.opening = false
+		err := open()
+		post(func() {
+			next := v.state.Peek()
+			next.opening = false
 			if err != nil {
-				v.notice = locales.StartupFailureOpenLogsFailed(err.Error())
+				next.notice = err.Error()
 			}
+			v.state.Set(next)
 		})
 	})
 }
@@ -89,40 +108,42 @@ func stageLabel(stage Stage) string {
 }
 
 // Build shows the window.
-func (v *View) Build(c *ui.Context) {
-	theme := apptheme.Begin(c, v.Config)
-	ui.Column(c.Key("startup-failure")).Fill().Background(theme.Background).Padding(24).Gap(16).Children(func() {
-		ui.Column(c.Key("head")).FillWidth().Gap(4).Children(func() {
-			ui.Text(c, locales.StartupFailureTitle()).FontSize(apptheme.TextSize(c, 18)).Bold().TextColor(theme.Highlighted).FillWidth()
-			ui.Text(c, locales.StartupFailureDescription()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted).FillWidth()
+func (v *View) Build() {
+	state := v.current()
+	theme := apptheme.Begin(func() nui.AppConfig { return v.Config })
+	ui.Column().Key("startup-failure").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return theme.Get().Background }), s.Padding(24), s.Gap(16)).Children(func() {
+		ui.Column().Key("head").Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.Text(locales.StartupFailureTitle).Style(apptheme.FontSize(18), s.FontWeight(s.Bold), s.TextColor(func() s.Color { return theme.Get().Highlighted }), s.Width(s.Fill))
+			ui.Text(locales.StartupFailureDescription).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Width(s.Fill))
 		})
-		label := stageLabel(v.failure.Stage)
-		ui.Row(c.Key("stage")).FillWidth().Gap(8).AlignItems(ui.Center).Role(ui.RoleStatus).Label(label).Children(func() {
-			ui.Icon(c, lucide.CircleX()).Size(16, 16).Shrink(0).TextColor(theme.Error)
-			ui.Text(c, label).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Error)
+		label := func() string { return stageLabel(state.Get().failure.Stage) }
+		ui.Row().Key("stage").Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Role(ui.RoleStatus).Label(label).Children(func() {
+			ui.Icon(lucide.CircleX()).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(func() s.Color { return theme.Get().Error }))
+			ui.Text(label).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Error }))
 		})
-		ui.Scroll(c.Key("details")).FillWidth().Grow(1).Basis(0).MinHeight(0).Radius(8).Border(1, theme.Border).Background(theme.Elevated).Children(func() {
-			ui.Column(c.Key("text")).FillWidth().Padding(12, 16).Children(func() {
-				ui.Text(c.Key("error"), v.failure.Error).FontSize(apptheme.TextSize(c, 13)).TextColor(theme.Text).FillWidth().Role(ui.RoleAlert).Selectable()
+		ui.ScrollView().Key("details").Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Radius(8), s.BorderWidth(1), s.BorderColor(func() s.Color { return theme.Get().Border }), s.Background(func() s.Color { return theme.Get().Elevated })).Children(func() {
+			ui.Column().Key("text").Style(s.Width(s.Fill), s.Padding(12, 16)).Children(func() {
+				ui.Text(func() string { return state.Get().failure.Error }).Key("error").Style(apptheme.FontSize(13), s.TextColor(func() s.Color { return theme.Get().Text }), s.Width(s.Fill)).Role(ui.RoleAlert).Selectable()
 			})
 		})
-		if v.notice != "" {
-			ui.Text(c.Key("notice"), v.notice).FontSize(apptheme.TextSize(c, 13)).TextColor(theme.Error).FillWidth().Role(ui.RoleAlert).Selectable()
-		}
-		ui.Row(c.Key("actions")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			logs := nui.Button(c.Key("logs"), theme, locales.StartupFailureOpenLogs(), nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Leading: lucide.FolderOpen(), Loading: v.opening})
-			if !v.opening {
-				logs.OnClick(v.openLogs)
-			}
-			ui.Box(c.Key("space")).Grow(1)
-			quit := nui.Button(c.Key("quit"), theme, locales.StartupFailureQuit(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: v.retrying})
-			if !v.retrying {
-				quit.OnClick(v.Quit)
-			}
-			retry := nui.Button(c.Key("retry"), theme, locales.StartupFailureRetry(), nui.ButtonOptions{Leading: lucide.RotateCw(), Loading: v.retrying})
-			if !v.retrying {
-				retry.OnClick(v.retry)
-			}
+		ui.Show(func() bool { return state.Get().notice != "" }, func() {
+			ui.Text(func() string { return locales.StartupFailureOpenLogsFailed(state.Get().notice) }).Key("notice").Style(apptheme.FontSize(13), s.TextColor(func() s.Color { return theme.Get().Error }), s.Width(s.Fill)).Role(ui.RoleAlert).Selectable()
+		})
+		ui.Row().Key("actions").Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			nui.Button(theme, locales.StartupFailureOpenLogs, func() nui.ButtonOptions {
+				return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Leading: lucide.FolderOpen(), Loading: state.Get().opening}
+			}).OnClick(v.openLogs)
+			ui.Box().Style(s.Grow(1))
+			nui.Button(theme, locales.StartupFailureQuit, func() nui.ButtonOptions {
+				return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: v.Retrying()}
+			}).OnClick(func() {
+				if !v.Retrying() {
+					v.Quit()
+				}
+			})
+			nui.Button(theme, locales.StartupFailureRetry, func() nui.ButtonOptions {
+				return nui.ButtonOptions{Leading: lucide.RotateCw(), Loading: v.Retrying()}
+			}).OnClick(v.retry)
 		})
 	})
 }

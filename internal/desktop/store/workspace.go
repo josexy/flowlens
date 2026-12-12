@@ -82,6 +82,7 @@ type webSocketRuntime struct {
 
 // WorkspaceStore holds the capture, history, and request editor tabs.
 type WorkspaceStore struct {
+	changes
 	rt      Runtime
 	backend RequestBackend
 	saved   SavedRequestBackend
@@ -119,6 +120,7 @@ func NewWorkspaceStore(rt Runtime, backend RequestBackend, saved SavedRequestBac
 
 // ActiveTab returns the tab on show.
 func (s *WorkspaceStore) ActiveTab() *logic.WorkspaceTab {
+	s.Observe()
 	if tab := s.FindTab(s.ActiveKey); tab != nil {
 		return tab
 	}
@@ -136,8 +138,9 @@ func (s *WorkspaceStore) FindTab(key string) *logic.WorkspaceTab {
 
 // Activate shows a tab.
 func (s *WorkspaceStore) Activate(key string) {
-	if s.FindTab(key) != nil {
+	if s.ActiveKey != key && s.FindTab(key) != nil {
 		s.ActiveKey = key
+		s.publish()
 	}
 }
 
@@ -148,19 +151,19 @@ func (s *WorkspaceStore) activeIndex() int {
 // ActivateNext shows the following tab, wrapping around.
 func (s *WorkspaceStore) ActivateNext() {
 	if index := s.activeIndex(); index >= 0 {
-		s.ActiveKey = s.Tabs[(index+1)%len(s.Tabs)].Key
+		s.Activate(s.Tabs[(index+1)%len(s.Tabs)].Key)
 	}
 }
 
 // ActivatePrevious shows the preceding tab, wrapping around.
 func (s *WorkspaceStore) ActivatePrevious() {
 	if index := s.activeIndex(); index >= 0 {
-		s.ActiveKey = s.Tabs[(index-1+len(s.Tabs))%len(s.Tabs)].Key
+		s.Activate(s.Tabs[(index-1+len(s.Tabs))%len(s.Tabs)].Key)
 	}
 }
 
 // ActivateCapture shows the capture tab.
-func (s *WorkspaceStore) ActivateCapture() { s.ActiveKey = logic.CaptureTabKey }
+func (s *WorkspaceStore) ActivateCapture() { s.Activate(logic.CaptureTabKey) }
 
 // OpenHistoryTab shows a saved session in the single history tab.
 func (s *WorkspaceStore) OpenHistoryTab(key, title string) {
@@ -171,12 +174,14 @@ func (s *WorkspaceStore) OpenHistoryTab(key, title string) {
 	}
 	tab.Title, tab.HistoryKey = title, key
 	s.ActiveKey = logic.HistoryTabKey
+	s.publish()
 }
 
 // UpdateHistoryTabTitle changes only the tab still showing this history.
 func (s *WorkspaceStore) UpdateHistoryTabTitle(key, title string) {
-	if tab := s.FindTab(logic.HistoryTabKey); tab != nil && tab.HistoryKey == key {
+	if tab := s.FindTab(logic.HistoryTabKey); tab != nil && tab.HistoryKey == key && tab.Title != title {
 		tab.Title = title
+		s.publish()
 	}
 }
 
@@ -193,6 +198,7 @@ func (s *WorkspaceStore) CreateHTTPRequestTab(source logic.RequestDraftSource, s
 	key := s.nextKey(logic.HTTPRequestTabPrefix)
 	s.Tabs = append(s.Tabs, &logic.WorkspaceTab{Key: key, Type: logic.TabTypeHTTPRequest, Title: state.Name, Closable: true, HTTP: state})
 	s.ActiveKey = key
+	s.publish()
 	return key
 }
 
@@ -204,6 +210,7 @@ func (s *WorkspaceStore) CreateWebSocketClientTab(source logic.RequestDraftSourc
 	key := s.nextKey(logic.WebSocketClientTabPrefix)
 	s.Tabs = append(s.Tabs, &logic.WorkspaceTab{Key: key, Type: logic.TabTypeWebSocketClient, Title: state.Name, Closable: true, WebSocket: state})
 	s.ActiveKey = key
+	s.publish()
 	return key
 }
 
@@ -223,7 +230,7 @@ func (s *WorkspaceStore) FindTabByAPIID(id string) *logic.WorkspaceTab {
 // OpenSavedAPI shows a saved request, in its existing tab when it has one.
 func (s *WorkspaceStore) OpenSavedAPI(request *apicollectionservice.APICollectionRequest) (string, error) {
 	if existing := s.FindTabByAPIID(request.ID); existing != nil {
-		s.ActiveKey = existing.Key
+		s.Activate(existing.Key)
 		return existing.Key, nil
 	}
 	var key string
@@ -379,6 +386,7 @@ func (s *WorkspaceStore) CloseTab(key string) (closedHistoryKey string) {
 			s.ActiveKey = logic.CaptureTabKey
 		}
 	}
+	s.publish()
 	return closedHistoryKey
 }
 
@@ -436,7 +444,10 @@ func (s *WorkspaceStore) Reorder(keys []string) {
 			ordered = append(ordered, tab)
 		}
 	}
-	s.Tabs = ordered
+	if !slices.Equal(s.Tabs, ordered) {
+		s.Tabs = ordered
+		s.publish()
+	}
 }
 
 // UpdateRequestTabTitle names an unsaved tab after its URL.
@@ -446,12 +457,16 @@ func (s *WorkspaceStore) UpdateRequestTabTitle(key, rawURL string) {
 		return
 	}
 	title := logic.DeriveRequestTabTitle(rawURL)
+	changed := tab.Title != title
 	tab.Title = title
 	if tab.HTTP != nil {
 		tab.HTTP.Name = title
 	}
 	if tab.WebSocket != nil {
 		tab.WebSocket.Name = title
+	}
+	if changed {
+		s.publish()
 	}
 }
 

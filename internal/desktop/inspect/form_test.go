@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
@@ -69,6 +71,7 @@ func requestBodyFixture(t testing.TB, contentType, body string, binary bool) *fi
 	entry.Request.HeaderFields = []logic.HeaderField{{Name: "Content-Type", Value: contentType}}
 	f := newFixture(t, entry, &proxyservice.TrafficBodyView{RequestBody: body, RequestBodyBinary: binary})
 	f.panel.requestTab = tabRequestBody
+	f.data.publish()
 	f.settle()
 	return f
 }
@@ -101,7 +104,7 @@ func TestFormBodyOpensInForm(t *testing.T) {
 	if len(f.saved) != 1 || f.saved[0].Body != "user=alice&password=p%40ss+word&remember=" {
 		t.Fatalf("saved %+v", f.saved)
 	}
-	if _, ok := f.tester.Access(locales.DetailWrapBody()); ok {
+	if _, ok := f.tester.AccessNamed(locales.DetailWrapBody()); ok {
 		t.Fatal("Form offers Wrap")
 	}
 }
@@ -114,7 +117,7 @@ func TestFormBodyResponseAndEmptyFields(t *testing.T) {
 	f.has("access_token")
 	f.has("bearer")
 	f.data.body = &proxyservice.TrafficBodyView{ResponseBody: "&&"}
-	f.data.version++
+	f.data.publish()
 	f.settle()
 	f.has(locales.DetailFormEmpty())
 	if got := f.bodyTabs(f.panel.responseBody); !slices.Equal(got, []logic.BodyTab{logic.BodyTabForm, logic.BodyTabRaw, logic.BodyTabHex}) {
@@ -133,13 +136,13 @@ func TestFormBodyNotAvailableAsText(t *testing.T) {
 
 func TestFormChoiceIsKeptAcrossFormEntries(t *testing.T) {
 	f := requestBodyFixture(t, "application/x-www-form-urlencoded", "a=1", false)
-	f.panel.requestBody.tabChoice = string(logic.BodyTabRaw)
+	f.panel.requestBody.choice.Set(string(logic.BodyTabRaw))
 	f.settle()
 	entry := httpEntry()
 	entry.ID, entry.Method = 2, "POST"
 	entry.Request.HeaderFields = []logic.HeaderField{{Name: "Content-Type", Value: "application/x-www-form-urlencoded"}}
 	f.data.entry, f.data.body = entry, &proxyservice.TrafficBodyView{RequestBody: "b=2"}
-	f.data.version++
+	f.data.publish()
 	f.settle()
 	if f.panel.requestBody.Active() != logic.BodyTabRaw || f.panel.requestBody.raw.Text() != "b=2" {
 		t.Fatalf("active %v", f.panel.requestBody.Active())
@@ -187,12 +190,12 @@ func TestMultipartBodyRows(t *testing.T) {
 			t.Fatalf("kinds %v", kinds)
 		}
 		for _, name := range []string{"avatar", "photo", "archive", "notes"} {
-			if _, ok := f.tester.Access(locales.DetailOpenPart(name)); !ok {
+			if _, ok := f.tester.AccessNamed(locales.DetailOpenPart(name)); !ok {
 				t.Fatalf("%s opens no part detail", name)
 			}
 		}
 		for _, name := range []string{"title", "empty"} {
-			if _, ok := f.tester.Access(locales.DetailOpenPart(name)); ok {
+			if _, ok := f.tester.AccessNamed(locales.DetailOpenPart(name)); ok {
 				t.Fatalf("text part %s opens a part detail", name)
 			}
 		}
@@ -206,23 +209,23 @@ func TestMultipartBodyRows(t *testing.T) {
 
 func TestMultipartValueCursorsAndEditor(t *testing.T) {
 	f := requestBodyFixture(t, multipartType, multipartBody(uploadParts(t)...), true)
-	avatar, _ := f.tester.Access(locales.DetailOpenPart("avatar"))
-	f.tester.Move(avatar.Bounds.X+avatar.Bounds.W/2, avatar.Bounds.Y+avatar.Bounds.H/2)
+	avatar, _ := f.tester.AccessNamed(locales.DetailOpenPart("avatar"))
+	f.tester.MoveTo(ui.Point{X: avatar.Bounds.X + avatar.Bounds.W/2, Y: avatar.Bounds.Y + avatar.Bounds.H/2})
 	f.settle()
-	if f.tester.Cursor() != ui.CursorPointer {
+	if f.tester.Cursor() != s.CursorPointer {
 		t.Fatalf("cursor %v over an image value", f.tester.Cursor())
 	}
-	notes, _ := f.tester.Access(locales.DetailOpenPart("notes"))
-	f.tester.Move(notes.Bounds.X+notes.Bounds.W/2, notes.Bounds.Y+notes.Bounds.H/2)
+	notes, _ := f.tester.AccessNamed(locales.DetailOpenPart("notes"))
+	f.tester.MoveTo(ui.Point{X: notes.Bounds.X + notes.Bounds.W/2, Y: notes.Bounds.Y + notes.Bounds.H/2})
 	f.settle()
-	if f.tester.Cursor() != ui.CursorPointer {
+	if f.tester.Cursor() != s.CursorPointer {
 		t.Fatalf("cursor %v over a text file value", f.tester.Cursor())
 	}
 	// A text field opens in the cell editor, not in a part detail.
 	hello, _ := f.tester.Find("Hello")
-	f.tester.ClickAt(hello.X+4, hello.Y+hello.H/2)
+	f.tester.ClickAt(ui.Point{X: hello.X + 4, Y: hello.Y + hello.H/2})
 	f.settle()
-	if _, ok := f.tester.Access("cell-editor"); !ok || f.panel.requestBody.form.detail.open {
+	if _, ok := f.tester.AccessNamed("cell-editor"); !ok || f.panel.requestBody.form.detail.open.Peek() {
 		t.Fatal("a text field value did not open the cell editor")
 	}
 }
@@ -239,7 +242,7 @@ func TestMultipartUnnamedAndPlaceholders(t *testing.T) {
 		t.Fatalf("blob value %q", rows[1].Value)
 	}
 	f.click(locales.DetailOpenPart("blob"))
-	if !f.panel.requestBody.form.detail.open {
+	if !f.panel.requestBody.form.detail.open.Peek() {
 		t.Fatal("binary part without a file name did not open")
 	}
 }
@@ -335,7 +338,7 @@ func TestLargeMultipartParsesInTheBackground(t *testing.T) {
 	entry.ID = 2
 	entry.Response.HeaderFields = []logic.HeaderField{{Name: "Content-Type", Value: multipartType}}
 	f.data.entry, f.data.body = entry, &proxyservice.TrafficBodyView{ResponseBody: body, ResponseBodyBinary: true}
-	f.data.version++
+	f.data.publish()
 	f.tester.Frame()
 	if !viewer.form.parsing || viewer.form.result != nil {
 		t.Fatal("a large body was parsed on the main thread")
