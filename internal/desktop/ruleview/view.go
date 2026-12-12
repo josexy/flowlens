@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -32,8 +34,6 @@ type Host struct {
 
 // Kind is what one kind of rule adds to the shared list and page.
 type Kind[R any] struct {
-	// Key prefixes the section's element keys, such as "rewrite".
-	Key string
 	// Icon marks the page header and empty states.
 	Icon func() *ui.SVG
 	// Title, EnableAll, NoRules, and QuitTitle return the section's copy.
@@ -42,11 +42,11 @@ type Kind[R any] struct {
 	// matches the name and URL pattern.
 	Search func(rule *R) string
 	// Badges builds the kind's badges in a rule row.
-	Badges func(c *ui.Context, theme nui.Theme, rule *R)
+	Badges func(theme nui.Theme, rule func() *R)
 	// Tools, when set, builds controls under the master switch.
-	Tools func(c *ui.Context, theme nui.Theme)
+	Tools func(theme nui.Theme)
 	// Form builds the editor of a draft.
-	Form func(c *ui.Context, theme nui.Theme, draft *store.RuleDraft[R])
+	Form func(theme nui.Theme, draft *store.RuleDraft[R])
 	// FieldError, when set, returns the message of the kind's own field
 	// problem.
 	FieldError func(code string) string
@@ -60,19 +60,17 @@ type View[R any, P ruleset.Ptr[R]] struct {
 	Host       Host
 	Dispatcher *shortcuts.Dispatcher
 
-	search      string
-	list        widgets.ReorderListState
+	search      *ui.Signal[string]
 	localOrder  []string
 	remove      deleteDialog
 	prompt      *QuitPrompt
-	seenRule    *R
-	seenContent *R
+	quitting    *ui.Signal[bool]
 	initialized *store.RuleStore[R, P]
 }
 
 // New returns a rule section of a window.
 func New[R any, P ruleset.Ptr[R]](kind Kind[R], rules func() *store.RuleStore[R, P], host Host, dispatcher *shortcuts.Dispatcher) *View[R, P] {
-	return &View[R, P]{Kind: kind, Store: rules, Host: host, Dispatcher: dispatcher}
+	return &View[R, P]{Kind: kind, Store: rules, Host: host, Dispatcher: dispatcher, search: ui.NewSignal(""), remove: deleteDialog{open: ui.NewSignal(false)}, quitting: ui.NewSignal(false)}
 }
 
 // ensureInitialized loads the store the first time the section is built. The
@@ -80,8 +78,12 @@ func New[R any, P ruleset.Ptr[R]](kind Kind[R], rules func() *store.RuleStore[R,
 func (v *View[R, P]) ensureInitialized() *store.RuleStore[R, P] {
 	rules := v.Store()
 	if v.initialized != rules {
-		v.initialized = rules
-		rules.Initialize()
+		ui.Watch(rules.Observe, func(_, _ uint64) {
+			if v.initialized != rules {
+				v.initialized = rules
+				rules.Initialize()
+			}
+		})
 	}
 	return rules
 }
@@ -103,8 +105,9 @@ func (v *View[R, P]) matches(rule *R, query string) bool {
 // Rows returns the rows in display order: those the search matches, in the
 // order being saved, if any.
 func (v *View[R, P]) Rows() []store.RuleRow[R] {
+	v.Store().Observe()
 	rows := v.Store().Rows()
-	query := strings.ToLower(strings.TrimSpace(v.search))
+	query := strings.ToLower(strings.TrimSpace(v.search.Get()))
 	filtered := make([]store.RuleRow[R], 0, len(rows))
 	for _, row := range rows {
 		if v.matches(row.Rule, query) {
@@ -125,70 +128,70 @@ func (v *View[R, P]) Rows() []store.RuleRow[R] {
 }
 
 // Sidebar builds the rule list.
-func (v *View[R, P]) Sidebar(c *ui.Context, theme nui.Theme) {
+func (v *View[R, P]) Sidebar(theme nui.Theme) {
 	rules := v.ensureInitialized()
-	// Pending writes block further mutations without dimming every control.
-	// Only the active control shows loading; unavailable controls still dim.
-	ui.Column(c.Key(v.Kind.Key + "-sidebar")).Fill().MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Shrink(0).Gap(6).Padding(8).BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Text(c, v.Kind.Title()).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Highlighted)
-				ui.Row(c).Gap(2).Children(func() {
-					refresh := nui.Button(c.Key("refresh"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Square: true, Leading: lucide.RefreshCw(), AccessibleLabel: locales.RewriteRulesRefresh(), Loading: rules.Loading, Disabled: rules.Busy()}).DimDisabled(false)
-					if !rules.Busy() {
-						refresh.OnClick(func() { rules.Refresh(true, nil) })
-					}
-					nui.Tooltip(c, theme, refresh, locales.RewriteRulesRefresh(), nui.TooltipOptions{})
-					disabled := rules.Busy() || !rules.Ready()
-					create := nui.Button(c.Key("new"), theme, "", nui.ButtonOptions{Variant: nui.Soft, Color: nui.Primary, Size: nui.XS, Square: true, Leading: lucide.Plus(), AccessibleLabel: locales.RewriteRulesNewRule(), Disabled: disabled}).DimDisabled(!rules.Ready())
-					if !disabled {
-						create.OnClick(v.create)
-					}
-					nui.Tooltip(c, theme, create, locales.RewriteRulesNewRule(), nui.TooltipOptions{})
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(6), s.Padding(8), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Text(v.Kind.Title).Style(apptheme.FontSize(14), s.FontWeight(600), s.TextColor(func() s.Color { return theme.Get().Highlighted }))
+				ui.Row().Style(s.Gap(2)).Children(func() {
+					refresh := nui.Button(theme, "", func() nui.ButtonOptions {
+						rules.Observe()
+						return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Square: true, Leading: lucide.RefreshCw(), AccessibleLabel: locales.RewriteRulesRefresh(), Loading: rules.Loading, Disabled: rules.Busy()}
+					}).DimDisabled(false).OnClick(func() { rules.Refresh(true, nil) })
+					nui.Tooltip(theme, refresh, locales.RewriteRulesRefresh, nui.TooltipOptions{})
+					create := nui.Button(theme, "", func() nui.ButtonOptions {
+						rules.Observe()
+						return nui.ButtonOptions{Variant: nui.Soft, Color: nui.Primary, Size: nui.XS, Square: true, Leading: lucide.Plus(), AccessibleLabel: locales.RewriteRulesNewRule(), Disabled: rules.Busy() || !rules.Ready()}
+					}).DimDisabled(false).OnClick(v.create)
+					nui.Tooltip(theme, create, locales.RewriteRulesNewRule, nui.TooltipOptions{})
 				})
 			})
-			enabled := rules.State.Enabled
-			loading := rules.Pending != nil && rules.Pending.Kind == store.RuleMutationEnabled
-			if loading {
-				enabled = rules.Pending.Enabled
-			}
-			before := enabled
-			nui.Switch(c.Key("enable-all"), theme, &enabled, nui.SwitchOptions{Label: v.Kind.EnableAll(), Disabled: rules.Busy() || !rules.Ready(), Loading: loading}).DimDisabled(!rules.Ready())
-			if enabled != before {
-				rules.SetEnabled(enabled, func(bool) {})
-			}
+			v.ruleSwitch(theme, "", nil)
 			if v.Kind.Tools != nil {
-				v.Kind.Tools(c, theme)
+				v.Kind.Tools(theme)
 			}
-			nui.Input(c.Key("search"), theme, &v.search, nui.InputOptions{Label: locales.RewriteRulesSearch(), Placeholder: locales.RewriteRulesSearch(), Leading: lucide.Search(), Size: nui.SM}).FillWidth()
+			nui.Input(theme, v.search, func() nui.InputOptions {
+				return nui.InputOptions{Label: locales.RewriteRulesSearch(), Placeholder: locales.RewriteRulesSearch(), Leading: lucide.Search(), Size: nui.SM}
+			}).Style(s.Width(s.Fill))
 		})
-		rows := v.Rows()
-		if len(rows) == 0 {
-			v.emptyList(c, theme)
+		type listing struct {
+			rows widgets.ReorderRows
+			byID map[string]store.RuleRow[R]
 		}
-		reorderable := strings.TrimSpace(v.search) == "" && rules.Ready()
-		usable := reorderable && !rules.Busy()
-		v.list.Build(c.Key("rules"), savedIDs(rows), strconv.FormatInt(rules.State.Revision, 10), usable, len(rows), func(ids []string) {
+		data := ui.NewMemo(func() *listing {
+			rows := v.Rows()
+			next := &listing{byID: make(map[string]store.RuleRow[R], len(rows))}
+			next.rows.Revision = strconv.FormatInt(rules.State.Revision, 10)
+			enabled := strings.TrimSpace(v.search.Get()) == "" && rules.Ready() && !rules.Busy()
+			for _, row := range rows {
+				next.byID[row.Key] = row
+				next.rows.Keys = append(next.rows.Keys, row.Key)
+				if enabled && row.Saved != nil {
+					next.rows.Movable++
+				}
+			}
+			return next
+		})
+		ui.Show(func() bool { return len(data.Get().rows.Keys) == 0 }, func() {
+			widgets.EmptyState(theme, func() nui.EmptyOptions {
+				rules.Observe()
+				text := v.Kind.NoRules()
+				if rules.Loading {
+					text = locales.RewriteRulesLoading()
+				} else if strings.TrimSpace(v.search.Get()) != "" {
+					text = locales.RewriteRulesNoSearchResults()
+				}
+				return nui.EmptyOptions{Icon: v.Kind.Icon(), Title: text}
+			})
+		})
+		widgets.ReorderList(func() widgets.ReorderRows { return data.Get().rows }, func(key string, _ ui.ListRow) {
+			v.row(theme, key, func() store.RuleRow[R] { return data.Get().byID[key] })
+		}, func(ids []string) {
 			v.localOrder = ids
 			rules.Reorder(ids, func(bool) { v.localOrder = nil })
-		}).FillWidth().Grow(1).Basis(0).MinHeight(0).PaddingY(6).
-			ItemKey(func(index int) any { return rows[index].Key }).Rows(func(item ui.ListRow) {
-			v.row(item.Context, theme, rows[item.Index])
-		})
+		}, s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Padding(6, 0))
 	})
-}
-
-func (v *View[R, P]) emptyList(c *ui.Context, theme nui.Theme) {
-	switch {
-	case v.Store().Loading:
-		ui.Row(c.Key("loading")).FillWidth().Height(96).Center().Children(func() {
-			ui.Text(c, locales.RewriteRulesLoading()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-		})
-	case strings.TrimSpace(v.search) != "":
-		widgets.EmptyState(c.Key("empty"), theme, nui.EmptyOptions{Icon: v.Kind.Icon(), Title: locales.RewriteRulesNoSearchResults()})
-	default:
-		widgets.EmptyState(c.Key("empty"), theme, nui.EmptyOptions{Icon: v.Kind.Icon(), Title: v.Kind.NoRules()})
-	}
 }
 
 func (v *View[R, P]) create() {
@@ -205,74 +208,120 @@ func (v *View[R, P]) selectRule(key string) {
 	}
 }
 
-func (v *View[R, P]) row(c *ui.Context, theme nui.Theme, row store.RuleRow[R]) {
+func (v *View[R, P]) row(theme nui.Theme, key string, read func() store.RuleRow[R]) {
+	c := ui.Current()
 	rules := v.Store()
-	rule := P(row.Rule).RuleMeta()
-	selected := rules.SelectedID == row.Key
-	name := rule.Name
-	if name == "" {
-		name = locales.RewriteRulesNewName()
+	rule := func() *R {
+		if r := read().Rule; r != nil {
+			return r
+		}
+		return new(R)
 	}
-	box := ui.ButtonBase(c.Key(row.Key)).Role(ui.RoleGroup).Column().AlignItems(ui.Stretch).Justify(ui.Start).FillWidth().Height(max(RowHeight, apptheme.TextSize(c, RowHeight))).Padding(6, 6, 6, 4).Gap(2).FocusRing(true).AccessSelected(selected).Label(name)
-	box.BorderWidth(0, 0, 0, 3).BorderColor(ui.Transparent).Background(theme.Background)
-	switch {
-	case selected:
-		box.BorderColor(theme.Primary).Background(theme.Primary.Alpha(0.1).Over(theme.Background))
-	case box.Hovered():
-		box.Background(theme.Elevated)
+	name := func() string {
+		if text := P(rule()).RuleMeta().Name; text != "" {
+			return text
+		}
+		return locales.RewriteRulesNewName()
 	}
-	if row.Saved == nil {
-		// Drafts keep their position and cannot initiate a native row drag.
-		box.Dragged()
-	}
-	box.OnClick(func() { v.selectRule(row.Key) })
+	selected := func() bool { rules.Observe(); return rules.SelectedID == key }
+	box := ui.ButtonBase().Role(ui.RoleGroup).Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(s.Fill), s.Height(func() float32 { return max(RowHeight, apptheme.TextSize(c, RowHeight)) }), s.Padding(6, 6, 6, 4), s.Gap(2), s.BorderWidth(0, 0, 0, 3), s.Dynamic(func() s.Attr {
+		t := theme.Get()
+		if selected() {
+			return s.Of(s.BorderColor(t.Primary), s.Background(t.Primary.Alpha(.1).Over(t.Background)))
+		}
+		return s.Of(s.BorderColor(s.Transparent), s.Background(t.Background), s.Hover(s.Background(t.Elevated)))
+	})).FocusRing(true).AccessSelected(selected).Label(name).OnClick(func() { v.selectRule(key) })
 	box.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Row(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, name).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).FontWeight(500).TextColor(theme.Highlighted).MinWidth(0)
-				if rules.IsDirty(row.Key) {
-					ui.Box(c.Key("dirty")).Size(6, 6).Shrink(0).Radius(3).Background(theme.Primary).Label(locales.RewriteRulesUnsaved())
-				}
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Text(name).Style(s.SingleLine(true), s.Shrink(1), apptheme.FontSize(14), s.FontWeight(500), s.TextColor(func() s.Color { return theme.Get().Highlighted }), s.MinWidth(0))
+				ui.Show(func() bool { rules.Observe(); return rules.IsDirty(key) }, func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.NoShrink(true), s.Radius(3), s.Background(func() s.Color { return theme.Get().Primary })).Label(locales.RewriteRulesUnsaved)
+				})
 			})
-			v.ruleSwitch(c, theme, row)
+			v.ruleSwitch(theme, key, read)
 		})
-		ui.Text(c, rule.URLPattern).SingleLine().FontSize(apptheme.TextSize(c, 12)).Font(theme.MonoFont).TextColor(theme.Muted)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
-			v.Kind.Badges(c, theme, row.Rule)
-			if row.Saved == nil {
-				ui.Text(c, locales.RewriteRulesDraft()).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
-			}
+		ui.Text(func() string { return P(rule()).RuleMeta().URLPattern }).Style(s.SingleLine(true), apptheme.FontSize(12), s.Font(func() string { return theme.Get().MonoFont }), s.TextColor(func() s.Color { return theme.Get().Muted }))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
+			v.Kind.Badges(theme, rule)
+			ui.Show(func() bool { return read().Saved == nil }, func() {
+				ui.Text(locales.RewriteRulesDraft).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
+			})
 		})
 	})
 }
 
-func (v *View[R, P]) ruleSwitch(c *ui.Context, theme nui.Theme, row store.RuleRow[R]) {
+// The pending value is local to its switch. Changes reported by the
+// backend, including a rollback, do not start another write.
+func (v *View[R, P]) ruleSwitch(theme nui.Theme, key string, read func() store.RuleRow[R]) {
 	rules := v.Store()
-	var saved *ruleset.Meta
-	if row.Saved != nil {
-		saved = P(row.Saved).RuleMeta()
+	kind := store.RuleMutationEnabled
+	if read != nil {
+		kind = store.RuleMutationRuleEnabled
 	}
-	enabled := saved != nil && saved.Enabled
-	loading := rules.Pending != nil && rules.Pending.Kind == store.RuleMutationRuleEnabled && rules.Pending.ID == row.Key
-	if loading {
-		enabled = rules.Pending.Enabled
+	loading := func() bool {
+		rules.Observe()
+		return rules.Pending != nil && rules.Pending.Kind == kind && rules.Pending.ID == key
 	}
-	before := enabled
-	unavailable := saved == nil || saved.UnavailableReason != ""
-	nui.Switch(c.Key("enabled"), theme, &enabled, nui.SwitchOptions{Size: nui.SM, Disabled: unavailable || rules.Busy(), Loading: loading}).DimDisabled(unavailable).Label(locales.RewriteRulesEnableRule(P(row.Rule).RuleMeta().Name))
-	if enabled != before {
-		rules.SetRuleEnabled(row.Key, enabled, func(bool) {})
+	unavailable := func() bool {
+		rules.Observe()
+		if read == nil {
+			return !rules.Ready()
+		}
+		saved := read().Saved
+		return saved == nil || P(saved).RuleMeta().UnavailableReason != ""
+	}
+	enabled := widgets.EditValue(func() bool {
+		if loading() {
+			return rules.Pending.Enabled
+		}
+		if read == nil {
+			return rules.State.Enabled
+		}
+		return read().Saved != nil && P(read().Saved).RuleMeta().Enabled
+	}, func(on bool) {
+		if unavailable() || rules.Busy() {
+			return
+		}
+		if read == nil {
+			rules.SetEnabled(on, func(bool) {})
+		} else {
+			rules.SetRuleEnabled(key, on, func(bool) {})
+		}
+	})
+	button := nui.Switch(theme, enabled, func() nui.SwitchOptions {
+		o := nui.SwitchOptions{Disabled: unavailable() || rules.Busy(), Loading: loading()}
+		if read == nil {
+			o.Label = v.Kind.EnableAll()
+		} else {
+			o.Size = nui.SM
+		}
+		return o
+	}).DimDisabled(false).Style(s.Opacity(func() float32 {
+		if unavailable() {
+			return .5
+		}
+		return 1
+	}))
+	if read != nil {
+		button.Label(func() string {
+			if r := read().Rule; r != nil {
+				return locales.RewriteRulesEnableRule(P(r).RuleMeta().Name)
+			}
+			return ""
+		})
 	}
 }
 
-func savedIDs[R any](rows []store.RuleRow[R]) []string {
-	var ids []string
-	for _, row := range rows {
-		if row.Saved != nil {
-			ids = append(ids, row.Key)
+// Field binds a field to the active rule. A save may change the rule ID
+// while preserving the editable pointer and the input's undo history.
+func Field[T comparable, R any, P ruleset.Ptr[R]](rules *store.RuleStore[R, P], rule *R, value *T) *ui.Signal[T] {
+	return widgets.EditValue(func() T { rules.Observe(); return *value }, func(next T) {
+		if rules.SelectedRule() == rule {
+			*value = next
+			rules.DraftChanged(rule)
 		}
-	}
-	return ids
+	})
 }
 
 func (v *View[R, P]) canSave() bool {
@@ -295,131 +344,128 @@ func (v *View[R, P]) declareShortcut() {
 	})
 }
 
-// clearErrorOnEdit forgets a shown error once the draft changes.
-func (v *View[R, P]) clearErrorOnEdit() {
-	rules := v.Store()
-	rule := rules.SelectedRule()
-	if rule == nil {
-		v.seenRule, v.seenContent = nil, nil
-		return
-	}
-	if rule != v.seenRule || v.seenContent == nil {
-		v.seenRule, v.seenContent = rule, rules.CloneRule(*rule)
-		return
-	}
-	if !rules.SameContent(*rule, *v.seenContent) {
-		v.seenContent = rules.CloneRule(*rule)
-		rules.Error = ""
-	}
-}
-
-// Content builds the page of the selected rule.
-func (v *View[R, P]) Content(c *ui.Context, theme nui.Theme) {
+// Content mounts the selected editor. Changing metadata or committing a
+// new ID keeps the same editable object. Reverting supplies a new one.
+func (v *View[R, P]) Content(theme nui.Theme) {
 	rules := v.ensureInitialized()
 	v.declareShortcut()
-	v.clearErrorOnEdit()
-	draft := rules.SelectedDraft()
-	ui.Column(c.Key(v.Kind.Key + "-page")).Fill().MinHeight(0).Background(theme.Background).Children(func() {
-		v.header(c, theme, draft)
-		if rules.Error != "" {
-			pageAlert(c, theme, "error", rules.Error, nui.Error)
-		}
-		if draft != nil && draft.Conflict {
-			v.conflictBanner(c, theme)
-		}
-		if draft != nil {
-			if reason := P(draft.Rule).RuleMeta().UnavailableReason; reason != "" {
-				pageAlert(c, theme, "unavailable", reason, nui.Error)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+		v.header(theme)
+		alert(theme, nui.Error, func() string { rules.Observe(); return rules.Error })
+		ui.Show(v.conflicted, func() { v.conflictBanner(theme) })
+		alert(theme, nui.Error, func() string {
+			rules.Observe()
+			if r := rules.SelectedRule(); r != nil {
+				return P(r).RuleMeta().UnavailableReason
 			}
-		}
-		switch {
-		case draft != nil:
-			ui.Scroll(c.Key(draft.EditorKey)).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-				v.Kind.Form(c, theme, draft)
-			})
-		case rules.Loading:
-			ui.Row(c.Key("loading")).FillWidth().Grow(1).Basis(0).Center().Gap(8).Children(func() {
-				widgets.Spinner(c, theme)
-				ui.Text(c, locales.RewriteRulesLoading()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-			})
-		default:
-			v.emptyPage(c, theme)
-		}
-	})
-	v.buildDelete(c, theme)
-}
-
-func pageAlert(c *ui.Context, theme nui.Theme, key, text string, color nui.Color) {
-	ui.Box(c.Key(key)).FillWidth().Shrink(0).Children(func() {
-		nui.Alert(c, theme, nui.AlertOptions{Description: text, Color: color, Variant: nui.Subtle})
-	})
-}
-
-func (v *View[R, P]) emptyPage(c *ui.Context, theme nui.Theme) {
-	rules := v.Store()
-	ui.Column(c.Key("empty")).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-		nui.Empty(c, theme, nui.EmptyOptions{
-			Icon: v.Kind.Icon(), Title: locales.RewriteRulesEmptyTitle(), Description: locales.RewriteRulesEmptyDescription(),
-			Actions: func() {
-				disabled := rules.Busy() || !rules.Ready()
-				button := nui.Button(c.Key("create"), theme, locales.RewriteRulesNewRule(), nui.ButtonOptions{Leading: lucide.Plus(), Disabled: disabled})
-				if !disabled {
-					button.OnClick(v.create)
+			return ""
+		})
+		ui.DynamicOn(func() *R { rules.Observe(); return rules.SelectedRule() }, func(rule *R) {
+			if rule != nil {
+				draft := rules.SelectedDraft()
+				ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() { v.Kind.Form(theme, draft) })
+				return
+			}
+			ui.DynamicOn(func() bool { rules.Observe(); return rules.Loading }, func(loading bool) {
+				if loading {
+					ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+						widgets.Spinner(theme)
+						ui.Text(locales.RewriteRulesLoading).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
+					})
+					return
 				}
-			},
-		}).Grow(1).Basis(0)
+				widgets.EmptyState(theme, func() nui.EmptyOptions {
+					return nui.EmptyOptions{Icon: v.Kind.Icon(), Title: locales.RewriteRulesEmptyTitle(), Description: locales.RewriteRulesEmptyDescription(), Actions: func() {
+						nui.Button(theme, locales.RewriteRulesNewRule, func() nui.ButtonOptions {
+							rules.Observe()
+							return nui.ButtonOptions{Leading: lucide.Plus(), Disabled: rules.Busy() || !rules.Ready()}
+						}).OnClick(v.create)
+					}}
+				})
+			})
+		})
+	})
+	v.buildDelete(theme)
+}
+
+func alert(theme nui.Theme, color nui.Color, read func() string) {
+	message := ui.NewMemo(read)
+	ui.Show(func() bool { return message.Get() != "" }, func() {
+		nui.Alert(theme, func() nui.AlertOptions {
+			return nui.AlertOptions{Description: message.Get(), Color: color, Variant: nui.Subtle}
+		}).Style(s.Width(s.Fill), s.NoShrink(true))
 	})
 }
 
-func (v *View[R, P]) header(c *ui.Context, theme nui.Theme, draft *store.RuleDraft[R]) {
+func (v *View[R, P]) conflicted() bool {
 	rules := v.Store()
-	title := v.Kind.Title()
-	if draft != nil {
-		if name := P(draft.Rule).RuleMeta().Name; name != "" {
-			title = name
+	rules.Observe()
+	draft := rules.SelectedDraft()
+	return draft != nil && draft.Conflict
+}
+
+func (v *View[R, P]) header(theme nui.Theme) {
+	rules := v.Store()
+	title := func() string {
+		rules.Observe()
+		if r := rules.SelectedRule(); r != nil && P(r).RuleMeta().Name != "" {
+			return P(r).RuleMeta().Name
 		}
+		return v.Kind.Title()
 	}
-	ui.Row(c.Key(v.Kind.Key+"-header")).FillWidth().MinHeight(36).Shrink(0).AlignItems(ui.Center).Gap(6).Padding(4, 8).BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
-		ui.Icon(c, v.Kind.Icon()).Size(16, 16).Shrink(0).TextColor(theme.Primary)
-		ui.Text(c, title).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Highlighted)
-		if rules.SelectedID != "" && rules.IsDirty(rules.SelectedID) {
-			nui.Badge(c.Key("unsaved"), theme, locales.RewriteRulesUnsaved(), nui.BadgeOptions{Color: nui.Warning, Variant: nui.Soft})
+	dirty := func() bool { rules.Observe(); return rules.IsDirty(rules.SelectedID) }
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(36), s.NoShrink(true), s.Align(s.Center), s.Gap(6), s.Padding(4, 8), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
+		ui.Icon(v.Kind.Icon()).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(func() s.Color { return theme.Get().Primary }))
+		ui.Text(title).Style(s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0), apptheme.FontSize(14), s.FontWeight(700), s.TextColor(func() s.Color { return theme.Get().Highlighted }))
+		ui.Show(dirty, func() {
+			nui.Badge(theme, locales.RewriteRulesUnsaved, nui.BadgeOptions{Color: nui.Warning, Variant: nui.Soft})
+		})
+		// Pending writes block other controls without changing their color.
+		unavailable := func(available func() bool) s.Attr {
+			return s.Opacity(func() float32 {
+				rules.Observe()
+				if !available() {
+					return .5
+				}
+				return 1
+			})
 		}
-		canRevert := rules.SelectedID != "" && (rules.IsDirty(rules.SelectedID) || (draft != nil && draft.Conflict))
-		revert := nui.Button(c.Key("revert"), theme, locales.RewriteRulesRevert(), nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Disabled: rules.Busy() || !canRevert}).DimDisabled(!canRevert)
-		if !rules.Busy() && canRevert {
-			revert.OnClick(func() { rules.Revert("") })
-		}
-		saving := rules.Pending != nil && rules.Pending.Kind == store.RuleMutationSave && rules.Pending.ID == rules.SelectedID
-		canSave := v.canSave()
-		save := nui.Button(c.Key("save"), theme, locales.CommonSave(), nui.ButtonOptions{Leading: lucide.Save(), Loading: saving, Disabled: rules.Busy() || !canSave}).DimDisabled(!canSave)
-		if !rules.Busy() && canSave {
-			save.OnClick(v.save)
-		}
-		var kbds []string
-		if v.Host.Kbds != nil {
-			kbds = v.Host.Kbds(shortcuts.AppSave)
-		}
-		nui.Tooltip(c, theme, save, locales.CommonSave(), nui.TooltipOptions{Kbds: kbds})
-		disabled := rules.Busy() || draft == nil
-		trash := nui.Button(c.Key("delete"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Error, Square: true, Leading: lucide.Trash(), AccessibleLabel: locales.RewriteRulesDelete(), Disabled: disabled}).DimDisabled(draft == nil)
-		if !disabled {
-			trash.OnClick(v.askDelete)
-		}
+		canRevert := func() bool { return dirty() || v.conflicted() }
+		nui.Button(theme, locales.RewriteRulesRevert, func() nui.ButtonOptions {
+			return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Disabled: !canRevert() || rules.Busy()}
+		}).DimDisabled(false).Style(unavailable(canRevert)).OnClick(func() { rules.Revert("") })
+		save := nui.Button(theme, locales.CommonSave, func() nui.ButtonOptions {
+			rules.Observe()
+			saving := rules.Pending != nil && rules.Pending.Kind == store.RuleMutationSave && rules.Pending.ID == rules.SelectedID
+			return nui.ButtonOptions{Leading: lucide.Save(), Loading: saving, Disabled: rules.Busy() || !v.canSave()}
+		}).DimDisabled(false).Style(unavailable(v.canSave)).OnClick(v.save)
+		nui.Tooltip(theme, save, locales.CommonSave, func() nui.TooltipOptions {
+			var kbds []string
+			if v.Host.Kbds != nil {
+				kbds = v.Host.Kbds(shortcuts.AppSave)
+			}
+			return nui.TooltipOptions{Kbds: kbds}
+		})
+		nui.Button(theme, "", func() nui.ButtonOptions {
+			rules.Observe()
+			return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Error, Square: true, Leading: lucide.Trash(), AccessibleLabel: locales.RewriteRulesDelete(), Disabled: rules.Busy() || rules.SelectedDraft() == nil}
+		}).DimDisabled(false).Style(unavailable(func() bool { return rules.SelectedDraft() != nil })).OnClick(v.askDelete)
 	})
 }
 
-func (v *View[R, P]) conflictBanner(c *ui.Context, theme nui.Theme) {
+func (v *View[R, P]) conflictBanner(theme nui.Theme) {
 	rules := v.Store()
-	ui.Column(c.Key("conflict")).FillWidth().Shrink(0).Gap(8).Padding(12).Background(theme.Warning.Alpha(0.1)).BorderWidth(0, 0, 1, 0).BorderColor(theme.Warning.Alpha(0.3)).Children(func() {
-		ui.Text(c, locales.RewriteRulesConflict()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Warning).FillWidth()
-		ui.Row(c).Gap(8).Children(func() {
-			keep := nui.Button(c.Key("keep"), theme, locales.RewriteRulesKeepDraft(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Warning, Size: nui.XS, Disabled: rules.Busy()}).DimDisabled(false)
-			load := nui.Button(c.Key("load"), theme, locales.RewriteRulesLoadSaved(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Size: nui.XS, Disabled: rules.Busy()}).DimDisabled(false)
-			if !rules.Busy() {
-				keep.OnClick(func() { rules.AcceptConflict("") })
-				load.OnClick(func() { rules.Revert("") })
+	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(8), s.Padding(12), s.Background(func() s.Color { return theme.Get().Warning.Alpha(.1) }), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Warning.Alpha(.3) })).Children(func() {
+		ui.Text(locales.RewriteRulesConflict).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Warning }), s.Width(s.Fill))
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			action := func(label func() string, color nui.Color, run func(string)) {
+				nui.Button(theme, label, func() nui.ButtonOptions {
+					rules.Observe()
+					return nui.ButtonOptions{Variant: nui.Outline, Color: color, Size: nui.XS, Disabled: rules.Busy()}
+				}).DimDisabled(false).OnClick(func() { run("") })
 			}
+			action(locales.RewriteRulesKeepDraft, nui.Warning, rules.AcceptConflict)
+			action(locales.RewriteRulesLoadSaved, nui.Neutral, rules.Revert)
 		})
 	})
 }
@@ -445,53 +491,62 @@ func (v *View[R, P]) FieldError(code string) string {
 }
 
 type deleteDialog struct {
-	open  bool
-	id    string
-	name  string
-	dirty bool
+	open     *ui.Signal[bool]
+	id, name string
+	dirty    bool
 }
 
 func (v *View[R, P]) askDelete() {
 	rules := v.Store()
-	rule := rules.SelectedRule()
-	if rule == nil {
+	r := rules.SelectedRule()
+	if r == nil || rules.Busy() {
 		return
 	}
-	v.remove = deleteDialog{open: true, id: rules.SelectedID, name: P(rule).RuleMeta().Name, dirty: rules.IsDirty(rules.SelectedID)}
+	d := &v.remove
+	d.id, d.name, d.dirty = rules.SelectedID, P(r).RuleMeta().Name, rules.IsDirty(rules.SelectedID)
+	d.open.Set(true)
 }
 
-func (v *View[R, P]) buildDelete(c *ui.Context, theme nui.Theme) {
-	d := &v.remove
-	if !d.open {
-		return
-	}
-	rules := v.Store()
-	busy := rules.Busy()
-	v.Dispatcher.NoteModal()
-	nui.ModalWithOptions(c.Key("delete-rule"), theme, &d.open, nui.ModalOptions{Title: locales.RewriteRulesDelete(), Width: nui.Set[float32](460), Dismissible: nui.Set(!busy), Footer: func(c *ui.Context, palette nui.Theme) {
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).OnClick(func() { d.open = false })
-			nui.Button(c.Key("confirm"), palette, locales.CommonDelete(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Error, Disabled: busy}).OnClick(func() {
-				rules.Remove(d.id, func(removed bool) {
-					if removed {
-						d.open = false
-					}
+func (v *View[R, P]) buildDelete(theme nui.Theme) {
+	rules, d := v.Store(), &v.remove
+	busy := func() bool { rules.Observe(); return rules.Busy() }
+	nui.Modal(theme, d.open, func() nui.ModalOptions {
+		return nui.ModalOptions{Title: locales.RewriteRulesDelete(), Width: nui.Set[float32](460), Dismissible: nui.Set(!busy()), Close: &nui.ButtonOptions{Disabled: busy()}, Footer: func(palette nui.Theme) {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+				nui.Button(palette, locales.CommonCancel, func() nui.ButtonOptions {
+					return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy()}
+				}).OnClick(func() { d.open.Set(false) })
+				nui.Button(palette, locales.CommonDelete, func() nui.ButtonOptions {
+					return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Error, Disabled: busy()}
+				}).OnClick(func() {
+					rules.Remove(d.id, func(removed bool) {
+						if removed {
+							d.open.Set(false)
+						}
+					})
 				})
 			})
+		}}
+	}, func(palette nui.Theme) {
+		v.Dispatcher.NoteModal()
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			ui.Text(func() string {
+				if d.dirty {
+					return locales.RewriteRulesDeleteDirty(d.name)
+				}
+				return locales.RewriteRulesDeleteConfirm(d.name)
+			}).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return palette.Get().Text }), s.Width(s.Fill))
+			v.errors(palette)
 		})
-	}}, func(palette nui.Theme) {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			message := locales.RewriteRulesDeleteConfirm(d.name)
-			if d.dirty {
-				message = locales.RewriteRulesDeleteDirty(d.name)
-			}
-			ui.Text(c, message).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Text).FillWidth()
-			if rules.Error != "" {
-				nui.Alert(c.Key("error"), palette, nui.AlertOptions{Description: rules.Error, Color: nui.Error, Variant: nui.Soft})
-			}
-			if draft := rules.SelectedDraft(); draft != nil && draft.Conflict {
-				nui.Alert(c.Key("conflict"), palette, nui.AlertOptions{Description: locales.RewriteRulesConflict(), Color: nui.Warning, Variant: nui.Soft})
-			}
-		})
+	})
+}
+
+func (v *View[R, P]) errors(theme nui.Theme) {
+	alert(theme, nui.Error, func() string { rules := v.Store(); rules.Observe(); return rules.Error })
+	alert(theme, nui.Warning, func() string {
+		if v.conflicted() {
+			return locales.RewriteRulesConflict()
+		}
+		return ""
 	})
 }

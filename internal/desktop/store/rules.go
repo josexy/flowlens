@@ -275,6 +275,7 @@ func (s *RuleStore[R, P]) FieldErrors(id string) RuleFieldErrors {
 
 // Validate checks a draft and marks it as checked.
 func (s *RuleStore[R, P]) Validate(id string) bool {
+	defer s.publish()
 	draft := s.drafts[id]
 	if draft == nil {
 		return false
@@ -393,8 +394,13 @@ func (s *RuleStore[R, P]) finishRefresh() {
 // Initialize follows changes and loads the state once.
 func (s *RuleStore[R, P]) Initialize() {
 	if s.off == nil && s.connect != nil {
+		generation := s.generation
 		s.off = s.connect.Subscribe(func(changed ruleset.Changed) {
-			s.rt.Dispatcher.Post(func() { s.handleChanged(changed.Revision) })
+			s.rt.Dispatcher.Post(func() {
+				if generation == s.generation {
+					s.handleChanged(changed.Revision)
+				}
+			})
 		})
 	}
 	if s.State.Revision < 0 && !s.refreshing {
@@ -412,6 +418,7 @@ func (s *RuleStore[R, P]) handleChanged(revision int64) {
 
 // Select shows a rule, drafting it on first use.
 func (s *RuleStore[R, P]) Select(id string) {
+	defer s.publish()
 	if s.drafts[id] == nil {
 		saved := s.savedRule(id)
 		if saved == nil {
@@ -424,6 +431,7 @@ func (s *RuleStore[R, P]) Select(id string) {
 
 // Create starts a new disabled rule.
 func (s *RuleStore[R, P]) Create(name string) {
+	defer s.publish()
 	s.draftCounter++
 	id := fmt.Sprintf("draft:%d", s.draftCounter)
 	rule := s.kind.New(name)
@@ -432,8 +440,18 @@ func (s *RuleStore[R, P]) Create(name string) {
 	s.Error = ""
 }
 
+// DraftChanged publishes in-place edits from the active editor. A
+// previous form may still be unmounting when a selection is replaced.
+func (s *RuleStore[R, P]) DraftChanged(rule *R) {
+	if rule != nil && rule == s.SelectedRule() {
+		s.Error = ""
+		s.publish()
+	}
+}
+
 // Update replaces the selected draft's content.
 func (s *RuleStore[R, P]) Update(rule R) {
+	defer s.publish()
 	if draft := s.SelectedDraft(); draft != nil && s.meta(draft.Rule).UnavailableReason == "" {
 		draft.Rule = s.CloneRule(rule)
 		s.Error = ""
@@ -442,6 +460,7 @@ func (s *RuleStore[R, P]) Update(rule R) {
 
 // Revert restores a draft's saved content.
 func (s *RuleStore[R, P]) Revert(id string) {
+	defer s.publish()
 	if id == "" {
 		id = s.SelectedID
 	}
@@ -460,6 +479,7 @@ func (s *RuleStore[R, P]) Revert(id string) {
 
 // AcceptConflict keeps a draft's edits over a change made elsewhere.
 func (s *RuleStore[R, P]) AcceptConflict(id string) {
+	defer s.publish()
 	if id == "" {
 		id = s.SelectedID
 	}
@@ -610,6 +630,7 @@ func (s *RuleStore[R, P]) SaveAll(done func(bool)) {
 
 // DiscardAll restores every dirty draft.
 func (s *RuleStore[R, P]) DiscardAll() {
+	defer s.publish()
 	for _, id := range s.DirtyIDs() {
 		if saved := s.savedRule(id); saved != nil {
 			s.setDraft(id, &RuleDraft[R]{EditorKey: s.drafts[id].EditorKey, Rule: s.CloneRule(*saved), Baseline: saved})
@@ -652,6 +673,7 @@ func (s *RuleStore[R, P]) SetRuleEnabled(id string, enabled bool, done func(bool
 
 // Reorder arranges the saved rules.
 func (s *RuleStore[R, P]) Reorder(ids []string, done func(bool)) {
+	ids = slices.Clone(ids)
 	s.mutate(RuleMutation[R]{Kind: RuleMutationReorder}, func(revision int64) (ruleset.State[R], error) {
 		return s.backend.ReorderRules(ids, revision)
 	}, nil, done)

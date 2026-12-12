@@ -3,6 +3,8 @@ package ruleview
 import (
 	"strconv"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/locales"
@@ -32,7 +34,11 @@ const ReasonUpdate = "update"
 
 // AskQuit shows the prompt, or answers it when nothing is unsaved.
 func (v *View[R, P]) AskQuit(prompt QuitPrompt) {
+	if v.prompt != nil {
+		return
+	}
 	v.prompt = &prompt
+	v.quitting.Set(true)
 	if !v.Store().HasDirtyDrafts() {
 		v.reply(DecisionSave)
 	}
@@ -51,7 +57,11 @@ func (v *View[R, P]) reply(decision QuitDecision) {
 		return
 	}
 	finish := func() {
+		if v.prompt != prompt {
+			return
+		}
 		v.prompt = nil
+		v.quitting.Set(false)
 		prompt.Respond(decision)
 	}
 	switch decision {
@@ -74,38 +84,38 @@ func (v *View[R, P]) reply(decision QuitDecision) {
 }
 
 // Overlay builds the prompt shown before quitting.
-func (v *View[R, P]) Overlay(c *ui.Context, theme nui.Theme) {
-	if v.prompt == nil {
-		return
-	}
+func (v *View[R, P]) Overlay(theme nui.Theme) {
 	rules := v.Store()
-	prompt := v.prompt
-	open := true
-	busy := rules.Busy()
-	count := strconv.Itoa(len(rules.DirtyIDs()))
-	v.Dispatcher.NoteModal()
-	nui.ModalWithOptions(c.Key(v.Kind.Key+"-quit"), theme, &open, nui.ModalOptions{Title: v.Kind.QuitTitle(), Width: nui.Set[float32](480), Dismissible: nui.Set(false), CloseButton: nui.Set(false), Footer: func(c *ui.Context, palette nui.Theme) {
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: busy}).DimDisabled(false).OnClick(func() { v.reply(DecisionCancel) })
-			nui.Button(c.Key("discard"), palette, locales.RewriteRulesDiscardContinue(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Error, Disabled: busy}).DimDisabled(false).OnClick(func() { v.reply(DecisionDiscard) })
-			nui.Button(c.Key("save"), palette, locales.RewriteRulesSaveContinue(), nui.ButtonOptions{Leading: lucide.Save(), Loading: busy}).DimDisabled(false).OnClick(func() { v.reply(DecisionSave) })
-		})
-	}}, func(palette nui.Theme) {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			message := locales.RewriteRulesQuitDirty(count)
-			if prompt.Reason == ReasonUpdate {
-				message = locales.RewriteRulesUpdateDirty(count)
-			}
-			ui.Text(c, message).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Text).FillWidth()
-			if field := v.FieldError(rules.FieldErrors(rules.SelectedID).First()); field != "" {
-				nui.Alert(c.Key("field"), palette, nui.AlertOptions{Description: field, Color: nui.Error, Variant: nui.Soft})
-			}
-			if rules.Error != "" {
-				nui.Alert(c.Key("error"), palette, nui.AlertOptions{Description: rules.Error, Color: nui.Error, Variant: nui.Soft})
-			}
-			if draft := rules.SelectedDraft(); draft != nil && draft.Conflict {
-				nui.Alert(c.Key("conflict"), palette, nui.AlertOptions{Description: locales.RewriteRulesConflict(), Color: nui.Warning, Variant: nui.Soft})
-			}
+	busy := func() bool { rules.Observe(); return rules.Busy() }
+	nui.Modal(theme, v.quitting, func() nui.ModalOptions {
+		return nui.ModalOptions{Title: v.Kind.QuitTitle(), Width: nui.Set[float32](480), Dismissible: nui.Set(false), CloseButton: nui.Set(false), Footer: func(palette nui.Theme) {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+				button := func(label func() string, decision QuitDecision, color nui.Color) {
+					nui.Button(palette, label, func() nui.ButtonOptions {
+						if decision == DecisionSave {
+							return nui.ButtonOptions{Leading: lucide.Save(), Loading: busy(), Disabled: busy()}
+						}
+						return nui.ButtonOptions{Variant: nui.Outline, Color: color, Disabled: busy()}
+					}).DimDisabled(false).OnClick(func() { v.reply(decision) })
+				}
+				button(locales.CommonCancel, DecisionCancel, nui.Neutral)
+				button(locales.RewriteRulesDiscardContinue, DecisionDiscard, nui.Error)
+				button(locales.RewriteRulesSaveContinue, DecisionSave, nui.Primary)
+			})
+		}}
+	}, func(palette nui.Theme) {
+		v.Dispatcher.NoteModal()
+		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+			ui.Text(func() string {
+				rules.Observe()
+				count := strconv.Itoa(len(rules.DirtyIDs()))
+				if v.prompt != nil && v.prompt.Reason == ReasonUpdate {
+					return locales.RewriteRulesUpdateDirty(count)
+				}
+				return locales.RewriteRulesQuitDirty(count)
+			}).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return palette.Get().Text }), s.Width(s.Fill))
+			alert(palette, nui.Error, func() string { rules.Observe(); return v.FieldError(rules.FieldErrors(rules.SelectedID).First()) })
+			v.errors(palette)
 		})
 	})
 }
