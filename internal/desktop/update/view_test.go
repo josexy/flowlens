@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -83,7 +85,7 @@ func newFixture(t *testing.T, phase appservice.UpdatePhase, mode appservice.Upda
 		},
 		Close: func() { f.closed++ },
 	}, &widgets.Notifier{})
-	f.tester = ui.NewTester(f.view.Build, 700, 900)
+	f.tester = rendertest.New(t, f.view.Build, 700, 900)
 	f.tester.SetLocale("en")
 	f.set(phase, mode)
 	return f
@@ -98,7 +100,20 @@ func (f *fixture) set(phase appservice.UpdatePhase, mode appservice.UpdateApplyM
 	} else if snapshot.Release == nil {
 		snapshot.Release = &appservice.UpdateRelease{Version: "1.1.0", Notes: "## Changes\n\nFixed [things](https://example.com/x).", PublishedAt: "2026-02-03T04:05:06Z", ReleaseURL: "https://github.com/josexy/flowlens/releases/tag/v1.1.0"}
 	}
-	f.data.Updater.Snapshot = snapshot
+	snapshot.Revision++
+	f.data.Updater.ApplySnapshot(snapshot)
+	f.settle()
+}
+
+func (f *fixture) change(edit func(*appservice.UpdateSnapshot)) {
+	next := f.data.Updater.Snapshot
+	if next.Release != nil {
+		release := *next.Release
+		next.Release = &release
+	}
+	edit(&next)
+	next.Revision++
+	f.data.Updater.ApplySnapshot(next)
 	f.settle()
 }
 
@@ -192,8 +207,9 @@ func TestManualUpdateOpensTheReleasePage(t *testing.T) {
 
 func TestUnsafeReleaseAddressIsRefused(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseAvailable, manual)
-	f.data.Updater.Snapshot.Release.ReleaseURL = "file:///etc/passwd"
-	f.settle()
+	f.change(func(s *appservice.UpdateSnapshot) {
+		s.Release.ReleaseURL = "file:///etc/passwd"
+	})
 	f.click(locales.UpdaterActionOpenRelease())
 	if len(f.opened) != 0 {
 		t.Fatal(f.opened)
@@ -208,19 +224,21 @@ func TestUnsafeReleaseAddressIsRefused(t *testing.T) {
 
 func TestEmptyNotes(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseAvailable, self)
-	release := f.data.Updater.Snapshot.Release
-	release.Notes, release.ArtifactName, release.ArtifactSize = "", "update.tar.gz", 2048
-	f.settle()
+	f.change(func(s *appservice.UpdateSnapshot) {
+		s.Release.Notes, s.Release.ArtifactName, s.Release.ArtifactSize = "", "update.tar.gz", 2048
+	})
 	f.want(locales.UpdaterReleaseNotesEmpty())
 }
 
 func TestDownloadProgress(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseInstalling, self)
-	f.data.Updater.Snapshot.Progress = &appservice.UpdateProgress{Written: 512, Total: 1024, Rate: 2048}
-	f.settle()
+	f.change(func(s *appservice.UpdateSnapshot) {
+		s.Progress = &appservice.UpdateProgress{Written: 512, Total: 1024, Rate: 2048}
+	})
 	f.want(locales.UpdaterInstallingTitle(), "50%", "512 B / 1.0 KB · 2.0 KB/s")
-	f.data.Updater.Snapshot.Progress = &appservice.UpdateProgress{Written: 512}
-	f.settle()
+	f.change(func(s *appservice.UpdateSnapshot) {
+		s.Progress = &appservice.UpdateProgress{Written: 512}
+	})
 	f.want("512 B / " + locales.UpdaterUnknownSize())
 	f.refuse("50%")
 	f.click(locales.CommonCancel())
@@ -251,10 +269,11 @@ func TestFailedCancelKeepsTheWindow(t *testing.T) {
 
 func TestFinishingCanHideButCannotCancel(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseInstalling, self)
-	f.data.Updater.Snapshot.CanCancel = false
-	f.data.Updater.Snapshot.Progress = &appservice.UpdateProgress{Written: 100, Total: 100}
-	f.data.Updater.Snapshot.RestartAfterInstall = true
-	f.settle()
+	f.change(func(s *appservice.UpdateSnapshot) {
+		s.CanCancel = false
+		s.Progress = &appservice.UpdateProgress{Written: 100, Total: 100}
+		s.RestartAfterInstall = true
+	})
 	f.want(locales.UpdaterFinishingDescription(), locales.UpdaterAutoRestartDescription())
 	f.refuse(locales.CommonCancel(), "100%", locales.UpdaterRestartAfterInstall())
 	f.click(locales.UpdaterActionBackground())
@@ -270,8 +289,9 @@ func TestRestartChoiceSurvivesWindowRecreation(t *testing.T) {
 		t.Fatal("checkbox must change persistent shared state")
 	}
 	f.click(locales.CommonClose())
+	f.tester.Close()
 	f.view = New(f.data, f.view.Host, &widgets.Notifier{})
-	f.tester = ui.NewTester(f.view.Build, 520, 520)
+	f.tester = rendertest.New(t, f.view.Build, 520, 520)
 	f.settle()
 	f.want(locales.UpdaterActionDownload())
 	f.refuse(locales.UpdaterActionInstallRestart())
@@ -305,8 +325,9 @@ func TestRetryFollowsTheFailedStage(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		f := newFixture(t, appservice.UpdatePhaseError, self)
-		f.data.Updater.Snapshot.Failure = &appservice.UpdateFailure{Stage: testCase.stage, Message: "signature does not match"}
-		f.settle()
+		f.change(func(s *appservice.UpdateSnapshot) {
+			s.Failure = &appservice.UpdateFailure{Stage: testCase.stage, Message: "signature does not match"}
+		})
 		title := locales.UpdaterErrorTitle()
 		if testCase.stage == appservice.UpdatePhaseReady {
 			title = locales.UpdaterRestartErrorTitle()
@@ -338,11 +359,33 @@ func TestPublishedAtToleratesOtherFormats(t *testing.T) {
 func TestCustomFrameDrawsWindowControls(t *testing.T) {
 	f := newFixture(t, appservice.UpdatePhaseIdle, self)
 	closes := 0
-	f.view.Host.Frame = widgets.WindowFrame{Custom: true, Title: "Update window", Close: func() { closes++ }}
+	f.tester.Close()
+	f.view.Host.Frame = widgets.WindowFrame{Custom: true, Title: func() string { return "Update window" }, Close: func() { closes++ }}
+	f.tester = rendertest.New(t, f.view.Build, 700, 900)
 	f.settle()
 	f.want("Update window")
 	f.click("Close")
 	if closes != 1 || f.closed != 0 {
 		t.Fatal(closes, f.closed)
+	}
+}
+
+func TestClosedWindowReopensAtLatestProgress(t *testing.T) {
+	f := newFixture(t, appservice.UpdatePhaseInstalling, self)
+	f.click(locales.UpdaterActionBackground())
+	f.tester.Close()
+	u := f.data.Updater
+	old := u.Snapshot
+	next := old
+	next.Revision++
+	next.Progress = &appservice.UpdateProgress{Written: 3, Total: 4}
+	u.ApplySnapshot(next)
+	u.ApplySnapshot(old)
+	f.view = New(f.data, f.view.Host, &widgets.Notifier{})
+	f.tester = rendertest.New(t, f.view.Build, 520, 520)
+	f.settle()
+	f.want("75%", locales.CommonCancel())
+	if f.backend.cancels != 0 || f.backend.downloads != 0 {
+		t.Fatal("window recreation changed the operation")
 	}
 }

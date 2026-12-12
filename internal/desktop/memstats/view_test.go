@@ -45,7 +45,7 @@ type fixture struct {
 	window  *runtimetest.Window
 	tester  *ui.Tester
 	view    *View
-	config  nui.AppConfig
+	config  *ui.Signal[nui.AppConfig]
 }
 
 // openFixture shows the section for the first time; the service answers a
@@ -68,8 +68,8 @@ func openFixture(t *testing.T, status memstatsservice.MonitoringStatus, first me
 	window.Drain()
 	config := theme.Resolve(theme.Appearance{}).Config
 	view := New(data)
-	f := &fixture{t: t, service: service, data: data, samples: samples, rt: rt, window: window, view: view, config: config}
-	f.tester = ui.NewTester(func(c *ui.Context) { view.Content(c, nui.App(c, f.config)) }, 1200, 1200)
+	f := &fixture{t: t, service: service, data: data, samples: samples, rt: rt, window: window, view: view, config: ui.NewSignalFunc(config, nil)}
+	f.tester = rendertest.New(t, func() { view.Content(theme.Begin(f.config.Get)) }, 1200, 1200)
 	f.tester.SetLocale("en")
 	f.settle()
 	return f
@@ -107,7 +107,7 @@ func (f *fixture) expand() {
 	f.click(locales.MemstatsDetails())
 	f.tester.Advance(time.Second)
 	f.settle()
-	if !f.view.detailsOpen {
+	if !f.view.detailsOpen.Peek() {
 		f.t.Fatal("details did not expand")
 	}
 }
@@ -185,7 +185,7 @@ func TestFirstViewTakesOneSampleWithoutMonitoring(t *testing.T) {
 	}
 	f.want(locales.MemstatsStart())
 	for _, width := range []int{558, 820, 1200} {
-		f.tester.SetSize(width, 900)
+		f.tester.Resize(float32(width), 900)
 		f.settle()
 	}
 	f.settle()
@@ -208,7 +208,7 @@ func TestNoDataAfterClearUntilRefreshOrStart(t *testing.T) {
 	if got := f.summaryTexts(); !slices.Equal(got, []string{locales.MemstatsMemory(), unknown, locales.MemstatsHeapInuse(), unknown}) {
 		t.Fatalf("summary without samples = %q", got)
 	}
-	f.tester.SetSize(558, 900)
+	f.tester.Resize(558, 900)
 	f.settle()
 	if got := f.service.fetches.Load(); got != 1 || len(f.data.Samples) != 0 || !f.has(locales.MemstatsNoData()) {
 		t.Fatalf("cleared section sampled on its own: fetches %d, samples %d", got, len(f.data.Samples))
@@ -264,7 +264,7 @@ func TestChartHoverShowsOneReading(t *testing.T) {
 	if !ok {
 		t.Fatal("no memory chart")
 	}
-	f.tester.Move(plot.Bounds.X+plot.Bounds.W/4, plot.Bounds.Y+plot.Bounds.H/2)
+	f.tester.MoveTo(ui.Point{X: plot.Bounds.X + plot.Bounds.W/4, Y: plot.Bounds.Y + plot.Bounds.H/2})
 	f.tester.Advance(time.Second)
 	f.settle()
 	f.want(locales.MemstatsMemory() + ": " + formatBytes(300*mib) + " · " + locales.MemstatsHeapInuse() + ": " + formatBytes(40*mib))
@@ -294,7 +294,7 @@ func TestChartValuesLeaveGapsWithoutProcessMemory(t *testing.T) {
 	if !ok {
 		t.Fatal("no memory chart")
 	}
-	f.tester.Move(plot.Bounds.X+plot.Bounds.W/2, plot.Bounds.Y+plot.Bounds.H/2)
+	f.tester.MoveTo(ui.Point{X: plot.Bounds.X + plot.Bounds.W/2, Y: plot.Bounds.Y + plot.Bounds.H/2})
 	f.tester.Advance(time.Second)
 	f.settle()
 	f.want(locales.MemstatsMemory() + ": missing · " + locales.MemstatsHeapInuse() + ": " + formatBytes(40*mib))
@@ -348,7 +348,6 @@ func TestStatusIsRestored(t *testing.T) {
 
 func TestChangingIntervalWhileRunningContinuesAtTheNewOne(t *testing.T) {
 	f := newFixture(t, memstatsservice.MonitoringStatus{Monitoring: true, IntervalMs: 2000})
-	f.view.interval = 500
 	f.data.SetInterval(500)
 	f.settle()
 	if f.data.IntervalMs != 500 || !f.data.Monitoring || len(f.service.starts) != 1 || f.service.starts[0] != 500 {
@@ -388,7 +387,7 @@ func TestSampleFillsTheMetrics(t *testing.T) {
 func TestDetailsAreCollapsedByDefault(t *testing.T) {
 	f := newFixture(t, memstatsservice.MonitoringStatus{})
 	f.emit(1_700_000_000_000)
-	if f.view.detailsOpen || f.has(locales.MemstatsHeld()) {
+	if f.view.detailsOpen.Peek() || f.has(locales.MemstatsHeld()) {
 		t.Fatalf("details are expanded by default: %v", f.tester.Texts())
 	}
 	f.want(locales.MemstatsDetails(), formatBytes(300*mib), locales.MemstatsChartTitle())
@@ -496,7 +495,7 @@ func TestSidebarSelectsTheSection(t *testing.T) {
 	config := theme.Resolve(theme.Appearance{}).Config
 	i18n.SetLocaleFunc(func() string { return "en" })
 	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
-	tester := ui.NewTester(func(c *ui.Context) { view.Sidebar(c, nui.App(c, config)) }, 300, 200)
+	tester := rendertest.New(t, func() { view.Sidebar(theme.Begin(func() nui.AppConfig { return config })) }, 300, 200)
 	tester.SetLocale("en")
 	tester.Frame()
 	if err := tester.Click(locales.MenuMemstats()); err != nil {
@@ -541,4 +540,25 @@ func TestFormatting(t *testing.T) {
 	if got := formatLastGC(memstatsservice.RuntimeMemory{LastGC: at.UnixMilli(), LastPauseNs: 57_000}); got != "2026-11-18 09:30:15.000000 · 57 μs pause" {
 		t.Fatal(got)
 	}
+}
+
+func TestQueuedSampleWaitsForReopenAndLegendTracksLocale(t *testing.T) {
+	f := newFixture(t, memstatsservice.MonitoringStatus{})
+	f.samples.Publish(sample(1000))
+	f.data.SetActive(false)
+	f.settle()
+	if len(f.data.Samples) != 0 {
+		t.Fatal("queued flush ran while hidden")
+	}
+	f.data.SetActive(true)
+	f.settle()
+	f.view.chart.SetSeriesVisible("heap", false)
+	fetches := f.service.fetches.Load()
+	f.tester.SetLocale("zh-Hans")
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	f.settle()
+	if f.view.chartLocale != "zh-Hans" || f.view.chart.SeriesVisible("heap") || len(f.data.Samples) != 1 || f.service.fetches.Load() != fetches {
+		t.Fatal("locale change reset chart or caused sampling")
+	}
+	f.want(locales.MemstatsMemory(), locales.MemstatsHeapInuse())
 }

@@ -26,13 +26,13 @@ func TestContentWidthLayoutAndSamplingSurviveResize(t *testing.T) {
 			samples := slices.Clone(f.data.Samples)
 			starts, stops, fetches := len(f.service.starts), f.service.stops, f.service.fetches.Load()
 			for _, width := range []int{558, 770, 820, 1360, 558} {
-				f.tester.SetSize(width, 768)
+				f.tester.Resize(float32(width), 768)
 				f.settle()
 				checkControls(t, f.tester, width, running)
 				if !slices.Equal(samples, f.data.Samples) || f.data.Monitoring != running || f.data.IntervalMs != 2000 || len(f.service.starts) != starts || f.service.stops != stops || f.service.fetches.Load() != fetches || f.view.chart.SeriesVisible("heap") {
 					t.Fatal("layout change reset sampling or chart visibility")
 				}
-				if !f.view.detailsOpen || !f.has(locales.MemstatsHeld()) {
+				if !f.view.detailsOpen.Peek() || !f.has(locales.MemstatsHeld()) {
 					t.Fatal("layout change collapsed Go runtime details")
 				}
 			}
@@ -47,9 +47,9 @@ func TestContentLayoutLocalesThemesAndMaximumFont(t *testing.T) {
 				f := newFixture(t, memstatsservice.MonitoringStatus{})
 				i18n.SetLocaleFunc(func() string { return language })
 				f.tester.SetLocale(language)
-				f.config = theme.Resolve(theme.Appearance{Mode: mode, AppFontSize: theme.MaxAppFontSize}).Config
+				f.config.Set(theme.Resolve(theme.Appearance{Mode: mode, AppFontSize: theme.MaxAppFontSize}).Config)
 				f.emit(1_700_000_000_000)
-				f.tester.SetSize(558, 2000)
+				f.tester.Resize(558, 2000)
 				f.tester.SetScale(1.5)
 				f.settle()
 				f.expand()
@@ -67,7 +67,7 @@ func TestContentLayoutLocalesThemesAndMaximumFont(t *testing.T) {
 						t.Fatalf("overlapping metric %q: %v / %v", pair[0], label, value)
 					}
 				}
-				f.tester.SetSize(558, 768)
+				f.tester.Resize(558, 768)
 				f.settle()
 				rendertest.SettleTheme(f.tester)
 				rendertest.Shoot(t, f.tester, "memstats-narrow-"+language+"-"+mode)
@@ -84,7 +84,7 @@ func checkControls(t *testing.T, tester *ui.Tester, width int, running bool) {
 	}
 	var boxes []ui.Rect
 	for _, label := range []string{start, locales.MemstatsInterval(), locales.CommonRefresh(), locales.CommonClear()} {
-		a, ok := tester.Access(label)
+		a, ok := tester.AccessNamed(label)
 		if !ok || a.Bounds.W <= 0 || a.Bounds.H <= 0 || a.Bounds.X < 0 || a.Bounds.X+a.Bounds.W > float32(width)+1 || a.Bounds.Y+a.Bounds.H > 200 {
 			t.Fatalf("%q outside content width %d: %+v", label, width, a)
 		}

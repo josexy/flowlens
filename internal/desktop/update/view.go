@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -94,11 +95,11 @@ func (v *View) closeWindow() {
 
 type presentation struct {
 	icon               *ui.SVG
-	color              ui.Color
+	color              s.Color
 	title, description string
 }
 
-func (v *View) status(theme nui.Theme) presentation {
+func (v *View) status(theme nui.Tokens) presentation {
 	updater := v.Data.Updater
 	switch updater.Phase() {
 	case appservice.UpdatePhaseChecking:
@@ -152,46 +153,62 @@ func progressSummary(progress *appservice.UpdateProgress) string {
 	return locales.UpdaterProgress(total, written)
 }
 
-func (v *View) downloadProgress(c *ui.Context, theme nui.Theme) {
-	progress := v.Data.Updater.Snapshot.Progress
-	known := progress != nil && progress.Total > 0
-	percent := 0.0
-	if known {
-		percent = math.Min(100, math.Max(0, float64(progress.Written)/float64(progress.Total)*100))
+func (v *View) downloadProgress(theme nui.Theme) {
+	u := v.Data.Updater
+	type reading struct {
+		summary string
+		percent float64
+		known   bool
 	}
-	ui.Column(c.Key("progress")).FillWidth().Gap(8).Children(func() {
-		nui.Progress(c.Key("bar"), theme, percent, nui.ProgressOptions{Label: locales.UpdaterDownloadProgress(), Size: nui.SM, Indeterminate: !known || !v.Data.Updater.Snapshot.CanCancel})
-		if progress != nil && v.Data.Updater.Snapshot.CanCancel {
-			ui.Row(c.Key("summary")).FillWidth().Justify(ui.SpaceBetween).Gap(16).Children(func() {
-				ui.Text(c, progressSummary(progress)).FontSize(apptheme.TextSize(c, 12)).Font(theme.MonoFont).TextColor(theme.Muted)
-				if known {
-					ui.Text(c, strconv.Itoa(int(math.Round(percent)))+"%").FontSize(apptheme.TextSize(c, 12)).Font(theme.MonoFont).TextColor(theme.Muted)
-				}
-			})
+	current := ui.NewMemo(func() reading {
+		u.Observe()
+		p := u.Snapshot.Progress
+		if p == nil || !u.Snapshot.CanCancel {
+			return reading{}
 		}
+		r := reading{summary: progressSummary(p), known: p.Total > 0}
+		if r.known {
+			r.percent = math.Min(100, math.Max(0, float64(p.Written)/float64(p.Total)*100))
+		}
+		return r
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		nui.Progress(theme, func() float64 { return current.Get().percent }, func() nui.ProgressOptions {
+			return nui.ProgressOptions{Label: locales.UpdaterDownloadProgress(), Size: nui.SM, Indeterminate: !current.Get().known}
+		})
+		ui.Show(func() bool { return current.Get().summary != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.SpaceBetween), s.Gap(16)).Children(func() {
+				font := s.Of(apptheme.FontSize(12), s.Font(func() string { return theme.Get().MonoFont }), s.TextColor(func() s.Color { return theme.Get().Muted }))
+				ui.Text(func() string { return current.Get().summary }).Style(font)
+				ui.Show(func() bool { return current.Get().known }, func() {
+					ui.Text(func() string { return strconv.Itoa(int(math.Round(current.Get().percent))) + "%" }).Style(font)
+				})
+			})
+		})
 	})
 }
 
-func (v *View) statusHeader(c *ui.Context, theme nui.Theme) {
-	status := v.status(theme)
-	ui.Row(c.Key("status")).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
-		ui.Box(c.Key("icon")).Size(48, 48).Shrink(0).Children(func() {
+func (v *View) statusHeader(theme nui.Theme) {
+	status := ui.NewMemo(func() presentation { return v.status(theme.Get()) })
+	ui.Row().Key("status").Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Start)).Children(func() {
+		ui.Box().Key("icon").Style(s.Width(48), s.Height(48), s.NoShrink(true)).Children(func() {
 			if icon := widgets.AppIcon(); icon != nil {
-				ui.Image(c.Key("image"), icon).Size(48, 48).Fit(ui.Contain)
+				ui.Image(icon).Fit(ui.Contain).Key("image").Style(s.Width(48), s.Height(48))
 			}
 		})
-		ui.Column(c.Key("text")).Grow(1).Basis(0).MinWidth(0).Gap(8).Children(func() {
-			ui.Text(c, status.title).FillWidth().FontSize(apptheme.TextSize(c, 20)).LineHeight(1.25).Bold().TextColor(theme.Text)
-			ui.Text(c, locales.UpdaterCurrentVersion(v.Data.Updater.Snapshot.CurrentVersion)).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
+		ui.Column().Key("text").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(8)).Children(func() {
+			ui.Text(func() string { return status.Get().title }).Style(s.Width(s.Fill), apptheme.FontSize(20), s.LineHeight(1.25), s.FontWeight(s.Bold), s.TextColor(func() s.Color { return theme.Get().Text }))
+			ui.Text(func() string {
+				v.Data.Updater.Observe()
+				return locales.UpdaterCurrentVersion(v.Data.Updater.Snapshot.CurrentVersion)
+			}).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
 		})
 	})
-	ui.Row(c.Key("message")).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-		ui.Icon(c, status.icon).Size(16, 16).Shrink(0).Margin(2, 0, 0, 0).TextColor(status.color)
-		ui.Text(c, status.description).Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).LineHeight(1.45).TextColor(theme.Toned)
+	ui.Row().Key("message").Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+		ui.Icon(func() *ui.SVG { return status.Get().icon }).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Margin(2, 0, 0, 0), s.TextColor(func() s.Color { return status.Get().color }))
+		ui.Text(func() string { return status.Get().description }).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), apptheme.FontSize(14), s.LineHeight(1.45), s.TextColor(func() s.Color { return theme.Get().Toned }))
 	})
-	if v.Data.Updater.Phase() == appservice.UpdatePhaseInstalling {
-		v.downloadProgress(c, theme)
-	}
+	ui.Show(func() bool { return v.Data.Updater.Phase() == appservice.UpdatePhaseInstalling }, func() { v.downloadProgress(theme) })
 }
 
 func publishedAt(value string) string {
@@ -202,24 +219,33 @@ func publishedAt(value string) string {
 	return logic.FormatDateLocal(parsed)
 }
 
-func (v *View) notes(c *ui.Context, theme nui.Theme) {
-	release := v.Data.Updater.Snapshot.Release
-	if release == nil {
-		return
-	}
-	ui.Column(c.Key("notes")).FillWidth().Gap(12).Padding(20, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(theme.Border).Children(func() {
-		ui.Row(c.Key("heading")).FillWidth().AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
-			ui.Text(c, locales.UpdaterReleaseNotes()).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Text)
-			nui.Badge(c.Key("version"), theme, "v"+release.Version, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Subtle, Size: nui.SM})
+func (v *View) notes(theme nui.Theme) {
+	// The service can clone Release on every progress event. Keep the notes mounted
+	// while its fields are unchanged so scrolling and selection survive.
+	ui.DynamicOn(func() appservice.UpdateRelease {
+		v.Data.Updater.Observe()
+		if r := v.Data.Updater.Snapshot.Release; r != nil {
+			return *r
+		}
+		return appservice.UpdateRelease{}
+	}, func(release appservice.UpdateRelease) {
+		if release == (appservice.UpdateRelease{}) {
+			return
+		}
+		ui.Column().Key("notes").Style(s.Width(s.Fill), s.Gap(12), s.Padding(20, 0, 0, 0), s.BorderColor(func() s.Color { return theme.Get().Border }), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Row().Key("heading").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+				ui.Text(locales.UpdaterReleaseNotes).Style(apptheme.FontSize(14), s.FontWeight(s.Bold), s.TextColor(func() s.Color { return theme.Get().Text }))
+				nui.Badge(theme, "v"+release.Version, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Subtle, Size: nui.SM})
+			})
+			if release.PublishedAt != "" {
+				ui.Text(func() string { return locales.UpdaterPublishedAt() + ": " + publishedAt(release.PublishedAt) }).Style(s.Width(s.Fill), apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
+			}
+			if release.Notes == "" {
+				ui.Text(locales.UpdaterReleaseNotesEmpty).Style(s.Width(s.Fill), apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
+			} else {
+				markdown.View(release.Notes, &markdown.Options{OnLink: v.openLink})
+			}
 		})
-		if release.PublishedAt != "" {
-			ui.Text(c, locales.UpdaterPublishedAt()+": "+publishedAt(release.PublishedAt)).FillWidth().FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
-		}
-		if release.Notes == "" {
-			ui.Text(c, locales.UpdaterReleaseNotesEmpty()).FillWidth().FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-		} else {
-			markdown.View(c.Key("markdown"), release.Notes, &markdown.Options{OnLink: v.openLink})
-		}
 	})
 }
 
@@ -229,77 +255,93 @@ func (v *View) canInstall() bool {
 		(u.Phase() == appservice.UpdatePhaseError && u.Snapshot.Failure != nil && u.Snapshot.Failure.Stage == appservice.UpdatePhaseInstalling))
 }
 
-func (v *View) footer(c *ui.Context, theme nui.Theme) {
+func (v *View) footer(theme nui.Theme) {
 	u := v.Data.Updater
-	ui.Column(c.Key("footer")).FillWidth().Shrink(0).Gap(16).Padding(16, 24).Background(theme.Background).BorderWidth(1, 0, 0, 0).BorderColor(theme.Border).Children(func() {
-		if v.canInstall() {
-			nui.Checkbox(c.Key("restart-choice"), theme, &u.RestartAfterInstall, nui.CheckboxOptions{
-				Label: locales.UpdaterRestartAfterInstall(), Description: locales.UpdaterRestartAfterInstallHint(), Disabled: u.ActionPending,
+	ui.Column().Key("footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(16), s.Padding(16, 24), s.Background(func() s.Color { return theme.Get().Background }), s.BorderColor(func() s.Color { return theme.Get().Border }), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Show(v.canInstall, func() {
+			choice := widgets.EditValue(func() bool { u.Observe(); return u.RestartAfterInstall }, u.SetRestartAfterInstall)
+			nui.Checkbox(theme, choice, func() nui.CheckboxOptions {
+				u.Observe()
+				return nui.CheckboxOptions{Label: locales.UpdaterRestartAfterInstall(), Description: locales.UpdaterRestartAfterInstallHint(), Disabled: u.ActionPending}
 			})
-		} else if u.Phase() == appservice.UpdatePhaseInstalling {
-			message := locales.UpdaterManualRestartDescription()
-			if u.Snapshot.RestartAfterInstall {
-				message = locales.UpdaterAutoRestartDescription()
-			}
-			ui.Text(c, message).FillWidth().FontSize(apptheme.TextSize(c, 12)).LineHeight(1.4).TextColor(theme.Muted)
-		}
-		ui.Row(c.Key("actions")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			label := locales.CommonClose()
-			if u.Busy() {
-				label = locales.UpdaterActionBackground()
-			} else if u.Phase() == appservice.UpdatePhaseReady {
-				label = locales.UpdaterActionLater()
-			}
-			nui.Button(c.Key("close"), theme, label, nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral}).OnClick(v.closeWindow)
-			ui.Spacer(c)
-			v.footerActions(c, theme)
+		})
+		ui.Show(func() bool { return u.Phase() == appservice.UpdatePhaseInstalling }, func() {
+			ui.Text(func() string {
+				u.Observe()
+				if u.Snapshot.RestartAfterInstall {
+					return locales.UpdaterAutoRestartDescription()
+				}
+				return locales.UpdaterManualRestartDescription()
+			}).Style(s.Width(s.Fill), apptheme.FontSize(12), s.LineHeight(1.4), s.TextColor(func() s.Color { return theme.Get().Muted }))
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			nui.Button(theme, func() string {
+				if u.Busy() {
+					return locales.UpdaterActionBackground()
+				}
+				if u.Phase() == appservice.UpdatePhaseReady {
+					return locales.UpdaterActionLater()
+				}
+				return locales.CommonClose()
+			}, nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral}).OnClick(v.closeWindow)
+			ui.Spacer()
+			v.footerActions(theme)
 		})
 	})
 }
 
-func (v *View) footerActions(c *ui.Context, theme nui.Theme) {
+func (v *View) footerActions(theme nui.Theme) {
 	u := v.Data.Updater
-	if u.Snapshot.CanCancel {
-		nui.Button(c.Key("cancel"), theme, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Loading: u.ActionPending}).OnClick(func() { u.Cancel(v.report) })
-		return
-	}
-	var label string
-	var icon *ui.SVG
-	switch u.Phase() {
-	case appservice.UpdatePhaseAvailable:
-		if u.SelfUpdate() {
-			label, icon = locales.UpdaterActionDownload(), lucide.Download()
-			if u.RestartAfterInstall {
-				label = locales.UpdaterActionInstallRestart()
-			}
-		} else {
-			label, icon = locales.UpdaterActionOpenRelease(), lucide.ExternalLink()
+	ui.Show(func() bool { u.Observe(); return u.Snapshot.CanCancel }, func() {
+		nui.Button(theme, locales.CommonCancel, func() nui.ButtonOptions {
+			u.Observe()
+			return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Loading: u.ActionPending, Disabled: u.ActionPending}
+		}).OnClick(func() { u.Cancel(v.report) })
+	}, func() {
+		type action struct {
+			label string
+			icon  *ui.SVG
 		}
-	case appservice.UpdatePhaseReady:
-		label, icon = locales.UpdaterActionRestart(), lucide.Power()
-	case appservice.UpdatePhaseError:
-		label, icon = locales.UpdaterActionRetry(), lucide.RefreshCw()
-	case appservice.UpdatePhaseIdle, appservice.UpdatePhaseUpToDate:
-		label, icon = locales.UpdaterActionCheck(), lucide.Search()
-	}
-	if label != "" {
-		nui.Button(c.Key("primary"), theme, label, nui.ButtonOptions{Leading: icon, Loading: u.ActionPending, Disabled: u.ActionPending}).OnClick(v.runPrimary)
-	}
+		primary := ui.NewMemo(func() action {
+			switch u.Phase() {
+			case appservice.UpdatePhaseAvailable:
+				if !u.SelfUpdate() {
+					return action{locales.UpdaterActionOpenRelease(), lucide.ExternalLink()}
+				}
+				if u.RestartAfterInstall {
+					return action{locales.UpdaterActionInstallRestart(), lucide.Download()}
+				}
+				return action{locales.UpdaterActionDownload(), lucide.Download()}
+			case appservice.UpdatePhaseReady:
+				return action{locales.UpdaterActionRestart(), lucide.Power()}
+			case appservice.UpdatePhaseError:
+				return action{locales.UpdaterActionRetry(), lucide.RefreshCw()}
+			case appservice.UpdatePhaseIdle, appservice.UpdatePhaseUpToDate:
+				return action{locales.UpdaterActionCheck(), lucide.Search()}
+			}
+			return action{}
+		})
+		ui.Show(func() bool { return primary.Get().label != "" }, func() {
+			nui.Button(theme, func() string { return primary.Get().label }, func() nui.ButtonOptions {
+				u.Observe()
+				return nui.ButtonOptions{Leading: primary.Get().icon, Loading: u.ActionPending, Disabled: u.ActionPending}
+			}).OnClick(v.runPrimary)
+		})
+	})
 }
 
 // Build shows the window. Operations belong to the service, not this view.
-func (v *View) Build(c *ui.Context) {
-	theme := apptheme.Begin(c, v.Data.Settings.Theme().Config)
-	ui.Column(c.Key("update")).Fill().Background(theme.Background).Children(func() {
-		v.Host.Frame.Build(c, theme)
-		ui.Scroll(c.Key("scroll")).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-			ui.Column(c.Key("content")).FillWidth().MaxWidth(760).Margin(0, ui.Auto, 0, ui.Auto).Gap(20).Padding(24).Children(func() {
-				v.statusHeader(c, theme)
-				v.notes(c, theme)
+func (v *View) Build() {
+	theme := apptheme.Begin(func() nui.AppConfig { return v.Data.Settings.Theme().Config })
+	ui.Column().Key("update").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+		v.Host.Frame.Build(theme)
+		ui.ScrollView().Key("scroll").Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+			ui.Column().Key("content").Style(s.Width(s.Fill), s.MaxWidth(760), s.Margin(0, s.AutoMargin, 0, s.AutoMargin), s.Gap(20), s.Padding(24)).Children(func() {
+				v.statusHeader(theme)
+				v.notes(theme)
 			})
 		})
-		v.footer(c, theme)
+		v.footer(theme)
 	})
-	v.Notifier.Show(c, theme)
-	widgets.ToastViewport(c, theme)
+	v.Notifier.Show(theme)
 }
