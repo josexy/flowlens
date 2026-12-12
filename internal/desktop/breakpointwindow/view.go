@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
@@ -32,24 +34,19 @@ type View struct {
 	PickFile func() (string, error)
 	// ResolveFile reads the facts of a chosen body file.
 	ResolveFile    func(path string) (*logic.RequestFileValue, error)
-	Now            time.Time
-	selected       uint64
-	tab            string
+	now            *ui.Signal[time.Time]
+	tickGeneration uint64
+	tab            *ui.Signal[string]
 	code           *widgets.CodeView
-	codePlain      bool // code holds text too large to highlight, checked per edit
-	locked         bool
-	bodyRevision   uint64
-	queueWidth     float32
-	status         widgets.SelectState[int]
-	method         widgets.SelectState[string]
-	bodyType       widgets.SelectState[breakpointservice.BodyKind]
-	list           ui.ListState
-	active, prompt bool
+	codePlain      bool
+	queueWidth     *ui.Signal[float32]
+	active         bool
+	prompt         *ui.Signal[bool]
 	quit           func(bool)
 }
 
 func New(data *store.Store) *View {
-	return &View{Data: data, Now: time.Now(), tab: "headers", queueWidth: 290}
+	return &View{Data: data, now: ui.NewSignal(time.Now()), tab: ui.NewSignal("headers"), queueWidth: ui.NewSignal[float32](290), prompt: ui.NewSignal(false)}
 }
 
 // SetActive runs the elapsed-time ticker only while visible with waiting work.
@@ -58,12 +55,19 @@ func (v *View) SetActive(active bool) {
 		return
 	}
 	v.active = active
+	v.tickGeneration++
 	jobs, dispatcher := v.Data.Runtime.Jobs, v.Data.Runtime.Dispatcher
 	if !active {
 		jobs.Cancel("breakpoint-window:ticker")
 		return
 	}
-	tick := func() { v.Now = time.Now() }
+	generation := v.tickGeneration
+	tick := func() {
+		if v.active && generation == v.tickGeneration {
+			v.now.Set(time.Now())
+		}
+	}
+	tick()
 	runtime.Run(jobs, "breakpoint-window:ticker", func(ctx context.Context) (bool, error) {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -78,230 +82,286 @@ func (v *View) SetActive(active bool) {
 	}, nil)
 }
 func (v *View) ResetBody() {
-	v.code, v.selected = nil, 0
+	v.code = nil
 	v.Data.Runtime.Jobs.Cancel("breakpoint-window:file")
 }
-func (v *View) Cleanup()                { v.SetActive(false); v.ResetBody() }
-func (v *View) AskClose()               { v.prompt = true; v.quit = nil }
-func (v *View) AskQuit(done func(bool)) { v.prompt = true; v.quit = done }
-func (v *View) PromptPending() bool     { return v.prompt }
+func (v *View) Cleanup() { v.SetActive(false); v.ResetBody(); v.quit = nil; v.prompt.Set(false) }
+func (v *View) AskClose() {
+	if !v.PromptPending() {
+		v.quit = nil
+		v.prompt.Set(true)
+	}
+}
+func (v *View) AskQuit(done func(bool)) { v.quit = done; v.prompt.Set(true); v.prompt.Notify() }
+func (v *View) PromptPending() bool     { return v.prompt.Peek() }
 
-func (v *View) Build(c *ui.Context) {
-	theme := apptheme.Begin(c, v.Data.Settings.Theme().Config)
+func (v *View) Build() {
+	theme := apptheme.Begin(func() nui.AppConfig { return v.Data.Settings.Theme().Config })
 	queue := v.Data.BreakpointQueue
-	if v.selected != queue.SelectedID {
+	ui.OnCleanup(v.Cleanup)
+	ui.Watch(queue.Selected, func(_, _ *store.BreakpointMessageDraft) {
 		v.ResetBody()
-		v.selected = queue.SelectedID
-		v.tab = "headers"
-		v.status, v.method = widgets.SelectState[int]{}, widgets.SelectState[string]{}
-	}
-	ui.Column(c.Key("breakpoint-window")).Fill().Background(theme.Background).Children(func() {
-		v.Frame.Build(c, theme)
-		nui.Splitter(c.Key("panes"), theme, &v.queueWidth, nui.SplitterOptions{
-			Min: nui.Set[float32](220), Max: nui.Set[float32](420),
-		}, func() {
-			ui.Column(c.Key("queue")).Fill().MinWidth(0).MinHeight(0).Children(func() {
-				v.waiting(c, theme)
-				v.queueStatus(c, theme)
+		v.tab.Set("headers")
+	})
+	ui.Watch(func() bool { queue.Observe(); return len(queue.Items) == 0 }, func(empty, _ bool) {
+		if empty {
+			v.SetActive(false)
+		}
+	})
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+		v.Frame.Build(theme)
+		nui.Splitter(theme, v.queueWidth, nui.SplitterOptions{Min: nui.Set[float32](220), Max: nui.Set[float32](420)}, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+				v.waiting(theme)
+				v.queueStatus(theme)
 			})
 		}, func() {
-			ui.Column(c.Key("editor")).Fill().MinWidth(0).MinHeight(0).Children(func() { v.editor(c, theme) })
-		}).FillWidth().Grow(1).Basis(0).MinHeight(0)
-	})
-	v.dialog(c, theme)
-	v.Notifier.Show(c, theme)
-	nui.ToastViewport(c, theme, nui.ToastViewportOptions{Limit: 3})
-}
-
-func (v *View) waiting(c *ui.Context, theme nui.Theme) {
-	queue := v.Data.BreakpointQueue
-	ui.List(c.Key("waiting"), &v.list, len(queue.Items)).FillWidth().Grow(1).Basis(0).MinHeight(0).ItemKey(func(i int) any { return queue.Items[i].PauseID }).Rows(func(row ui.ListRow) {
-		item := queue.Items[row.Index]
-		selected := queue.SelectedID == item.PauseID
-		background, indicator := theme.Background, ui.Transparent
-		if selected {
-			background, indicator = theme.Primary.Alpha(0.12).Over(theme.Background), theme.Primary
-		} else if row.Hovered() {
-			background = theme.MutedBackground
-		}
-		ui.ButtonBase(row.Context.Key(item.PauseID)).Column().AlignItems(ui.Stretch).Justify(ui.Start).FillWidth().Padding(10, 10, 10, 8).Gap(7).
-			Background(background).BorderWidth(0, 0, 0, 3).BorderColor(indicator).AccessSelected(selected).
-			Label(item.Method + " " + item.URL).OnClick(func() { queue.Select(item.PauseID) }).Children(func() {
-			ui.Row(c.Key("url")).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-				icon, color := lucide.ArrowUp(), theme.Success
-				if item.Phase == breakpointservice.Response {
-					icon, color = lucide.ArrowDown(), theme.Info
-				}
-				ui.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(color)
-				ui.Text(c, item.URL).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Text)
-			})
-			ui.Row(c.Key("rule")).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, fmt.Sprintf("%s · %d/%d", item.RuleName, item.RuleIndex, item.RuleCount)).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 11)).TextColor(theme.Muted)
-				elapsed := logic.FormatElapsedMicros(v.Now.UnixMicro() - item.StartedAtMicros)
-				ui.Text(c, elapsed).Shrink(0).FontSize(apptheme.TextSize(c, 11)).TextColor(theme.Muted)
-			})
-		})
-	})
-}
-
-func (v *View) queueStatus(c *ui.Context, theme nui.Theme) {
-	queue := v.Data.BreakpointQueue
-	ui.Row(c.Key("queue-status")).FillWidth().Shrink(0).Padding(4, 6).Gap(4).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(theme.Border).Children(func() {
-		color := theme.Muted
-		full := queue.CapacityWarning || len(queue.Items) >= breakpointservice.MaxPausedExchanges
-		if full {
-			color = theme.Warning
-		}
-		count := ui.Text(c, locales.BreakpointsWaiting(strconv.Itoa(len(queue.Items)))).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 11)).TextColor(color)
-		if full {
-			nui.Tooltip(c, theme, count, locales.BreakpointsQueueFull(), nui.TooltipOptions{})
-		}
-		disabled := len(queue.Items) == 0 || queue.BulkBusy
-		nui.Button(c.Key("execute-all"), theme, locales.BreakpointsExecuteAll(), nui.ButtonOptions{Size: nui.XS, Variant: nui.Ghost, Disabled: disabled}).Shrink(0).OnClick(func() { queue.ResolveAll(breakpointservice.Execute, nil) })
-		nui.Button(c.Key("abort-all"), theme, locales.BreakpointsAbortAll(), nui.ButtonOptions{Size: nui.XS, Color: nui.Error, Variant: nui.Ghost, Disabled: disabled}).Shrink(0).OnClick(func() { queue.ResolveAll(breakpointservice.Abort, nil) })
-	})
-}
-
-func (v *View) editor(c *ui.Context, theme nui.Theme) {
-	queue := v.Data.BreakpointQueue
-	d := queue.Selected()
-	if d == nil {
-		ui.Column(c.Key("empty")).Fill().Center().Children(func() {
-			widgets.EmptyState(c, theme, nui.EmptyOptions{Title: locales.BreakpointsEmptyQueue()})
-		})
-		return
-	}
-	busy := d.Resolving || queue.BulkBusy
-	request := d.Original.Phase == breakpointservice.Request
-	if request {
-		d.SyncTarget()
-	}
-	ui.Row(c.Key("request-line")).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(6).Padding(4, 8).Background(theme.MutedBackground).BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
-		widgets.RequestLineBox(c, theme, "url-group").Grow(1).Basis(0).MinWidth(0).Height(max(32, apptheme.TextSize(c, 14)*1.5+8)).Children(func() {
-			if request {
-				widgets.MethodSelect(c, theme, &d.Method, &v.method, methodOptions(d.Original.Method), busy || d.Original.Method == "HEAD")
-				v.target(c, theme, d, busy)
-			} else {
-				options := v.status.Prepare(strconv.Itoa(d.Original.StatusCode), func() []nui.Option[int] { return statusOptions(d.Original.StatusCode) })
-				ui.Box(c.Key("status-group")).Width(80).Shrink(0).FillHeight().Background(theme.MutedBackground).BorderWidth(0, 1, 0, 0).BorderColor(theme.Border).Children(func() {
-					nui.Select(c.Key("status"), theme, &d.StatusCode, options, nui.SelectOptions{
-						Label: locales.DetailStatusCode(), Size: nui.SM, Variant: nui.Ghost, Color: nui.Neutral, Disabled: busy,
-						UI: nui.Styles{nui.Root: {Radius: nui.Set[float32](0), FontSize: nui.Set(apptheme.TextSize(c, 13)), Weight: nui.Set(600), Foreground: nui.Set(theme.Text)}},
-					}).Fill()
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+				ui.DynamicOn(queue.Selected, func(d *store.BreakpointMessageDraft) {
+					if d == nil {
+						widgets.EmptyState(theme, func() nui.EmptyOptions { return nui.EmptyOptions{Title: locales.BreakpointsEmptyQueue()} })
+						return
+					}
+					v.editor(theme, d)
 				})
-				ui.Box(c.Key("url")).Grow(1).Basis(0).MinWidth(0).PaddingX(8).Children(func() { highlightedURL(c, theme, d.Original.URL) })
+			})
+		}).Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0))
+	})
+	v.dialog(theme)
+	v.Notifier.Show(theme)
+}
+
+func (v *View) waiting(theme nui.Theme) {
+	queue := v.Data.BreakpointQueue
+	type summary struct {
+		id              uint64
+		name, url, rule string
+		response        bool
+		start           int64
+	}
+	items := ui.NewMemoFunc(func() []summary {
+		queue.Observe()
+		out := make([]summary, len(queue.Items))
+		for i, item := range queue.Items {
+			out[i] = summary{item.PauseID, item.Method + " " + item.URL, item.URL, fmt.Sprintf("%s · %d/%d", item.RuleName, item.RuleIndex, item.RuleCount), item.Phase == breakpointservice.Response, item.StartedAtMicros}
+		}
+		return out
+	}, slices.Equal[[]summary])
+	ui.List(items, func(item summary) uint64 { return item.id }, func(item summary, _ ui.ListRow) {
+		selected := func() bool { queue.Observe(); return queue.SelectedID == item.id }
+		ui.ButtonBase().Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(s.Fill), s.Padding(10, 10, 10, 8), s.Gap(7), s.BorderWidth(0, 0, 0, 3), s.Dynamic(func() s.Attr {
+			t := theme.Get()
+			if selected() {
+				return s.Of(s.Background(t.Primary.Alpha(.12).Over(t.Background)), s.BorderColor(t.Primary))
+			}
+			return s.Of(s.Background(t.Background), s.BorderColor(s.Transparent), s.Hover(s.Background(t.MutedBackground)))
+		})).AccessSelected(selected).Label(item.name).OnClick(func() { queue.Select(item.id) }).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+				icon := lucide.ArrowUp()
+				if item.response {
+					icon = lucide.ArrowDown()
+				}
+				ui.Icon(icon).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(func() s.Color {
+					if item.response {
+						return theme.Get().Info
+					}
+					return theme.Get().Success
+				}))
+				ui.Text(item.url).Style(s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0), apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Text }))
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+				muted := s.TextColor(func() s.Color { return theme.Get().Muted })
+				ui.Text(item.rule).Style(s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0), apptheme.FontSize(11), muted)
+				ui.Text(func() string { return logic.FormatElapsedMicros(v.now.Get().UnixMicro() - item.start) }).Style(s.NoShrink(true), apptheme.FontSize(11), muted)
+			})
+		})
+	}).Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0))
+}
+
+func (v *View) queueStatus(theme nui.Theme) {
+	queue := v.Data.BreakpointQueue
+	full := func() bool {
+		queue.Observe()
+		return queue.CapacityWarning || len(queue.Items) >= breakpointservice.MaxPausedExchanges
+	}
+	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 6), s.Gap(4), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
+		count := ui.Text(func() string { queue.Observe(); return locales.BreakpointsWaiting(strconv.Itoa(len(queue.Items))) }).Style(s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0), apptheme.FontSize(11), s.TextColor(func() s.Color {
+			if full() {
+				return theme.Get().Warning
+			}
+			return theme.Get().Muted
+		}))
+		nui.Tooltip(theme, count, locales.BreakpointsQueueFull, func() nui.TooltipOptions { return nui.TooltipOptions{Disabled: !full()} })
+		bulk := func(label func() string, color nui.Color, action breakpointservice.Action) {
+			nui.Button(theme, label, func() nui.ButtonOptions {
+				queue.Observe()
+				return nui.ButtonOptions{Size: nui.XS, Variant: nui.Ghost, Color: color, Disabled: len(queue.Items) == 0 || queue.BulkBusy}
+			}).Style(s.NoShrink(true)).OnClick(func() { queue.ResolveAll(action, nil) })
+		}
+		bulk(locales.BreakpointsExecuteAll, nui.Primary, breakpointservice.Execute)
+		bulk(locales.BreakpointsAbortAll, nui.Error, breakpointservice.Abort)
+	})
+}
+
+func field[T comparable](d *store.BreakpointMessageDraft, value *T) *ui.Signal[T] {
+	return widgets.EditValue(func() T { d.Observe(); return *value }, func(next T) { *value = next; d.Edited() })
+}
+
+func (v *View) editor(theme nui.Theme, d *store.BreakpointMessageDraft) {
+	c := ui.Current()
+	queue := v.Data.BreakpointQueue
+	busy := func() bool { d.Observe(); queue.Observe(); return d.Resolving || queue.BulkBusy }
+	type document struct {
+		revision uint64
+		locked   bool
+	}
+	ui.Watch(func() document { d.Observe(); return document{d.BodyRevision, d.BodyLocked()} }, func(next, prior document) {
+		if next != prior {
+			v.ResetBody()
+		}
+	})
+	request := d.Original.Phase == breakpointservice.Request
+	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(6), s.Padding(4, 8), s.Background(func() s.Color { return theme.Get().MutedBackground }), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
+		widgets.RequestLineBox(theme).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(func() float32 { return max(32, apptheme.TextSize(c, 14)*1.5+8) })).Children(func() {
+			if request {
+				widgets.MethodSelect(theme, field(d, &d.Method), methodOptions(d.Original.Method), func() bool { return busy() || d.Original.Method == "HEAD" })
+				v.target(theme, d, busy)
+			} else {
+				ui.Box().Style(s.Width(80), s.NoShrink(true), s.Height(s.Fill), s.Background(func() s.Color { return theme.Get().MutedBackground }), s.BorderWidth(0, 1, 0, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
+					nui.Select(theme, field(d, &d.StatusCode), statusOptions(d.Original.StatusCode), func() nui.SelectOptions {
+						return nui.SelectOptions{Label: locales.DetailStatusCode(), Size: nui.SM, Variant: nui.Ghost, Color: nui.Neutral, Disabled: busy(),
+							Decoration: nui.Decoration{Slots: nui.Slots{nui.Root: s.Of(s.Radius(0), s.FontSize(apptheme.TextSize(c, 13)), s.FontWeight(600), s.TextColor(theme.Get().Text))}}}
+					}).Style(s.Width(s.Fill), s.Height(s.Fill))
+				})
+				ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(0, 8)).Children(func() { highlightedURL(theme, d.Original.URL) })
 			}
 			if d.Original.OriginalURL != d.Original.URL {
-				nui.Badge(c, theme, locales.BreakpointsRewritten(), nui.BadgeOptions{Color: nui.Info, Variant: nui.Soft, Size: nui.XS}).Shrink(0)
+				nui.Badge(theme, locales.BreakpointsRewritten, nui.BadgeOptions{Color: nui.Info, Variant: nui.Soft, Size: nui.XS}).Style(s.NoShrink(true))
 			}
 		})
-		nui.Button(c.Key("execute"), theme, locales.BreakpointsExecute(), nui.ButtonOptions{Size: nui.SM, Leading: lucide.Play(), Disabled: busy, Loading: d.Resolving}).Shrink(0).OnClick(func() { queue.Resolve(breakpointservice.Execute) })
-		skip := nui.Button(c.Key("skip"), theme, locales.BreakpointsExecuteSkip(), nui.ButtonOptions{Size: nui.SM, Disabled: busy, Color: nui.Neutral, Variant: nui.Outline}).Shrink(0).OnClick(func() { queue.Resolve(breakpointservice.ExecuteSkipRemaining) })
-		nui.Tooltip(c, theme, skip, locales.BreakpointsExecuteSkipHint(), nui.TooltipOptions{})
-		nui.Button(c.Key("abort"), theme, locales.BreakpointsAbort(), nui.ButtonOptions{Size: nui.SM, Leading: lucide.Ban(), Disabled: busy, Color: nui.Error, Variant: nui.Outline}).Shrink(0).OnClick(func() { queue.Resolve(breakpointservice.Abort) })
-	})
-	// The text editor survives body type switches, but not a revert or a
-	// change in whether the body can be replaced.
-	if v.locked != d.BodyLocked() || v.bodyRevision != d.BodyRevision {
-		v.code = nil
-		v.locked, v.bodyRevision = d.BodyLocked(), d.BodyRevision
-	}
-	if d.Error != "" || queue.Error != "" {
-		ui.Column(c.Key("errors")).FillWidth().Padding(6, 8).Gap(4).Children(func() {
-			if d.Error != "" {
-				nui.Alert(c.Key("error"), theme, nui.AlertOptions{Description: d.Error, Color: nui.Error})
-			}
-			if queue.Error != "" {
-				nui.Alert(c.Key("queue-error"), theme, nui.AlertOptions{Description: queue.Error, Color: nui.Error})
-			}
-		})
-	}
-	headerTitle, headerTab, bodyTitle := locales.RewriteRulesRequestHeaders(), locales.DetailRequestHeaders(), locales.DetailRequestBody()
-	if d.Original.Phase == breakpointservice.Response {
-		headerTitle, headerTab, bodyTitle = locales.RewriteRulesResponseHeaders(), locales.DetailResponseHeaders(), locales.DetailResponseBody()
-	}
-	if bodyMarked(d) {
-		bodyTitle += " •"
-	}
-	tabs := []nui.TabItem{{ID: "headers", Label: fmt.Sprintf("%s(%d)", headerTab, len(d.HeaderRows))}, {ID: "body", Label: bodyTitle}}
-	if d.Original.Phase == breakpointservice.Request {
-		tabs = append([]nui.TabItem{{ID: "query", Label: fmt.Sprintf("%s(%d)", locales.DetailQuery(), len(d.QueryRows))}}, tabs...)
-	} else {
-		tabs = append(tabs, nui.TabItem{ID: "original", Label: locales.BreakpointsOriginalRequest()})
-	}
-	widgets.TabStrip(c.Key("tabs"), theme, &v.tab, tabs, widgets.TabStripOptions{})
-	ui.Column(c.Key(v.tab)).FillWidth().Grow(1).Basis(0).MinHeight(0).Disabled(busy).Children(func() {
-		switch v.tab {
-		case "query":
-			v.query(c, theme, d)
-		case "headers":
-			v.headers(c, theme, d, headerTitle)
-		case "body":
-			v.body(c, theme, d, busy)
-		case "original":
-			v.originalRequest(c, theme, d)
+		decide := func(label func() string, action breakpointservice.Action, icon *ui.SVG, color nui.Color, variant nui.Variant) ui.Element {
+			return nui.Button(theme, label, func() nui.ButtonOptions {
+				return nui.ButtonOptions{Size: nui.SM, Leading: icon, Color: color, Variant: variant, Disabled: busy(), Loading: action == breakpointservice.Execute && d.Resolving}
+			}).Style(s.NoShrink(true)).OnClick(func() {
+				if queue.Selected() == d {
+					queue.Resolve(action)
+				}
+			})
 		}
+		decide(locales.BreakpointsExecute, breakpointservice.Execute, lucide.Play(), nui.Primary, nui.Solid)
+		skip := decide(locales.BreakpointsExecuteSkip, breakpointservice.ExecuteSkipRemaining, nil, nui.Neutral, nui.Outline)
+		nui.Tooltip(theme, skip, locales.BreakpointsExecuteSkipHint, nui.TooltipOptions{})
+		decide(locales.BreakpointsAbort, breakpointservice.Abort, lucide.Ban(), nui.Error, nui.Outline)
 	})
-	ui.Row(c.Key("statusbar")).FillWidth().Shrink(0).Padding(4, 8).Gap(6).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(theme.Border).Children(func() {
-		ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(theme.Success)
-		status := fmt.Sprintf("%s · %s (%d/%d) · %s", locales.BreakpointsPaused(), d.Original.RuleName, d.Original.RuleIndex, d.Original.RuleCount, d.Original.Protocol)
-		ui.Text(c, status).Grow(1).Basis(0).MinWidth(0).SingleLine().FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
+	for _, message := range []func() string{func() string { d.Observe(); return d.Error }, func() string { queue.Observe(); return queue.Error }} {
+		ui.Show(func() bool { return message() != "" }, func() {
+			nui.Alert(theme, func() nui.AlertOptions { return nui.AlertOptions{Description: message(), Color: nui.Error} }).Style(s.Width(s.Fill), s.NoShrink(true))
+		})
+	}
+	headerTitle, headerTab, bodyTitle := locales.RewriteRulesRequestHeaders, locales.DetailRequestHeaders, locales.DetailRequestBody
+	if !request {
+		headerTitle, headerTab, bodyTitle = locales.RewriteRulesResponseHeaders, locales.DetailResponseHeaders, locales.DetailResponseBody
+	}
+	widgets.TabStrip(theme, v.tab, func() []nui.TabItem {
+		d.Observe()
+		body := bodyTitle()
+		if bodyMarked(d) {
+			body += " •"
+		}
+		tabs := []nui.TabItem{{ID: "headers", Label: fmt.Sprintf("%s(%d)", headerTab(), len(d.HeaderRows))}, {ID: "body", Label: body}}
+		if request {
+			return append([]nui.TabItem{{ID: "query", Label: fmt.Sprintf("%s(%d)", locales.DetailQuery(), len(d.QueryRows))}}, tabs...)
+		}
+		return append(tabs, nui.TabItem{ID: "original", Label: locales.BreakpointsOriginalRequest()})
+	}, widgets.TabStripOptions{})
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Disabled(busy).Children(func() {
+		ui.DynamicOn(v.tab.Get, func(tab string) {
+			switch tab {
+			case "query":
+				v.query(theme, d)
+			case "headers":
+				v.headers(theme, d, headerTitle)
+			case "body":
+				v.body(theme, d, busy)
+			case "original":
+				v.originalRequest(theme, d)
+			}
+		})
+	})
+	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(4, 8), s.Gap(6), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
+		ui.Box().Style(s.Width(6), s.Height(6), s.NoShrink(true), s.Radius(3), s.Background(func() s.Color { return theme.Get().Success }))
+		ui.Text(func() string {
+			return fmt.Sprintf("%s · %s (%d/%d) · %s", locales.BreakpointsPaused(), d.Original.RuleName, d.Original.RuleIndex, d.Original.RuleCount, d.Original.Protocol)
+		}).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.SingleLine(true), apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
 		if strings.HasPrefix(d.Original.Protocol, "HTTP/1") {
-			iconAction(c, theme, "http1-note", lucide.Info(), locales.BreakpointsHTTP1Note(), false, nil)
+			iconAction(theme, lucide.Info(), locales.BreakpointsHTTP1Note, nil, nil)
 		}
-		iconAction(c, theme, "restore", lucide.RotateCcw(), locales.BreakpointsRestore(), busy || !d.HasChanges(), d.Restore)
+		iconAction(theme, lucide.RotateCcw(), locales.BreakpointsRestore, func() bool { return busy() || !d.HasChanges() }, func() { v.ResetBody(); d.Restore() })
 	})
 }
 
-func highlightedURL(c *ui.Context, theme nui.Theme, raw string) {
-	colors, parsed := apptheme.URLPalette(theme.Dark), logic.ParseHighlightedURL(raw)
-	span := func(text string, color ui.Color) ui.Span {
-		return ui.Span{Text: text, Color: color, Size: apptheme.TextSize(c, 13)}
-	}
-	spans := []ui.Span{span(parsed.Scheme, theme.Muted), span(parsed.Host, colors.Host), span(parsed.Path, colors.Path)}
-	if parsed.HasQuery {
-		spans = append(spans, span("?", colors.QueryPunct))
-		for i, item := range parsed.QueryItems {
-			if i > 0 {
-				spans = append(spans, span("&", colors.QueryPunct))
-			}
-			spans = append(spans, span(item.Key, colors.QueryKey))
-			if item.HasEquals {
-				spans = append(spans, span("=", colors.QueryPunct), span(item.Value, colors.QueryValue))
+func highlightedURL(theme nui.Theme, raw string) {
+	parsed := logic.ParseHighlightedURL(raw)
+	ui.Spans(func() []ui.Span {
+		t := theme.Get()
+		colors := apptheme.URLPalette(t.Dark)
+		span := func(text string, color s.Color) ui.Span {
+			return ui.Span{Text: text, Style: s.TextColor(color)}
+		}
+		spans := []ui.Span{span(parsed.Scheme, t.Muted), span(parsed.Host, colors.Host), span(parsed.Path, colors.Path)}
+		if parsed.HasQuery {
+			spans = append(spans, span("?", colors.QueryPunct))
+			for i, item := range parsed.QueryItems {
+				if i > 0 {
+					spans = append(spans, span("&", colors.QueryPunct))
+				}
+				spans = append(spans, span(item.Key, colors.QueryKey))
+				if item.HasEquals {
+					spans = append(spans, span("=", colors.QueryPunct), span(item.Value, colors.QueryValue))
+				}
 			}
 		}
-	}
-	spans = append(spans, span(parsed.Hash, colors.Hash))
-	ui.RichText(c, spans...).SingleLine().FillWidth().MinWidth(0).Selectable()
+		spans = append(spans, span(parsed.Hash, colors.Hash))
+		return spans
+	}).Selectable().Style(apptheme.FontSize(13), s.SingleLine(true), s.Width(s.Fill), s.MinWidth(0))
 }
 
-func iconAction(c *ui.Context, theme nui.Theme, key string, icon *ui.SVG, label string, disabled bool, run func()) {
-	button := nui.Button(c.Key(key), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Square: true, Leading: icon, AccessibleLabel: label, Disabled: disabled})
+func iconAction(theme nui.Theme, icon *ui.SVG, label func() string, disabled func() bool, run func()) {
+	b := nui.Button(theme, "", func() nui.ButtonOptions {
+		return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Square: true, Leading: icon, AccessibleLabel: label(), Disabled: disabled != nil && disabled()}
+	})
 	if run != nil {
-		button.OnClick(run)
+		b.OnClick(run)
 	}
-	nui.Tooltip(c, theme, button, label, nui.TooltipOptions{})
+	nui.Tooltip(theme, b, label, nui.TooltipOptions{})
 }
 
-func (v *View) originalRequest(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft) {
-	widgets.PaneTitle(c, theme, locales.BreakpointsOriginalRequest(), nil)
-	ui.Scroll(c.Key("original-summary")).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(12).Gap(12).Children(func() {
-			methods := [][2]string{{locales.DetailMethod(), d.Original.Method}}
-			if d.Original.OriginalMethod != "" && d.Original.OriginalMethod != d.Original.Method {
-				methods = [][2]string{{locales.BreakpointsOriginalMethod(), d.Original.OriginalMethod}, {locales.BreakpointsFinalMethod(), d.Original.Method}}
-			}
-			for i, row := range append(methods, [][2]string{
-				{locales.BreakpointsOriginalURL(), d.Original.OriginalURL},
-				{locales.BreakpointsFinalURL(), d.Original.URL},
-				{locales.DetailProtocol(), d.Original.Protocol},
-				{locales.BreakpointsRule(), fmt.Sprintf("%s (%d/%d)", d.Original.RuleName, d.Original.RuleIndex, d.Original.RuleCount)},
-			}...) {
-				ui.Column(c.Key(i)).FillWidth().Gap(3).Children(func() {
-					ui.Text(c, row[0]).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
-					ui.Text(c, row[1]).FillWidth().Selectable().FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Text)
+func (v *View) originalRequest(theme nui.Theme, d *store.BreakpointMessageDraft) {
+	widgets.PaneTitle(theme, locales.BreakpointsOriginalRequest, nil)
+	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(12)).Children(func() {
+			line := func(label func() string, value string) {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+					ui.Text(label).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
+					ui.Text(value).Selectable().Style(s.Width(s.Fill), apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Text }))
 				})
 			}
+			o := d.Original
+			ui.DynamicOn(func() [2]string {
+				d.Observe()
+				return [2]string{d.Original.OriginalMethod, d.Original.Method}
+			}, func(methods [2]string) {
+				if methods[0] != "" && methods[0] != methods[1] {
+					line(locales.BreakpointsOriginalMethod, methods[0])
+					line(locales.BreakpointsFinalMethod, methods[1])
+				} else {
+					line(locales.DetailMethod, methods[1])
+				}
+			})
+			line(locales.BreakpointsOriginalURL, o.OriginalURL)
+			line(locales.BreakpointsFinalURL, o.URL)
+			line(locales.DetailProtocol, o.Protocol)
+			line(locales.BreakpointsRule, fmt.Sprintf("%s (%d/%d)", o.RuleName, o.RuleIndex, o.RuleCount))
 		})
 	})
 }
@@ -338,18 +398,17 @@ func requestOrigin(raw string) string {
 }
 
 // target is the fixed origin followed by the editable path and query.
-func (v *View) target(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft, busy bool) {
+func (v *View) target(theme nui.Theme, d *store.BreakpointMessageDraft, busy func() bool) {
 	origin := requestOrigin(d.Original.URL)
-	ui.Row(c.Key("target")).Grow(1).Basis(0).MinWidth(0).FillHeight().AlignItems(ui.Center).PaddingX(8).Children(func() {
-		ui.Text(c, origin).SingleLine().Shrink(1).MinWidth(0).Selectable().FontSize(apptheme.TextSize(c, 13)).TextColor(theme.Muted)
-		ui.Box(c).Grow(1).Basis(0).MinWidth(80).Children(func() {
-			nui.Input(c, theme, &d.Target, nui.InputOptions{
-				Label: locales.BreakpointsTarget(), Placeholder: locales.BreakpointsTargetPlaceholder(), Variant: nui.None, Size: nui.SM, Disabled: busy,
-				UI: nui.Styles{nui.Root: {PaddingX: nui.Set[float32](0)}},
-				Style: func(_, editor, _, _ ui.Element) {
-					editor.FontSize(apptheme.TextSize(c, 13)).TextRanges(widgets.TargetTextRanges(origin, d.Target, theme)...)
-				},
-			}).FillWidth()
+	target := widgets.EditValue(func() string { d.Observe(); return d.Target }, func(next string) { d.Target = next; d.SyncTarget(); d.Edited() })
+	ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 8)).Children(func() {
+		ui.Text(origin).Selectable().Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), apptheme.FontSize(13), s.TextColor(func() s.Color { return theme.Get().Muted }))
+		ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(80)).Children(func() {
+			font := apptheme.FontSize(13)
+			nui.Input(theme, target, func() nui.InputOptions {
+				return nui.InputOptions{Label: locales.BreakpointsTarget(), Placeholder: locales.BreakpointsTargetPlaceholder(), Variant: nui.None, Size: nui.SM, Disabled: busy(),
+					Decoration: nui.Decoration{Slots: nui.Slots{nui.Root: s.Padding(0), nui.Editor: font}}}
+			}).TextRanges(func() []ui.TextRange { return widgets.TargetTextRanges(origin, target.Get(), theme.Get()) }).Style(s.Width(s.Fill))
 		})
 	})
 }
@@ -370,22 +429,36 @@ func bodyMarked(d *store.BreakpointMessageDraft) bool {
 	return false
 }
 
-func (v *View) query(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft) {
-	widgets.PaneTitle(c, theme, locales.DetailQueryList(), func() {
-		iconAction(c, theme, "add", lucide.Plus(), locales.CommonAdd(), false, d.AddQuery)
-		iconAction(c, theme, "clear", lucide.Trash(), locales.CommonClear(), len(d.QueryRows) == 0, func() { d.QueryRows = nil })
-		iconAction(c, theme, "restore-tab", lucide.RotateCcw(), locales.BreakpointsRestoreTab(), !d.QueryChanged(), d.RestoreQuery)
+func (v *View) query(theme nui.Theme, d *store.BreakpointMessageDraft) {
+	changed := func() { d.SyncTarget(); d.Edited() }
+	widgets.PaneTitle(theme, locales.DetailQueryList, func() {
+		iconAction(theme, lucide.Plus(), locales.CommonAdd, nil, func() { d.AddQuery(); changed() })
+		iconAction(theme, lucide.Trash(), locales.CommonClear, func() bool { d.Observe(); return len(d.QueryRows) == 0 }, func() { d.QueryRows = nil; changed() })
+		iconAction(theme, lucide.RotateCcw(), locales.BreakpointsRestoreTab, func() bool { d.Observe(); return !d.QueryChanged() }, func() { d.RestoreQuery(); changed() })
 	})
-	widgets.EditableRows(c, theme, widgets.EditableRowsOptions{Rows: len(d.QueryRows), RowKey: func(i int) any { return d.QueryRows[i].RowID }, Enabled: func(i int) *bool { return &d.QueryRows[i].Enabled }, Key: func(i int) *string { return &d.QueryRows[i].Key }, Value: func(i int) *string { return &d.QueryRows[i].Value }, Remove: func(i int) { d.QueryRows = slices.Delete(slices.Clone(d.QueryRows), i, i+1) }, KeyPlaceholder: locales.WorkspaceHttpRequestQueryKeyPlaceholder(), ValuePlaceholder: locales.WorkspaceHttpRequestQueryValuePlaceholder()})
-}
-func (v *View) headers(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft, title string) {
-	widgets.PaneTitle(c, theme, title, func() {
-		iconAction(c, theme, "add", lucide.Plus(), locales.CommonAdd(), false, func() { d.HeaderRows = append(d.HeaderRows, logic.EditableRow{Enabled: true}) })
-		iconAction(c, theme, "clear", lucide.Trash(), locales.CommonClear(), len(d.HeaderRows) == 0, func() { d.HeaderRows = nil })
-		iconAction(c, theme, "restore-tab", lucide.RotateCcw(), locales.BreakpointsRestoreTab(), !d.HeadersChanged(), d.RestoreHeaders)
+	widgets.EditableRows(theme, func() widgets.EditableRowsOptions {
+		d.Observe()
+		return widgets.EditableRowsOptions{Rows: len(d.QueryRows), RowKey: func(i int) any { return d.QueryRows[i].RowID },
+			Enabled: func(i int) *bool { return &d.QueryRows[i].Enabled }, Key: func(i int) *string { return &d.QueryRows[i].Key }, Value: func(i int) *string { return &d.QueryRows[i].Value },
+			Changed: func(int) { changed() }, Remove: func(i int) { d.QueryRows = slices.Delete(slices.Clone(d.QueryRows), i, i+1); changed() },
+			KeyPlaceholder: locales.WorkspaceHttpRequestQueryKeyPlaceholder(), ValuePlaceholder: locales.WorkspaceHttpRequestQueryValuePlaceholder()}
 	})
-	widgets.EditableRows(c, theme, widgets.EditableRowsOptions{Rows: len(d.HeaderRows), Enabled: func(i int) *bool { return &d.HeaderRows[i].Enabled }, Key: func(i int) *string { return &d.HeaderRows[i].Key }, Value: func(i int) *string { return &d.HeaderRows[i].Value }, Remove: func(i int) { d.HeaderRows = slices.Delete(slices.Clone(d.HeaderRows), i, i+1) }, ValidateName: func(name string) bool { return validHeaderName(name, d.Original.Protocol) }})
 }
+
+func (v *View) headers(theme nui.Theme, d *store.BreakpointMessageDraft, title func() string) {
+	widgets.PaneTitle(theme, title, func() {
+		iconAction(theme, lucide.Plus(), locales.CommonAdd, nil, func() { d.HeaderRows = append(d.HeaderRows, logic.EditableRow{Enabled: true}); d.Edited() })
+		iconAction(theme, lucide.Trash(), locales.CommonClear, func() bool { d.Observe(); return len(d.HeaderRows) == 0 }, func() { d.HeaderRows = nil; d.Edited() })
+		iconAction(theme, lucide.RotateCcw(), locales.BreakpointsRestoreTab, func() bool { d.Observe(); return !d.HeadersChanged() }, func() { d.RestoreHeaders(); d.Edited() })
+	})
+	widgets.EditableRows(theme, func() widgets.EditableRowsOptions {
+		d.Observe()
+		return widgets.EditableRowsOptions{Rows: len(d.HeaderRows), Enabled: func(i int) *bool { return &d.HeaderRows[i].Enabled }, Key: func(i int) *string { return &d.HeaderRows[i].Key }, Value: func(i int) *string { return &d.HeaderRows[i].Value },
+			Changed: func(int) { d.Edited() }, Remove: func(i int) { d.HeaderRows = slices.Delete(slices.Clone(d.HeaderRows), i, i+1); d.Edited() },
+			ValidateName: func(name string) bool { return validHeaderName(name, d.Original.Protocol) }}
+	})
+}
+
 func validHeaderName(name, protocol string) bool {
 	if !httpguts.ValidHeaderFieldName(name) {
 		return false
@@ -399,112 +472,132 @@ func validHeaderName(name, protocol string) bool {
 	return true
 }
 
-func (v *View) body(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft, busy bool) {
-	locked := d.BodyLocked()
-	text := !locked && !d.BodyLoading && d.BodyType == breakpointservice.BodyText
-	if text && v.code == nil {
-		v.code = widgets.NewCodeView("plaintext", false)
-		v.code.SetText(d.BodyText)
-		v.configureCode(d.BodyText, draftContentType(d))
-		v.code.SetWordWrap(!v.codePlain)
-		v.code.OnChange = func(text string) {
-			d.BodyText, d.BodyEdited = text, true
-			v.configureCode(text, draftContentType(d))
-		}
-	} else if text {
-		// Only the Content-Type header can change without an edit, so skip
-		// rescanning the body text every frame.
-		v.code.SetLanguage(codeLanguage(v.codePlain, draftContentType(d)))
+// The text buffer belongs to this pause and survives changes of type.
+// A revert or a newly locked status discards its undo history.
+func (v *View) body(theme nui.Theme, d *store.BreakpointMessageDraft, busy func() bool) {
+	type bodyState struct {
+		revision                  uint64
+		kind                      breakpointservice.BodyKind
+		locked, bodyless, loading bool
 	}
-	widgets.PaneToolbar(c.Key("body-type"), func() {
-		label := locales.WorkspaceHttpRequestBodyType()
-		ui.Text(c, label).Shrink(1).MinWidth(0).SingleLine().FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-		options := v.bodyType.Prepare(c.Locale(), func() []nui.Option[breakpointservice.BodyKind] {
+	state := ui.NewMemo(func() bodyState {
+		d.Observe()
+		return bodyState{d.BodyRevision, d.BodyType, d.BodyLocked(), d.Bodyless(), d.BodyLoading}
+	})
+	widgets.PaneToolbar(func() {
+		ui.Text(locales.WorkspaceHttpRequestBodyType).Style(s.Shrink(1), s.MinWidth(0), s.SingleLine(true), apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
+		nui.Select(theme, field(d, &d.BodyType), func() []nui.Option[breakpointservice.BodyKind] {
 			return []nui.Option[breakpointservice.BodyKind]{
 				{Value: breakpointservice.BodyNone, Label: locales.WorkspaceHttpRequestBodyTypeNone()},
 				{Value: breakpointservice.BodyText, Label: locales.WorkspaceHttpRequestBodyTypeText()},
 				{Value: breakpointservice.BodyFile, Label: locales.WorkspaceHttpRequestBodyTypeFile()},
 			}
-		})
-		nui.Select(c.Key("type"), theme, &d.BodyType, options, nui.SelectOptions{Label: label, Size: nui.XS, Disabled: locked || busy || d.BodyLoading}).Width(150).Shrink(1).MinWidth(0)
+		}, func() nui.SelectOptions {
+			return nui.SelectOptions{Label: locales.WorkspaceHttpRequestBodyType(), Size: nui.XS, Disabled: busy() || state.Get().locked || state.Get().loading}
+		}).Style(s.Width(150), s.Shrink(1), s.MinWidth(0))
 	}, func() {
-		if text {
-			widgets.WordWrapButton(c, theme, v.code)
+		ui.DynamicOn(state.Get, func(b bodyState) {
+			if b.kind == breakpointservice.BodyText && !b.locked && !b.loading {
+				widgets.WordWrapButton(theme, v.bodyEditor(d))
+			}
+		})
+	})
+	ui.DynamicOn(state.Get, func(b bodyState) {
+		centered := func(icon *ui.SVG, title func() string) {
+			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				widgets.EmptyState(theme, func() nui.EmptyOptions { return nui.EmptyOptions{Icon: icon, Title: title()} })
+			})
+		}
+		switch {
+		case b.bodyless:
+			centered(lucide.File(), locales.BreakpointsBodyless)
+		case b.locked:
+			centered(lucide.Lock(), func() string {
+				if d.Original.Body.Availability == "streaming" {
+					return locales.BreakpointsStreamingBody()
+				}
+				return locales.BreakpointsReadOnlyBody(logic.BreakpointBodyReason(d.Original.Body.Reason))
+			})
+		case b.loading:
+			centered(nil, locales.RewriteRulesLoading)
+		case b.kind == breakpointservice.BodyNone:
+			centered(lucide.CircleSlash(), locales.BreakpointsNoBody)
+		case b.kind == breakpointservice.BodyText:
+			code := v.bodyEditor(d)
+			ui.Watch(func() string { d.Observe(); return draftContentType(d) }, func(contentType, _ string) { code.SetLanguage(codeLanguage(v.codePlain, contentType)) })
+			widgets.PaneContent(func() { code.Build(theme, v.Data.Settings.CodeFont) })
+		default:
+			widgets.PaneContent(func() { v.fileBody(theme, d, busy) })
 		}
 	})
-	centered := func(key string, icon *ui.SVG, title string) {
-		ui.Column(c.Key(key)).FillWidth().Grow(1).Basis(0).MinHeight(0).Center().Children(func() {
-			widgets.EmptyState(c, theme, nui.EmptyOptions{Icon: icon, Title: title})
-		})
-	}
-	switch {
-	case d.Bodyless():
-		centered("bodyless", lucide.File(), locales.BreakpointsBodyless())
-	case locked:
-		message := locales.BreakpointsReadOnlyBody(logic.BreakpointBodyReason(d.Original.Body.Reason))
-		if d.Original.Body.Availability == "streaming" {
-			message = locales.BreakpointsStreamingBody()
-		}
-		centered("unavailable", lucide.Lock(), message)
-	case d.BodyLoading:
-		ui.Column(c.Key("loading")).FillWidth().Grow(1).Basis(0).MinHeight(0).Center().Children(func() {
-			ui.Text(c, locales.RewriteRulesLoading()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-		})
-	case d.BodyType == breakpointservice.BodyNone:
-		centered("none", lucide.CircleSlash(), locales.BreakpointsNoBody())
-	case text:
-		widgets.PaneContent(c.Key("text"), func() {
-			v.code.Build(c, theme, v.Data.Settings.CodeFont())
-		})
-	default:
-		widgets.PaneContent(c.Key("file"), func() { v.fileBody(c, theme, d, busy) })
-	}
 }
 
-func (v *View) fileBody(c *ui.Context, theme nui.Theme, d *store.BreakpointMessageDraft, busy bool) {
+func (v *View) bodyEditor(d *store.BreakpointMessageDraft) *widgets.CodeView {
+	if v.code != nil {
+		return v.code
+	}
+	code := widgets.NewCodeView("plaintext", false)
+	v.code = code
+	code.SetText(d.BodyText)
+	v.codePlain = widgets.RequiresPlainText(d.BodyText)
+	code.SetLanguage(codeLanguage(v.codePlain, draftContentType(d)))
+	ui.Watch(func() bool { d.Observe(); return !v.codePlain }, func(plainOK, _ bool) {
+		if v.code == code {
+			code.SetWordWrap(plainOK)
+		}
+	})
+	code.OnChange = func(text string) {
+		if v.code == code && v.Data.BreakpointQueue.Selected() == d {
+			d.BodyText, d.BodyEdited = text, true
+			v.configureCode(text, draftContentType(d))
+			d.Edited()
+		}
+	}
+	return code
+}
+
+func (v *View) fileBody(theme nui.Theme, d *store.BreakpointMessageDraft, busy func() bool) {
 	var summary func()
 	if d.InitialBodyType() == breakpointservice.BodyFile {
 		body := d.Original.Body
 		summary = func() {
-			ui.Icon(c, lucide.FileBox()).Size(28, 28).TextColor(theme.Muted)
-			ui.Text(c, locales.BreakpointsOriginalBody()).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Text)
-			details := []string{locales.DetailMessageSize() + ": " + logic.FormatFileSize(body.Size)}
+			muted := s.TextColor(func() s.Color { return theme.Get().Muted })
+			ui.Icon(lucide.FileBox()).Style(s.Width(28), s.Height(28), muted)
+			ui.Text(locales.BreakpointsOriginalBody).Style(apptheme.FontSize(14), s.FontWeight(700), s.TextColor(func() s.Color { return theme.Get().Text }))
+			ui.Text(func() string { return locales.DetailMessageSize() + ": " + logic.FormatFileSize(body.Size) }).Selectable().Style(apptheme.FontSize(12), muted)
 			if body.ContentType != "" {
-				details = append(details, "Content-Type: "+body.ContentType)
-			}
-			for i, line := range details {
-				ui.Text(c.Key(i), line).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted).Selectable()
+				ui.Text("Content-Type: "+body.ContentType).Selectable().Style(apptheme.FontSize(12), muted)
 			}
 		}
 	}
-	options := widgets.FileDropOptions{
-		File:    d.BodyFile,
-		Summary: summary,
-	}
-	if !busy {
-		options.OnChoose = func() { v.chooseFile(d, "") }
-		options.OnDrop = func(paths []string) {
-			if path := strings.TrimSpace(paths[0]); path != "" {
-				v.chooseFile(d, path)
-			} else {
-				v.Notifier.Error(locales.WorkspaceHttpRequestFilePathUnresolved())
+	widgets.FileDropArea(theme, func() widgets.FileDropOptions {
+		d.Observe()
+		options := widgets.FileDropOptions{File: d.BodyFile, Summary: summary}
+		if !busy() {
+			options.OnChoose = func() { v.chooseFile(d, "") }
+			options.OnDrop = func(paths []string) {
+				if len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
+					v.chooseFile(d, strings.TrimSpace(paths[0]))
+				} else {
+					v.Notifier.Error(locales.WorkspaceHttpRequestFilePathUnresolved())
+				}
 			}
+			options.OnClear = func() { v.Data.Runtime.Jobs.Cancel("breakpoint-window:file"); d.ClearFile() }
 		}
-		options.OnClear = d.ClearFile
-	}
-	widgets.FileDropArea(c, theme, "file-drop", options)
+		return options
+	})
 }
 
 // chooseFile picks a file when path is empty, then resolves it in the
 // background. The result applies only to the same selected draft with no
 // later choice, clear, or revert.
 func (v *View) chooseFile(d *store.BreakpointMessageDraft, path string) {
-	if v.ResolveFile == nil || path == "" && v.PickFile == nil {
+	if v.Data.BreakpointQueue.Selected() != d || d.Resolving || v.Data.BreakpointQueue.BulkBusy || v.ResolveFile == nil || path == "" && v.PickFile == nil {
 		return
 	}
 	fresh, queue := d.BeginFileChoice(), v.Data.BreakpointQueue
 	pick, resolve := v.PickFile, v.ResolveFile
-	runtime.Run(v.Data.Runtime.Jobs, "breakpoint-window:file", func(context.Context) (*logic.RequestFileValue, error) {
+	runtime.Run(v.Data.Runtime.Jobs, "breakpoint-window:file", func(ctx context.Context) (*logic.RequestFileValue, error) {
 		if path == "" {
 			picked, err := pick()
 			if err != nil || strings.TrimSpace(picked) == "" {
@@ -512,9 +605,12 @@ func (v *View) chooseFile(d *store.BreakpointMessageDraft, path string) {
 			}
 			path = picked
 		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return resolve(path)
 	}, func(file *logic.RequestFileValue, err error) {
-		if queue.Selected() != d || !fresh() {
+		if queue.Selected() != d || !fresh() || d.BodyLocked() || d.BodyType != breakpointservice.BodyFile || d.Resolving || queue.BulkBusy {
 			return
 		}
 		if err != nil {
@@ -529,6 +625,7 @@ func (v *View) chooseFile(d *store.BreakpointMessageDraft, path string) {
 			return
 		}
 		d.BodyFile = file
+		d.Edited()
 	})
 }
 
@@ -559,38 +656,47 @@ func (v *View) configureCode(text, contentType string) {
 	}
 }
 
-func (v *View) dialog(c *ui.Context, theme nui.Theme) {
-	if !v.prompt {
-		return
-	}
-	queue := v.Data.BreakpointQueue
-	message := locales.BreakpointsClosePrompt()
-	if v.quit != nil {
-		message = locales.BreakpointsQuitPrompt()
-	}
-	nui.ModalWithOptions(c.Key("close-prompt"), theme, &v.prompt, nui.ModalOptions{Title: locales.BreakpointsExecutor(), Width: nui.Set[float32](560), Dismissible: nui.Set(false), CloseButton: nui.Set(false), Footer: func(c *ui.Context, palette nui.Theme) {
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-			nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Variant: nui.Ghost, Disabled: queue.BulkBusy}).OnClick(func() { v.finishPrompt(false) })
-			for _, action := range []breakpointservice.Action{breakpointservice.Execute, breakpointservice.Abort} {
-				label, color := locales.BreakpointsExecuteAll(), nui.Primary
-				if action == breakpointservice.Abort {
-					label, color = locales.BreakpointsAbortAll(), nui.Error
-				}
-				nui.Button(c.Key(string(action)), palette, label, nui.ButtonOptions{Color: color, Disabled: queue.BulkBusy}).OnClick(func() {
-					queue.ResolveAll(action, func(ok bool) {
-						if ok {
-							v.finishPrompt(true)
-						}
+func (v *View) dialog(theme nui.Theme) {
+	q := v.Data.BreakpointQueue
+	busy := func() bool { q.Observe(); return q.BulkBusy }
+	nui.Modal(theme, v.prompt, func() nui.ModalOptions {
+		return nui.ModalOptions{Title: locales.BreakpointsExecutor(), Width: nui.Set[float32](560), Dismissible: nui.Set(false), CloseButton: nui.Set(false), Footer: func(palette nui.Theme) {
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+				nui.Button(palette, locales.CommonCancel, func() nui.ButtonOptions { return nui.ButtonOptions{Variant: nui.Ghost, Disabled: busy()} }).OnClick(func() { v.finishPrompt(false) })
+				for _, action := range []breakpointservice.Action{breakpointservice.Execute, breakpointservice.Abort} {
+					label, color := locales.BreakpointsExecuteAll, nui.Primary
+					if action == breakpointservice.Abort {
+						label, color = locales.BreakpointsAbortAll, nui.Error
+					}
+					nui.Button(palette, label, func() nui.ButtonOptions { return nui.ButtonOptions{Color: color, Disabled: busy()} }).OnClick(func() {
+						q.ResolveAll(action, func(ok bool) {
+							if ok && v.PromptPending() {
+								v.finishPrompt(true)
+							}
+						})
 					})
-				})
+				}
+			})
+		}}
+	}, func(palette nui.Theme) {
+		ui.Text(func() string {
+			v.prompt.Get()
+			if v.quit != nil {
+				return locales.BreakpointsQuitPrompt()
 			}
+			return locales.BreakpointsClosePrompt()
+		}).Style(s.Width(s.Fill), s.TextColor(func() s.Color { return palette.Get().Text }), apptheme.FontSize(14))
+		ui.Show(func() bool { q.Observe(); return q.Error != "" }, func() {
+			nui.Alert(palette, func() nui.AlertOptions { q.Observe(); return nui.AlertOptions{Description: q.Error, Color: nui.Error} })
 		})
-	}}, func(palette nui.Theme) {
-		ui.Text(c, message).FillWidth().TextColor(palette.Text).FontSize(apptheme.TextSize(c, 14))
 	})
 }
+
 func (v *View) finishPrompt(proceed bool) {
-	v.prompt = false
+	if !v.prompt.Peek() {
+		return
+	}
+	v.prompt.Set(false)
 	done := v.quit
 	v.quit = nil
 	if done != nil {

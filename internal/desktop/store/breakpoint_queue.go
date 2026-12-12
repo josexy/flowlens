@@ -27,6 +27,7 @@ type BreakpointQueryRow struct {
 // is the path and query shown in the request line; SyncTarget keeps it and the
 // query rows equal.
 type BreakpointMessageDraft struct {
+	changes
 	Original                                       breakpointservice.Pending
 	Method, Path, Target                           string
 	QueryRows                                      []BreakpointQueryRow
@@ -44,6 +45,10 @@ type BreakpointMessageDraft struct {
 	fileGuard                                      uint64
 	seenTarget, seenRows                           string
 }
+
+// Edited publishes an in-place field edit. The request target and the
+// query grid call SyncTarget before publishing either side.
+func (d *BreakpointMessageDraft) Edited() { d.publish() }
 
 func (d *BreakpointMessageDraft) AddQuery() {
 	d.nextRowID++
@@ -103,6 +108,7 @@ func (d *BreakpointMessageDraft) RestoreHeaders() {
 // owned by this draft until it is deselected or resolved. A pending file
 // choice is discarded.
 func (d *BreakpointMessageDraft) Restore() {
+	defer d.publish()
 	d.Method, d.Path = d.Original.Method, d.Original.Path
 	d.RestoreQuery()
 	d.RestoreHeaders()
@@ -127,6 +133,7 @@ func (d *BreakpointMessageDraft) BeginFileChoice() func() bool {
 func (d *BreakpointMessageDraft) ClearFile() {
 	d.fileGuard++
 	d.BodyFile = nil
+	d.publish()
 }
 
 // sentQuery is the query as it will be sent: enabled rows without blank
@@ -162,7 +169,7 @@ func (d *BreakpointMessageDraft) querySignature() string {
 }
 
 // SyncTarget keeps Target and the query rows equal, whichever was edited.
-// Call it once per frame before the request line builds. A typed segment
+// Call it after editing the target or a query row. A typed segment
 // keeps the ID of the first unused enabled row with the same raw text, so
 // untouched segments keep their encoding; disabled and blank added rows stay
 // after the typed ones. A path-only edit keeps the query table intact.
@@ -469,6 +476,7 @@ func (s *BreakpointQueueStore) selectItem(id uint64) {
 			return
 		}
 		defer s.publish()
+		defer d.publish()
 		d.BodyLoading = false
 		if err != nil {
 			d.Error = err.Error()
@@ -487,6 +495,7 @@ func (s *BreakpointQueueStore) Resolve(action breakpointservice.Action) {
 	d.SyncTarget()
 	decision, backend := d.Decision(action), s.backend
 	d.Error, d.Resolving = "", true
+	d.publish()
 	s.publish()
 	runtime.Run(s.rt.Jobs, fmt.Sprintf("breakpoint-queue:resolve:%d", id), func(context.Context) (bool, error) { return true, backend.Resolve(id, decision) }, func(_ bool, err error) {
 		if s.Drafts[id] == d {
@@ -494,6 +503,7 @@ func (s *BreakpointQueueStore) Resolve(action breakpointservice.Action) {
 			if err != nil {
 				d.Error = err.Error()
 			}
+			d.publish()
 			s.publish()
 		}
 		s.Refresh()
