@@ -12,8 +12,8 @@ github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkp
 github.com/dustin/go-humanize v1.0.1/go.mod h1:Mu1zIs6XwVuF/gI1OepvI0qD18qycQx+mFykh5fBlto=
 github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
-github.com/egoist/mygo v0.11.1 h1:rbPpwg532rFy+ZMYJq8OsY/2W1b9UdVi/zhCBJSyArU=
-github.com/egoist/mygo v0.11.1/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
+github.com/egoist/mygo v1.0.0-beta.11 h1:lnswFdfVQe10CwetOJK0jyIsv/UDEjho9EYGFQwp4wY=
+github.com/egoist/mygo v1.0.0-beta.11/go.mod h1:Ol5P23xwRePhmn/tJJZONJFcsJvHQ1eKvH+q0LLA314=
 github.com/fyne-io/oksvg v0.2.0 h1:mxcGU2dx6nwjJsSA9PCYZDuoAcsZ/OuJlvg/Q9Njfo8=
 github.com/fyne-io/oksvg v0.2.0/go.mod h1:dJ9oEkPiWhnTFNCmRgEze+YNprJF7YRbpjgpWS4kzoI=
 github.com/gen2brain/gav1d v0.2.7 h1:ehu3jWt+0/46Is5llW/ZyX2OA3hTBJNukKnebzuk8KU=
@@ -32,8 +32,8 @@ github.com/josexy/logx v0.0.0-20260618062928-f91144c33007 h1:53fOxCpLT4ZcWODKnTc
 github.com/josexy/logx v0.0.0-20260618062928-f91144c33007/go.mod h1:dZakDU2uhWtbYSWuMkekb3ZfJMTEVvYWc1SsP0SYaIM=
 github.com/josexy/mitmproxy-go/v2 v2.0.5-0.20261202112248-ca39bd20eb2a h1:/Sp7/2FMKbzr530s55VtP2KSVv/BWR/4n3/Gt7Y4qvQ=
 github.com/josexy/mitmproxy-go/v2 v2.0.5-0.20261202112248-ca39bd20eb2a/go.mod h1:RYsIVteGW4FXARx8v21mPKnxNgE3WeypGb4tBltp9cw=
-github.com/josexy/nuxt-ui-go v0.3.1-0.20261207114019-6d4e5efc5aa2 h1:3BBweV2luBr0u0aste4+tk6ZGNXFkDXvr5OwKN7gk/4=
-github.com/josexy/nuxt-ui-go v0.3.1-0.20261207114019-6d4e5efc5aa2/go.mod h1:am1U6/5EfnOchGYqJcn5bJx+cNHE897uV/OFzU8ok2Y=
+github.com/josexy/nuxt-ui-go v0.3.1-0.20261212045450-29eb3d75e745 h1:ojXvTaTREvfOvIwYjHLiFVCbkGoNgAG69x7ho4vBnQA=
+github.com/josexy/nuxt-ui-go v0.3.1-0.20261212045450-29eb3d75e745/go.mod h1:9sIVQJaWAURc/eDvASPcV5V/nSoAoxr79B0NcCWzxYQ=
 github.com/josexy/websocket v0.0.0-20260820071228-412d0f6b5891 h1:nPBBheHXDAwthl/Eatf8WXNzrqMnqIqFm5tU8uMT47o=
 github.com/josexy/websocket v0.0.0-20260820071228-412d0f6b5891/go.mod h1:e/m0+ie/tpugMyeeitiYrJTsa8gal1Xu7WNq6VMqqUQ=
 github.com/josexy/xhttp v0.0.0-20261202071754-6de8a05fea2c h1:Lc2g+LhyiKrSdPvytaUTri+zKTqHIv94FvmP4izHJkU=

@@ -1,0 +1,31 @@
+# Migration verification
+
+Evidence is organized by the groups in [tasks](tasks.md) and the [requirements matrix](migration-requirements.md). Unless stated otherwise the host is Windows amd64, Intel Core i9-14900HX, Go 1.27.4, CGO_ENABLED=0 and no Go workspace. Native runtime acceptance remains independent of headless checks.
+
+## 1. Baseline and pins (M07–M09, M18)
+
+- `git status --short`, `git diff -- go.mod go.sum`, `go version`, `go env GOOS GOARCH GOWORK CGO_ENABLED` and `task --list` confirmed the two target pins and four new checksums were already in the worktree. The MyGo skill additions and deletions are outside this change. The Taskfile provides run and package. The separate build entry described in build-and-release is absent.
+- An isolated `git archive 7f3b852` resolved MyGo v0.11.1 and Nuxt UI Go v0.3.1-0.20261207114019-6d4e5efc5aa2. `go test -mod=readonly -run '^$' ./...` passed across 57 packages. With FLOWLENS_RENDER_DIR set, `go test -count=1 ./internal/app ./internal/desktop/...` passed across 27 packages including four with no test files. The 467 PNGs include the light and dark capture alias, DNS and editor fixtures. Local logs and images are under the ignored `bin/.mygo1-audit/` directory (base-*.txt and base-renders).
+- All three benchmark commands in 5.5 and 7.8 passed unchanged in that archive. [Baseline medians](baseline.csv) records 71 workloads, 20 iterations per run, three runs, medians per metric. Empty cells mean the fixture did not report that metric. The 500 MiB Hex frame took 2,875,590 ns, 450,681 bytes and 4,020 allocations per operation.
+- A separate test overlay drove a descending Host sort and Shift selection through the existing live and history fixtures. Instrumented `TestProxyHARSelectionKeepsUnselectedConnectionOwner` and `TestHistoryHARSelectionKeepsUnselectedConnectionOwner` identified emitted records by distinct URLs and timing ownership respectively. All assertions passed. The table supplied display order. The selected writers preserved that order, diverging from the ID order in [traffic history](../../specs/traffic-history/spec.md). Keep the existing behavior for this migration.
+
+| Source | Display order | Requested IDs | Emitted IDs | Whole source (nil) |
+| --- | --- | --- | --- | --- |
+| Live | 2, 1 | 2, 1 | 2, 1 | 2, 1 |
+| History | 9002, 9001 | 9002, 9001 | 9002, 9001 | 9001, 9002 |
+
+- `go list -m github.com/egoist/mygo github.com/josexy/nuxt-ui-go` resolved v1.0.0-beta.11 and v0.3.1-0.20261212045450-29eb3d75e745 from the published modules. `go mod tidy -diff` identified only four obsolete checksums. After `go mod tidy`, the diff was empty and `go mod verify` passed.
+- In a separate target copy the same compile-only check failed in 25 packages including dependents. Early blockers include removed color constructors, role types, pointer coordinates, keyboard and accessibility calls. `go tool mygo skills get maintenance`, `ui/doc.go` and the two pinned migration guides informed the guidance update. `go tool mygo migrate-ui .` and the isolated `-write` run identified 131 of 171 files with 1,045 manual review notes. Only the applicable color, editor and text-size conversions enter this phase. Use the isolated output as a reference during each owning phase.
+- The 40 untouched direct consumers in the inventory are assigned by directory below. A phase includes the listed directories' untouched tests and helper files.
+
+| Phase | Untouched consumers |
+| --- | --- |
+| 2 | internal/rendertest, locale, theme |
+| 3 | shortcuts, store |
+| 4 | widgets |
+| 5 | inspect, startupfailure |
+| 6 | editor, pythonapi |
+| 7 | capture |
+| 8 | breakpointwindow, collection, plugins, rewrite |
+| 9 | memstats, settings, update |
+| 10 | app (all five root attachments) |

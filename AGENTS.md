@@ -9,7 +9,8 @@ Stack: Go (version in `go.mod`), MyGo native UI, `nuxt-ui-go` (`nui`), Task, SQL
 - For multi-step changes, identify scope and completion checks. Scale planning and verification to the actual risk and affected boundaries; unrelated areas need no checklist.
 - Clarify ambiguities that materially affect scope, compatibility, or user-visible behavior when existing code and specs do not resolve them; otherwise follow established behavior.
 - Work in the owning modules and reuse existing state and controls. Preserve unrelated edits; avoid incidental formatting, duplicate implementations, and unnecessary abstractions.
-- Views run on the main thread and rebuild every frame from Go state: never store a `*ui.Context` or `Element`. UI-initiated background jobs use `internal/desktop/runtime.Run`: work callbacks never touch view state; completion callbacks apply results on the main thread. Service-internal concurrency stays service-owned.
+- Views run once per mount on the main thread. Bind changing properties to signals or getters, use keyed lists and scoped conditional branches, and publish accepted mutations from their owner. Repainting cannot refresh a plain field read during construction. Keep contexts and element references within the mounted scope, check references before use, and dispose subscriptions and timers with their owner.
+- UI-initiated background jobs use `internal/desktop/runtime.Run`. Workers never touch signals or view state. Apply current results on the main thread and reject obsolete owners. Service-internal concurrency stays service-owned.
 
 ## Module Ownership
 
@@ -83,8 +84,8 @@ Scopes, ordering, failure handling, limits, and security are specified in [pytho
 
 - Prefer `nui` components, theme colors, and `lucide` icons. Select values cannot be empty strings; use a local sentinel.
 - Reuse `internal/desktop/logic` for formatting and header editing/copying, and `internal/desktop/theme` plus the settings store for appearance. For visual changes, check affected views in light and dark themes.
-- Window roots call `theme.Begin`, which applies Windows text scaling once; never scale text again.
-- Page, pane, grid, card, tab, and window-frame borders use `nui.Theme.Border`, not MyGo's `Theme.Border`; controls and selection/focus/error/drop indicators keep semantic colors.
+- Call `theme.Begin` once per window with the current appearance getter. It applies Windows text scaling once. Use `nui.Theme.Style` or read tokens inside bindings for custom appearance. Keep surviving editors mounted across theme and language changes.
+- Page, pane, grid, card, tab, and window-frame borders use `nui.Tokens.Border` from the active Nuxt theme. Controls and selection/focus/error/drop indicators keep semantic colors.
 - For tray, title-bar, and visibility changes, check the affected app lifecycle, shell, settings, and localization paths; update only what the change requires.
 - Hex viewing stays in `internal/desktop/inspect/hex.go` and `internal/desktop/logic/hexdump.go`: byte-based and bounded for large bodies.
 - Add copy to both `locales/{en,zh-Hans}.json` with matching keys and placeholders, then run `task i18n:generate`; accessor arguments follow alphabetical placeholder order. Keep copy short and preserve delete/overwrite/cancel/restart/truncation/order-degradation semantics.
@@ -109,7 +110,7 @@ Run the smallest checks that match the risk. Use this table as a dependency guid
 
 - Reuse existing tests and fixtures; organize tests by feature and avoid duplicate infrastructure.
 - Changes to Worker/SDK/interpreter behavior run the relevant Python 3 integration tests without skips.
-- View code changes run `task vet:ui`. For render inspection, set `FLOWLENS_RENDER_DIR` and run `go test <affected-package> -run TestRender -count=1`.
+- View code changes run `task vet:ui`. Close native testers during cleanup, advance their clock for timers and check untracked reads, static effects and owned writes. For render inspection, set `FLOWLENS_RENDER_DIR` and run `go test <affected-package> -run TestRender -count=1`.
 - Website code/build changes run `task website:check website:build`; prerequisites are in the [website guide](_website/README.md). Application checks never need Node.js.
 - Documentation-only changes need content, link, and diff checks, not application test suites.
 

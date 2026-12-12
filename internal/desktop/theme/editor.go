@@ -1,6 +1,7 @@
 package theme
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -9,7 +10,7 @@ import (
 // surfaces, focus, selection, and diagnostics follow the application theme.
 func Editor(base *ui.Theme) *editor.Theme {
 	palette := editor.DefaultTheme(base)
-	set := func(kind editor.TokenKind, color string) { palette.Tokens[kind].Color = ui.Hex(color) }
+	set := func(kind editor.TokenKind, color string) { palette.Tokens[kind].Color = s.Hex(color) }
 	if base.Dark {
 		set(editor.TokenKeyword, "#569cd6")
 		set(editor.TokenType, "#4ec9b0")
@@ -21,7 +22,7 @@ func Editor(base *ui.Theme) *editor.Theme {
 		set(editor.TokenComment, "#6a9955")
 		set(editor.TokenTag, "#569cd6")
 		set(editor.TokenAttribute, "#9cdcfe")
-		palette.ActiveLine = ui.RGBA(255, 255, 255, 0.035)
+		palette.ActiveLine = s.RGBA(255, 255, 255, 0.035)
 	} else {
 		set(editor.TokenKeyword, "#0000ff")
 		set(editor.TokenType, "#267f99")

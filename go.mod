@@ -8,13 +8,13 @@ require (
 	github.com/adrg/xdg v0.5.3
 	github.com/andybalholm/brotli v1.3.0
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.11.1
+	github.com/egoist/mygo v1.0.0-beta.11
 	github.com/fyne-io/oksvg v0.2.0
 	github.com/gen2brain/gav1d v0.2.7
 	github.com/google/uuid v1.6.0
 	github.com/josexy/logx v0.0.0-20260618062928-f91144c33007
 	github.com/josexy/mitmproxy-go/v2 v2.0.5-0.20261202112248-ca39bd20eb2a
-	github.com/josexy/nuxt-ui-go v0.3.1-0.20261207114019-6d4e5efc5aa2
+	github.com/josexy/nuxt-ui-go v0.3.1-0.20261212045450-29eb3d75e745
 	github.com/josexy/websocket v0.0.0-20260820071228-412d0f6b5891
 	github.com/josexy/xhttp v0.0.0-20261202071754-6de8a05fea2c
 	github.com/klauspost/compress v1.20.5
