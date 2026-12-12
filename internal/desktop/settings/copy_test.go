@@ -165,7 +165,9 @@ func TestRestartNoticeTranslatesReasonsInOrder(t *testing.T) {
 			}}
 			f.open(locales.SettingsTabProxy())
 			f.draft().ProxyConfig.Mode = settingservice.ProxyModeSOCKS5
+			f.view.syncDirty()
 			f.draft().ProxyConfig.Port++
+			f.view.syncDirty()
 			f.settle()
 			f.click(locales.SettingsSave())
 			f.settle()
@@ -192,6 +194,7 @@ func TestRestartNoticeShowsUnrecognizedReasonAsReported(t *testing.T) {
 	}}
 	f.open(locales.SettingsTabProxy())
 	f.draft().ProxyConfig.Mode = settingservice.ProxyModeSOCKS5
+	f.view.syncDirty()
 	f.settle()
 	f.click(locales.SettingsSave())
 	f.settle()

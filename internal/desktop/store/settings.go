@@ -291,6 +291,7 @@ func (s *SettingsStore) RedactHARExports() bool {
 
 // BeginEdit gives the Settings window a private copy of the saved settings.
 func (s *SettingsStore) BeginEdit() {
+	defer s.publish()
 	s.Draft = s.Current.Clone()
 	if s.Draft != nil {
 		NormalizeSettings(s.Draft)
@@ -303,6 +304,7 @@ func (s *SettingsStore) BeginEdit() {
 
 // EndEdit discards the draft and any appearance preview.
 func (s *SettingsStore) EndEdit() {
+	defer s.publish()
 	s.Draft = nil
 	s.baseline = nil
 	s.dirtySections = map[SettingsSection]bool{}
@@ -1012,6 +1014,7 @@ func resolveUpstreamMode(config *settingservice.ProxyConfig) settingservice.Upst
 
 // ShortcutsChanged records system-wide shortcut registration results.
 func (s *SettingsStore) ShortcutsChanged(result shortcutservice.ShortcutApplyResult) {
+	defer s.publish()
 	s.ShortcutRuntime = result.RuntimeState
 	if result.Config != nil && s.Current != nil {
 		s.Current.Shortcuts = result.Config.Clone()

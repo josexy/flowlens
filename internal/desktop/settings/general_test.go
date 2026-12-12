@@ -132,18 +132,22 @@ func TestRevertingAnimationKeepsOtherUnsavedChanges(t *testing.T) {
 	common, proxy := f.draft().CommonConfig, f.draft().ProxyConfig
 	fontSize, port := common.AppFontSize, proxy.Port
 	common.AppFontSize++
+	f.view.syncDirty()
 	proxy.Port++
+	f.view.syncDirty()
 	f.clickControl(locales.SettingsAnimationsLabel())
 	f.clickControl(locales.SettingsAnimationsLabel())
 	if got := f.data.Settings.DirtySections(); !slices.Equal(got, []store.SettingsSection{store.SectionCommon, store.SectionProxy}) {
 		t.Fatalf("other edits were lost: %v", got)
 	}
 	common.AppFontSize = fontSize
+	f.view.syncDirty()
 	f.settle()
 	if got := f.data.Settings.DirtySections(); !slices.Equal(got, []store.SettingsSection{store.SectionProxy}) {
 		t.Fatalf("reverted common section stayed dirty: %v", got)
 	}
 	proxy.Port = port
+	f.view.syncDirty()
 	f.settle()
 	if f.view.Dirty() {
 		t.Fatal("reverting the final change left unsaved changes")
@@ -234,6 +238,7 @@ func TestFontSelectionPreviewsPersistsAndReturnsToDefault(t *testing.T) {
 func TestFontSizeResetRestoresPreview(t *testing.T) {
 	f := newFixture(t)
 	f.draft().CommonConfig.AppFontSize = 24
+	f.view.syncDirty()
 	f.settle()
 	if f.data.Settings.Theme().AppFontSize != 24 {
 		t.Fatal("size did not preview")

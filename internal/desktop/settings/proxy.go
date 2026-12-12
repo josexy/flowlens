@@ -1,8 +1,11 @@
 package settings
 
 import (
+	"slices"
 	"strconv"
 	"strings"
+
+	s "github.com/egoist/mygo/style"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -15,20 +18,15 @@ import (
 )
 
 type proxyState struct {
-	info           *settingservice.CACertificateInfo
-	trust          *settingservice.CACertificateTrustStatus
-	trustFailed    bool
-	loading        bool
-	changing       bool
-	generating     bool
-	generatedAt    bool
-	sequence       int
-	details        bool
-	rootsOpen      bool
-	certsOpen      bool
-	rootMenu       nui.MenuState
-	upstreamChoice widgets.SelectState[string]
-	regenerating   bool
+	info                          *settingservice.CACertificateInfo
+	trust                         *settingservice.CACertificateTrustStatus
+	trustFailed                   bool
+	loading                       bool
+	changing                      bool
+	generating                    bool
+	generatedAt                   bool
+	sequence                      int
+	details, rootsOpen, certsOpen *ui.Signal[bool]
 }
 
 func (v *View) loadCA() {
@@ -45,10 +43,11 @@ func (v *View) loadCA() {
 		trust    *settingservice.CACertificateTrustStatus
 		trustErr error
 	}
+	info, trust := v.Host.CAInfo, v.Host.CATrust
 	run(v, "ca", func() (result, error) {
 		var out result
-		out.info, out.infoErr = v.Host.CAInfo()
-		out.trust, out.trustErr = v.Host.CATrust()
+		out.info, out.infoErr = info()
+		out.trust, out.trustErr = trust()
 		return out, nil
 	}, func(out result, _ error) {
 		if sequence != state.sequence {
@@ -238,7 +237,8 @@ func (v *View) generateCA(overwrite bool) {
 	}
 	state.sequence++
 	state.generating = true
-	run(v, "ca-generate", func() (struct{}, error) { return struct{}{}, v.Host.GenerateCA(overwrite) }, func(_ struct{}, err error) {
+	generate := v.Host.GenerateCA
+	run(v, "ca-generate", func() (struct{}, error) { return struct{}{}, generate(overwrite) }, func(_ struct{}, err error) {
 		if err != nil {
 			v.Notifier.Error(locales.SettingsErrorGenerateCa() + " " + caErrorMessage(err))
 		} else {
@@ -250,7 +250,11 @@ func (v *View) generateCA(overwrite bool) {
 }
 
 func (v *View) pickPath(job string, picker FilePicker, done func(string)) {
-	run(v, "pick:"+job, func() (string, error) { return v.Host.PickFile(picker) }, func(path string, err error) {
+	pick, revision := v.Host.PickFile, v.pickerRevision
+	run(v, "pick:"+job, func() (string, error) { return pick(picker) }, func(path string, err error) {
+		if revision != v.pickerRevision {
+			return
+		}
 		if err != nil {
 			v.Notifier.Error(locales.SettingsErrorSelectCertificateFile(err.Error()))
 			return
@@ -279,252 +283,314 @@ func keyPicker(title, message string) FilePicker {
 // fileInput is a path field with a browse button. buttonTitle names the
 // button; "" uses the generic Select File, as 1.0.5 did for root CA and
 // client certificate paths. picker describes the file dialog.
-func (v *View) fileInput(c *ui.Context, palette nui.Theme, key, label, placeholder, buttonTitle string, picker FilePicker, target *string) {
+func (v *View) fileInput(theme nui.Theme, key, label, placeholder, buttonTitle string, picker FilePicker, target *string) {
 	if buttonTitle == "" {
 		buttonTitle = locales.SettingsSelectFile()
 	}
-	ui.Row(c.Key(key)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Box(c.Key("input")).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			nui.Input(c, palette, target, nui.InputOptions{Label: label, Placeholder: placeholder}).FillWidth()
+	mounted := true
+	ui.OnCleanup(func() { mounted = false })
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+			nui.Input(theme, bind(v, target), nui.InputOptions{Label: label, Placeholder: placeholder}).Style(s.Width(s.Fill))
 		})
-		browse := nui.Button(c.Key("browse"), palette, "", nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Square: true, Leading: lucide.FolderOpen(), AccessibleLabel: picker.Title})
-		browse.OnClick(func() { v.pickPath(key, picker, func(path string) { *target = path }) })
-		nui.Tooltip(c, palette, browse, buttonTitle, nui.TooltipOptions{})
+		browse := nui.Button(theme, "", nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Square: true, Leading: lucide.FolderOpen(), AccessibleLabel: picker.Title})
+		browse.OnClick(func() {
+			prior := *target
+			v.pickPath(key, picker, func(path string) {
+				if mounted && *target == prior && !v.committing {
+					*target = path
+					v.syncDirty()
+				}
+			})
+		})
+		nui.Tooltip(theme, browse, buttonTitle, nui.TooltipOptions{})
 	})
 }
 
-func (v *View) upstream(c *ui.Context, palette nui.Theme, proxy *settingservice.ProxyConfig) {
-	row(c, palette, "upstream", locales.ToolbarUpstreamProxy(), "", func() {
-		value := string(proxy.UpstreamMode)
-		ui.Box(c.Key("mode")).Width(320).Children(func() {
-			nui.Select(c.Key("select"), palette, &value, v.proxy.upstreamChoice.Prepare(c.Locale(), func() []nui.Option[string] {
-				return []nui.Option[string]{
-					option(string(settingservice.UpstreamProxyModeNone), locales.SettingsUpstreamProxyModeNone()),
-					option(string(settingservice.UpstreamProxyModeSystem), locales.SettingsUpstreamProxyModeSystem()),
-					option(string(settingservice.UpstreamProxyModeCustom), locales.SettingsUpstreamProxyModeCustom()),
-				}
-			}), nui.SelectOptions{Label: locales.ToolbarUpstreamProxy()})
-		})
-		if next := settingservice.UpstreamProxyMode(value); next != proxy.UpstreamMode {
+func (v *View) upstream(theme nui.Theme, proxy *settingservice.ProxyConfig) {
+	row(theme, locales.ToolbarUpstreamProxy, nil, func() {
+		mode := widgets.EditValue(func() settingservice.UpstreamProxyMode { v.observe(); return proxy.UpstreamMode }, func(next settingservice.UpstreamProxyMode) {
 			proxy.UpstreamMode = next
 			if next != settingservice.UpstreamProxyModeCustom {
 				proxy.UpstreamProxy = ""
 			}
-		}
-		if proxy.UpstreamMode == settingservice.UpstreamProxyModeCustom {
-			nui.Input(c.Key("url"), palette, &proxy.UpstreamProxy, nui.InputOptions{Label: locales.SettingsUpstreamProxyModeCustom(), Placeholder: locales.CommonProxyUrlPlaceholder(), Invalid: !validUpstream(proxy.UpstreamProxy)}).FillWidth()
-		}
+			v.syncDirty()
+		})
+		ui.Box().Style(s.Width(320)).Children(func() {
+			nui.Select(theme, mode, func() []nui.Option[settingservice.UpstreamProxyMode] {
+				return []nui.Option[settingservice.UpstreamProxyMode]{
+					{Value: settingservice.UpstreamProxyModeNone, Label: locales.SettingsUpstreamProxyModeNone()},
+					{Value: settingservice.UpstreamProxyModeSystem, Label: locales.SettingsUpstreamProxyModeSystem()},
+					{Value: settingservice.UpstreamProxyModeCustom, Label: locales.SettingsUpstreamProxyModeCustom()},
+				}
+			}, func() nui.SelectOptions { return nui.SelectOptions{Label: locales.ToolbarUpstreamProxy()} })
+		})
+		ui.Show(func() bool { return mode.Get() == settingservice.UpstreamProxyModeCustom }, func() {
+			value := bind(v, &proxy.UpstreamProxy)
+			nui.Input(theme, value, func() nui.InputOptions {
+				return nui.InputOptions{Label: locales.SettingsUpstreamProxyModeCustom(), Placeholder: locales.CommonProxyUrlPlaceholder(), Invalid: !validUpstream(value.Get())}
+			}).Style(s.Width(s.Fill))
+		})
 	})
 }
 
-func (v *View) certificateActions(c *ui.Context, palette nui.Theme, ca logic.CATrustState) {
+func (v *View) certificateActions(theme nui.Theme, read func() logic.CATrustState) {
 	state := &v.proxy
-	if ca.TrustActions {
-		label, icon := locales.SettingsCaTrustInstall(), lucide.ShieldPlus()
-		if ca.Action == logic.CATrustUninstall {
-			label, icon = locales.SettingsCaTrustUninstall(), lucide.ShieldMinus()
-		}
-		disabled := v.committing || ca.ActionDisabled
-		button := nui.Button(c.Key("trust"), palette, "", nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: icon, AccessibleLabel: label, Disabled: disabled, Loading: state.changing})
-		if !disabled {
-			button.OnClick(v.changeTrust)
-		}
-		nui.Tooltip(c, palette, button, caActionHintText(ca.ActionHint, label), nui.TooltipOptions{})
-	}
-	disabled := v.committing || ca.GenerationDisabled
-	label, icon := locales.SettingsGenerateCa(), lucide.FilePlus()
-	if state.hasExistingFiles() {
-		label, icon = locales.SettingsRegenerateCa(), lucide.RefreshCw()
-	}
-	button := nui.Button(c.Key("generate"), palette, "", nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: icon, AccessibleLabel: label, Disabled: disabled, Loading: state.generating})
-	if !disabled {
-		button.OnClick(func() {
-			if state.hasExistingFiles() {
-				state.regenerating = true
-				v.Confirm.Ask(confirmRequest(locales.SettingsRegenerateCa(), locales.SettingsRegenerateCaConfirm(), locales.SettingsRegenerateCa(), nui.Warning, func() { v.generateCA(true) }))
-				return
+	ui.Show(func() bool { return read().TrustActions }, func() {
+		label := func() string {
+			if read().Action == logic.CATrustUninstall {
+				return locales.SettingsCaTrustUninstall()
 			}
-			v.generateCA(false)
-		})
-	}
-	nui.Tooltip(c, palette, button, caGenerationHintText(ca.GenerationHint), nui.TooltipOptions{})
+			return locales.SettingsCaTrustInstall()
+		}
+		button := nui.Button(theme, "", func() nui.ButtonOptions {
+			ca := read()
+			icon := lucide.ShieldPlus()
+			if ca.Action == logic.CATrustUninstall {
+				icon = lucide.ShieldMinus()
+			}
+			return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: icon, AccessibleLabel: label(), Disabled: v.busy() || ca.ActionDisabled, Loading: state.changing}
+		}).OnClick(v.changeTrust)
+		nui.Tooltip(theme, button, func() string { return caActionHintText(read().ActionHint, label()) }, nui.TooltipOptions{})
+	})
+	button := nui.Button(theme, "", func() nui.ButtonOptions {
+		v.observe()
+		label, icon := locales.SettingsGenerateCa(), lucide.FilePlus()
+		if state.hasExistingFiles() {
+			label, icon = locales.SettingsRegenerateCa(), lucide.RefreshCw()
+		}
+		return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: icon, AccessibleLabel: label, Disabled: v.busy() || read().GenerationDisabled, Loading: state.generating}
+	}).OnClick(func() {
+		if state.hasExistingFiles() {
+			v.Confirm.Ask(confirmRequest(locales.SettingsRegenerateCa(), locales.SettingsRegenerateCaConfirm(), locales.SettingsRegenerateCa(), nui.Warning, func() { v.generateCA(true) }))
+			return
+		}
+		v.generateCA(false)
+	})
+	nui.Tooltip(theme, button, func() string { return caGenerationHintText(read().GenerationHint) }, nui.TooltipOptions{})
 }
 
-func (v *View) certificateDetails(c *ui.Context, palette nui.Theme) {
-	state := &v.proxy
-	info := state.info
+func (v *View) certificateDetails(theme nui.Theme, info *settingservice.CACertificateInfo) {
 	if info == nil {
 		return
 	}
-	icon, label := lucide.ChevronRight(), locales.SettingsCaShowDetails()
-	if state.details {
-		icon, label = lucide.ChevronDown(), locales.SettingsCaHideDetails()
-	}
-	nui.Button(c.Key("details"), palette, label, nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Leading: icon}).AlignSelf(ui.Start).OnClick(func() { state.details = !state.details })
-	if !state.details {
-		return
-	}
-	yesNo := func(value bool) (string, ui.Color) {
-		if value {
-			return locales.SettingsYes(), palette.Success
+	open := v.proxy.details
+	nui.Button(theme, func() string {
+		if open.Get() {
+			return locales.SettingsCaHideDetails()
 		}
-		return locales.SettingsNo(), palette.Warning
-	}
-	ui.Row(c.Key("status-items")).FillWidth().Gap(16).Wrap().Children(func() {
-		for index, item := range []struct {
-			label string
-			value bool
-		}{{locales.SettingsCaCertExists(), info.CertExists}, {locales.SettingsCaKeyExists(), info.KeyExists}, {locales.SettingsCaValidPair(), info.ValidPair}, {locales.SettingsCaIsCa(), info.IsCA}} {
-			text, color := yesNo(item.value)
-			ui.Column(c.Key(index)).Gap(2).Children(func() {
-				ui.Text(c, item.label).FontSize(apptheme.TextSize(c, 12)).TextColor(palette.Muted)
-				ui.Text(c, text).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(color)
-			})
+		return locales.SettingsCaShowDetails()
+	}, func() nui.ButtonOptions {
+		icon := lucide.ChevronRight()
+		if open.Get() {
+			icon = lucide.ChevronDown()
 		}
-	})
-	detail := func(key, label, value string) {
-		if value == "" {
-			return
-		}
-		ui.Column(c.Key(key)).FillWidth().Gap(2).Children(func() {
-			ui.Text(c, label).FontSize(apptheme.TextSize(c, 12)).TextColor(palette.Muted)
-			ui.Text(c, value).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Text).Selectable().FillWidth()
-		})
-	}
-	micros := func(value int64) string {
-		if value == 0 {
-			return ""
-		}
-		return logic.FormatUnixMicrosLocal(value)
-	}
-	detail("subject", locales.SettingsCaSubject(), info.Subject)
-	detail("issuer", locales.SettingsCaIssuer(), info.Issuer)
-	detail("from", locales.SettingsCaValidFrom(), micros(info.NotBeforeMicros))
-	detail("to", locales.SettingsCaValidTo(), micros(info.NotAfterMicros))
-	detail("fingerprint", locales.SettingsCaFingerprint(), info.SHA256Fingerprint)
-}
-
-func (v *View) certificateSection(c *ui.Context, palette nui.Theme, proxy *settingservice.ProxyConfig) {
-	state := &v.proxy
-	ca := v.caState(proxy.UseBuiltinCA, v.caConfigDirty())
-	v.section(c, palette, "certificate", locales.SettingsSectionCertificate(), false, func() { v.certificateActions(c, palette, ca) }, func() {
-		color := palette.Warning
-		icon := lucide.Info()
-		switch ca.Status {
-		case logic.CAStatusReady:
-			color, icon = palette.Success, lucide.CircleCheck()
-		case logic.CAStatusUnavailable:
-			color = palette.Muted
-		}
-		ui.Row(c.Key("summary")).FillWidth().Wrap().Gap(12).AlignItems(ui.Center).Children(func() {
-			status := func(key, text string, icon *ui.SVG, color ui.Color) {
-				ui.Row(c.Key(key)).Gap(6).MinWidth(0).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, icon).Size(16, 16).Shrink(0).TextColor(color)
-					ui.Text(c, text).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).TextColor(color)
+		return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Leading: icon}
+	}).Style(s.AlignSelf(s.Start)).OnClick(func() { open.Set(!open.Peek()) })
+	ui.Show(open, func() {
+		muted := s.TextColor(func() s.Color { return theme.Get().Muted })
+		ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Wrap(true)).Children(func() {
+			for _, item := range []struct {
+				label func() string
+				value bool
+			}{
+				{locales.SettingsCaCertExists, info.CertExists}, {locales.SettingsCaKeyExists, info.KeyExists}, {locales.SettingsCaValidPair, info.ValidPair}, {locales.SettingsCaIsCa, info.IsCA},
+			} {
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					ui.Text(item.label).Style(apptheme.FontSize(12), muted)
+					text := locales.SettingsNo
+					if item.value {
+						text = locales.SettingsYes
+					}
+					ui.Text(text).Style(apptheme.FontSize(14), s.FontWeight(700), s.TextColor(func() s.Color {
+						if item.value {
+							return theme.Get().Success
+						}
+						return theme.Get().Warning
+					}))
 				})
 			}
-			status("files", caStatusText(ca.Status), icon, color)
-			if ca.ShowSummary {
-				text, trustIcon := caTrustSummary(ca.Summary)
-				toneColor := palette.Muted
-				switch ca.SummaryTone {
-				case logic.CAToneWarning:
-					toneColor = palette.Warning
-				case logic.CAToneSuccess:
-					toneColor = palette.Success
-				}
-				status("trust", text, trustIcon, toneColor)
+		})
+		detail := func(label func() string, value string) {
+			if value == "" {
+				return
 			}
-		})
-		if hint := caPanelHintText(ca.PanelHint); hint != "" {
-			ui.Text(c.Key("action-hint"), hint).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Muted).FillWidth()
-		}
-		if !proxy.UseBuiltinCA && state.info != nil && state.info.CertExists && state.info.KeyExists && state.info.Error != "" {
-			ui.Text(c.Key("error"), state.info.Error).FontSize(apptheme.TextSize(c, 12)).TextColor(palette.Muted).FillWidth()
-		}
-		if state.generatedAt {
-			nui.Alert(c.Key("generated"), palette, nui.AlertOptions{Title: locales.SettingsCaGeneratedRestartNotice(), Color: nui.Success, Variant: nui.Soft})
-		}
-		row(c, palette, "builtin", locales.SettingsCaUseBuiltin(), "", func() {
-			nui.Switch(c.Key("switch"), palette, &proxy.UseBuiltinCA, nui.SwitchOptions{Disabled: state.generating || state.changing || state.loading}).DimDisabled(false).Label(locales.SettingsCaUseBuiltin())
-		})
-		if !proxy.UseBuiltinCA {
-			row(c, palette, "ca-cert", locales.ToolbarCaCertPath(), "", func() {
-				v.fileInput(c, palette, "ca-cert-file", locales.ToolbarCaCertPath(), "", locales.SettingsSelectCaCertFile(), certificatePicker(locales.SettingsSelectCaCertFile(), locales.SettingsSelectCaCertFileMessage()), &proxy.CACertPath)
-			})
-			row(c, palette, "ca-key", locales.ToolbarCaKeyPath(), "", func() {
-				v.fileInput(c, palette, "ca-key-file", locales.ToolbarCaKeyPath(), "", locales.SettingsSelectCaKeyFile(), keyPicker(locales.SettingsSelectCaKeyFile(), locales.SettingsSelectCaKeyFileMessage()), &proxy.CAKeyPath)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				ui.Text(label).Style(apptheme.FontSize(12), muted)
+				ui.Text(value).Selectable().Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Text }), s.Width(s.Fill))
 			})
 		}
-		v.certificateDetails(c, palette)
+		micros := func(value int64) string {
+			if value == 0 {
+				return ""
+			}
+			return logic.FormatUnixMicrosLocal(value)
+		}
+		detail(locales.SettingsCaSubject, info.Subject)
+		detail(locales.SettingsCaIssuer, info.Issuer)
+		detail(locales.SettingsCaValidFrom, micros(info.NotBeforeMicros))
+		detail(locales.SettingsCaValidTo, micros(info.NotAfterMicros))
+		detail(locales.SettingsCaFingerprint, info.SHA256Fingerprint)
 	})
 }
 
-func collapsibleHead(c *ui.Context, palette nui.Theme, key, title, summary string, summaryColor ui.Color, open *bool, actions func()) {
-	ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-		toggle := ui.CollapsibleBase(c.Key("toggle"), open).Trigger
-		toggle.AlignItems(ui.Center).Gap(6).FocusRing(true).Label(title).Description(summary)
-		toggle.Children(func() {
-			icon := lucide.ChevronRight()
-			if *open {
-				icon = lucide.ChevronDown()
+func (v *View) certificateSection(theme nui.Theme, proxy *settingservice.ProxyConfig) {
+	state := &v.proxy
+	ca := ui.NewMemo(func() logic.CATrustState { v.observe(); return v.caState(proxy.UseBuiltinCA, v.caConfigDirty()) })
+	v.section(theme, locales.SettingsSectionCertificate, false, func() { v.certificateActions(theme, ca.Get) }, func() {
+		ui.DynamicOn(ca.Get, func(ca logic.CATrustState) {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(12), s.Align(s.Center)).Children(func() {
+				status := func(text string, icon *ui.SVG, color func() s.Color) {
+					ui.Row().Style(s.Gap(6), s.MinWidth(0), s.Align(s.Center)).Children(func() {
+						ui.Icon(icon).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.TextColor(color))
+						ui.Text(text).Style(s.MinWidth(0), apptheme.FontSize(14), s.TextColor(color))
+					})
+				}
+				icon := lucide.Info()
+				if ca.Status == logic.CAStatusReady {
+					icon = lucide.CircleCheck()
+				}
+				status(caStatusText(ca.Status), icon, func() s.Color {
+					t := theme.Get()
+					switch ca.Status {
+					case logic.CAStatusReady:
+						return t.Success
+					case logic.CAStatusUnavailable:
+						return t.Muted
+					}
+					return t.Warning
+				})
+				if ca.ShowSummary {
+					text, icon := caTrustSummary(ca.Summary)
+					status(text, icon, func() s.Color {
+						t := theme.Get()
+						switch ca.SummaryTone {
+						case logic.CAToneWarning:
+							return t.Warning
+						case logic.CAToneSuccess:
+							return t.Success
+						}
+						return t.Muted
+					})
+				}
+			})
+			if hint := caPanelHintText(ca.PanelHint); hint != "" {
+				ui.Text(hint).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Width(s.Fill))
 			}
-			ui.Icon(c, icon).Size(14, 14).TextColor(palette.Muted)
-			ui.Text(c, title).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Text)
-			ui.Text(c, summary).FontSize(apptheme.TextSize(c, 14)).TextColor(summaryColor)
+		})
+		info := func() *settingservice.CACertificateInfo { v.observe(); return state.info }
+		issue := func() string {
+			i := info()
+			if !proxy.UseBuiltinCA && i != nil && i.CertExists && i.KeyExists {
+				return i.Error
+			}
+			return ""
+		}
+		ui.Show(func() bool { return issue() != "" }, func() {
+			ui.Text(issue).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Width(s.Fill))
+		})
+		ui.Show(func() bool { v.observe(); return state.generatedAt }, func() {
+			nui.Alert(theme, func() nui.AlertOptions {
+				return nui.AlertOptions{Title: locales.SettingsCaGeneratedRestartNotice(), Color: nui.Success, Variant: nui.Soft}
+			})
+		})
+		row(theme, locales.SettingsCaUseBuiltin, nil, func() {
+			nui.Switch(theme, bind(v, &proxy.UseBuiltinCA), func() nui.SwitchOptions {
+				v.observe()
+				return nui.SwitchOptions{Disabled: state.generating || state.changing || state.loading}
+			}).DimDisabled(false).Label(locales.SettingsCaUseBuiltin)
+		})
+		ui.Show(func() bool { v.observe(); return !proxy.UseBuiltinCA }, func() {
+			row(theme, locales.ToolbarCaCertPath, nil, func() {
+				v.fileInput(theme, "ca-cert-file", locales.ToolbarCaCertPath(), "", locales.SettingsSelectCaCertFile(), certificatePicker(locales.SettingsSelectCaCertFile(), locales.SettingsSelectCaCertFileMessage()), &proxy.CACertPath)
+			})
+			row(theme, locales.ToolbarCaKeyPath, nil, func() {
+				v.fileInput(theme, "ca-key-file", locales.ToolbarCaKeyPath(), "", locales.SettingsSelectCaKeyFile(), keyPicker(locales.SettingsSelectCaKeyFile(), locales.SettingsSelectCaKeyFileMessage()), &proxy.CAKeyPath)
+			})
+		})
+		ui.DynamicOn(info, func(i *settingservice.CACertificateInfo) { v.certificateDetails(theme, i) })
+	})
+}
+
+func collapsibleHead(theme nui.Theme, title, summary func() string, color func() s.Color, open *ui.Signal[bool], actions func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+		ui.ButtonBase().Style(s.Align(s.Center), s.Gap(6)).FocusRing(true).Label(title).Description(summary).Expanded(open.Get).OnClick(func() { open.Set(!open.Peek()) }).Children(func() {
+			ui.Icon(lucide.ChevronRight()).Style(s.Width(14), s.Height(14), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Rotate(func() float32 {
+				if open.Get() {
+					return 90
+				}
+				return 0
+			}))
+			ui.Text(title).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Text }))
+			ui.Text(summary).Style(apptheme.FontSize(14), s.TextColor(color))
 		})
 		actions()
 	})
 }
 
-func (v *View) rootCAs(c *ui.Context, palette nui.Theme, proxy *settingservice.ProxyConfig) {
+func (v *View) rootCAs(theme nui.Theme, proxy *settingservice.ProxyConfig) {
 	state := &v.proxy
-	summary := locales.SettingsNoRootCas()
-	if count := len(proxy.RootCAPaths); count > 0 {
-		summary = locales.SettingsRootCasCount(strconv.Itoa(count))
+	muted := func() s.Color { return theme.Get().Muted }
+	summary := func() string {
+		v.observe()
+		if count := len(proxy.RootCAPaths); count > 0 {
+			return locales.SettingsRootCasCount(strconv.Itoa(count))
+		}
+		return locales.SettingsNoRootCas()
 	}
-	collapsibleHead(c, palette, "roots-head", locales.SettingsSectionRootCas(), summary, palette.Muted, &state.rootsOpen, func() {
-		anchor := nui.Button(c.Key("add"), palette, locales.CommonAdd(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Leading: lucide.Plus(), Trailing: lucide.ChevronDown(), AccessibleLabel: locales.SettingsAddRootCaAction()})
-		widgets.DropdownMenu(c.Key("add-menu"), palette, anchor, &state.rootMenu, func() []nui.MenuItem {
+	collapsibleHead(theme, locales.SettingsSectionRootCas, summary, muted, state.rootsOpen, func() {
+		anchor := nui.Button(theme, locales.CommonAdd, func() nui.ButtonOptions {
+			return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Leading: lucide.Plus(), Trailing: lucide.ChevronDown(), AccessibleLabel: locales.SettingsAddRootCaAction()}
+		})
+		widgets.DropdownMenu(theme, anchor, nil, func() []nui.MenuItem {
 			return []nui.MenuItem{
 				{ID: "files", Label: locales.SettingsSelectFiles(), Icon: lucide.FolderOpen(), OnSelect: func() { v.pickRoots(proxy) }},
-				{ID: "manual", Label: locales.SettingsAddPathManually(), Icon: lucide.Pencil(), OnSelect: func() {
-					proxy.RootCAPaths = append(proxy.RootCAPaths, "")
-					state.rootsOpen = true
-				}},
+				{ID: "manual", Label: locales.SettingsAddPathManually(), Icon: lucide.Pencil(), OnSelect: func() { proxy.RootCAPaths = append(proxy.RootCAPaths, ""); state.rootsOpen.Set(true); v.syncDirty() }},
 			}
-		}, nui.MenuOptions{Label: locales.SettingsAddRootCaAction(), Placement: nui.Set(nui.BottomEnd)}, proxy)
-	})
-	if !state.rootsOpen {
-		return
-	}
-	if len(proxy.RootCAPaths) == 0 {
-		ui.Text(c.Key("roots-empty"), locales.SettingsNoRootCasDesc()).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Muted).FillWidth()
-		return
-	}
-	for index := range proxy.RootCAPaths {
-		number := strconv.Itoa(index + 1)
-		ui.Row(c.Key("root-" + number)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("input")).Grow(1).Basis(0).MinWidth(0).Children(func() {
-				v.fileInput(c, palette, "file", locales.SettingsRootCaPathPlaceholder()+" "+number, locales.SettingsRootCaPathPlaceholder(), "", certificatePicker(locales.SettingsSelectRootCaFile(), locales.SettingsSelectRootCaFileMessage()), &proxy.RootCAPaths[index])
-			})
-			position := index
-			nui.Button(c.Key("remove"), palette, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: lucide.Trash(), AccessibleLabel: locales.SettingsRemoveRootCa() + " " + number}).OnClick(func() {
-				next := append([]string(nil), proxy.RootCAPaths[:position]...)
-				proxy.RootCAPaths = append(next, proxy.RootCAPaths[position+1:]...)
-			})
+		}, func() nui.MenuOptions {
+			return nui.MenuOptions{Label: locales.SettingsAddRootCaAction(), Placement: nui.Set(nui.BottomEnd)}
 		})
-	}
+	})
+	ui.Show(state.rootsOpen, func() {
+		ui.DynamicOn(func() int { v.observe(); return len(proxy.RootCAPaths) }, func(count int) {
+			if count == 0 {
+				ui.Text(locales.SettingsNoRootCasDesc).Style(apptheme.FontSize(14), s.TextColor(muted), s.Width(s.Fill))
+				return
+			}
+			for i := range count {
+				number := strconv.Itoa(i + 1)
+				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+						v.fileInput(theme, "root-"+number, locales.SettingsRootCaPathPlaceholder()+" "+number, locales.SettingsRootCaPathPlaceholder(), "", certificatePicker(locales.SettingsSelectRootCaFile(), locales.SettingsSelectRootCaFileMessage()), &proxy.RootCAPaths[i])
+					})
+					removeButton(theme, locales.SettingsRemoveRootCa, number, func() {
+						proxy.RootCAPaths = slices.Delete(slices.Clone(proxy.RootCAPaths), i, i+1)
+						v.syncDirty()
+					})
+				})
+			}
+		})
+	})
+}
+
+func removeButton(theme nui.Theme, label func() string, number string, run func()) {
+	nui.Button(theme, "", func() nui.ButtonOptions {
+		return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: lucide.Trash(), AccessibleLabel: label() + " " + number}
+	}).OnClick(run)
 }
 
 func (v *View) pickRoots(proxy *settingservice.ProxyConfig) {
-	run(v, "pick-roots", func() ([]string, error) {
-		return v.Host.PickFiles(certificatePicker(locales.SettingsSelectRootCaFiles(), locales.SettingsSelectRootCaFilesMessage()))
-	}, func(paths []string, err error) {
+	pick, revision := v.Host.PickFiles, v.pickerRevision
+	picker := certificatePicker(locales.SettingsSelectRootCaFiles(), locales.SettingsSelectRootCaFilesMessage())
+	run(v, "pick-roots", func() ([]string, error) { return pick(picker) }, func(paths []string, err error) {
+		if revision != v.pickerRevision || v.committing || v.Data.Settings.Draft == nil || v.Data.Settings.Draft.ProxyConfig != proxy {
+			return
+		}
 		if err != nil {
 			v.Notifier.Error(locales.SettingsErrorSelectCertificateFile(err.Error()))
 			return
 		}
+		defer v.syncDirty()
 		existing := map[string]bool{}
 		for _, path := range proxy.RootCAPaths {
 			if trimmed := strings.TrimSpace(path); trimmed != "" {
@@ -535,7 +601,7 @@ func (v *View) pickRoots(proxy *settingservice.ProxyConfig) {
 			if trimmed := strings.TrimSpace(path); trimmed != "" && !existing[trimmed] {
 				proxy.RootCAPaths = append(proxy.RootCAPaths, trimmed)
 				existing[trimmed] = true
-				v.proxy.rootsOpen = true
+				v.proxy.rootsOpen.Set(true)
 			}
 		}
 	})
@@ -561,91 +627,117 @@ func certificateWarning(cert *settingservice.ClientCertConfig) string {
 	return locales.SettingsClientCertMissingFields(strings.Join(missing, locales.SettingsFieldSeparator()))
 }
 
-func (v *View) clientCerts(c *ui.Context, palette nui.Theme, proxy *settingservice.ProxyConfig) {
-	state := &v.proxy
-	incomplete := false
-	for index := range proxy.ClientCerts {
-		incomplete = incomplete || certificateWarning(&proxy.ClientCerts[index]) != ""
-	}
-	summary, color := locales.SettingsNoClientCerts(), palette.Muted
-	if count := len(proxy.ClientCerts); count > 0 {
-		if incomplete {
-			summary, color = locales.SettingsClientCertsIncomplete(strconv.Itoa(count)), palette.Warning
-		} else {
-			summary = locales.SettingsClientCertsCount(strconv.Itoa(count))
+func (v *View) clientCerts(theme nui.Theme, proxy *settingservice.ProxyConfig) {
+	open := v.proxy.certsOpen
+	incomplete := ui.NewMemo(func() bool {
+		v.observe()
+		for i := range proxy.ClientCerts {
+			if certificateWarning(&proxy.ClientCerts[i]) != "" {
+				return true
+			}
 		}
+		return false
+	})
+	summary := func() string {
+		v.observe()
+		count := len(proxy.ClientCerts)
+		if count == 0 {
+			return locales.SettingsNoClientCerts()
+		}
+		if incomplete.Get() {
+			return locales.SettingsClientCertsIncomplete(strconv.Itoa(count))
+		}
+		return locales.SettingsClientCertsCount(strconv.Itoa(count))
 	}
-	collapsibleHead(c, palette, "certs-head", locales.SettingsSectionClientCerts(), summary, color, &state.certsOpen, func() {
-		nui.Button(c.Key("add"), palette, locales.SettingsAddClientCert(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Leading: lucide.Plus()}).OnClick(func() {
+	color := func() s.Color {
+		if incomplete.Get() {
+			return theme.Get().Warning
+		}
+		return theme.Get().Muted
+	}
+	collapsibleHead(theme, locales.SettingsSectionClientCerts, summary, color, open, func() {
+		nui.Button(theme, locales.SettingsAddClientCert, nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Leading: lucide.Plus()}).OnClick(func() {
 			proxy.ClientCerts = append(proxy.ClientCerts, settingservice.ClientCertConfig{Enabled: true})
-			state.certsOpen = true
+			open.Set(true)
+			v.syncDirty()
 		})
 	})
-	if !state.certsOpen {
-		return
-	}
-	if len(proxy.ClientCerts) == 0 {
-		ui.Text(c.Key("certs-empty"), locales.SettingsNoClientCertsDesc()).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Muted).FillWidth()
-		return
-	}
-	for index := range proxy.ClientCerts {
-		cert := &proxy.ClientCerts[index]
-		position := index
-		number := strconv.Itoa(index + 1)
-		nui.Card(c.Key("cert-"+number), palette, nui.CardOptions{
-			Decoration: nui.Decoration{UI: nui.Styles{
-				nui.Body: {PaddingX: nui.Set(float32(10)), PaddingY: nui.Set(float32(10)), Gap: nui.Set(float32(8))},
-			}},
-		}, func() {
-			title := strings.TrimSpace(cert.Hostname)
-			if title == "" {
-				title = locales.SettingsClientCertNewTitle(number)
+	ui.Show(open, func() {
+		ui.DynamicOn(func() int { v.observe(); return len(proxy.ClientCerts) }, func(count int) {
+			if count == 0 {
+				ui.Text(locales.SettingsNoClientCertsDesc).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Width(s.Fill))
+				return
 			}
-			ui.Row(c.Key("head")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				nui.Switch(c.Key("switch"), palette, &cert.Enabled, nui.SwitchOptions{}).Label(title)
-				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, title).SingleLine().FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Text)
-					state := locales.CommonDisabled()
-					if cert.Enabled {
-						state = locales.CommonEnabled()
-					}
-					ui.Text(c, state).FontSize(apptheme.TextSize(c, 12)).TextColor(palette.Muted)
-				})
-				nui.Button(c.Key("remove"), palette, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: lucide.Trash(), AccessibleLabel: locales.SettingsRemoveClientCert() + " " + number}).OnClick(func() {
-					next := append([]settingservice.ClientCertConfig(nil), proxy.ClientCerts[:position]...)
-					proxy.ClientCerts = append(next, proxy.ClientCerts[position+1:]...)
-				})
-			})
-			nui.FormField(c.Key("host"), palette, nui.FormFieldOptions{Label: locales.SettingsClientCertTargetHost(), Help: locales.SettingsClientCertTargetHostHint()}, func(field nui.Theme) {
-				nui.Input(c.Key("input"), field, &cert.Hostname, nui.InputOptions{Label: locales.SettingsClientCertTargetHost() + " " + number, Placeholder: locales.SettingsClientCertTargetHostPlaceholder()}).FillWidth()
-			})
-			nui.FormField(c.Key("cert"), palette, nui.FormFieldOptions{Label: locales.SettingsClientCertFile()}, func(field nui.Theme) {
-				v.fileInput(c, field, "file", locales.SettingsClientCertFile()+" "+number, locales.SettingsClientCertPathPlaceholder(), "", certificatePicker(locales.SettingsSelectClientCertFile(), locales.SettingsSelectClientCertFileMessage()), &cert.CertPath)
-			})
-			nui.FormField(c.Key("key"), palette, nui.FormFieldOptions{Label: locales.SettingsClientKeyFile()}, func(field nui.Theme) {
-				v.fileInput(c, field, "file", locales.SettingsClientKeyFile()+" "+number, locales.SettingsClientKeyPathPlaceholder(), "", keyPicker(locales.SettingsSelectClientKeyFile(), locales.SettingsSelectClientKeyFileMessage()), &cert.KeyPath)
-			})
-			if warning := certificateWarning(cert); warning != "" {
-				ui.Row(c.Key("warning")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, lucide.Info()).Size(14, 14).Shrink(0).TextColor(palette.Warning)
-					ui.Text(c, warning).FontSize(apptheme.TextSize(c, 12)).TextColor(palette.Warning).FillWidth()
-				})
+			for i := range count {
+				v.clientCert(theme, proxy, i)
 			}
-		}).FillWidth()
-	}
+		})
+	})
 }
 
-func (v *View) proxyPage(c *ui.Context, palette nui.Theme, draft *settingservice.Settings) {
+func (v *View) clientCert(theme nui.Theme, proxy *settingservice.ProxyConfig, i int) {
+	cert := &proxy.ClientCerts[i]
+	number := strconv.Itoa(i + 1)
+	nui.Card(theme, nui.CardOptions{Decoration: nui.Decoration{Slots: nui.Slots{nui.Body: s.Of(s.Padding(10), s.Gap(8))}}}, func() {
+		title := func() string {
+			v.observe()
+			if name := strings.TrimSpace(cert.Hostname); name != "" {
+				return name
+			}
+			return locales.SettingsClientCertNewTitle(number)
+		}
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+			on := bind(v, &cert.Enabled)
+			nui.Switch(theme, on, nui.SwitchOptions{}).Label(title)
+			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(title).Style(s.SingleLine(true), apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Text }))
+				ui.Text(func() string {
+					if on.Get() {
+						return locales.CommonEnabled()
+					}
+					return locales.CommonDisabled()
+				}).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
+			})
+			removeButton(theme, locales.SettingsRemoveClientCert, number, func() {
+				proxy.ClientCerts = slices.Delete(slices.Clone(proxy.ClientCerts), i, i+1)
+				v.syncDirty()
+			})
+		})
+		nui.FormField(theme, func() nui.FormFieldOptions {
+			return nui.FormFieldOptions{Label: locales.SettingsClientCertTargetHost(), Help: locales.SettingsClientCertTargetHostHint()}
+		}, func(field nui.Theme) {
+			nui.Input(field, bind(v, &cert.Hostname), func() nui.InputOptions {
+				return nui.InputOptions{Label: locales.SettingsClientCertTargetHost() + " " + number, Placeholder: locales.SettingsClientCertTargetHostPlaceholder()}
+			}).Style(s.Width(s.Fill))
+		})
+		nui.FormField(theme, func() nui.FormFieldOptions { return nui.FormFieldOptions{Label: locales.SettingsClientCertFile()} }, func(field nui.Theme) {
+			v.fileInput(field, "client-cert-"+number, locales.SettingsClientCertFile()+" "+number, locales.SettingsClientCertPathPlaceholder(), "", certificatePicker(locales.SettingsSelectClientCertFile(), locales.SettingsSelectClientCertFileMessage()), &cert.CertPath)
+		})
+		nui.FormField(theme, func() nui.FormFieldOptions { return nui.FormFieldOptions{Label: locales.SettingsClientKeyFile()} }, func(field nui.Theme) {
+			v.fileInput(field, "client-key-"+number, locales.SettingsClientKeyFile()+" "+number, locales.SettingsClientKeyPathPlaceholder(), "", keyPicker(locales.SettingsSelectClientKeyFile(), locales.SettingsSelectClientKeyFileMessage()), &cert.KeyPath)
+		})
+		warning := ui.NewMemo(func() string { v.observe(); return certificateWarning(cert) })
+		ui.Show(func() bool { return warning.Get() != "" }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ink := s.TextColor(func() s.Color { return theme.Get().Warning })
+				ui.Icon(lucide.Info()).Style(s.Width(14), s.Height(14), s.NoShrink(true), ink)
+				ui.Text(warning).Style(apptheme.FontSize(12), ink, s.Grow(1), s.MinWidth(0))
+			})
+		})
+	}).Style(s.Width(s.Fill))
+}
+
+func (v *View) proxyPage(theme nui.Theme, draft *settingservice.Settings) {
 	proxy := draft.ProxyConfig
-	v.section(c, palette, "connection", locales.SettingsSectionConnection(), false, nil, func() {
-		v.upstream(c, palette, proxy)
-		row(c, palette, "attribution", locales.SettingsProcessAttributionLabel(), "", func() {
-			nui.Switch(c.Key("switch"), palette, &draft.ProcessAttributionConfig.Enabled, nui.SwitchOptions{}).Label(locales.SettingsProcessAttributionLabel())
+	v.section(theme, locales.SettingsSectionConnection, false, nil, func() {
+		v.upstream(theme, proxy)
+		row(theme, locales.SettingsProcessAttributionLabel, nil, func() {
+			nui.Switch(theme, bind(v, &draft.ProcessAttributionConfig.Enabled), nui.SwitchOptions{}).Label(locales.SettingsProcessAttributionLabel)
 		})
 	})
-	v.certificateSection(c, palette, proxy)
-	v.section(c, palette, "upstream-tls", locales.SettingsSectionUpstreamTls(), false, nil, func() {
-		v.rootCAs(c, palette, proxy)
-		v.clientCerts(c, palette, proxy)
+	v.certificateSection(theme, proxy)
+	v.section(theme, locales.SettingsSectionUpstreamTls, false, nil, func() {
+		v.rootCAs(theme, proxy)
+		v.clientCerts(theme, proxy)
 	})
 }

@@ -1,6 +1,7 @@
 package settings
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
@@ -13,37 +14,25 @@ import (
 const defaultFontID = "__default_font__"
 
 type generalState struct {
-	fonts                                                  []settingservice.FontOption
-	fontsLoaded, fontsBusy                                 bool
-	appFont, codeFont                                      nui.SelectMenuState
-	appValue, codeValue                                    nui.SelectionState[string]
-	primaryChoice, neutralChoice, frameChoice, closeChoice widgets.SelectState[string]
-	updateInterval                                         widgets.SelectState[settingservice.UpdateCheckInterval]
-	fontLocale, appFamily, codeFamily                      string
-	fontRevision, seenFontRevision                         uint64
-	fontReady                                              bool
-	appSize, codeSize                                      integerField
+	fonts                  []settingservice.FontOption
+	fontsLoaded, fontsBusy bool
+	fontRevision           uint64
 }
 
-// integerField edits an integer with bounds.
-type integerField struct {
-	value nui.Optional[float64]
-	state nui.NumberState
-	seen  int
-	ready bool
-}
-
-func (f *integerField) build(c *ui.Context, theme nui.Theme, key, label string, target *int, minimum, maximum, step float64, disabled bool) {
-	if !f.ready || *target != f.seen {
-		f.value, f.seen, f.ready = nui.Set(float64(*target)), *target, true
-	}
-	ui.Box(c.Key(key)).Width(176).Children(func() {
-		nui.InputNumber(c.Key("input"), theme, &f.value, &f.state, nui.InputNumberOptions{Label: label, Disabled: disabled, Orientation: nui.Vertical, Min: nui.Set(minimum), Max: nui.Set(maximum), Step: step})
+func number[T ~int | ~int64](v *View, theme nui.Theme, label func() string, target *T, minimum, maximum, step float64, disabled func() bool) {
+	draft := v.Data.Settings.Draft
+	value := widgets.EditValue(func() float64 { v.observe(); return float64(*target) }, func(next float64) {
+		if v.Data.Settings.Draft == draft && !v.committing {
+			*target = T(next)
+			v.syncDirty()
+		}
 	})
-	if f.value.Set {
-		*target = int(f.value.Value)
-		f.seen = *target
-	}
+	ui.Box().Style(s.Width(176)).Children(func() {
+		nui.InputNumber(theme, value, func() nui.InputNumberOptions {
+			return nui.InputNumberOptions{InputOptions: nui.InputOptions{Label: label(), Disabled: disabled != nil && disabled()},
+				Orientation: nui.Vertical, Min: nui.Set(minimum), Max: nui.Set(maximum), Step: step}
+		})
+	})
 }
 
 func (v *View) loadFonts() {
@@ -52,7 +41,8 @@ func (v *View) loadFonts() {
 		return
 	}
 	state.fontsBusy = true
-	run(v, "fonts", func() ([]settingservice.FontOption, error) { return v.Host.ListFonts(), nil }, func(fonts []settingservice.FontOption, _ error) {
+	list := v.Host.ListFonts
+	run(v, "fonts", func() ([]settingservice.FontOption, error) { return list(), nil }, func(fonts []settingservice.FontOption, _ error) {
 		state.fontsBusy, state.fontsLoaded, state.fonts = false, true, fonts
 		state.fontRevision++
 	})
@@ -78,177 +68,153 @@ func (v *View) fontItems(common *settingservice.CommonConfig) []nui.ListboxItem 
 	return items
 }
 
-// prepareFonts rebuilds submitted data only after discovery, locale or a saved
-// font changes, including a configured family missing from the system list.
-func (v *View) prepareFonts(locale string, common *settingservice.CommonConfig) {
-	state := &v.general
-	if state.fontReady && state.fontLocale == locale && state.seenFontRevision == state.fontRevision && state.appFamily == common.AppFontFamily && state.codeFamily == common.CodeFontFamily {
-		return
-	}
-	items := v.fontItems(common)
-	state.appFont.SetItems(items)
-	state.codeFont.SetItems(items)
-	state.fontReady, state.fontLocale, state.seenFontRevision = true, locale, state.fontRevision
-	state.appFamily, state.codeFamily = common.AppFontFamily, common.CodeFontFamily
-}
-
-func (v *View) fontRow(c *ui.Context, palette nui.Theme, key, label string, family *string, size int, preview string, state *nui.SelectMenuState, selected *nui.SelectionState[string], fallback string) {
-	row(c, palette, key, label, "", func() {
-		current := defaultFontID
-		if *family != "" {
-			current = *family
-		}
-		if selected.Len() != 1 || !selected.Has(current) {
-			selected.Set([]string{current})
-		}
-		ui.Box(c.Key("menu")).Width(320).Children(func() {
-			nui.SelectMenu(c.Key("select"), palette, selected, state, nui.SelectMenuOptions{
-				ListboxOptions: nui.ListboxOptions{Label: label, Loading: v.general.fontsBusy, OnChange: func() {
-					values := selected.Values()
-					if len(values) == 1 {
-						*family = values[0]
-						if *family == defaultFontID {
-							*family = ""
-						}
-					}
-				}}, SearchPlaceholder: locales.SettingsFontSearchPlaceholder(),
-				OnOpenChange: func(open bool) {
-					if open {
-						v.loadFonts()
-					}
-				},
-			})
-		})
-		font := *family
-		if font == "" {
-			font = fallback
-		}
-		ui.Text(c.Key("preview"), preview).Font(font).FontSize(float32(size)).TextColor(palette.Muted).FillWidth()
-	})
-}
-
-func paletteOptions(names []string) []nui.ListboxItem {
-	items := make([]nui.ListboxItem, len(names))
-	for index, name := range names {
-		items[index] = nui.ListboxItem{ID: name, Label: paletteText(name)}
-	}
-	return items
-}
-
-func (v *View) sizeRow(c *ui.Context, palette nui.Theme, key, label string, field *integerField, value *int, minimum, maximum, fallback int) {
-	row(c, palette, key, label, "", func() {
-		ui.Row(c.Key("line")).Gap(6).AlignItems(ui.Center).Disabled(v.committing).DimDisabled(false).Children(func() {
-			field.build(c, palette, "number", label, value, float64(minimum), float64(maximum), 1, false)
-			ui.Text(c, locales.SettingsUnitPixels()).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Muted)
-			blocked := v.committing || *value == fallback
-			reset := nui.Button(c.Key("reset"), palette, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: lucide.RotateCcw(), Disabled: *value == fallback, AccessibleLabel: locales.SettingsFontSizeReset() + " " + label})
-			if !blocked {
-				reset.OnClick(func() { *value = fallback })
+func (v *View) fontRow(theme nui.Theme, label func() string, family *string, size *int, preview, fallback func() string, items *ui.Memo[[]nui.ListboxItem]) {
+	row(theme, label, nil, func() {
+		selected := widgets.EditValue(func() string {
+			v.observe()
+			if *family == "" {
+				return defaultFontID
 			}
+			return *family
+		}, func(id string) {
+			if id == defaultFontID {
+				id = ""
+			}
+			*family = id
+			v.syncDirty()
+		})
+		ui.Box().Style(s.Width(320)).Children(func() {
+			nui.SelectMenu(theme, selected, items, func() nui.SelectMenuOptions {
+				v.observe()
+				return nui.SelectMenuOptions{ListboxOptions: nui.ListboxOptions{Label: label()}, Loading: v.general.fontsBusy,
+					SearchPlaceholder: locales.SettingsFontSearchPlaceholder(), OnOpenChange: func(open bool) {
+						if open {
+							v.loadFonts()
+						}
+					}}
+			})
+		})
+		ui.Text(preview).Style(s.Font(func() string {
+			if font := selected.Get(); font != defaultFontID {
+				return font
+			}
+			return fallback()
+		}), s.FontSize(func() float32 { v.observe(); return float32(*size) }), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Width(s.Fill))
+	})
+}
+
+func (v *View) sizeRow(theme nui.Theme, label func() string, value *int, minimum, maximum, fallback int) {
+	row(theme, label, nil, func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			number(v, theme, label, value, float64(minimum), float64(maximum), 1, nil)
+			ui.Text(locales.SettingsUnitPixels).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
+			nui.Button(theme, "", func() nui.ButtonOptions {
+				v.observe()
+				return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: lucide.RotateCcw(), Disabled: *value == fallback, AccessibleLabel: locales.SettingsFontSizeReset() + " " + label()}
+			}).OnClick(func() { *value = fallback; v.syncDirty() })
 		})
 	})
 }
 
-func (v *View) generalPage(c *ui.Context, palette nui.Theme, draft *settingservice.Settings) {
-	common, window := draft.CommonConfig, draft.WindowConfig
-	state := &v.general
-	v.section(c, palette, "appearance", locales.SettingsSectionAppearance(), false, nil, func() {
-		colorRow := func(key, label string, names []string, target *string, choice *widgets.SelectState[string]) {
-			const swatchSize, swatchGap = 12, 8
-			row(c, palette, key, label, "", func() {
-				ui.Box(c.Key("menu")).Width(320).Children(func() {
-					choices := choice.Prepare(c.Locale(), func() []nui.Option[string] {
-						options := make([]nui.Option[string], len(names))
-						for index, item := range paletteOptions(names) {
-							options[index] = option(item.ID, item.Label)
-							colors, _ := nui.PaletteByName(item.ID)
-							options[index].Build = func(c *ui.Context, _ nui.Theme) {
-								ui.Box(c).Size(swatchSize, swatchSize).Radius(swatchSize / 2).Background(colors.Shade(500)).Shrink(0).AccessHidden(true)
-								ui.Text(c, item.Label).SingleLine().Grow(1).MinWidth(0)
-							}
-						}
-						return options
-					})
-					select_ := nui.Select(c.Key("select"), palette, target, choices, nui.SelectOptions{
-						Label: label, Disabled: v.committing,
-						Style: func(slot nui.Slot, element ui.Element) {
-							switch slot {
-							case nui.Label:
-								element.PaddingStart(swatchSize + swatchGap)
-							case nui.Item:
-								element.AlignItems(ui.Center).Gap(swatchGap)
-							}
-						},
-					}).DimDisabled(false)
-					select_.Children(func() {
-						colors, _ := nui.PaletteByName(*target)
-						ui.Box(c.Key("swatch")).Absolute().Left(10).Top(0).Bottom(0).Width(swatchSize).Center().IgnoreInput(true).AccessHidden(true).Children(func() {
-							ui.Box(c).Size(swatchSize, swatchSize).Radius(swatchSize / 2).Background(colors.Shade(500))
+func (v *View) colorRow(theme nui.Theme, label func() string, names []string, target *string) {
+	row(theme, label, nil, func() {
+		value := bind(v, target)
+		ui.Box().Style(s.Width(320)).Children(func() {
+			const size, gap = 12, 8
+			choices := func() []nui.Option[string] {
+				items := make([]nui.Option[string], len(names))
+				for i, id := range names {
+					colors, _ := nui.PaletteByName(id)
+					items[i] = option(id, paletteText(id))
+					items[i].Build = func(nui.Theme) {
+						ui.Row().Style(s.Align(s.Center), s.Gap(gap)).Children(func() {
+							ui.Box().Style(s.Width(size), s.Height(size), s.Radius(size/2), s.Background(colors.Shade(500)), s.NoShrink(true)).AccessHidden(true)
+							ui.Text(func() string { return paletteText(id) }).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 						})
-					})
-				})
-			})
-		}
-		colorRow("primary", locales.SettingsThemeColorsPrimary(), nui.PrimaryPaletteNames(), &common.ThemePrimaryColor, &state.primaryChoice)
-		colorRow("neutral", locales.SettingsThemeColorsNeutral(), nui.NeutralPaletteNames(), &common.ThemeNeutralColor, &state.neutralChoice)
-		row(c, palette, "animations", locales.SettingsAnimationsLabel(), locales.SettingsAnimationsHint(), func() {
-			enabled := !common.DisableAnimations
-			nui.Switch(c.Key("switch"), palette, &enabled, nui.SwitchOptions{Disabled: v.committing}).DimDisabled(false).
-				Label(locales.SettingsAnimationsLabel()).OnClick(func() { common.DisableAnimations = !enabled })
-		})
-		v.prepareFonts(c.Locale(), common)
-		v.fontRow(c, palette, "app-font", locales.SettingsAppFontLabel(), &common.AppFontFamily, common.AppFontSize, locales.SettingsFontPreviewText(), &state.appFont, &state.appValue, palette.Font)
-		v.sizeRow(c, palette, "app-size", locales.SettingsAppFontSizeLabel(), &state.appSize, &common.AppFontSize, apptheme.MinAppFontSize, apptheme.MaxAppFontSize, apptheme.DefaultAppFontSize)
-		v.fontRow(c, palette, "code-font", locales.SettingsCodeFontLabel(), &common.CodeFontFamily, common.CodeFontSize, locales.SettingsCodeFontPreviewText(), &state.codeFont, &state.codeValue, palette.MonoFont)
-		v.sizeRow(c, palette, "code-size", locales.SettingsCodeFontSizeLabel(), &state.codeSize, &common.CodeFontSize, apptheme.MinCodeFontSize, apptheme.MaxCodeFontSize, apptheme.DefaultCodeFontSize)
-	})
-	v.section(c, palette, "behavior", locales.SettingsSectionBehavior(), false, nil, func() {
-		row(c, palette, "frame", locales.SettingsWindowFrameModeLabel(), "", func() {
-			value := string(window.FrameMode)
-			ui.Box(c.Key("menu")).Width(320).Children(func() {
-				nui.Select(c.Key("select"), palette, &value, state.frameChoice.Prepare(c.Locale(), func() []nui.Option[string] {
-					return []nui.Option[string]{
-						option(string(settingservice.WindowFrameModeCustom), locales.SettingsWindowFrameModeCustom()),
-						option(string(settingservice.WindowFrameModeSystem), locales.SettingsWindowFrameModeSystem()),
 					}
-				}), nui.SelectOptions{Label: locales.SettingsWindowFrameModeLabel()})
+				}
+				return items
+			}
+			nui.Select(theme, value, choices, func() nui.SelectOptions {
+				return nui.SelectOptions{Label: label(), Decoration: nui.Decoration{Slots: nui.Slots{nui.Label: s.PaddingStart(size + gap)}}}
+			}).DimDisabled(false)
+			ui.Box().Style(s.Position(s.Absolute), s.Left(10), s.Top(0), s.Bottom(0), s.Width(size), s.Align(s.Center), s.Justify(s.Center)).IgnoreInput(true).AccessHidden(true).Children(func() {
+				ui.Box().Style(s.Width(size), s.Height(size), s.Radius(size/2), s.Background(func() s.Color { colors, _ := nui.PaletteByName(value.Get()); return colors.Shade(500) }))
 			})
-			window.FrameMode = settingservice.WindowFrameMode(value)
 		})
-		row(c, palette, "close", locales.SettingsMainWindowCloseBehaviorLabel(), "", func() {
-			value := string(window.MainWindowCloseBehavior)
-			ui.Box(c.Key("menu")).Width(320).Children(func() {
-				nui.Select(c.Key("select"), palette, &value, state.closeChoice.Prepare(c.Locale(), func() []nui.Option[string] {
-					return []nui.Option[string]{
-						option(string(settingservice.MainWindowCloseBehaviorHideToTray), locales.SettingsMainWindowCloseBehaviorHideToTray()),
-						option(string(settingservice.MainWindowCloseBehaviorQuit), locales.SettingsMainWindowCloseBehaviorQuit()),
-					}
-				}), nui.SelectOptions{Label: locales.SettingsMainWindowCloseBehaviorLabel()})
-			})
-			window.MainWindowCloseBehavior = settingservice.MainWindowCloseBehavior(value)
-		})
-		if window.FrameMode != v.Data.Settings.ActiveFrameMode {
-			nui.Alert(c.Key("restart"), palette, nui.AlertOptions{Title: locales.SettingsWindowFrameModeRestartNotice(), Color: nui.Warning, Variant: nui.Soft})
-		}
 	})
-	v.section(c, palette, "updates", locales.SettingsSectionUpdates(), false, nil, func() {
+}
+
+func choice[T comparable](v *View, theme nui.Theme, label func() string, target *T, options func() []nui.Option[T], disabled func() bool) {
+	ui.Box().Style(s.Width(320)).Children(func() {
+		nui.Select(theme, bind(v, target), options, func() nui.SelectOptions {
+			v.observe()
+			return nui.SelectOptions{Label: label(), Disabled: disabled != nil && disabled()}
+		})
+	})
+}
+
+func (v *View) generalPage(theme nui.Theme, draft *settingservice.Settings) {
+	common, window := draft.CommonConfig, draft.WindowConfig
+	v.section(theme, locales.SettingsSectionAppearance, false, nil, func() {
+		v.colorRow(theme, locales.SettingsThemeColorsPrimary, nui.PrimaryPaletteNames(), &common.ThemePrimaryColor)
+		v.colorRow(theme, locales.SettingsThemeColorsNeutral, nui.NeutralPaletteNames(), &common.ThemeNeutralColor)
+		row(theme, locales.SettingsAnimationsLabel, locales.SettingsAnimationsHint, func() {
+			value := widgets.EditValue(func() bool { v.observe(); return !common.DisableAnimations }, func(on bool) { common.DisableAnimations = !on; v.syncDirty() })
+			nui.Switch(theme, value, nui.SwitchOptions{}).DimDisabled(false).Label(locales.SettingsAnimationsLabel)
+		})
+		type fonts struct {
+			app, code, locale string
+			revision          uint64
+		}
+		c := ui.Current()
+		source := ui.NewMemo(func() fonts {
+			v.observe()
+			return fonts{common.AppFontFamily, common.CodeFontFamily, c.Locale(), v.general.fontRevision}
+		})
+		items := ui.NewMemoFunc(func() []nui.ListboxItem { source.Get(); return v.fontItems(common) }, nil)
+		v.fontRow(theme, locales.SettingsAppFontLabel, &common.AppFontFamily, &common.AppFontSize, locales.SettingsFontPreviewText, func() string { return theme.Get().Font }, items)
+		v.sizeRow(theme, locales.SettingsAppFontSizeLabel, &common.AppFontSize, apptheme.MinAppFontSize, apptheme.MaxAppFontSize, apptheme.DefaultAppFontSize)
+		v.fontRow(theme, locales.SettingsCodeFontLabel, &common.CodeFontFamily, &common.CodeFontSize, locales.SettingsCodeFontPreviewText, func() string { return theme.Get().MonoFont }, items)
+		v.sizeRow(theme, locales.SettingsCodeFontSizeLabel, &common.CodeFontSize, apptheme.MinCodeFontSize, apptheme.MaxCodeFontSize, apptheme.DefaultCodeFontSize)
+	})
+	v.section(theme, locales.SettingsSectionBehavior, false, nil, func() {
+		row(theme, locales.SettingsWindowFrameModeLabel, nil, func() {
+			choice(v, theme, locales.SettingsWindowFrameModeLabel, &window.FrameMode, func() []nui.Option[settingservice.WindowFrameMode] {
+				return []nui.Option[settingservice.WindowFrameMode]{
+					{Value: settingservice.WindowFrameModeCustom, Label: locales.SettingsWindowFrameModeCustom()},
+					{Value: settingservice.WindowFrameModeSystem, Label: locales.SettingsWindowFrameModeSystem()},
+				}
+			}, nil)
+		})
+		row(theme, locales.SettingsMainWindowCloseBehaviorLabel, nil, func() {
+			choice(v, theme, locales.SettingsMainWindowCloseBehaviorLabel, &window.MainWindowCloseBehavior, func() []nui.Option[settingservice.MainWindowCloseBehavior] {
+				return []nui.Option[settingservice.MainWindowCloseBehavior]{
+					{Value: settingservice.MainWindowCloseBehaviorHideToTray, Label: locales.SettingsMainWindowCloseBehaviorHideToTray()},
+					{Value: settingservice.MainWindowCloseBehaviorQuit, Label: locales.SettingsMainWindowCloseBehaviorQuit()},
+				}
+			}, nil)
+		})
+		ui.Show(func() bool { v.observe(); return window.FrameMode != v.Data.Settings.ActiveFrameMode }, func() {
+			nui.Alert(theme, func() nui.AlertOptions {
+				return nui.AlertOptions{Title: locales.SettingsWindowFrameModeRestartNotice(), Color: nui.Warning, Variant: nui.Soft}
+			})
+		})
+	})
+	v.section(theme, locales.SettingsSectionUpdates, false, nil, func() {
 		config := draft.UpdateConfig
-		row(c, palette, "automatic", locales.SettingsUpdatesAutomatic(), "", func() {
-			nui.Switch(c.Key("switch"), palette, &config.AutoCheckEnabled, nui.SwitchOptions{Disabled: v.committing}).
-				DimDisabled(false).Label(locales.SettingsUpdatesAutomatic())
+		row(theme, locales.SettingsUpdatesAutomatic, nil, func() {
+			nui.Switch(theme, bind(v, &config.AutoCheckEnabled), nui.SwitchOptions{}).DimDisabled(false).Label(locales.SettingsUpdatesAutomatic)
 		})
-		row(c, palette, "interval", locales.SettingsUpdatesInterval(), "", func() {
-			ui.Box(c.Key("menu")).Width(320).Children(func() {
-				nui.Select(c.Key("select"), palette, &config.CheckInterval, state.updateInterval.Prepare(c.Locale(), func() []nui.Option[settingservice.UpdateCheckInterval] {
-					return []nui.Option[settingservice.UpdateCheckInterval]{
-						{Value: settingservice.UpdateCheckInterval6Hours, Label: locales.SettingsUpdatesEvery6Hours()},
-						{Value: settingservice.UpdateCheckInterval12Hours, Label: locales.SettingsUpdatesEvery12Hours()},
-						{Value: settingservice.UpdateCheckIntervalDaily, Label: locales.SettingsUpdatesDaily()},
-						{Value: settingservice.UpdateCheckIntervalWeekly, Label: locales.SettingsUpdatesWeekly()},
-					}
-				}), nui.SelectOptions{Label: locales.SettingsUpdatesInterval(), Disabled: !config.AutoCheckEnabled}).
-					DimDisabled(!config.AutoCheckEnabled)
-			})
+		row(theme, locales.SettingsUpdatesInterval, nil, func() {
+			choice(v, theme, locales.SettingsUpdatesInterval, &config.CheckInterval, func() []nui.Option[settingservice.UpdateCheckInterval] {
+				return []nui.Option[settingservice.UpdateCheckInterval]{
+					{Value: settingservice.UpdateCheckInterval6Hours, Label: locales.SettingsUpdatesEvery6Hours()},
+					{Value: settingservice.UpdateCheckInterval12Hours, Label: locales.SettingsUpdatesEvery12Hours()},
+					{Value: settingservice.UpdateCheckIntervalDaily, Label: locales.SettingsUpdatesDaily()},
+					{Value: settingservice.UpdateCheckIntervalWeekly, Label: locales.SettingsUpdatesWeekly()},
+				}
+			}, func() bool { return !config.AutoCheckEnabled })
 		})
 	})
 }
