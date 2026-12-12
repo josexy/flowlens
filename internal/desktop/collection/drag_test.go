@@ -21,7 +21,7 @@ func TestNativeDragRejectsCanceledOutsideAndStaleDrops(t *testing.T) {
 			f.reload()
 			f.data.Collection.Expanded.Add(source)
 			f.settle()
-			x, y := f.grip("Request")
+			x, y := f.center("Request")
 			targetX, targetY := f.center("Target")
 			f.tester.Press(ui.Point{X: x, Y: y}, 0)
 			f.tester.MoveTo(ui.Point{X: targetX, Y: targetY})
@@ -98,7 +98,7 @@ func TestNativeDragScrollsAndMovesToHiddenFolder(t *testing.T) {
 	f.reload()
 	f.data.Collection.Expanded.Add(source)
 	f.settle()
-	x, y := f.grip("Request")
+	x, y := f.center("Request")
 	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.MoveTo(ui.Point{X: x, Y: 696})
 	for range 70 {
@@ -131,7 +131,7 @@ func TestNativeFolderDragScrollsBelowRootTarget(t *testing.T) {
 	f.settle()
 	f.view.list.ScrollToEnd()
 	f.settle()
-	x, y := f.grip("Child 34")
+	x, y := f.center("Child 34")
 	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.MoveTo(ui.Point{X: x, Y: y - 8})
 	f.tester.Frame()
@@ -167,7 +167,7 @@ func TestRootTargetLeavesFirstFolderVisibleAndDroppable(t *testing.T) {
 	before, _ := f.tester.Find("First folder")
 	startDrag := func() {
 		t.Helper()
-		x, y := f.grip("Nested folder")
+		x, y := f.center("Nested folder")
 		f.tester.Press(ui.Point{X: x, Y: y}, 0)
 		f.tester.MoveTo(ui.Point{X: x, Y: y + 8})
 		f.tester.Frame()
@@ -216,7 +216,7 @@ func TestRenderNativeCollectionDrag(t *testing.T) {
 	rendertest.ShootThemes(t, f.tester, "collection-native-drag", func(dark bool) {
 		f.tester.CancelPress()
 		f.setDark(dark)
-		x, y := f.grip("Headers")
+		x, y := f.center("Headers")
 		f.tester.Press(ui.Point{X: x, Y: y}, 0)
 		f.tester.MoveTo(ui.Point{X: x, Y: y + 8})
 		f.tester.Frame()
@@ -227,7 +227,7 @@ func TestRenderNativeCollectionDrag(t *testing.T) {
 	f.tester.CancelPress()
 }
 
-func TestRefreshBetweenGripPressAndDragInvalidatesSource(t *testing.T) {
+func TestRefreshBetweenRowPressAndDragInvalidatesSource(t *testing.T) {
 	f := newFixture(t)
 	parent := f.folder("", "Source")
 	f.folder("", "Target")
@@ -235,7 +235,7 @@ func TestRefreshBetweenGripPressAndDragInvalidatesSource(t *testing.T) {
 	f.reload()
 	f.data.Collection.Expanded.Add(parent)
 	f.settle()
-	x, y := f.grip("Name")
+	x, y := f.center("Name")
 	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.reload()
 	x, y = f.center("Target")

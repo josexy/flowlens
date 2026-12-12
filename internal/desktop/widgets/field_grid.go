@@ -168,12 +168,14 @@ type gridCellEditorOptions struct {
 // gridEditor attaches one native multiline editor to the actual cell so
 // Tab continues next to its anchor and the list retains its row heights.
 func gridEditor(theme nui.Theme, cell, area ui.Element, scroll *ui.ScrollState, o gridCellEditorOptions) *ui.Signal[bool] {
+	// Size starts at zero and publishes after layout. Observe the anchor and
+	// viewport while the cell is mounted, before the editor's first paint.
+	cellSize, viewport := cell.Size(), area.Size()
 	editing := ui.NewSignal(false)
 	cell.OnClick(func() { editing.Set(true) })
 	ui.Show(editing, func() {
 		original := o.text.Peek()
 		geometry := cell.Bounds()
-		cellSize, viewport := cell.Size(), area.Size()
 		if !o.readOnly {
 			cell.TabStop(false)
 			ui.OnCleanup(func() {
@@ -189,15 +191,14 @@ func gridEditor(theme nui.Theme, cell, area ui.Element, scroll *ui.ScrollState, 
 			}
 		})
 		ui.AttachTo(cell, ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: -geometry.H - 1, EdgeMargin: -1}, func(panel ui.Element) {
-			panel.Style(s.Dynamic(func() s.Attr {
-				size := cellSize.Get()
-				return s.Of(s.Width(max(size.Width+o.extraW, 80)), s.Translate(-1, geometry.H-size.Height))
-			}))
+			// Lay out the one-DIP border overlap. Translating the painted layer
+			// resamples its text at fractional display scales.
+			panel.Style(s.Width(func() float32 { return max(cellSize.Get().Width+o.extraW, 80) - 1 }))
 			editor := ui.TextAreaBase(o.text).Lines(1, 1000).ReadOnly(o.readOnly)
 			if !o.readOnly {
 				protectTextSelection(editor.Element, o.text, editor.TextSelection, func(a, b int) { editor.SetTextSelection(a, b) })
 			}
-			editor.Style(s.Width(s.Fill), s.BorderWidth(1), s.Radius(0), s.LineHeight(1.45), s.Cursor(s.CursorText),
+			editor.Style(s.MarginLeft(-1), s.BorderWidth(1), s.Radius(0), s.LineHeight(1.45), s.Cursor(s.CursorText),
 				theme.Style(func(t nui.Tokens) s.Attr {
 					bounds := cell.Bounds()
 					height := cellSize.Get().Height
@@ -205,6 +206,7 @@ func gridEditor(theme nui.Theme, cell, area ui.Element, scroll *ui.ScrollState, 
 					room := max(float32(1), viewport.Get().Height+area.Bounds().Y-bounds.Y+1)
 					padY := max((height-t.FontSize*1.45)/2, 3)
 					return s.Of(s.MinHeight(min(max(height+2, FieldGridRowHeight), room)), s.MaxHeight(room),
+						s.MarginTop(geometry.H-height),
 						s.Padding(padY, o.padX), s.Background(t.Background), s.BorderColor(t.Primary), s.Font(t.Font), s.FontSize(t.FontSize), s.TextColor(t.Text))
 				}))
 			if o.fontWeight > 0 {

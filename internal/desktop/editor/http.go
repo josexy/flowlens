@@ -122,7 +122,7 @@ func (p *httpPane) build(theme nui.Theme) {
 	ui.Watch(p.busy, func(busy, _ bool) { p.script.SetReadOnly(busy) })
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
 		p.requestLine(theme)
-		nui.Splitter(theme, p.split, nui.SplitterOptions{Percent: true, Min: nui.Set[float32](30), Max: nui.Set[float32](82)},
+		widgets.PercentSplitter(theme, p.split, widgets.SplitOptions{Min: 30, Max: 82},
 			func() { p.requestPanel(theme) },
 			func() { p.response.build(theme) },
 		).Style(s.Width(s.Fill), s.Height(s.Fill))

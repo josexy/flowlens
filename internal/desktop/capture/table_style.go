@@ -57,7 +57,7 @@ func (t *Table) headerCell(theme nui.Theme, visible []columnDefinition) func(ui.
 		}
 		column := visible[col]
 		hover := ui.NewSignal(false)
-		cell.OnHover(hover.Set)
+		cell.Label(column.title).OnHover(hover.Set)
 		cell.Style(s.Background(func() s.Color { return headerBackground(theme.Get(), hover.Get()) }))
 		ui.Row().Key("header-face").PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Right(1),
 			s.Align(s.Center), s.Padding(0, cellPaddingX), s.Background(func() s.Color { return headerBackground(theme.Get(), hover.Get()) })).Children(func() {
@@ -101,8 +101,9 @@ func (t *Table) displayOrder(visible []columnDefinition) []string {
 // rowOutlineStyle is copied into a drawing method value. It owns only visual
 // scalars, never a table, record, context, or frame element.
 type rowOutlineStyle struct {
-	outline, marker s.Color
-	first, last     bool
+	line, marker        s.Color
+	first, last         bool
+	skipTop, skipBottom bool
 }
 
 // paint draws in the cell's DIPs, which the painter's scale already zooms.
@@ -112,13 +113,22 @@ func (s rowOutlineStyle) paint(p *ui.Painter, r ui.Rect) {
 	p.Clip(r, 0, func() {
 		scale := p.Scale()
 		w := float32(max(math.Round(float64(scale)), 1)) / scale
-		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: w}, s.outline, 0)
-		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - w, W: r.W, H: w}, s.outline, 0)
+		top, bottom := r.Y, r.Y+r.H
+		if !s.skipTop {
+			p.Fill(ui.Rect{X: r.X, Y: top, W: r.W, H: w}, s.line, 0)
+			top += w
+		}
+		if !s.skipBottom {
+			bottom -= w
+			p.Fill(ui.Rect{X: r.X, Y: bottom, W: r.W, H: w}, s.line, 0)
+		}
 		if s.last {
-			p.Fill(ui.Rect{X: r.X + r.W - w, Y: r.Y + w, W: w, H: max(0, r.H-2*w)}, s.outline, 0)
+			p.Fill(ui.Rect{X: r.X + r.W - w, Y: top, W: w, H: max(0, bottom-top)}, s.line, 0)
 		}
 		if s.first {
-			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: min(3, r.W), H: r.H}, s.marker, 0)
+			// Snap the width independently of the splitter's fractional position.
+			bar := float32(max(math.Round(float64(3*scale)), 1)) / scale
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: min(bar, r.W), H: r.H}, s.marker, 0)
 		}
 	})
 }
@@ -216,8 +226,9 @@ func (t *Table) buildCell(theme nui.Theme, key logic.TrafficColumnKey, id uint64
 		result := rowPaint{background: bg}
 		var bar s.Color
 		var alpha float32
+		inspected := t.inspected.Get()
 		switch {
-		case t.inspected.Get() == id:
+		case inspected == id:
 			bar, alpha = tk.Primary, 0.22
 			if tk.Dark {
 				alpha = 0.35
@@ -227,13 +238,23 @@ func (t *Table) buildCell(theme nui.Theme, key logic.TrafficColumnKey, id uint64
 			if tk.Dark {
 				alpha = 0.45
 			}
+			// Adjacent highlights share one edge. The inspected row always
+			// owns its outline, otherwise the lower row paints the divider.
+			items, i := t.items.Get(), record.index.Get()
+			if i >= 0 && i < len(items) && items[i] == id {
+				result.outline.skipTop = i > 0 && items[i-1] == inspected
+				if i+1 < len(items) {
+					next := items[i+1]
+					result.outline.skipBottom = next == inspected || t.source.Highlight(next) != "" && !t.selection.Has(next)
+				}
+			}
 		default:
 			return result
 		}
 		keys := order.Get()
-		first := len(keys) == 0 || keys[0] == string(key)
-		last := key == "" || !fill && len(keys) > 0 && keys[len(keys)-1] == string(key)
-		result.outline = rowOutlineStyle{outline: bar.Alpha(alpha), marker: bar, first: first, last: last}
+		result.outline.first = len(keys) == 0 || keys[0] == string(key)
+		result.outline.last = key == "" || !fill && len(keys) > 0 && keys[len(keys)-1] == string(key)
+		result.outline.line, result.outline.marker = bar.Alpha(alpha), bar
 		return result
 	})
 	// The Nuxt Item slot provides the cell inset. Extend the colored
@@ -243,6 +264,9 @@ func (t *Table) buildCell(theme nui.Theme, key logic.TrafficColumnKey, id uint64
 		s.Dynamic(func() s.Attr { x := inset(); return s.Of(s.Margin(0, -x), s.Padding(0, x)) }),
 		s.Background(func() s.Color { return paint.Get().background }))
 
+	// Moving focus within a selected range changes only the outline. DrawOver
+	// does not track signals, and the unchanged background won't repaint it.
+	ui.Watch(func() rowOutlineStyle { return paint.Get().outline }, func(_, _ rowOutlineStyle) { cell.Repaint() })
 	cell.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if o := paint.Peek().outline; o.marker != s.Transparent {
 			o.paint(p, r)

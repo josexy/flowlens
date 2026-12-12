@@ -116,16 +116,17 @@ func (t *Table) showDetails(entry *logic.TrafficEntry) {
 		return
 	}
 	t.focusEntry(t.rows[index])
-	t.focusRequested = true
 	t.source.SetShowDetail(true)
-	if t.list != nil {
-		t.list.Focus()
-	}
+	t.focusList()
 }
 
 func (t *Table) CloseDetails() {
-	t.focusRequested = true
 	t.source.SetShowDetail(false)
+	t.focusList()
+}
+
+func (t *Table) focusList() {
+	t.focusRequested = t.list == nil
 	if t.list != nil {
 		t.list.Focus()
 	}

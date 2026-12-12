@@ -188,7 +188,7 @@ func (p *socketPane) build(theme nui.Theme) {
 	ui.Watch(func() [2]uint64 { return [2]uint64{p.activity(), p.observe()} }, func(_, _ [2]uint64) { p.syncMessages() })
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
 		p.connectionLine(theme)
-		nui.Splitter(theme, p.split, nui.SplitterOptions{Percent: true, Min: nui.Set[float32](30), Max: nui.Set[float32](82)},
+		widgets.PercentSplitter(theme, p.split, widgets.SplitOptions{Min: 30, Max: 82},
 			func() { p.leftPanel(theme) },
 			func() { p.rightPanel(theme) },
 		).Style(s.Width(s.Fill), s.Height(s.Fill))

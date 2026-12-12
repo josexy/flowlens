@@ -176,12 +176,17 @@ func TestRenderRecordingSplitButton(t *testing.T) {
 					if !ok || control.Bounds.W <= 0 || control.Bounds.X+control.Bounds.W > 1200 {
 						t.Fatalf("%s %s: missing/clipped primary %+v", state, appearance, control)
 					}
-					if state == "paused" {
+					if state != "stopped" {
 						f.click(locales.ToolbarProxyActions())
 						if !menutest.Shown(f.tester) {
 							t.Fatalf("menu did not open: state=%+v texts=%v", f.data.Proxy.Status, f.tester.Texts())
 						}
 						rendertest.SettleTheme(f.tester)
+						menu, ok := f.tester.AccessByRole(ui.RoleMenu, "")
+						arrow, _ := f.tester.AccessByRole(ui.RoleMenuButton, locales.ToolbarProxyActions())
+						if !ok || math.Abs(float64(menu.Bounds.X-control.Bounds.X)) > 1 || math.Abs(float64(menu.Bounds.X+menu.Bounds.W-arrow.Bounds.X-arrow.Bounds.W)) > 1 {
+							t.Fatalf("menu %v does not line up with the whole control %v + %v", menu.Bounds, control.Bounds, arrow.Bounds)
+						}
 					}
 					rendertest.Shoot(t, f.tester, "proxy-split-"+language+"-"+state+"-"+appearance)
 					if state == "paused" {

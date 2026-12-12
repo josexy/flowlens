@@ -65,8 +65,12 @@ func TestNativeDoubleClickTogglesDetails(t *testing.T) {
 				}
 				f.settle()
 				first, second := table.rows[0], table.rows[1]
+				list := table.list
 				check := func(ids []uint64, focused uint64, visible bool) {
 					t.Helper()
+					if table.list != list {
+						t.Fatal("toggling details replaced the traffic list")
+					}
 					entry := table.source.SelectedEntry()
 					if got := selectedIDs(table); !slices.Equal(got, ids) || entry == nil || entry.ID != focused || table.source.ShowDetail() != visible {
 						t.Fatalf("selected %v focused %+v detail %v, want %v %d %v", got, entry, table.source.ShowDetail(), ids, focused, visible)
@@ -115,6 +119,27 @@ func TestNativeDoubleClickTogglesDetails(t *testing.T) {
 				check([]uint64{second.ID}, second.ID, false)
 			})
 		}
+	}
+}
+
+func TestTrafficLanguageChangeKeepsList(t *testing.T) {
+	f := newFixture(t, manyEntries(120)...)
+	table := f.workspace.Table
+	table.list.ScrollTo(40, s.Start)
+	f.settle()
+	f.clickRow(0, "host42.test")
+	list, builds, offset := table.list, table.CellBuilds, table.scroll.Y()
+	for _, language := range []string{"zh-Hans", "en"} {
+		f.tester.SetLocale(language)
+		f.settle()
+		if table.list != list || builds != table.CellBuilds || table.scroll.Y() != offset {
+			t.Fatalf("switching to %s rebuilt the list or moved it: %t, cells %d -> %d, scroll %v -> %v", language, table.list != list, builds, table.CellBuilds, offset, table.scroll.Y())
+		}
+		headerRect(t, f, locales.TrafficHost())
+		if !f.tester.HasText(locales.TrafficHost()) || !f.tester.Focused(locales.TrafficColumns()) {
+			t.Fatal("language switch lost the header or table focus")
+		}
+		f.requireSelection([]uint64{42}, 42, false)
 	}
 }
 

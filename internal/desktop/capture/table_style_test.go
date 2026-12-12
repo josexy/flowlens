@@ -333,8 +333,8 @@ func TestClickedRowOutlineSpansAllCells(t *testing.T) {
 				for x := left; x < right && near(frame.RGBAAt(x, y), rgba(theme.Primary)); x++ {
 					marker++
 				}
-				if lo, hi := int(math.Floor(float64(3*device))), int(math.Ceil(float64(3*device))); marker < lo || marker > hi {
-					t.Fatalf("dark=%v scale=%v zoom=%v: marker is %d px wide, want %d-%d", dark, scale, zoom, marker, lo, hi)
+				if want := int(math.Round(float64(3 * device))); marker != want {
+					t.Fatalf("dark=%v scale=%v zoom=%v: marker is %d px wide, want %d", dark, scale, zoom, marker, want)
 				}
 			}
 		}
@@ -357,6 +357,84 @@ func TestDurationAndSizeUseTabularNumerals(t *testing.T) {
 	b, _ := f.tester.Find("99 ms")
 	if a.W == 0 || a.W != b.W {
 		t.Fatalf("11 ms is %v wide, 99 ms %v", a.W, b.W)
+	}
+}
+
+func TestRenderTrafficDragOnlyMarksFocusedRow(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		f := newFixture(t, manyEntries(9)...)
+		f.setDark(dark)
+		theme := f.theme()
+		plain, accent := rgba(selectionBackground(theme)), rgba(theme.Primary)
+		first, _ := f.tester.Find("host2.test")
+		f.tester.Press(first.Center(), 0)
+		for _, id := range []string{"3", "4", "5", "6", "7", "8"} {
+			row, _ := f.tester.AccessByRole(ui.RoleRow, id)
+			f.tester.MoveTo(row.Bounds.Center())
+			f.tester.Frame()
+			frame := f.tester.Image()
+			for _, n := range f.tester.AccessAll() {
+				if n.Role != ui.RoleRow || !n.Selected {
+					continue
+				}
+				want := plain
+				if n.Name == id {
+					want = accent
+				}
+				if got := frame.RGBAAt(int(n.Bounds.X)+1, int(n.Bounds.Center().Y)); !near(got, want) {
+					t.Fatalf("drag to %s: row %s marker %v, want %v", id, n.Name, got, want)
+				}
+				if n.Name != id {
+					if got := frame.RGBAAt(int(n.Bounds.X)+50, int(n.Bounds.Y)); !near(got, plain) {
+						t.Fatalf("drag to %s left an outline on row %s", id, n.Name)
+					}
+				}
+			}
+		}
+		last, _ := f.tester.Find("host8.test")
+		f.tester.Release(last.Center())
+		f.settle()
+		f.requireSelection([]uint64{2, 3, 4, 5, 6, 7, 8}, 8, false)
+		rendertest.Shoot(t, f.tester, map[bool]string{true: "drag-dark", false: "drag-light"}[dark])
+	}
+}
+
+func TestRenderAdjacentHighlightsShareOneBorder(t *testing.T) {
+	f := newFixtureSized(t, manyEntries(7), 1160, 440)
+	table := f.workspace.Table
+	for _, id := range []uint64{2, 3, 4, 5, 6} {
+		table.source.SetHighlight(id, "#eab308")
+	}
+	for _, dark := range []bool{false, true} {
+		f.setDark(dark)
+		for _, scale := range []float32{1, 1.25, 1.5, 2} {
+			f.tester.SetScale(scale)
+			for _, focus := range []int{0, 3, 6} {
+				table.replaceSelection(focus)
+				f.settle()
+				frame := f.tester.Image()
+				w := int(math.Round(float64(scale)))
+				for _, id := range []string{"3", "4", "5", "6"} {
+					row, _ := f.tester.AccessByRole(ui.RoleRow, id)
+					x := int((row.Bounds.X + 50) * scale)
+					y := int(math.Round(float64(row.Bounds.Y * scale)))
+					above, below := frame.RGBAAt(x, y-w-1), frame.RGBAAt(x, y+w)
+					thickness := 0
+					for dy := -w; dy < w; dy++ {
+						got := frame.RGBAAt(x, y+dy)
+						if !near(got, above) && !near(got, below) {
+							thickness++
+						}
+					}
+					if thickness != w {
+						t.Fatalf("scale=%v focus=%d: row %s has %d border pixels, want %d", scale, focus+1, id, thickness, w)
+					}
+				}
+				if scale == 1.5 && focus == 3 {
+					rendertest.Shoot(t, f.tester, map[bool]string{false: "adjacent-highlight-light", true: "adjacent-highlight-dark"}[dark])
+				}
+			}
+		}
 	}
 }
 

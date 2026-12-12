@@ -330,16 +330,15 @@ func (p *Panel) splitPanes(theme nui.Theme, request, response func()) {
 		p.loadSplit()
 		share.Set(p.split)
 	})
-	nui.Splitter(theme, share, func() nui.SplitterOptions {
-		layout := p.deps.Settings.TrafficDetailLayout()
-		return nui.SplitterOptions{
-			Percent: true, Vertical: layout == settingservice.TrafficDetailLayoutVertical,
-			Min: nui.Set[float32](minSplit), Max: nui.Set[float32](maxSplit),
-			OnChange: func(percent float32) {
-				p.split = percent
-				p.deps.Settings.SetTrafficDetailSplit(splitName(layout), percent)
-			},
-		}
+	widgets.PercentSplitter(theme, share, widgets.SplitOptions{
+		Min: minSplit, Max: maxSplit,
+		Vertical: func() bool {
+			return p.deps.Settings.TrafficDetailLayout() == settingservice.TrafficDetailLayoutVertical
+		},
+		OnChange: func(percent float32) {
+			p.split = percent
+			p.deps.Settings.SetTrafficDetailSplit(splitName(p.splitLayout), percent)
+		},
 	}, request, response).Key("detail-split").Style(s.Width(s.Fill), s.Height(s.Fill))
 }
 

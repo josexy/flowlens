@@ -71,6 +71,33 @@ func TestTreeVirtualizesAndRevealsCreatedAndMovedFolders(t *testing.T) {
 	}
 }
 
+func TestRenderCollectionTreeScrollStaysInsideViewport(t *testing.T) {
+	f := newFixture(t)
+	const scale = 1.5
+	f.tester.SetScale(scale)
+	parent := f.folder("", "Parent")
+	for i := range 35 {
+		f.folder(parent, fmt.Sprintf("Folder %02d", i))
+	}
+	f.reload()
+	f.data.Collection.Expanded.Add(parent)
+	f.settle()
+
+	bounds := f.view.list.Bounds()
+	before := f.tester.Image()
+	// Leave a partially visible row at each edge, including its ancestor guide.
+	f.tester.Scroll(bounds.Center(), 0, 77)
+	f.settle()
+	if first, _ := f.view.list.Visible(); first == 0 {
+		t.Fatal("collection tree did not scroll")
+	}
+	after := f.tester.Image()
+	bottom := (bounds.Y + bounds.H) * scale
+	rendertest.RequireSamePixels(t, before, after, ui.Rect{W: bounds.W * scale, H: bounds.Y * scale}, "collection toolbar")
+	rendertest.RequireSamePixels(t, before, after, ui.Rect{Y: bottom, W: bounds.W * scale, H: float32(after.Bounds().Dy()) - bottom}, "below collection tree")
+	rendertest.ShootThemes(t, f.tester, "collection-scrolled", f.setDark)
+}
+
 func TestTreeMultiSelectKeepsNameTooltipAndFolderExpansion(t *testing.T) {
 	f := newFixture(t)
 	parent := f.folder("", "Folder with a very long name that needs a tooltip")

@@ -133,7 +133,7 @@ func (v *View) tree(theme nui.Theme) {
 		tree := ui.TreeBase(func() []*node { return data.Get().roots }, nodeID, nodeChildren, func(n *node, r ui.TreeRow) {
 			v.row(theme, n.row, r)
 		}).Expanded(collection.Expanded).Select(v.cursor).RowLabel(nodeLabel).Label(locales.MenuApiCollection).
-			Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0))
+			Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Overflow(s.Scroll))
 		tree.SelectionColor(s.Transparent)
 		tree.Multiselectable(v.multi.Get)
 		tree.OnActivate(func(n *node) { v.choose(n.row.ID, 0) })
@@ -223,54 +223,64 @@ func (v *View) row(theme nui.Theme, row store.CollectionRow, r ui.TreeRow) {
 		v.Data.Collection.Observe()
 		return v.Data.Collection.SelectedNodeID == id
 	}
-	r.Element().AccessSelected(selected)
-	hovered := ui.NewSignal(false)
-	var mods ui.Modifiers
-	line := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(5), s.Padding(0, 6, 0, 2+float32(14*r.Depth())), s.Radius(6), s.Dynamic(func() s.Attr {
-		t, d := theme.Get(), v.drag.Get()
-		fg, bg, ring, opacity := t.Text, s.Transparent, s.Transparent, float32(1)
-		if hovered.Get() {
-			bg = t.Elevated
-		}
-		if selected() {
-			fg, bg = t.Primary, t.Elevated
-		}
-		if r.Selected() && v.list != nil && v.list.FocusVisible() {
-			ring = t.Primary
-		}
-		if d.active && d.source.id == id {
-			opacity = .5
-		}
-		if d.active && d.target == id {
-			bg, ring = t.Primary.Alpha(.1).Over(t.Background), t.Primary
-		}
-		return s.Of(s.TextColor(fg), s.Background(bg), s.BorderWidth(1), s.BorderColor(ring), s.Opacity(opacity))
-	})).OnHover(hovered.Set).OnPointer(func(e ui.PointerEvent) {
-		if e.Kind == ui.PointerPress {
-			mods = e.Mods
-		}
-	}).
-		OnClick(func() {
-			v.list.Focus()
-			v.choose(id, mods)
-			if row.Folder && !v.multi.Peek() {
-				r.Toggle()
+	item := r.Element().AccessSelected(selected)
+	// Use the nested Nuxt Tree spacing. Guides span the whole virtual row,
+	// while only the inset surface shows hover, selection and drop feedback.
+	const indent, guideInset = 26, 6
+	depth := r.Depth()
+	if depth > 0 {
+		ui.Effect(func() { theme.Get(); item.Repaint() })
+		item.Draw(func(p *ui.Painter, bounds ui.Rect) {
+			t := theme.Peek()
+			for level := range depth {
+				offset := float32((level+1)*indent-guideInset) * t.Density
+				if offset >= bounds.W {
+					break
+				}
+				p.Fill(ui.Rect{X: bounds.X + offset, Y: bounds.Y, W: 1, H: bounds.H}, t.Border, 0)
 			}
-		}).OnMenuPress(func(ui.Point) { v.menuID = id })
+		})
+	}
+	hovered := ui.NewSignal(false)
+	line := ui.Row().Style(s.Grow(1), s.Basis(0), s.AlignSelf(s.Stretch), s.MinWidth(0), s.Align(s.Center),
+		s.MarginY(1), s.MarginStart(func() float32 { return float32(depth*indent) * theme.Get().Density }),
+		s.Gap(6), s.Padding(0, 7), s.Radius(6), s.Dynamic(func() s.Attr {
+			t, d := theme.Get(), v.drag.Get()
+			fg, bg, ring, opacity := t.Text, s.Transparent, s.Transparent, float32(1)
+			if hovered.Get() {
+				fg, bg = t.Highlighted, t.Elevated.Alpha(.5)
+			}
+			if selected() {
+				fg, bg = t.Primary, t.Elevated
+			}
+			if r.Selected() && v.list != nil && v.list.FocusVisible() {
+				ring = t.Primary
+			}
+			if d.active && d.source.id == id {
+				opacity = .5
+			}
+			if d.active && d.target == id {
+				bg, ring = t.Primary.Alpha(.1).Over(t.Background), t.Primary
+			}
+			return s.Of(s.TextColor(fg), s.Background(bg), s.BorderWidth(1), s.BorderColor(ring), s.Opacity(opacity))
+		})).OnHover(hovered.Set).OnMenuPress(func(ui.Point) { v.menuID = id })
+	v.bindRowDrag(line, id, func(mods ui.Modifiers) {
+		v.list.Focus()
+		v.choose(id, mods)
+		if row.Folder && !v.multi.Peek() {
+			r.Toggle()
+		}
+	})
 	if row.Folder {
 		v.target(line, id, row.HasChildren)
 	}
 	line.Children(func() {
-		ui.DynamicOn(v.multi.Get, func(multi bool) {
-			if multi {
-				check := ui.NewSignal(v.checked.PeekHas(id))
-				ui.Watch(func() bool { return v.checked.Has(id) }, func(on, _ bool) { check.Set(on) })
-				nui.Checkbox(theme, check, nui.CheckboxOptions{}).Label(func() string { return locales.ApiCollectionSelectItem(row.Name) }).IgnoreInput(true).TabStop(false).AccessHidden(true)
-			} else {
-				v.grip(theme, id, hovered)
-			}
+		ui.Show(v.multi, func() {
+			check := ui.NewSignal(v.checked.PeekHas(id))
+			ui.Watch(func() bool { return v.checked.Has(id) }, func(on, _ bool) { check.Set(on) })
+			nui.Checkbox(theme, check, nui.CheckboxOptions{}).Label(func() string { return locales.ApiCollectionSelectItem(row.Name) }).IgnoreInput(true).TabStop(false).AccessHidden(true)
 		})
-		folderIcon(row, r)
+		ui.Row().Style(s.NoShrink(true), s.TextColor(func() s.Color { return theme.Get().Muted })).Children(func() { folderIcon(row, r) })
 		if !row.Folder {
 			requestMethod(row)
 		}
@@ -281,9 +291,9 @@ func (v *View) row(theme nui.Theme, row store.CollectionRow, r ui.TreeRow) {
 			})
 			if row.HasChildren {
 				ui.Box().Style(s.Grow(1))
-				ui.Icon(lucide.ChevronRight()).Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Rotate(func() float32 {
+				ui.Icon(lucide.ChevronDown()).Style(s.Width(20), s.Height(20), s.NoShrink(true), s.Rotate(func() float32 {
 					if r.Expanded() {
-						return 90
+						return 180
 					}
 					return 0
 				})).OnClick(func() {
@@ -299,24 +309,22 @@ func (v *View) row(theme nui.Theme, row store.CollectionRow, r ui.TreeRow) {
 	})
 }
 
-// The payload captures the snapshot at press, even when a refresh runs
-// before the pointer has crossed MyGo's native drag threshold.
-func (v *View) grip(theme nui.Theme, id string, hovered *ui.Signal[bool]) {
+// MyGo cancels the row's click when a drag starts. Capture the identity at
+// press so a refresh before the drag threshold cannot move a replacement.
+func (v *View) bindRowDrag(line ui.Element, id string, click func(ui.Modifiers)) {
 	var source collectionDrag
-	ui.Icon(lucide.GripVertical()).Label("collection-grip-"+id).TabStop(false).Style(
-		s.Width(16), s.Height(24), s.NoShrink(true), s.Cursor(s.CursorGrab), s.TextColor(func() s.Color { return theme.Get().Muted }),
-		s.Opacity(func() float32 {
-			if hovered.Get() && !v.dragDisabled() {
-				return 1
-			}
-			return 0
-		})).
-		OnPointer(func(e ui.PointerEvent) {
-			if e.Kind == ui.PointerPress && e.Button == 0 && !v.dragDisabled() {
-				source = collectionDrag{owner: v, id: id, version: v.Data.Collection.Version}
-				v.drag.Set(treeDrag{source: source})
-			}
-		}).DragFrom(func() any {
+	var mods ui.Modifiers
+	line.OnClick(func() { click(mods) }).OnPointer(func(e ui.PointerEvent) {
+		if e.Kind != ui.PointerPress || e.Button != 0 {
+			return
+		}
+		mods = e.Mods
+		source = collectionDrag{}
+		if !v.dragDisabled() {
+			source = collectionDrag{owner: v, id: id, version: v.Data.Collection.Version}
+			v.drag.Set(treeDrag{source: source})
+		}
+	}).DragFrom(func() any {
 		if source.id == "" || source != v.drag.Peek().source || v.dragDisabled() || source.version != v.Data.Collection.Version {
 			return nil
 		}

@@ -401,22 +401,26 @@ func (w *Workspace) detailVisible() bool {
 }
 
 func (w *Workspace) tableAndDetail(theme nui.Theme) {
-	ui.Show(func() bool { w.Data.Traffic.ObserveDetail(); return w.detailVisible() }, func() {
-		w.buildSplit(theme, "tableDetail", func() { w.Table.Build(theme) }, func() { w.Detail(theme) })
-	}, func() { w.Table.Build(theme) })
+	w.buildSplit(theme, "tableDetail", func() bool {
+		w.Data.Traffic.ObserveDetail()
+		return !w.detailVisible()
+	}, func() { w.Table.Build(theme) }, func() { w.Detail(theme) })
 }
 
-func (w *Workspace) buildSplit(theme nui.Theme, prefix string, first, second func()) {
+func (w *Workspace) buildSplit(theme nui.Theme, prefix string, hidden func() bool, table, detail func()) {
 	settings := w.Data.Settings
-	ui.DynamicOn(settings.TrafficDetailLayout, func(layout settingservice.TrafficDetailLayout) {
-		name := prefix + ":" + string(layout)
-		split := ui.NewSignal(settings.TrafficDetailSplit(name, defaultTableSplit))
-		nui.Splitter(theme, split, nui.SplitterOptions{
-			Percent: true, Vertical: layout == settingservice.TrafficDetailLayoutHorizontal,
-			Min: nui.Set[float32](minTableSplit), Max: nui.Set[float32](maxTableSplit),
-			OnChange: func(percent float32) { settings.SetTrafficDetailSplit(name, percent) },
-		}, first, second).Style(s.Width(s.Fill), s.Height(s.Fill))
+	layout := ui.NewMemo(settings.TrafficDetailLayout)
+	name := func() string { return prefix + ":" + string(layout.Peek()) }
+	split := ui.NewSignal(float32(defaultTableSplit))
+	ui.Watch(layout.Get, func(_, _ settingservice.TrafficDetailLayout) {
+		split.Set(settings.TrafficDetailSplit(name(), defaultTableSplit))
 	})
+	widgets.PercentSplitter(theme, split, widgets.SplitOptions{
+		Min: minTableSplit, Max: maxTableSplit,
+		Vertical:   func() bool { return layout.Get() == settingservice.TrafficDetailLayoutHorizontal },
+		HideSecond: ui.NewMemo(hidden).Get,
+		OnChange:   func(percent float32) { settings.SetTrafficDetailSplit(name(), percent) },
+	}, table, detail).Style(s.Width(s.Fill), s.Height(s.Fill))
 }
 
 func (w *Workspace) declareShortcuts() {

@@ -22,6 +22,7 @@ type gridRow struct {
 type editProbe struct {
 	rows    []gridRow
 	tester  *ui.Tester
+	paint   func(ui.Rect)
 	built   int
 	hidden  *ui.Signal[bool]
 	changed *ui.Signal[int]
@@ -33,6 +34,13 @@ func newEditProbe(t *testing.T, rows []gridRow) *editProbe {
 	config := nui.DefaultApp()
 	p.tester = rendertest.New(t, func() {
 		theme := nui.App(config)
+		ui.Current().Root().DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+			if p.paint != nil {
+				if editor, ok := p.tester.AccessNamed("cell-editor"); ok {
+					p.paint(editor.Bounds)
+				}
+			}
+		})
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10)).Children(func() {
 			ui.Show(func() bool { return !p.hidden.Get() }, func() {
 				EditableGrid(theme, func() EditableGridOptions {
@@ -254,19 +262,24 @@ func TestEditableGridEditorAlignsWithCellBorder(t *testing.T) {
 			if !ok {
 				t.Fatalf("missing cell %q", label)
 			}
-			p.open(t, label)
-			editor, ok := p.tester.AccessNamed("cell-editor")
-			if !ok {
-				t.Fatal("no cell editor")
-			}
 			want := ui.Rect{
 				X: cell.Bounds.X - 1,
 				Y: cell.Bounds.Y - 1,
 				W: cell.Bounds.W + 1,
 				H: cell.Bounds.H + 2,
 			}
-			if editor.Bounds != want {
-				t.Fatalf("editor bounds = %v, want flush cell border %v", editor.Bounds, want)
+			// Click settles follow-up layout passes. Check the opening paint too.
+			paints := 0
+			p.paint = func(bounds ui.Rect) {
+				paints++
+				if bounds != want {
+					t.Errorf("paint %d: editor bounds = %v, want flush cell border %v", paints, bounds, want)
+				}
+			}
+			p.open(t, label)
+			p.paint = nil
+			if paints == 0 || !p.editorOpen() {
+				t.Fatal("no cell editor painted")
 			}
 			p.tester.Key(0, ui.KeyEscape)
 			p.tester.Frame()

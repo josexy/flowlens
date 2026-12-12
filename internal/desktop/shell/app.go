@@ -150,11 +150,10 @@ func (a *App) workspace(theme nui.Theme) {
 	fill := s.Of(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill))
 	ui.Row().Key("workspace-row").Style(fill).Children(func() {
 		width := widgets.EditValue(func() float32 { w.Observe(); return w.SecondarySidebarPercent }, w.ResizeSidebar)
-		ui.Show(func() bool { w.Observe(); return w.SecondarySidebarVisible }, func() {
-			nui.Splitter(theme, width, nui.SplitterOptions{
-				Percent: true, Min: nui.Set[float32](15), Max: nui.Set[float32](42),
-			}, sidebar, content).Style(fill)
-		}, func() { ui.Box().Style(fill).Children(content) })
+		widgets.PercentSplitter(theme, width, widgets.SplitOptions{
+			Min: 15, Max: 42,
+			HideFirst: func() bool { w.Observe(); return !w.SecondarySidebarVisible },
+		}, sidebar, content).Style(fill)
 	})
 }
 

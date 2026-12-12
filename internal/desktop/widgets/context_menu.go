@@ -65,7 +65,9 @@ const (
 // outline of 20% black, where an item's icon goes. An item's Icon takes the
 // color of its text, so the swatch is drawn rather than given as one.
 func SwatchMenuItem(id, label, color string, onSelect func()) nui.MenuItem {
-	return nui.MenuItem{ID: id, Label: label, OnSelect: onSelect, Build: func(_ nui.Theme) {
+	return nui.MenuItem{ID: id, Label: label, OnSelect: onSelect, Decoration: nui.Decoration{Slots: nui.Slots{
+		nui.Body: s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(5)),
+	}}, Build: func(_ nui.Theme) {
 		ui.Box().Style(s.Width(menuIconSize), s.Height(menuIconSize), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			ui.Box().Style(s.Width(menuSwatchSize), s.Height(menuSwatchSize), s.Radius(menuSwatchSize/2),
 				s.Background(s.Hex(color)), s.BorderWidth(1), s.BorderColor(s.RGBA(0, 0, 0, 0.2))).Label("swatch " + color)

@@ -8,12 +8,14 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/editor"
 	"github.com/josexy/flowlens/internal/desktop/inspect"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/shell"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/locales"
+	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
 func TestSidebarItemsKeepRightInset(t *testing.T) {
@@ -169,10 +171,14 @@ func TestSidebarToggleFillsTrafficRowsInEveryPaint(t *testing.T) {
 					table.replaceSelection(0)
 					f.settle()
 					order, widths := f.data.Settings.TrafficColumnLayout()
+					list := table.list
 					checking = true
 					for range 6 {
 						if err := tester.Click(locales.MenuCapture()); err != nil {
 							t.Fatal(err)
+						}
+						if table.list != list {
+							t.Fatal("toggling the sidebar replaced the traffic list")
 						}
 						viewport, _ := tester.AccessByRole(ui.RoleTable, locales.TrafficColumns())
 						first := headerRect(t, f, locales.TrafficId())
@@ -256,6 +262,17 @@ func TestTrafficTableEdgesMeetSplitters(t *testing.T) {
 						bounds := table.Bounds
 						pixelAt := func(dip float32) int { return int(math.Round(float64(dip * scale))) }
 						left, bottom := pixelAt(bounds.X), pixelAt(bounds.Y+bounds.H)
+						id := "1"
+						if source == "history" {
+							id = "11"
+						}
+						row, _ := f.tester.AccessByRole(ui.RoleRow, id)
+						y := pixelAt(row.Bounds.Center().Y)
+						frame := f.tester.Image()
+						// The first marker pixel must immediately follow the divider.
+						if !near(frame.RGBAAt(left-1, y), rgba(f.theme().Border)) || !near(frame.RGBAAt(left, y), rgba(f.theme().Primary)) {
+							t.Fatalf("dark=%v scale=%v zoom=%v: divider/marker at %d: %v / %v", dark, scale, zoom, left, frame.RGBAAt(left-1, y), frame.RGBAAt(left, y))
+						}
 						middleX, middleY := bounds.X+bounds.W/2, bounds.Y+bounds.H/2
 						// Nuxt centers the wide pointer target on its one-DIP visual separator.
 						var sidebar, detail bool
@@ -274,6 +291,117 @@ func TestTrafficTableEdgesMeetSplitters(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRenderDetailPanesKeepTheirShareInEveryPaint(t *testing.T) {
+	f := newFixture(t, entry(1, "one.test"), entry(2, "two.test"))
+	panel := inspect.NewPanel(inspect.LiveData{Traffic: f.data.Traffic}, inspect.Dependencies{
+		Runtime: f.data.Runtime, Settings: f.data.Settings, Notifier: f.notifier,
+	})
+	panel.OnClose = f.workspace.Table.CloseDetails
+	f.workspace.Detail, f.workspace.ReleaseDetail = panel.Build, panel.Release
+	app := shell.New(f.data, shell.Host{})
+	ed := editor.New(f.data, editor.Host{}, app.Dispatcher, &app.Notifier, &app.Confirm)
+	f.workspace.TabBar, f.workspace.RequestTab = ed.TabBar, ed.Build
+	app.Surfaces[store.WorkspaceCapture] = shell.Surface{Sidebar: f.workspace.Sidebar, Content: f.workspace.Content}
+	f.workspace.Dispatcher = app.Dispatcher
+	f.tester.Close()
+	paints := 0
+	f.tester = rendertest.New(t, func() {
+		app.View()
+		ui.Current().Root().DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+			if f.tester == nil || !f.data.Traffic.ShowDetailPanel {
+				return
+			}
+			paints++
+			table, ok := f.tester.AccessByRole(ui.RoleTable, locales.TrafficColumns())
+			if !ok {
+				t.Error("missing traffic table during paint")
+				return
+			}
+			r := table.Bounds
+			if math.Abs(float64(r.W-(1400-r.X-1)*.6)) > 1 {
+				t.Errorf("paint %d: table not at 60%%: %v", paints, r)
+			}
+			for _, node := range f.tester.AccessAll() {
+				if node.Role == ui.RoleSplitter && node.Bounds.W > node.Bounds.H && node.Bounds.X > r.X {
+					if math.Abs(float64(node.Bounds.Center().Y-r.Center().Y)) > 1 {
+						t.Errorf("paint %d: request/response divider %v not centered beside %v", paints, node.Bounds, r)
+					}
+					return
+				}
+			}
+			t.Errorf("paint %d: no request/response divider", paints)
+		})
+	}, 1400, 800)
+	f.tester.SetLocale("en")
+	f.settle()
+	f.openDetails("one.test")
+	f.clickRow(0, "two.test")
+	f.clickRow(0, "one.test")
+	list := f.workspace.Table.list
+	f.tester.SetLocale("zh-Hans")
+	f.settle()
+	if list != f.workspace.Table.list {
+		t.Error("switching language with details open replaced the list")
+	}
+	f.tester.SetLocale("en")
+	f.settle()
+	if paints < 3 {
+		t.Fatalf("only checked %d detail paints", paints)
+	}
+	rendertest.ShootThemes(t, f.tester, "traffic-open-details", f.setDark)
+}
+
+func TestDetailSplitRestoresDraggedShareWithoutRemounting(t *testing.T) {
+	f := newFixture(t, entry(1, "one.test"))
+	f.workspace.Detail = func(_ nui.Theme) { ui.Text("detail") }
+	list := f.workspace.Table.list
+	bounds := func() ui.Rect {
+		t.Helper()
+		view, ok := f.tester.AccessByRole(ui.RoleTable, locales.TrafficColumns())
+		if !ok || f.workspace.Table.list != list {
+			t.Fatal("traffic list was removed or replaced")
+		}
+		return view.Bounds
+	}
+	full := bounds()
+	f.openDetails("one.test")
+	for _, horizontal := range []bool{false, true} {
+		if horizontal {
+			f.data.Settings.ToggleTrafficDetailLayout(nil)
+			f.settle()
+		}
+		before := bounds()
+		divider := before.Center()
+		want := before
+		if horizontal {
+			divider.Y = before.Y + before.H
+			want.H += 50
+		} else {
+			divider.X = before.X + before.W
+			want.W += 50
+		}
+		end := ui.Point{X: divider.X + 50, Y: divider.Y + 50}
+		f.tester.Press(divider, 0)
+		f.tester.MoveTo(end)
+		f.tester.Release(end)
+		f.settle()
+		dragged := bounds()
+		if math.Abs(float64(dragged.W-want.W)) > 1 || math.Abs(float64(dragged.H-want.H)) > 1 {
+			t.Fatalf("divider did not track pointer: %v, want %v", dragged, want)
+		}
+		f.workspace.Table.CloseDetails()
+		f.settle()
+		if got := bounds(); got != full {
+			t.Fatalf("closed divider still takes space: %v, want %v", got, full)
+		}
+		f.tester.Key(0, ui.KeyEnter)
+		f.settle()
+		if got := bounds(); got != dragged {
+			t.Fatalf("lost dragged share: %v, want %v", got, dragged)
+		}
 	}
 }
 

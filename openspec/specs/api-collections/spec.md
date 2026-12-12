@@ -79,12 +79,20 @@ Collection rows SHALL be 32 px tall and rounded, with a hover background. Folder
 - **WHEN** a request name is wider than the sidebar
 - **THEN** the name is cut with an ellipsis, and hovering shows the full name
 
-### Requirement: Collection drag handle and feedback
-Each row SHALL show a grip handle on hover, and dragging SHALL start only from that handle. While dragging, the source row SHALL be dimmed to half opacity. A valid target folder SHALL show a primary tint and ring. Move to Root SHALL appear as a dashed drop zone at the top of the tree.
+### Requirement: Collection row dragging and feedback
+In normal mode, users SHALL be able to drag a folder or request directly from its row without a separate handle. Multi-select mode SHALL disable dragging. While dragging, the source row SHALL be dimmed to half opacity. A valid target folder SHALL show a primary tint and ring. Move to Root SHALL appear as a dashed drop zone at the top of the tree.
 
 #### Scenario: Clicking a request
-- **WHEN** the user presses and releases on a request name without using the grip
+- **WHEN** the user presses and releases on a request name without crossing the drag threshold
 - **THEN** the request opens and no drag begins
+
+#### Scenario: Dragging a node
+- **WHEN** the user drags a node by its name or icon onto a valid folder
+- **THEN** the node moves once without activating the source row
+
+#### Scenario: Canceling a drag
+- **WHEN** the user cancels a drag or releases outside a valid target
+- **THEN** the node stays in its original folder and the source row does not activate
 
 #### Scenario: Moving to the root
 - **WHEN** the user drags a nested folder onto the Move to Root zone

@@ -329,7 +329,6 @@ func (t *Table) holdWhileReading(hovered bool) {
 type columnSet struct {
 	hidden              uint16
 	epoch               uint64
-	language            string
 	fixedPath, pathLast bool
 }
 
@@ -401,7 +400,7 @@ func (t *Table) Build(theme nui.Theme) {
 					}
 				}
 			}
-			return columnSet{mask, t.epoch.Get(), locales.TrafficColumns(), layout.Widths[string(logic.ColumnPath)] > 0, last == string(logic.ColumnPath)}
+			return columnSet{mask, t.epoch.Get(), layout.Widths[string(logic.ColumnPath)] > 0, last == string(logic.ColumnPath)}
 		}, func(set columnSet) { t.buildTable(theme, set) })
 		if live := t.source.Live(); live != nil {
 			ui.Show(func() bool { return live.PendingLiveEntryCount() > 0 }, func() { t.newRequestsButton(theme, live) })
@@ -431,7 +430,8 @@ func (t *Table) buildTable(theme nui.Theme, set columnSet) {
 		}
 	}
 	for _, column := range visible {
-		columns = append(columns, nui.TableColumn[uint64]{Title: column.title(), ID: string(column.key), Width: column.width, MinWidth: column.minWidth, Align: column.align, Sortable: nui.Set(true), Cell: build(column.key)})
+		// headerCell binds both the visible title and the native column name.
+		columns = append(columns, nui.TableColumn[uint64]{ID: string(column.key), Width: column.width, MinWidth: column.minWidth, Align: column.align, Sortable: nui.Set(true), Cell: build(column.key)})
 	}
 	if fill {
 		var width float32

@@ -188,6 +188,44 @@ func TestFieldGridEditorClosesWhenRowChanges(t *testing.T) {
 	}
 }
 
+func TestRenderGridEditorTypography(t *testing.T) {
+	const text = "Mozilla/5.0 (Windows NT 10.0)"
+	for _, mode := range []string{"editable", "read-only"} {
+		t.Run(mode, func(t *testing.T) {
+			var tester *ui.Tester
+			if mode == "editable" {
+				tester = newEditProbe(t, []gridRow{{true, "user-agent", text}, {true, "other", text}}).tester
+			} else {
+				tester = newGridProbe(t, []KeyValue{{"user-agent", text}, {"other", text}}, 650).tester
+			}
+			for _, scale := range []float32{1, 1.25, 1.5, 2} {
+				tester.SetScale(scale)
+				tester.MoveTo(ui.Point{X: 1, Y: 1})
+				tester.Frame()
+				label, ok := tester.Find(text)
+				if !ok {
+					t.Fatal("missing value")
+				}
+				before := tester.Image()
+				tester.ClickAt(label.Center())
+				tester.Key(0, ui.KeyEnd)
+				tester.MoveTo(ui.Point{X: 1, Y: 1})
+				tester.Frame()
+				if !tester.Focused("cell-editor") {
+					t.Fatal("missing active editor")
+				}
+				// Compare the same glyphs, excluding the caret at the end.
+				bounds := ui.Rect{X: label.X * scale, Y: label.Y * scale, W: 120 * scale, H: label.H * scale}
+				rendertest.RequireSamePixels(t, before, tester.Image(), bounds, "grid text")
+				if scale == 1.5 {
+					rendertest.Shoot(t, tester, "grid-typography-"+mode)
+				}
+				tester.Key(0, ui.KeyEscape)
+			}
+		})
+	}
+}
+
 func TestFieldGridResizeStaysWithinLimits(t *testing.T) {
 	p := newGridProbe(t, []KeyValue{{"accept", "*/*"}, {"host", "a.test"}}, 700)
 	handle := p.rect(t, "resize-name-column")

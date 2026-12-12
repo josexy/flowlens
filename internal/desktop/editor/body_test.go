@@ -88,6 +88,31 @@ func (f *fixture) keyboardCell(label, value string, finish ui.Key) {
 	f.settle()
 }
 
+func TestRenderHeaderEditorSurvivesLanguageChange(t *testing.T) {
+	f := newFake(t)
+	tab := f.newHTTP()
+	f.click(locales.WorkspaceHttpRequestHeaderValuePlaceholder() + " 1")
+	f.tester.Type("example")
+	f.tester.Key(ui.Shift, ui.KeyLeft)
+	client := f.tester.TextInputState().Client
+	if client == nil || !f.tester.Focused("cell-editor") {
+		t.Fatal("header value editor did not take focus")
+	}
+	selection := client.Selection().Range
+	for _, lang := range []string{"zh-Hans", "en"} {
+		f.tester.SetLocale(lang)
+		f.settle()
+		if got := f.tester.TextInputState().Client; got != client || got.Selection().Range != selection || !f.tester.HasText(locales.WorkspaceHttpRequestRequestHeaderList()) {
+			t.Fatalf("switching to %s lost the active editor, selection or header translation", lang)
+		}
+	}
+	rendertest.ShootThemes(t, f.tester, "request-header-editor", f.setDark)
+	f.tester.Key(0, ui.KeyEscape)
+	if tab.HTTP.Headers[0].Value != "" {
+		t.Fatal("Escape did not restore the original value")
+	}
+}
+
 func TestHTTPGridsKeyboardEditingPreservesOrderedFields(t *testing.T) {
 	f := newFake(t)
 	state := f.newHTTP().HTTP

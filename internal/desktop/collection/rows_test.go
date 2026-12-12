@@ -48,15 +48,14 @@ func TestRowDragDoesNotOpenRequest(t *testing.T) {
 	f.reload()
 	f.data.Collection.Expanded.Add(folder)
 	f.settle()
-	x, y := f.center("Open Me")
-	// Moving from a name must not start a drag or open the request
-	// when released outside its row. Clicking still opens it.
+	x, y := f.center("POST")
+	// A missed drop from the request content must not open it.
 	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
 	f.tester.MoveTo(ui.Point{X: x, Y: y + 40})
 	f.tester.Frame()
-	if f.view.drag.Peek().active {
-		t.Fatal("a press outside the grip started a drag")
+	if !f.view.drag.Peek().active {
+		t.Fatal("dragging the request content did not start a drag")
 	}
 	f.tester.Release(ui.Point{X: x, Y: y + 40})
 	f.settle()
@@ -80,7 +79,7 @@ func TestRowDragDimsSourceAndMoves(t *testing.T) {
 	f.reload()
 	f.data.Collection.Expanded.Add(source)
 	f.settle()
-	startX, startY := f.grip("Moved")
+	startX, startY := f.center("Moved")
 	x, y := f.center("B-Target")
 	f.tester.Press(ui.Point{X: startX, Y: startY}, 0)
 	f.tester.Frame()
@@ -140,6 +139,28 @@ func TestRenderNarrowCollectionTree(t *testing.T) {
 		row, ok := f.tester.Find(label)
 		if !ok || row.W <= 0 || row.X+row.W > f.sidebarWidth.Peek() {
 			t.Fatalf("row %q overflows narrow sidebar: %+v", label, row)
+		}
+	}
+	// Both ancestor guides must continue alongside the inset selection.
+	// At the default compact density they fall at 16 and 37 DIPs.
+	for _, dark := range []bool{false, true} {
+		f.setDark(dark)
+		config := f.data.Settings.Theme().Config
+		palette := config.Light
+		if dark {
+			palette = config.Dark
+		}
+		method, _ := f.tester.Find("POST")
+		frame := f.tester.Image()
+		y := int(method.Center().Y)
+		for _, x := range []int{16, 37} {
+			pixel := frame.RGBAAt(x, y)
+			if pixel.R != palette.Border.R || pixel.G != palette.Border.G || pixel.B != palette.Border.B {
+				t.Fatalf("dark=%v: missing ancestor guide at %d, got %v", dark, x, pixel)
+			}
+		}
+		if frame.RGBAAt(10, y) == frame.RGBAAt(47, y) || method.X > 80 {
+			t.Fatalf("dark=%v: expected an inset selection and compact method label, got %v", dark, method)
 		}
 	}
 	rendertest.ShootThemes(t, f.tester, "collection-tree-narrow", f.setDark)

@@ -369,7 +369,7 @@ func (w *Workspace) startStopButtons(theme nui.Theme) {
 			return []nui.MenuItem{{ID: "stop-proxy", Label: locales.ToolbarStop(), Icon: lucide.Power(), Color: nui.Error, Disabled: busy(), Close: nui.Set(false),
 				OnSelect: func() { w.toolbar.proxyMenu.Set(false); w.toolbar.focusProxyAction = true; w.toggleProxy() }}}
 		}, func() nui.MenuOptions {
-			return nui.MenuOptions{Label: locales.ToolbarProxyActions(), Disabled: busy(), Width: nui.Set(width.Get())}
+			return nui.MenuOptions{Label: locales.ToolbarProxyActions(), Disabled: busy(), Width: nui.Set(width.Get()), Placement: nui.Set(nui.BottomEnd)}
 		})
 		return button
 	}}

@@ -54,9 +54,11 @@ func (e *Editor) TabBar(theme nui.Theme) {
 	bar := &tabStrip{Editor: e, widths: map[string]float32{}, drag: ui.NewSignal(tabDrag{})}
 	scroll := e.tabScroll
 	ui.Row().Key("workspace-tabs").Style(s.Width(s.Fill), s.Height(func() float32 { return max(tabBarHeight, apptheme.TextSize(c, 14)*1.5+8) }),
-		s.NoShrink(true), s.Align(s.Stretch), s.BorderWidth(0, 0, 1, 0), theme.Style(func(t nui.Tokens) s.Attr { return s.Of(s.Background(t.Background), s.BorderColor(t.Border)) })).Children(func() {
+		s.NoShrink(true), s.Align(s.Stretch), s.PaddingBottom(1), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
 		ui.Show(func() bool { return scroll.X() > 0 }, func() { bar.scrollButton(theme, "tabs-left", lucide.ChevronLeft(), -tabScrollStep) })
-		bar.strip = widgets.HorizontalWheel(ui.ScrollView().Key("tab-scroll").Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Shrink(1), s.MinWidth(0), s.Height(s.Fill)).Scrollbars(false), scroll, func() { bar.reveal++ })
+		// Extend the scroller over the toolbar divider. Moving only the active
+		// line would clip its top edge at the scroll viewport.
+		bar.strip = widgets.HorizontalWheel(ui.ScrollView().Key("tab-scroll").Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Shrink(1), s.MinWidth(0), s.MarginTop(-1)).Scrollbars(false), scroll, func() { bar.reveal++ })
 		bar.strip.Children(func() {
 			ui.Row().Style(s.Height(s.Fill)).Children(func() {
 				tabs := ui.NewMemoFunc(func() []*logic.WorkspaceTab { ws.Observe(); return ws.Tabs }, slices.Equal)
@@ -66,6 +68,9 @@ func (e *Editor) TabBar(theme nui.Theme) {
 		})
 		ui.Show(func() bool { return scroll.X() < scroll.MaxX() }, func() { bar.scrollButton(theme, "tabs-right", lucide.ChevronRight(), tabScrollStep) })
 		e.newButton(theme)
+		// Paint one continuous divider above all tab backgrounds. At fractional
+		// scales the border and the scroll viewport can round to different pixels.
+		ui.Box().IgnoreInput(true).Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Height(1), s.ZIndex(2), s.Background(func() s.Color { return theme.Get().Border }))
 	})
 	if e.Host.Dialogs != nil {
 		e.Host.Dialogs(theme)

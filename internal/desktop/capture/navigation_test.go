@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -16,6 +17,52 @@ import (
 	"github.com/josexy/flowlens/locales"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
+
+func TestRenderWorkspaceActiveTabEdges(t *testing.T) {
+	f := newHistoryFixture(t, entry(1, "live.test")).fixture
+	ed := editor.New(f.data, editor.Host{}, f.dispatch, f.notifier, f.confirm)
+	f.workspace.TabBar, f.workspace.RequestTab = ed.TabBar, ed.Build
+	f.mount.Set(f.mount.Peek() + 1)
+	f.settle()
+	f.click("session one")
+	ws := f.data.Workspace
+	ws.CreateHTTPRequestTab(logic.DraftNew, nil)
+	f.settle()
+	for _, dark := range []bool{false, true} {
+		f.setDark(dark)
+		for _, scale := range []float32{1, 1.25, 1.5, 1.65, 2} {
+			f.tester.SetScale(scale)
+			f.settle()
+			active, ok := f.tester.AccessByRole(ui.RoleTab, editor.DisplayTitle(ws.ActiveTab()))
+			if !ok {
+				t.Fatal("missing active tab")
+			}
+			frame := f.tester.Image()
+			x := int(active.Bounds.Center().X * scale)
+			y := int(math.Round(float64(active.Bounds.Y * scale)))
+			if scale == 1.5 {
+				rendertest.Shoot(t, f.tester, map[bool]string{false: "workspace-tabs-light", true: "workspace-tabs-dark"}[dark])
+			}
+			if !near(frame.RGBAAt(x, y), rgba(f.theme().Primary)) || near(frame.RGBAAt(x, y-1), rgba(f.theme().Border)) {
+				t.Errorf("dark=%t, scale=%v: tab %v has a separator above the active line: %v / %v", dark, scale, active.Bounds, frame.RGBAAt(x, y-1), frame.RGBAAt(x, y))
+			}
+			other, ok := f.tester.AccessByRole(ui.RoleTab, "session one")
+			if !ok {
+				t.Fatal("missing inactive history tab")
+			}
+			otherX := int(other.Bounds.Center().X * scale)
+			bottom := int(math.Round(float64((active.Bounds.Y + active.Bounds.H) * scale)))
+			if !near(frame.RGBAAt(x, bottom), rgba(f.theme().Border)) {
+				t.Errorf("dark=%t scale=%v: missing bottom border", dark, scale)
+			}
+			for edge := bottom - 2; edge <= bottom+2; edge++ {
+				if !near(frame.RGBAAt(x, edge), frame.RGBAAt(otherX, edge)) {
+					t.Errorf("dark=%t scale=%v: bottom edge at %d differs across tabs", dark, scale, edge)
+				}
+			}
+		}
+	}
+}
 
 func TestWorkspaceTabsPreserveSidebarNavigation(t *testing.T) {
 	for _, language := range []string{"en", "zh-Hans"} {

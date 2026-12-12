@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/locales"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -100,7 +101,7 @@ func openHighlightSubmenu(t *testing.T, f *fixture) {
 	f.settle()
 }
 
-func TestHighlightSwatchesUse105Colors(t *testing.T) {
+func TestRenderHighlightSwatchesUse105Colors(t *testing.T) {
 	want := []string{"#ef4444", "#f97316", "#eab308", "#22c55e", "#3b82f6", "#a855f7"}
 	var got []string
 	for _, option := range highlightColors {
@@ -114,12 +115,16 @@ func TestHighlightSwatchesUse105Colors(t *testing.T) {
 	openHighlightSubmenu(t, f)
 	image := f.tester.Image()
 	for _, option := range highlightColors {
-		if _, ok := menutest.Item(f.tester, option.label()); !ok {
+		item, ok := menutest.Item(f.tester, option.label())
+		if !ok {
 			t.Fatalf("no %q in %v", option.label(), f.tester.Texts())
 		}
 		swatch, ok := f.tester.Find("swatch " + option.color)
 		if !ok || swatch.W != 12 || swatch.H != 12 {
 			t.Fatalf("swatch of %s at %v", option.color, swatch)
+		}
+		if dy := item.Bounds.Center().Y - swatch.Center().Y; dy < -1 || dy > 1 {
+			t.Errorf("swatch %v is not centered on item %v", swatch, item.Bounds)
 		}
 		var r, g, b uint8
 		if _, err := fmt.Sscanf(option.color, "#%02x%02x%02x", &r, &g, &b); err != nil {
@@ -134,6 +139,7 @@ func TestHighlightSwatchesUse105Colors(t *testing.T) {
 	if _, ok := menutest.Item(f.tester, locales.CommonClear()); !ok {
 		t.Fatal("no Clear")
 	}
+	rendertest.ShootThemes(t, f.tester, "highlight-menu", f.setDark)
 }
 
 func sameRGB(a, b color.RGBA) bool {

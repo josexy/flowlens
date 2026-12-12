@@ -228,6 +228,11 @@ The row shown in the detail panel SHALL have a 3 px accent bar at its start and 
 - **WHEN** the user opens a highlighted row in the detail panel
 - **THEN** the row shows the selection tint with the accent bar and outline in place of the highlight marker
 
+#### Scenario: Adjacent marked rows
+- **WHEN** two adjacent rows have outlines in the displayed order
+- **THEN** they share a single 1 px divider, with the inspected row's accent taking precedence
+- **AND** each start bar sits flush against the table's leading edge
+
 ### Requirement: Aligned numeric columns
 Duration and size cells SHALL use tabular numerals, so values line up across rows.
 

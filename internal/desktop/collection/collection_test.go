@@ -177,23 +177,9 @@ func (f *fixture) menu(row string, path ...string) {
 	f.settle()
 }
 
-func (f *fixture) grip(name string) (float32, float32) {
-	f.t.Helper()
-	for _, row := range f.data.Collection.Rows() {
-		if row.Name == name {
-			x, y := f.center("collection-grip-" + row.ID)
-			f.tester.MoveTo(ui.Point{X: x, Y: y})
-			f.tester.Frame()
-			return x, y
-		}
-	}
-	f.t.Fatalf("no row %q", name)
-	return 0, 0
-}
-
 func (f *fixture) drag(from string, x, y float32) {
 	f.t.Helper()
-	startX, startY := f.grip(from)
+	startX, startY := f.center(from)
 	f.tester.Press(ui.Point{X: startX, Y: startY}, 0)
 	f.tester.Frame()
 	const steps = 8
@@ -464,7 +450,7 @@ func TestHoveringFolderOpensIt(t *testing.T) {
 	f.reload()
 	f.data.Collection.Expanded.Add(source)
 	f.settle()
-	startX, startY := f.grip("Moved")
+	startX, startY := f.center("Moved")
 	x, y := f.center("B-Target")
 	f.tester.Press(ui.Point{X: startX, Y: startY}, 0)
 	f.tester.Frame()
