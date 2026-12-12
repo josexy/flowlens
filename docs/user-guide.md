@@ -211,6 +211,7 @@ Open a new **HTTP Request Editor** or **WebSocket Client** tab using the **+** b
 
 - **Header order:** Headers are sent in the exact order shown. The URL controls routing, while FlowLens manages pseudo-headers, `Host`, body framing, generated `Content-Type`, and fallback `User-Agent`. A header layout that the selected protocol cannot emit losslessly is rejected rather than silently reordered.
 - **Key/value grid editing:** Press `Tab` to move between editable cells and `Enter` or `Space` to start editing with text selected. `Enter` commits without inserting a newline, `Tab`/`Shift+Tab` commits and advances, `Esc` reverts, and clicking outside commits. Confirming an IME composition keeps the cell editor open.
+- If canceling input method composition removes selected text in a cell, URL or request body, press `Ctrl+Z` (`Cmd+Z` on macOS) once before leaving the field. In a grid, press `Esc` after composition ends to revert the entire cell edit. Check the restored value before sending or saving.
 - **WebSocket Client:** Lists sent and received frames; click the direction button to cycle between all, sent, and received messages. **Clear Messages** empties the list without closing the connection.
 - **Python scripting:** The HTTP Request Editor supports global plugins and per-request scripts; see [Python Plugins](#python-plugins).
 

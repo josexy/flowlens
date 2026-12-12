@@ -1100,6 +1100,39 @@ func TestImmediateSendAndSaveAfterUndoRedo(t *testing.T) {
 	}
 }
 
+func TestSendAfterCanceledCompositionUsesRecoveredDraft(t *testing.T) {
+	f := newFake(t)
+	tab := f.newHTTP()
+	const url = "https://example.test/path?a=1&a=%2B"
+	const body = "原始内容🙂"
+	tab.HTTP.Method = "POST"
+	tab.HTTP.ActiveRequestTab = logic.RequestTabBody
+	tab.HTTP.RequestBodyType = logic.BodyTypeText
+	f.publish()
+	f.settle()
+	replace := func(label, original string, value *string) {
+		t.Helper()
+		f.click(label)
+		f.tester.Type(original)
+		f.tester.Key(ui.Cmd, ui.KeyA)
+		f.tester.Compose("ni", 2)
+		f.tester.Compose("", 0)
+		// Some input methods leave the selected range deleted on cancel.
+		if *value != original {
+			f.tester.Key(ui.Cmd, ui.KeyZ)
+		}
+		if *value != original || f.requests.sentCount() != 0 {
+			t.Fatalf("after recovering %s, value %q and %d sends", label, *value, f.requests.sentCount())
+		}
+	}
+	replace(locales.WorkspaceHttpRequestUrlPlaceholder(), url, &tab.HTTP.URL)
+	replace("Code editor", body, &tab.HTTP.RequestBodyText)
+	f.click(locales.WorkspaceHttpRequestSend())
+	if f.requests.sentCount() != 1 || f.requests.last().url != url || f.requests.last().body.Text != body {
+		t.Fatal("send did not use the recovered URL and body exactly once")
+	}
+}
+
 func TestRequestBodyUndoIsTabOwned(t *testing.T) {
 	f := newFake(t)
 	ws := f.data.Workspace

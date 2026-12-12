@@ -327,6 +327,45 @@ func TestEditableGridCompositionStaysInEditor(t *testing.T) {
 	}
 }
 
+func TestGridCompositionOverSelectionCanBeUndoneOrReverted(t *testing.T) {
+	const original = "原值🙂"
+	for _, end := range []string{"confirm", "cancel", "revert"} {
+		t.Run(end, func(t *testing.T) {
+			p := newEditProbe(t, []gridRow{{enabled: true, value: original}, {value: "neighbor"}})
+			p.open(t, "Value 1")
+			client := p.tester.TextInputState().Client
+			if client == nil || client.Selection().Range != (ui.TextInputRange{End: ui.UTF16Len(original)}) {
+				t.Fatal("expected a text client selecting the whole cell")
+			}
+			client.SetMarkedText(nil, "ni", ui.TextInputRange{Start: 2, End: 2})
+			p.tester.Frame()
+			if end == "confirm" {
+				p.tester.Key(0, ui.KeyEnter)
+				client.ReplaceText(nil, "你")
+				p.tester.Frame()
+				if p.rows[0].value != "你" || !p.editorOpen() {
+					t.Fatal("confirming the composition should replace the selection and keep editing")
+				}
+			} else {
+				// Match the client's cancel sequence, including the end of the mark.
+				client.SetMarkedText(nil, "", ui.TextInputRange{})
+				client.UnmarkText()
+				p.tester.Frame()
+			}
+			if end == "revert" {
+				p.tester.Key(0, ui.KeyEscape)
+			} else if p.rows[0].value != original {
+				// beta.11 can leave the selected range deleted after cancellation.
+				p.tester.Key(ui.Cmd, ui.KeyZ)
+			}
+			p.tester.Frame()
+			if p.rows[0].value != original || p.rows[1].value != "neighbor" || p.editorOpen() != (end != "revert") {
+				t.Fatalf("recovery left rows %+v, editor open %v", p.rows, p.editorOpen())
+			}
+		})
+	}
+}
+
 func TestGridEditorStaysInsideViewport(t *testing.T) {
 	for _, editable := range []bool{false, true} {
 		for _, dark := range []bool{false, true} {
