@@ -2,22 +2,27 @@ package shell
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/josexy/flowlens/internal/desktop/logic"
-
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/keytest"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
+	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
+	"github.com/josexy/flowlens/internal/desktop/theme"
+	"github.com/josexy/flowlens/internal/desktop/update"
+	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/internal/pkg/database"
 	"github.com/josexy/flowlens/internal/serviceruntime"
 	appservice "github.com/josexy/flowlens/internal/services/app_service"
 	memstatsservice "github.com/josexy/flowlens/internal/services/mem_stats_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
+	shortcutservice "github.com/josexy/flowlens/internal/services/shortcut_service"
 	"github.com/josexy/flowlens/locales"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
@@ -543,5 +548,80 @@ func TestTabChangesKeepSidebarAndUpdateLayoutAction(t *testing.T) {
 		check(false)
 		ws.CloseTab(req)
 		check(true)
+	}
+}
+
+// Both windows stay idle. Only service delivery, preference changes and paint
+// drive these frames. No input event or resize is needed to refresh the UI.
+func TestIdleWorkbenchSharesStateWithReopenedUpdateWindow(t *testing.T) {
+	f := prepareFixture(t)
+	data := f.data
+	data.Updater = store.NewUpdaterStore(data.Runtime, nil)
+	data.Traffic = store.NewTrafficStore(data.Runtime, nil, data.Events, nil)
+	f.app.Counts = func() (int, int) { data.Traffic.ObserveCounts(); return 10, data.Traffic.SelectedCount }
+	mounts := 0
+	hint := func() string { return "Save " + strings.Join(f.app.Dispatcher.Hint(shortcuts.AppSave), "+") }
+	f.app.Surfaces[store.WorkspaceCapture] = Surface{Content: func(nui.Theme) { mounts++; ui.Text(hint) }}
+	f.mount(t)
+	f.settle()
+	original := hint()
+	data.Settings.ShortcutsChanged(shortcutservice.ShortcutApplyResult{Applied: true, Config: &settingservice.ShortcutConfig{Overrides: map[string]settingservice.ShortcutOverride{shortcuts.AppSave: {}}}})
+	data.Traffic.SetSelectedCount(3)
+	f.settle()
+	if hint() == original || !f.tester.HasText(hint()) || !f.tester.HasText(locales.StatusTotal("10")+" "+locales.StatusSelected("3")) {
+		t.Fatal(f.tester.Texts())
+	}
+	dispatcher := data.Runtime.Dispatcher
+	for i, language := range []string{"zh", "en", "zh"} {
+		secondary := &runtimetest.Window{}
+		dispatcher.Register("update", secondary)
+		notices := &widgets.Notifier{}
+		view := update.New(data, update.Host{Frame: widgets.WindowFrame{Custom: true, Title: locales.UpdaterWindowTitle}}, notices)
+		peer := rendertest.New(t, view.Build, 600, 640)
+		peer.Frame()
+		if i > 0 && !peer.HasText("v1.2.3") {
+			t.Fatal("lost current release on reopen", peer.Texts())
+		}
+		mode, tag := theme.ModeDark, "zh-Hans"
+		if language == "en" {
+			mode, tag = theme.ModeLight, "en"
+		}
+		if err := data.Settings.SetThemeMode(mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := data.Settings.SetLanguage(language); err != nil {
+			t.Fatal(err)
+		}
+		// Tester stands in for the native locale event on each window.
+		f.tester.SetLocale(tag)
+		peer.SetLocale(tag)
+		dispatcher.Post(func() {
+			data.Updater.ApplySnapshot(appservice.UpdateSnapshot{Revision: uint64(i + 1), Phase: appservice.UpdatePhaseAvailable, Release: &appservice.UpdateRelease{Version: "1.2.3"}})
+			notices.Info("secondary only")
+		})
+		f.settle()
+		peer.Frame()
+		rendertest.SettleTheme(f.tester)
+		rendertest.SettleTheme(peer)
+		if !f.tester.HasText(locales.StatusUpdateAvailableVersion("v1.2.3")) || !peer.HasText(locales.UpdaterAvailableTitle("1.2.3")) || !peer.HasText(locales.UpdaterWindowTitle()) {
+			t.Fatalf("windows out of sync: %q / %q", f.tester.Texts(), peer.Texts())
+		}
+		if !peer.HasText("secondary only") || f.tester.HasText("secondary only") {
+			t.Fatal("notification went to the wrong window")
+		}
+		for _, tester := range []*ui.Tester{f.tester, peer} {
+			pixel := tester.Image().RGBAAt(8, 90)
+			if (pixel.R < 128) != (mode == theme.ModeDark) {
+				t.Fatalf("theme %s, background %+v", mode, pixel)
+			}
+		}
+		peer.Close()
+		dispatcher.Unregister("update")
+		old := secondary.Invalidated()
+		dispatcher.Post(func() { data.Traffic.SetSelectedCount(4 + i) })
+		f.settle()
+		if secondary.Invalidated() != old || mounts != 1 {
+			t.Fatalf("closed window received work or workbench remounted %d times", mounts)
+		}
 	}
 }

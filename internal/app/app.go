@@ -458,6 +458,7 @@ func openMainWindow(started *launched, shown func()) {
 			return paths[0], nil
 		},
 		PythonEnabled: func() bool {
+			data.Settings.Observe()
 			current := data.Settings.Current
 			return current != nil && current.PythonPluginConfig != nil && current.PythonPluginConfig.Enabled
 		},
@@ -478,6 +479,7 @@ func openMainWindow(started *launched, shown func()) {
 	}, app.Dispatcher, &app.Notifier)
 	helpPanel := plugins.NewHelp(data.Workbench, &app.Notifier, func() string { return locale.Tag(data.Settings.Language()) })
 	helpPanel.Context = func() string {
+		data.Workspace.Observe()
 		return string(data.Workbench.ActiveSection) + "|" + string(data.Workbench.ActiveContent) + "|" + data.Workspace.ActiveKey
 	}
 	app.SidePanel = helpPanel

@@ -389,3 +389,19 @@ func TestClosedWindowReopensAtLatestProgress(t *testing.T) {
 		t.Fatal("window recreation changed the operation")
 	}
 }
+
+func TestLateActionErrorDoesNotReachClosedOrReplacementWindow(t *testing.T) {
+	f := newFixture(t, appservice.UpdatePhaseIdle, self)
+	f.backend.fail = errors.New("late failure")
+	old := f.view.Notifier
+	f.view.runPrimary()
+	f.data.Runtime.Jobs.Wait()
+	f.tester.Close()
+	f.view = New(f.data, f.view.Host, &widgets.Notifier{})
+	f.tester = rendertest.New(t, f.view.Build, 520, 520)
+	f.settle()
+	if old.Pending() != 0 || f.data.Updater.ActionPending || f.backend.checks != 1 {
+		t.Fatal("late window callback or stuck action")
+	}
+	f.refuse(locales.UpdaterActionFailed("late failure"))
+}

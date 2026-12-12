@@ -33,6 +33,8 @@ type View struct {
 	Data     *store.Store
 	Host     Host
 	Notifier *widgets.Notifier
+	// Application actions survive close. Detach their window-only error sink on unmount.
+	actionError func(error)
 }
 
 // New returns the window's content.
@@ -66,24 +68,24 @@ func (v *View) runPrimary() {
 	switch updater.Phase() {
 	case appservice.UpdatePhaseAvailable:
 		if updater.SelfUpdate() {
-			updater.Download(v.report)
+			updater.Download(v.actionError)
 		} else {
 			v.openRelease()
 		}
 	case appservice.UpdatePhaseReady:
-		updater.Restart(v.report)
+		updater.Restart(v.actionError)
 	case appservice.UpdatePhaseError:
 		failure := updater.Snapshot.Failure
 		switch {
 		case failure != nil && failure.Stage == appservice.UpdatePhaseChecking:
-			updater.Check(v.report)
+			updater.Check(v.actionError)
 		case failure != nil && failure.Stage == appservice.UpdatePhaseReady:
-			updater.Restart(v.report)
+			updater.Restart(v.actionError)
 		default:
-			updater.Download(v.report)
+			updater.Download(v.actionError)
 		}
 	default:
-		updater.Check(v.report)
+		updater.Check(v.actionError)
 	}
 }
 
@@ -296,7 +298,7 @@ func (v *View) footerActions(theme nui.Theme) {
 		nui.Button(theme, locales.CommonCancel, func() nui.ButtonOptions {
 			u.Observe()
 			return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Loading: u.ActionPending, Disabled: u.ActionPending}
-		}).OnClick(func() { u.Cancel(v.report) })
+		}).OnClick(func() { u.Cancel(v.actionError) })
 	}, func() {
 		type action struct {
 			label string
@@ -332,6 +334,13 @@ func (v *View) footerActions(theme nui.Theme) {
 
 // Build shows the window. Operations belong to the service, not this view.
 func (v *View) Build() {
+	report := v.report
+	v.actionError = func(err error) {
+		if report != nil {
+			report(err)
+		}
+	}
+	ui.OnCleanup(func() { report = nil; v.actionError = nil })
 	theme := apptheme.Begin(func() nui.AppConfig { return v.Data.Settings.Theme().Config })
 	ui.Column().Key("update").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
 		v.Host.Frame.Build(theme)

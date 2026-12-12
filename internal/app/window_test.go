@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/josexy/flowlens/internal/desktop/settings"
 	appservice "github.com/josexy/flowlens/internal/services/app_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
@@ -141,5 +143,23 @@ func TestOpenDialogOptionsCarryMessageAndFilterName(t *testing.T) {
 	}
 	if plain := openDialogOptions(settings.FilePicker{Title: "Python"}, true); plain.Filters != nil || !plain.Multiple {
 		t.Fatalf("%+v", plain)
+	}
+}
+
+func TestTrayAndSecondaryTitlesUseTheCurrentLocale(t *testing.T) {
+	language := "en"
+	i18n.SetLocaleFunc(func() string { return language })
+	defer i18n.SetLocaleFunc(nil)
+	tray := &appTray{}
+	options := mygo.WindowOptions{}
+	frame := secondaryFrame(&options, true, locales.MenuSettings, func() *mygo.Window { return nil })
+	before := tray.menu().Items()
+	if options.Title != frame.Title() || before[0].Label != locales.TrayOpenMainWindow() || before[2].Label != locales.CommonClose() {
+		t.Fatal("initial language")
+	}
+	language = "zh-Hans"
+	after := tray.menu().Items()
+	if frame.Title() == options.Title || frame.Title() != locales.MenuSettings() || after[0].Label != locales.TrayOpenMainWindow() || after[2].Label != locales.CommonClose() || before[0].Label == after[0].Label || before[2].Label == after[2].Label {
+		t.Fatal("stale window or tray labels")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
 
@@ -38,9 +39,9 @@ func applyNativeThemeMode(mode string) {
 	mygo.Theme.SetSource(source)
 }
 
-// secondaryFrame prepares a Settings or Software Update window for the active
-// title bar mode and returns its title bar.
-func secondaryFrame(options *mygo.WindowOptions, custom bool, title string, window func() *mygo.Window) widgets.WindowFrame {
+// secondaryFrame prepares the native and custom titles from the same message.
+func secondaryFrame(options *mygo.WindowOptions, custom bool, title func() string, window func() *mygo.Window) widgets.WindowFrame {
+	options.Title = title()
 	macOS := runtime.GOOS == "darwin"
 	if custom {
 		options.TitleBarStyle = mygo.TitleBarHidden
@@ -69,6 +70,20 @@ func secondaryFrame(options *mygo.WindowOptions, custom bool, title string, wind
 		},
 		Close: act((*mygo.Window).Close),
 	}
+}
+
+// registerSecondary ties the native title subscription and redraw target to
+// this specific window. A hidden window stays subscribed until it closes.
+func registerSecondary(data *store.Store, name string, window *mygo.Window, frame widgets.WindowFrame) {
+	dispatch := data.Runtime.Dispatcher
+	dispatch.Register(name, window)
+	off := mygo.App.OnLocaleChanged(func(string) { window.SetTitle(frame.Title()) })
+	window.OnClosed(func() {
+		off()
+		if current, ok := dispatch.Window(name); ok && current == window {
+			dispatch.Unregister(name)
+		}
+	})
 }
 
 // windowRect is a rectangle in screen coordinates.

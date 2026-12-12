@@ -119,24 +119,23 @@ func (s *settingsWindowController) open() {
 	}
 	dispatcher := shortcuts.NewDispatcher(s.data.Settings.Shortcuts)
 	options := mygo.WindowOptions{
-		Title: locales.MenuSettings(), Width: settingsWindowDefaultWidth, Height: settingsWindowDefaultHeight,
+		Width: settingsWindowDefaultWidth, Height: settingsWindowDefaultHeight,
 		MinWidth: settingsWindowMinWidth, MinHeight: settingsWindowMinHeight,
 	}
 	host := s.host()
-	host.Frame = secondaryFrame(&options, s.data.Settings.UsesCustomFrame(), locales.MenuSettings(), func() *mygo.Window { return s.window })
+	host.Frame = secondaryFrame(&options, s.data.Settings.UsesCustomFrame(), locales.MenuSettings, func() *mygo.Window { return s.window })
 	s.view = settings.New(s.data, host, dispatcher, &widgets.Notifier{}, &widgets.ConfirmDialog{})
 	s.view.Begin()
 	options.Content = ui.View(s.view.Build)
 	window := mygo.NewWindow(options)
 	s.window = window
-	s.data.Runtime.Dispatcher.Register(settingsWindowName, window)
+	registerSecondary(s.data, settingsWindowName, window, host.Frame)
 	window.OnClose(func(event *mygo.CloseEvent) {
 		if !s.canClose() && !s.view.CloseRequested() {
 			event.PreventDefault()
 		}
 	})
 	window.OnClosed(func() {
-		s.data.Runtime.Dispatcher.Unregister(settingsWindowName)
 		s.window, s.view, s.asking = nil, nil, false
 	})
 	window.Show()
