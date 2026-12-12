@@ -315,3 +315,54 @@ func TestConcurrentPostsAndRuns(t *testing.T) {
 		t.Fatalf("ran %d posts", ran.Load())
 	}
 }
+
+type postingWindow struct {
+	runtimetest.Window
+	once sync.Once
+	post func()
+}
+
+func (w *postingWindow) Update(fn func()) {
+	w.once.Do(w.post)
+	w.Window.Update(fn)
+}
+
+func TestPostDuringMainHandoffStaysBehindBacklog(t *testing.T) {
+	d := runtime.NewDispatcher()
+	var order []int
+	post := func(i int) { d.Post(func() { order = append(order, i) }) }
+	post(1)
+	post(2)
+	w := &postingWindow{post: func() { post(3) }}
+	d.SetMain(w)
+	w.Drain()
+	if !reflect.DeepEqual(order, []int{1, 2, 3}) {
+		t.Fatalf("handoff order %v", order)
+	}
+}
+
+func TestReplacingWindowBeforeQueuedJobCompletes(t *testing.T) {
+	d, jobs, main := setup()
+	defer jobs.Close()
+	previous, next := &runtimetest.Window{}, &runtimetest.Window{}
+	d.Register("settings", previous)
+	runtime.Run(jobs, "settings/logs", func(context.Context) (string, error) { return "obsolete", nil }, func(string, error) { t.Fatal("delivered result to a reopened window") })
+	jobs.Wait()
+	jobs.CancelPrefix("settings/")
+	d.Unregister("settings")
+	d.Register("settings", next)
+	main.Drain()
+	if previous.Invalidated() != 0 {
+		t.Fatal("closed instance received a repaint")
+	}
+	if w, ok := d.Window("settings"); !ok || w != next {
+		t.Fatal("new instance missing")
+	}
+	d.Post(func() { t.Fatal("delivery after close") })
+	d.Close()
+	d.Register("settings", previous)
+	main.Drain()
+	if _, ok := d.Window("settings"); ok {
+		t.Fatal("closed registry accepted a window")
+	}
+}

@@ -174,13 +174,15 @@ type SettingsStore struct {
 	PythonStatus         *pythonpluginservice.RuntimeStatus
 	ShortcutRuntime      shortcutservice.ShortcutRuntimeState
 
-	preview  *theme.Appearance
-	resolved theme.Resolved
+	preview         *theme.Appearance
+	resolved        *ui.Signal[theme.Resolved]
+	shortcutChanges changes
+	languageChanges changes
 }
 
 // NewSettingsStore returns an unloaded settings store.
 func NewSettingsStore(rt Runtime, deps SettingsDependencies) *SettingsStore {
-	return &SettingsStore{rt: rt, deps: deps, dirtySections: map[SettingsSection]bool{}, clock: dispatcherClock{dispatcher: rt.Dispatcher}}
+	return &SettingsStore{resolved: ui.NewSignalFunc(theme.Resolved{}, nil), rt: rt, deps: deps, dirtySections: map[SettingsSection]bool{}, clock: dispatcherClock{dispatcher: rt.Dispatcher}}
 }
 
 // Load reads the saved settings. It runs before the first window opens.
@@ -201,18 +203,29 @@ func (s *SettingsStore) Load() error {
 		}
 	}
 	s.refreshTheme()
+	s.shortcutChanges.publish()
+	s.languageChanges.publish()
 	return nil
 }
 
 // Theme returns the appearance every window currently shows.
-func (s *SettingsStore) Theme() theme.Resolved { return s.resolved }
+func (s *SettingsStore) Theme() theme.Resolved { return s.resolved.Get() }
+
+// Shortcuts follows the saved bindings, independently of edits in Settings.
+func (s *SettingsStore) Shortcuts() *settingservice.ShortcutConfig {
+	s.shortcutChanges.Observe()
+	if s.Current == nil {
+		return nil
+	}
+	return s.Current.Shortcuts
+}
 
 // CodeFont is the current preview or saved code font, including its size.
 func (s *SettingsStore) CodeFont() ui.Font {
-	resolved := theme.Resolve(theme.Appearance{})
-	if s != nil {
-		resolved = s.resolved
+	if s == nil {
+		return ui.Font{Family: theme.DefaultCodeFamily, Size: theme.DefaultCodeFontSize}
 	}
+	resolved := s.Theme()
 	return ui.Font{Family: resolved.CodeFont, Size: float32(theme.NormalizeCodeFontSize(resolved.CodeFontSize))}
 }
 
@@ -224,15 +237,17 @@ func (s *SettingsStore) refreshTheme() {
 	if s.preview != nil {
 		appearance = *s.preview
 	}
-	previousMode := s.resolved.Mode
-	s.resolved = theme.Resolve(appearance)
-	if s.resolved.Mode != previousMode && s.deps.ApplyThemeMode != nil {
-		s.deps.ApplyThemeMode(s.resolved.Mode)
+	previousMode := s.resolved.Peek().Mode
+	next := theme.Resolve(appearance)
+	s.resolved.Set(next)
+	if next.Mode != previousMode && s.deps.ApplyThemeMode != nil {
+		s.deps.ApplyThemeMode(next.Mode)
 	}
 }
 
 // Language returns the saved language.
 func (s *SettingsStore) Language() string {
+	s.languageChanges.Observe()
 	if s.Current == nil || s.Current.CommonConfig == nil {
 		return locale.Chinese
 	}
@@ -549,6 +564,8 @@ func (s *SettingsStore) applySaveOutcome(outcome saveOutcome, err error) {
 	}
 	s.preview = nil
 	s.refreshTheme()
+	s.shortcutChanges.publish()
+	s.languageChanges.publish()
 	s.rt.Dispatcher.InvalidateAll()
 }
 
@@ -584,6 +601,7 @@ func (s *SettingsStore) SetLanguage(language string) error {
 	if s.deps.ApplyLocale != nil {
 		s.deps.ApplyLocale(language)
 	}
+	s.languageChanges.publish()
 	s.rt.Dispatcher.InvalidateAll()
 	return nil
 }
@@ -727,6 +745,7 @@ func (s *SettingsStore) UpdateProxyConfig(mutate func(*settingservice.ProxyConfi
 		if err == nil {
 			s.LastProxyApplyResult = outcome.proxyResult
 			s.Current = outcome.persisted
+			s.shortcutChanges.publish()
 			if s.unedited(SectionProxy) {
 				s.Draft.ProxyConfig = outcome.persisted.ProxyConfig.Clone()
 				s.baseline.ProxyConfig = outcome.persisted.ProxyConfig.Clone()
@@ -974,6 +993,7 @@ func (s *SettingsStore) ShortcutsChanged(result shortcutservice.ShortcutApplyRes
 	s.ShortcutRuntime = result.RuntimeState
 	if result.Config != nil && s.Current != nil {
 		s.Current.Shortcuts = result.Config.Clone()
+		s.shortcutChanges.publish()
 	}
 }
 

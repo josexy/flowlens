@@ -9,7 +9,6 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
 	appservice "github.com/josexy/flowlens/internal/services/app_service"
-	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	"github.com/josexy/flowlens/locales"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
@@ -81,12 +80,7 @@ func New(data *store.Store, host Host) *App {
 		Surfaces: map[store.WorkspaceSection]Surface{},
 		MacOS:    shortcuts.IsMacOS(),
 	}
-	app.Dispatcher = shortcuts.NewDispatcher(func() *settingservice.ShortcutConfig {
-		if data.Settings.Current == nil {
-			return nil
-		}
-		return data.Settings.Current.Shortcuts
-	})
+	app.Dispatcher = shortcuts.NewDispatcher(data.Settings.Shortcuts)
 	return app
 }
 
@@ -175,7 +169,7 @@ func emptyContent(c *ui.Context, theme nui.Theme) {
 }
 
 func (a *App) shutdownOverlay(c *ui.Context, theme nui.Theme) {
-	if !a.Store.ShuttingDown {
+	if !a.Store.ShuttingDown() {
 		return
 	}
 	// As 1.0.5's: a modal the user cannot dismiss, with the title, what is

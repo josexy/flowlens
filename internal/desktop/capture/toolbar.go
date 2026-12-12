@@ -176,10 +176,7 @@ func (w *Workspace) kbds(commandID string) []string {
 	if !ok {
 		return nil
 	}
-	var config *settingservice.ShortcutConfig
-	if w.Data.Settings.Current != nil {
-		config = w.Data.Settings.Current.Shortcuts
-	}
+	config := w.Data.Settings.Shortcuts()
 	resolved := shortcuts.ResolveCommand(command, config)
 	if resolved.Binding == nil {
 		return nil

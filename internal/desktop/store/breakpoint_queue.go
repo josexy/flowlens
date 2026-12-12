@@ -300,9 +300,11 @@ func (d *BreakpointMessageDraft) Decision(action breakpointservice.Action) break
 // BreakpointQueueStore is main-thread state. Service event subscribers only
 // post to its dispatcher; all body I/O and validation run as cancelable jobs.
 type BreakpointQueueStore struct {
+	changes
+	subscription              uint64
 	rt                        Runtime
 	backend                   BreakpointQueueBackend
-	changes                   Topic[breakpointservice.QueueChanged]
+	pending                   Topic[breakpointservice.QueueChanged]
 	skips                     Topic[breakpointservice.Skipped]
 	off                       []func()
 	Revision                  uint64
@@ -318,23 +320,26 @@ type BreakpointQueueStore struct {
 }
 
 func NewBreakpointQueueStore(rt Runtime, backend BreakpointQueueBackend, changes Topic[breakpointservice.QueueChanged], skips Topic[breakpointservice.Skipped]) *BreakpointQueueStore {
-	return &BreakpointQueueStore{rt: rt, backend: backend, changes: changes, skips: skips, Drafts: map[uint64]*BreakpointMessageDraft{}}
+	return &BreakpointQueueStore{rt: rt, backend: backend, pending: changes, skips: skips, Drafts: map[uint64]*BreakpointMessageDraft{}}
 }
+
 func (s *BreakpointQueueStore) Initialize() {
 	if s.initialized {
 		return
 	}
 	s.initialized = true
-	if s.changes != nil {
-		s.off = append(s.off, s.changes.Subscribe(func(event breakpointservice.QueueChanged) {
+	generation := s.subscription
+	if s.pending != nil {
+		s.off = append(s.off, s.pending.Subscribe(func(event breakpointservice.QueueChanged) {
 			s.rt.Dispatcher.Post(func() {
-				if !s.initialized {
+				if !s.initialized || generation != s.subscription {
 					return
 				}
 				if event.QueueRevision >= s.capacity.QueueRevision {
 					s.capacity = event
-					if event.Occupied < breakpointservice.MaxPausedExchanges {
+					if event.Occupied < breakpointservice.MaxPausedExchanges && s.CapacityWarning {
 						s.CapacityWarning = false
+						s.publish()
 					}
 				}
 				if event.QueueRevision > s.Revision {
@@ -346,7 +351,7 @@ func (s *BreakpointQueueStore) Initialize() {
 	if s.skips != nil {
 		s.off = append(s.off, s.skips.Subscribe(func(event breakpointservice.Skipped) {
 			s.rt.Dispatcher.Post(func() {
-				if !s.initialized {
+				if !s.initialized || generation != s.subscription {
 					return
 				}
 				// The broker deduplicates full-queue warnings. A late warning must
@@ -355,7 +360,10 @@ func (s *BreakpointQueueStore) Initialize() {
 					if event.QueueRevision >= s.capacity.QueueRevision {
 						s.capacity = breakpointservice.QueueChanged{QueueRevision: event.QueueRevision, Occupied: breakpointservice.MaxPausedExchanges}
 					}
-					s.CapacityWarning = s.capacity.Occupied >= breakpointservice.MaxPausedExchanges
+					if warn := s.capacity.Occupied >= breakpointservice.MaxPausedExchanges; warn != s.CapacityWarning {
+						s.CapacityWarning = warn
+						s.publish()
+					}
 				}
 				if s.OnSkipped != nil {
 					s.OnSkipped(event)
@@ -377,6 +385,7 @@ func (s *BreakpointQueueStore) Refresh() {
 	}, func(value snapshot, err error) {
 		if err != nil {
 			s.Error = err.Error()
+			s.publish()
 			return
 		}
 		s.apply(value.revision, value.items)
@@ -406,15 +415,27 @@ func (s *BreakpointQueueStore) apply(revision uint64, items []breakpointservice.
 		s.SelectedID = 0
 		s.rt.Jobs.Cancel("breakpoint-queue:body")
 		if len(items) > 0 {
-			s.Select(items[0].PauseID)
+			s.selectItem(items[0].PauseID)
 		}
 	}
+	s.publish()
 	if s.OnCountChanged != nil && previous != len(items) {
 		s.OnCountChanged(previous, len(items))
 	}
 }
-func (s *BreakpointQueueStore) Selected() *BreakpointMessageDraft { return s.Drafts[s.SelectedID] }
+func (s *BreakpointQueueStore) Selected() *BreakpointMessageDraft {
+	s.Observe()
+	return s.Drafts[s.SelectedID]
+}
 func (s *BreakpointQueueStore) Select(id uint64) {
+	if d := s.Drafts[id]; d == nil || s.SelectedID == id && (d.BodyLoaded || d.BodyLoading) {
+		return
+	}
+	s.selectItem(id)
+	s.publish()
+}
+
+func (s *BreakpointQueueStore) selectItem(id uint64) {
 	if s.Drafts[id] == nil {
 		return
 	}
@@ -447,6 +468,7 @@ func (s *BreakpointQueueStore) Select(id uint64) {
 		if s.SelectedID != id || s.Drafts[id] != d {
 			return
 		}
+		defer s.publish()
 		d.BodyLoading = false
 		if err != nil {
 			d.Error = err.Error()
@@ -465,12 +487,14 @@ func (s *BreakpointQueueStore) Resolve(action breakpointservice.Action) {
 	d.SyncTarget()
 	decision, backend := d.Decision(action), s.backend
 	d.Error, d.Resolving = "", true
+	s.publish()
 	runtime.Run(s.rt.Jobs, fmt.Sprintf("breakpoint-queue:resolve:%d", id), func(context.Context) (bool, error) { return true, backend.Resolve(id, decision) }, func(_ bool, err error) {
 		if s.Drafts[id] == d {
 			d.Resolving = false
 			if err != nil {
 				d.Error = err.Error()
 			}
+			s.publish()
 		}
 		s.Refresh()
 	})
@@ -483,6 +507,7 @@ func (s *BreakpointQueueStore) ResolveAll(action breakpointservice.Action, done 
 		return
 	}
 	s.BulkBusy = true
+	s.publish()
 	backend := s.backend
 	type snapshot struct {
 		revision uint64
@@ -499,8 +524,10 @@ func (s *BreakpointQueueStore) ResolveAll(action breakpointservice.Action, done 
 		if err != nil {
 			s.Error = err.Error()
 		}
-		if err == nil {
+		if err == nil && next.revision >= s.Revision {
 			s.apply(next.revision, next.items)
+		} else {
+			s.publish()
 		}
 		if done != nil {
 			done(err == nil)
@@ -518,6 +545,7 @@ func (s *BreakpointQueueStore) SelectTraffic(generation, id uint64) bool {
 }
 func (s *BreakpointQueueStore) Cleanup() {
 	s.initialized = false
+	s.subscription++
 	for _, off := range s.off {
 		off()
 	}
@@ -526,4 +554,6 @@ func (s *BreakpointQueueStore) Cleanup() {
 	clear(s.Drafts)
 	s.Items = nil
 	s.SelectedID = 0
+	s.BulkBusy = false
+	s.publish()
 }

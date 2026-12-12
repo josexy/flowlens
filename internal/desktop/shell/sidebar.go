@@ -5,7 +5,6 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/desktop/theme"
-	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	"github.com/josexy/flowlens/locales"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -128,10 +127,7 @@ func (a *App) kbds(commandID string) []string {
 	if !ok {
 		return nil
 	}
-	var config *settingservice.ShortcutConfig
-	if a.Store.Settings.Current != nil {
-		config = a.Store.Settings.Current.Shortcuts
-	}
+	config := a.Store.Settings.Shortcuts()
 	resolved := shortcuts.ResolveCommand(command, config)
 	if resolved.Binding == nil {
 		return nil

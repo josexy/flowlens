@@ -18,60 +18,75 @@ type Handler struct {
 	Priority int
 }
 
-// Dispatcher routes key presses of one window to its handlers. Views declare
-// handlers while building, so only what is on screen can run.
+// Dispatcher belongs to one window. Each declaration lasts only as long as
+// the mounted component that owns it, including branches and modal content.
 type Dispatcher struct {
-	config    func() *settingservice.ShortcutConfig
-	suspended bool
-	macOS     bool
-	handlers  []Handler
-	modal     bool
+	config            func() *settingservice.ShortcutConfig
+	macOS             bool
+	handlers          []*Handler
+	modals, recorders int
+	scopes            *ui.Signal[struct{}]
 }
 
-// NewDispatcher returns a dispatcher reading saved bindings from config.
+// NewDispatcher reads the effective saved bindings inside a tracked scope.
 func NewDispatcher(config func() *settingservice.ShortcutConfig) *Dispatcher {
-	return &Dispatcher{config: config, macOS: IsMacOS()}
+	// Only the graph's own mount and disposal paths mutate this dependency.
+	return &Dispatcher{config: config, macOS: IsMacOS(), scopes: ui.NewSignal(struct{}{}).OwnedWrite()}
 }
 
-// Begin starts a build pass.
-func (d *Dispatcher) Begin() {
-	d.suspended = false
-	d.handlers = d.handlers[:0]
-	d.modal = false
+// Handle declares a command in the current component.
+func (d *Dispatcher) Handle(handler Handler) {
+	d.handlers = append(d.handlers, &handler)
+	d.scopes.Notify()
+	ui.OnCleanup(func() {
+		d.handlers = slices.DeleteFunc(d.handlers, func(h *Handler) bool { return h == &handler })
+		d.scopes.Notify()
+	})
 }
 
-// Handle declares a handler for this build pass.
-func (d *Dispatcher) Handle(handler Handler) { d.handlers = append(d.handlers, handler) }
+// NoteModal blocks commands while this dialog's content is mounted.
+func (d *Dispatcher) NoteModal() {
+	d.modals++
+	d.scopes.Notify()
+	ui.OnCleanup(func() { d.modals--; d.scopes.Notify() })
+}
 
-// Suspend turns off every binding for this build pass.
-func (d *Dispatcher) Suspend() { d.suspended = true }
-
-// NoteModal records that a dialog is open in this build pass.
-func (d *Dispatcher) NoteModal() { d.modal = true }
+// RecordOn gives a mounted recording control the next key. The trigger key
+// has already been handled. Repeats and modifiers cannot complete a recording.
+func (d *Dispatcher) RecordOn(control ui.Element, done func(RecordOutcome, *Binding)) {
+	d.recorders++
+	d.scopes.Notify()
+	ui.OnCleanup(func() { d.recorders--; d.scopes.Notify() })
+	control.AutoFocus().OnKey(func(event ui.KeyEvent) bool {
+		if !event.Repeat {
+			if outcome, binding := Record(event.Key, event.Mods, d.macOS); outcome != RecordContinue {
+				done(outcome, binding)
+			}
+		}
+		return true
+	})
+}
 
 type keyPress struct {
 	modifiers ui.Modifiers
 	key       ui.Key
 }
 
-// Install connects the resolved bindings to the window. Call it once per build
-// pass, after the view declared its handlers.
-func (d *Dispatcher) Install(c *ui.Context) {
-	if d.suspended {
-		return
+// Hint follows changes to a command's effective binding, including clearing it.
+func (d *Dispatcher) Hint(id string) []string {
+	command, ok := CommandByID(id)
+	if !ok {
+		return nil
 	}
-	editable := c.FocusTakesText()
-	groups := map[keyPress][]string{}
-	var order []keyPress
+	return KbdKeys(ResolveCommand(command, d.config()).Binding, d.macOS)
+}
+
+func (d *Dispatcher) bindings() map[keyPress][]string {
+	groups := make(map[keyPress][]string)
 	config := d.config()
 	for _, command := range Catalog {
 		resolved := ResolveCommand(command, config)
-		// System-wide shortcuts are registered with the operating system
-		// and must not also run from the window.
 		if resolved.Scope == settingservice.ShortcutScopeGlobal || resolved.Binding == nil {
-			continue
-		}
-		if (d.modal && !command.AllowInModal) || (editable && !command.AllowInEditable) {
 			continue
 		}
 		binding, ok := Resolve(resolved.Binding, d.macOS)
@@ -82,46 +97,94 @@ func (d *Dispatcher) Install(c *ui.Context) {
 		if !ok {
 			continue
 		}
-		press := keyPress{modifiers: uiModifiers(binding), key: key}
-		if _, seen := groups[press]; !seen {
-			order = append(order, press)
-		}
+		press := keyPress{uiModifiers(binding), key}
 		groups[press] = append(groups[press], command.ID)
 	}
-	for _, press := range order {
-		handler, ok := d.selectHandler(groups[press])
-		if !ok {
-			continue
-		}
-		c.OnWindowShortcut(press.modifiers, press.key, handler.Run)
-	}
+	return groups
 }
 
-func (d *Dispatcher) selectHandler(ids []string) (Handler, bool) {
-	var selected Handler
-	found := false
-	for _, handler := range d.handlers {
-		matched := slices.Contains(ids, handler.CommandID)
-		if !matched || (handler.When != nil && !handler.When()) {
-			continue
+// Install attaches routing to the window's content root once. A bubbling
+// handler can decline a key, leaving native editing, activation and navigation
+// intact. When no control has focus, mount only eligible window shortcuts.
+func (d *Dispatcher) Install(root ui.Element) {
+	c := ui.Current()
+	active := c.WindowActive()
+	groups := ui.NewMemoFunc(d.bindings, nil)
+	root.OnKey(func(event ui.KeyEvent) bool {
+		if !active.Get() || d.recorders != 0 {
+			return false
 		}
-		if !found || handler.Priority >= selected.Priority {
-			selected, found = handler, true
+		ids := groups.Get()[keyPress{event.Mods, event.Key}]
+		if len(ids) == 0 {
+			return false
 		}
-	}
-	return selected, found
+		editable := c.FocusTakesText()
+		if editable && d.types(event) {
+			return false
+		}
+		return d.run(ids, editable)
+	})
+	ui.Dynamic(func() {
+		if !active.Get() || root.FocusWithin() {
+			return
+		}
+		d.scopes.Get()
+		if d.recorders != 0 {
+			return
+		}
+		for press, ids := range groups.Get() {
+			if d.selectHandler(ids, false) != nil {
+				ui.Shortcut(press.modifiers, press.key, func() {
+					if active.Get() {
+						d.run(ids, c.FocusTakesText())
+					}
+				})
+			}
+		}
+	})
 }
 
-// Invoke runs a command requested from outside the window, such as a
-// system-wide shortcut. It reports whether a handler ran.
-func (d *Dispatcher) Invoke(id string) bool {
-	command, known := CommandByID(id)
-	if !known || (d.modal && !command.AllowInModal) {
+// Printable input belongs to the focused editor, including Option on macOS.
+func (d *Dispatcher) types(k ui.KeyEvent) bool {
+	mods := k.Mods &^ ui.Shift
+	if mods != 0 && !(d.macOS && mods == ui.Alt) {
 		return false
 	}
-	handler, ok := d.selectHandler([]string{id})
-	if ok {
-		handler.Run()
-	}
-	return ok
+	return k.Key == ui.KeySpace || k.Key >= ui.KeyMinus && k.Key <= ui.KeyBackquote ||
+		k.Key >= ui.Key0 && k.Key <= ui.Key9 || k.Key >= ui.KeyA && k.Key <= ui.KeyZ
 }
+
+func (d *Dispatcher) selectHandler(ids []string, editable bool) *Handler {
+	var selected *Handler
+	for _, handler := range d.handlers {
+		if !slices.Contains(ids, handler.CommandID) {
+			continue
+		}
+		cmd, known := CommandByID(handler.CommandID)
+		if !known || (d.modals > 0 && !cmd.AllowInModal) || (editable && !cmd.AllowInEditable) {
+			continue
+		}
+		if handler.When != nil && !handler.When() {
+			continue
+		}
+		if selected == nil || handler.Priority >= selected.Priority {
+			selected = handler
+		}
+	}
+	return selected
+}
+
+func (d *Dispatcher) run(ids []string, editable bool) bool {
+	if d.recorders != 0 {
+		return false
+	}
+	if handler := d.selectHandler(ids, editable); handler != nil {
+		handler.Run()
+		return true
+	}
+	return false
+}
+
+// Invoke runs a command requested outside the window, such as a registered
+// system-wide shortcut. Modal and recording guards still apply.
+func (d *Dispatcher) Invoke(id string) bool { return d.run([]string{id}, false) }

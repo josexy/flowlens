@@ -34,8 +34,10 @@ type ProxyBackend interface {
 
 // ProxyStore holds the state of the proxy listener.
 type ProxyStore struct {
-	rt      Runtime
-	backend ProxyBackend
+	changes
+	subscription uint64
+	rt           Runtime
+	backend      ProxyBackend
 
 	Status      proxyservice.ProxyStatus
 	SystemProxy proxyservice.SystemProxyStatus
@@ -58,26 +60,49 @@ func NewProxyStore(rt Runtime, backend ProxyBackend) *ProxyStore {
 
 // Initialize reads the current state and follows later changes.
 func (s *ProxyStore) Initialize(events *proxyservice.Events) {
+	s.Cleanup()
+	generation := s.subscription
 	s.Status = s.backend.GetStatus()
 	s.SystemProxy = s.backend.GetSystemProxyStatus()
 	s.DNSCache = s.backend.GetDNSCacheStatus()
-	s.Cleanup()
-	post := s.rt.Dispatcher.Post
+	post := func(apply func() bool) {
+		s.rt.Dispatcher.Post(func() {
+			if s.subscription == generation && apply() {
+				s.publish()
+			}
+		})
+	}
 	s.offs = []func(){
 		events.Status.Subscribe(func(status proxyservice.ProxyStatus) {
-			post(func() { s.applyStatus(status) })
+			post(func() bool { return s.applyStatus(status) })
 		}),
 		events.SystemProxy.Subscribe(func(status proxyservice.SystemProxyStatus) {
-			post(func() { s.SystemProxy = status })
+			post(func() bool {
+				if s.SystemProxy == status {
+					return false
+				}
+				s.SystemProxy = status
+				return true
+			})
 		}),
 		events.DNSCache.Subscribe(func(status proxyservice.DNSCacheStatus) {
-			post(func() { s.DNSCache = status })
+			post(func() bool { return s.setDNSCache(status) })
 		}),
 	}
+	s.publish()
+}
+
+func (s *ProxyStore) setDNSCache(status proxyservice.DNSCacheStatus) bool {
+	if s.DNSCache == status {
+		return false
+	}
+	s.DNSCache = status
+	return true
 }
 
 // Cleanup stops following changes.
 func (s *ProxyStore) Cleanup() {
+	s.subscription++
 	for _, off := range s.offs {
 		off()
 	}
@@ -100,10 +125,12 @@ func (s *ProxyStore) Toggle(done func(running bool, err error)) bool {
 	})
 }
 
-func (s *ProxyStore) applyStatus(status proxyservice.ProxyStatus) {
-	if status.Revision >= s.Status.Revision {
-		s.Status = status
+func (s *ProxyStore) applyStatus(status proxyservice.ProxyStatus) bool {
+	if status.Revision < s.Status.Revision || status == s.Status {
+		return false
 	}
+	s.Status = status
+	return true
 }
 
 func (s *ProxyStore) runProxyOperation(work func() (proxyservice.ProxyStatus, error), done func(proxyservice.ProxyStatus, error)) bool {
@@ -112,6 +139,7 @@ func (s *ProxyStore) runProxyOperation(work func() (proxyservice.ProxyStatus, er
 	}
 	s.Toggling = true
 	s.LastError = ""
+	s.publish()
 	runtime.Run(s.rt.Jobs, jobProxyToggle, func(context.Context) (proxyservice.ProxyStatus, error) {
 		status, err := work()
 		if err != nil {
@@ -124,6 +152,7 @@ func (s *ProxyStore) runProxyOperation(work func() (proxyservice.ProxyStatus, er
 		if err != nil {
 			s.LastError = err.Error()
 		}
+		s.publish()
 		if done != nil {
 			done(s.Status, err)
 		}
@@ -159,6 +188,7 @@ func (s *ProxyStore) SetSystemProxyEnabled(enabled bool, done func(proxyservice.
 		return false
 	}
 	s.SystemProxyApplying = true
+	s.publish()
 	runtime.Run(s.rt.Jobs, jobSystemProxy, func(context.Context) (proxyservice.SystemProxyStatus, error) {
 		return s.backend.SetSystemProxyEnabled(enabled)
 	}, func(status proxyservice.SystemProxyStatus, err error) {
@@ -166,6 +196,7 @@ func (s *ProxyStore) SetSystemProxyEnabled(enabled bool, done func(proxyservice.
 		if err == nil {
 			s.SystemProxy = status
 		}
+		s.publish()
 		if done != nil {
 			done(status, err)
 		}
@@ -181,7 +212,9 @@ func (s *ProxyStore) RefreshDNSCache(done func(proxyservice.DNSCacheStatus)) {
 		if err != nil {
 			return
 		}
-		s.DNSCache = status
+		if s.setDNSCache(status) {
+			s.publish()
+		}
 		if done != nil {
 			done(status)
 		}
@@ -193,8 +226,8 @@ func (s *ProxyStore) ClearDNSCache(done func()) {
 	runtime.Run(s.rt.Jobs, jobDNSClear, func(context.Context) (proxyservice.DNSCacheStatus, error) {
 		return s.backend.ClearDNSCache(), nil
 	}, func(status proxyservice.DNSCacheStatus, err error) {
-		if err == nil {
-			s.DNSCache = status
+		if err == nil && s.setDNSCache(status) {
+			s.publish()
 		}
 		if done != nil {
 			done()
@@ -208,10 +241,12 @@ func (s *ProxyStore) RestartCapture(saveCurrent bool, done func(error)) bool {
 		return false
 	}
 	s.Restarting = true
+	s.publish()
 	runtime.Run(s.rt.Jobs, jobRestartCapture, func(context.Context) (struct{}, error) {
 		return struct{}{}, s.backend.RestartCapture(saveCurrent)
 	}, func(_ struct{}, err error) {
 		s.Restarting = false
+		s.publish()
 		if done != nil {
 			done(err)
 		}
@@ -225,8 +260,9 @@ func (s *ProxyStore) UpdateHistoryAlias(alias string, done func(error)) {
 		s.backend.UpdateHistoryAlias(alias)
 		return struct{}{}, nil
 	}, func(_ struct{}, err error) {
-		if err == nil {
+		if err == nil && s.Status.CaptureAlias != alias {
 			s.Status.CaptureAlias = alias
+			s.publish()
 		}
 		if done != nil {
 			done(err)

@@ -117,12 +117,7 @@ func (s *settingsWindowController) open() {
 		s.window.Focus()
 		return
 	}
-	dispatcher := shortcuts.NewDispatcher(func() *settingservice.ShortcutConfig {
-		if s.data.Settings.Current == nil {
-			return nil
-		}
-		return s.data.Settings.Current.Shortcuts
-	})
+	dispatcher := shortcuts.NewDispatcher(s.data.Settings.Shortcuts)
 	options := mygo.WindowOptions{
 		Title: locales.MenuSettings(), Width: settingsWindowDefaultWidth, Height: settingsWindowDefaultHeight,
 		MinWidth: settingsWindowMinWidth, MinHeight: settingsWindowMinHeight,

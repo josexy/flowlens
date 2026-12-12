@@ -4,7 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
@@ -122,28 +124,24 @@ func newPage() *page {
 	return p
 }
 
-func (p *page) view(c *ui.Context) {
-	theme := nui.App(c, nui.DefaultApp())
-	p.dispatcher.Begin()
+func (p *page) view() {
+	theme := nui.App(nui.DefaultApp())
 	p.dispatcher.Handle(Handler{CommandID: AppSave, When: func() bool { return p.when }, Run: func() { p.saved++ }})
 	p.dispatcher.Handle(Handler{CommandID: WorkspaceNewHTTPRequest, Run: func() { p.created++ }})
 	p.dispatcher.Handle(Handler{CommandID: RequestEditorSend, Run: func() { p.sent++ }})
-	ui.Column(c).Fill().Children(func() {
-		input := ui.TextInput(c, &p.field).Label("field")
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		input := ui.TextInput(ui.NewSignal(p.field)).Label("field")
 		if p.focusField {
 			input.AutoFocus()
 		}
-		if p.modalOpen {
-			p.dispatcher.NoteModal()
-			nui.Modal(c.Key("modal"), theme, &p.modalOpen, "Dialog", func(nui.Theme) {})
-		}
+		nui.Modal(theme, ui.NewSignal(p.modalOpen), nui.ModalOptions{Title: "Dialog"}, func(nui.Theme) { p.dispatcher.NoteModal() })
 	})
-	p.dispatcher.Install(c)
+	p.dispatcher.Install(root)
 }
 
 func TestShortcutRunsTheCurrentHandler(t *testing.T) {
 	p := newPage()
-	tester := ui.NewTester(p.view, 400, 300)
+	tester := rendertest.New(t, p.view, 400, 300)
 	tester.Key(ui.Cmd, ui.KeyS)
 	tester.Frame()
 	if p.saved != 1 {
@@ -154,7 +152,7 @@ func TestShortcutRunsTheCurrentHandler(t *testing.T) {
 func TestWhenGuardBlocksTheCommand(t *testing.T) {
 	p := newPage()
 	p.when = false
-	tester := ui.NewTester(p.view, 400, 300)
+	tester := rendertest.New(t, p.view, 400, 300)
 	tester.Key(ui.Cmd, ui.KeyS)
 	tester.Frame()
 	if p.saved != 0 {
@@ -165,7 +163,7 @@ func TestWhenGuardBlocksTheCommand(t *testing.T) {
 func TestModalBlocksCommands(t *testing.T) {
 	p := newPage()
 	p.modalOpen = true
-	tester := ui.NewTester(p.view, 400, 300)
+	tester := rendertest.New(t, p.view, 400, 300)
 	tester.Frame()
 	tester.Key(ui.Cmd, ui.KeyS)
 	tester.Frame()
@@ -180,7 +178,7 @@ func TestModalBlocksCommands(t *testing.T) {
 func TestEditableFocusBlocksCommandsThatDoNotAllowIt(t *testing.T) {
 	p := newPage()
 	p.focusField = true
-	tester := ui.NewTester(p.view, 400, 300)
+	tester := rendertest.New(t, p.view, 400, 300)
 	tester.Frame()
 	tester.Frame()
 	tester.Key(ui.Cmd, ui.KeyN)
@@ -193,7 +191,7 @@ func TestEditableFocusBlocksCommandsThatDoNotAllowIt(t *testing.T) {
 func TestEditableFocusAllowsCommandsThatPermitIt(t *testing.T) {
 	p := newPage()
 	p.focusField = true
-	tester := ui.NewTester(p.view, 400, 300)
+	tester := rendertest.New(t, p.view, 400, 300)
 	tester.Frame()
 	tester.Frame()
 	tester.Key(ui.Cmd, ui.KeyEnter)
@@ -211,7 +209,7 @@ func TestEditableFocusAllowsCommandsThatPermitIt(t *testing.T) {
 func TestClearedBindingDoesNothing(t *testing.T) {
 	p := newPage()
 	p.config = &settingservice.ShortcutConfig{Overrides: map[string]settingservice.ShortcutOverride{AppSave: {Scope: settingservice.ShortcutScopeApplication}}}
-	tester := ui.NewTester(p.view, 400, 300)
+	tester := rendertest.New(t, p.view, 400, 300)
 	tester.Key(ui.Cmd, ui.KeyS)
 	tester.Frame()
 	if p.saved != 0 {
@@ -222,7 +220,7 @@ func TestClearedBindingDoesNothing(t *testing.T) {
 func TestReboundCommandUsesTheNewKey(t *testing.T) {
 	p := newPage()
 	p.config = &settingservice.ShortcutConfig{Overrides: map[string]settingservice.ShortcutOverride{AppSave: {Binding: bind("k", modifierPrimary), Scope: settingservice.ShortcutScopeApplication}}}
-	tester := ui.NewTester(p.view, 400, 300)
+	tester := rendertest.New(t, p.view, 400, 300)
 	tester.Key(ui.Cmd, ui.KeyS)
 	tester.Frame()
 	tester.Key(ui.Cmd, ui.KeyK)
@@ -236,13 +234,11 @@ func TestGlobalScopeIsNotBoundToTheWindow(t *testing.T) {
 	p := newPage()
 	toggled := 0
 	p.config = &settingservice.ShortcutConfig{Overrides: map[string]settingservice.ShortcutOverride{CaptureToggleProxy: {Binding: bind("j", modifierPrimary), Scope: settingservice.ShortcutScopeGlobal}}}
-	view := func(c *ui.Context) {
-		p.dispatcher.Begin()
+	view := func() {
 		p.dispatcher.Handle(Handler{CommandID: CaptureToggleProxy, Run: func() { toggled++ }})
-		ui.Box(c).Fill()
-		p.dispatcher.Install(c)
+		p.dispatcher.Install(ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)))
 	}
-	tester := ui.NewTester(view, 400, 300)
+	tester := rendertest.New(t, view, 400, 300)
 	tester.Key(ui.Cmd, ui.KeyJ)
 	tester.Frame()
 	if toggled != 0 {
@@ -262,5 +258,136 @@ func TestInnermostHandlerWins(t *testing.T) {
 	dispatcher.Invoke(AppSave)
 	if len(got) != 1 || got[0] != "inner" {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestSavedBindingsAndScopesFollowTheMountedWindow(t *testing.T) {
+	config := ui.NewSignal((*settingservice.ShortcutConfig)(nil))
+	page, eligible := ui.NewSignal(0), ui.NewSignal(true)
+	d := NewDispatcher(config.Get)
+	var saved []int
+	view := func() {
+		root := ui.Column().Children(func() {
+			ui.Text(func() string { return "save " + strings.Join(d.Hint(AppSave), "+") })
+			ui.DynamicOn(page.Get, func(id int) {
+				d.Handle(Handler{CommandID: AppSave, When: eligible.Get, Run: func() { saved = append(saved, id) }})
+			})
+		})
+		d.Install(root)
+	}
+	override := func(binding *Binding) {
+		config.Set(&settingservice.ShortcutConfig{Overrides: map[string]settingservice.ShortcutOverride{AppSave: {Binding: binding}}})
+	}
+	t.Run("open", func(t *testing.T) {
+		tt := rendertest.New(t, view, 480, 240)
+		for i := range 6 {
+			page.Set(i)
+			tt.Key(ui.Cmd, ui.KeyS)
+			if len(saved) != i+1 || saved[i] != i || len(d.handlers) != 1 {
+				t.Fatalf("active commands %d saved %v", len(d.handlers), saved)
+			}
+		}
+		override(bind("k", modifierPrimary))
+		tt.Key(ui.Cmd, ui.KeyS)
+		tt.Key(ui.Cmd, ui.KeyK)
+		if len(saved) != 7 || !tt.HasText("save "+strings.Join(KbdKeys(bind("k", modifierPrimary), IsMacOS()), "+")) {
+			t.Fatalf("saved %v hints %v", saved, tt.Texts())
+		}
+		eligible.Set(false)
+		tt.Key(ui.Cmd, ui.KeyK)
+		eligible.Set(true)
+		override(nil)
+		tt.Key(ui.Cmd, ui.KeyK)
+		if len(saved) != 7 {
+			t.Fatal(saved)
+		}
+	})
+	if d.Invoke(AppSave) || len(d.handlers) != 0 {
+		t.Fatal("closed handler still registered")
+	}
+	t.Run("reopen", func(t *testing.T) {
+		tt := rendertest.New(t, view, 480, 240)
+		tt.Key(ui.Cmd, ui.KeyK)
+		tt.Key(ui.Cmd, ui.KeyS)
+		if len(saved) != 7 {
+			t.Fatal("cleared shortcut came back")
+		}
+		config.Set(nil)
+		tt.Key(ui.Cmd, ui.KeyS)
+		if len(saved) != 8 {
+			t.Fatal(saved)
+		}
+	})
+}
+
+func TestRecordingCapturesOnePressAndRestoresDispatch(t *testing.T) {
+	d := NewDispatcher(func() *settingservice.ShortcutConfig { return nil })
+	recording := ui.NewSignal(false)
+	var results []RecordOutcome
+	var recorded *Binding
+	saves := 0
+	tt := rendertest.New(t, func() {
+		d.Handle(Handler{CommandID: AppSave, Run: func() { saves++ }})
+		root := ui.Column().Children(func() {
+			ui.Show(recording, func() {
+				d.RecordOn(ui.Button("record"), func(result RecordOutcome, b *Binding) {
+					results = append(results, result)
+					recorded = b
+					recording.Set(false)
+				})
+			})
+		})
+		d.Install(root)
+	}, 480, 240)
+	for _, tc := range []struct {
+		key  ui.Key
+		mods ui.Modifiers
+		want RecordOutcome
+	}{
+		{ui.KeyS, ui.Cmd, RecordBinding}, {ui.KeyEscape, 0, RecordCancel}, {ui.KeyBackspace, 0, RecordClear},
+	} {
+		recording.Set(true)
+		tt.Frame()
+		if d.Invoke(AppSave) {
+			t.Fatal("external action during recording")
+		}
+		tt.Key(tc.mods, tc.key)
+		if len(results) != 1 || results[0] != tc.want || saves != 0 {
+			t.Fatalf("outcomes %v saves %d", results, saves)
+		}
+		if tc.want == RecordBinding && !BindingsConflict(recorded, bind("s", modifierPrimary), IsMacOS()) {
+			t.Fatal(recorded)
+		}
+		results = nil
+	}
+	tt.Key(ui.Cmd, ui.KeyS)
+	if saves != 1 {
+		t.Fatalf("dispatch resumed %d times", saves)
+	}
+	if outcome, _ := Record(ui.KeyUnknown, 0, IsMacOS()); outcome != RecordContinue {
+		t.Fatal("unsupported key completed recording")
+	}
+}
+
+func TestEditableKeepsUnclaimedNavigationAndTyping(t *testing.T) {
+	config := &settingservice.ShortcutConfig{Overrides: map[string]settingservice.ShortcutOverride{
+		AppSave: {Binding: bind("a")}, RequestEditorSend: {Binding: bind("Tab")},
+	}}
+	d := NewDispatcher(func() *settingservice.ShortcutConfig { return config })
+	value := ui.NewSignal("")
+	tt := rendertest.New(t, func() {
+		d.Handle(Handler{CommandID: AppSave, Run: func() { t.Fatal("typed letter invoked Save") }})
+		d.Handle(Handler{CommandID: RequestEditorSend, When: func() bool { return false }, Run: func() { t.Fatal("ineligible command") }})
+		root := ui.Column().Children(func() {
+			ui.TextInput(value).Label("first").AutoFocus()
+			ui.TextInput(ui.NewSignal("")).Label("next")
+		})
+		d.Install(root)
+	}, 400, 200)
+	tt.Key(0, ui.KeyA)
+	tt.Type("a")
+	tt.Key(0, ui.KeyTab)
+	if value.Peek() != "a" || !tt.Focused("next") {
+		t.Fatalf("field %q focus %v", value.Peek(), tt.Focused("next"))
 	}
 }

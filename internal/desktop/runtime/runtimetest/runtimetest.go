@@ -20,7 +20,7 @@ func (w *Window) Update(fn func()) {
 	w.updated++
 }
 
-// Invalidate implements runtime.Window.
+// Invalidate requests paint only. It never runs a builder or drains updates.
 func (w *Window) Invalidate() {
 	w.mu.Lock()
 	defer w.mu.Unlock()

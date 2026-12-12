@@ -215,7 +215,7 @@ func TestShutdownIndicatorReportsWhenDrawn(t *testing.T) {
 	f := newFixture(t)
 	reported := 0
 	f.app.Host.ShutdownUIReady = func() { reported++ }
-	f.data.ShuttingDown = true
+	f.data.BeginShutdown()
 	f.tester.Frame()
 	f.tester.Frame()
 	if !f.tester.HasText(locales.AppShutdownTitle()) || reported != 1 {
@@ -324,7 +324,7 @@ func TestShutdownCardBlocksWorkbench(t *testing.T) {
 	if !ok {
 		t.Fatal("no Rewrite Rules button")
 	}
-	f.data.ShuttingDown = true
+	f.data.BeginShutdown()
 	for range 4 {
 		f.tester.Frame()
 	}

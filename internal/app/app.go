@@ -537,7 +537,16 @@ func openMainWindow(started *launched, shown func()) {
 			breakpointWindow.view.Cleanup()
 		}
 	})
-	data.Events.Connect(&all.proxy.Events.Live, data.Runtime.Dispatcher.Post)
+	disconnect := data.Events.Connect(&all.proxy.Events.Live, data.Runtime.Dispatcher.Post)
+	mygo.App.OnQuit(func() {
+		disconnect()
+		data.Proxy.Cleanup()
+		data.Updater.Cleanup()
+		data.MemStats.Cleanup()
+		data.Plugins.Cleanup()
+		data.Traffic.Cleanup()
+		data.Workspace.Cleanup()
+	})
 	mygo.App.OnQuit(data.Workspace.ConnectPluginLogs(&all.python.Events.Log))
 	data.Proxy.Initialize(&all.proxy.Events)
 	data.Traffic.Initialize(func(err error) {
@@ -571,7 +580,7 @@ func openMainWindow(started *launched, shown func()) {
 		minimumVisible: shutdownMinimumVisible,
 		showLoading: func() {
 			data.Runtime.Dispatcher.Post(func() {
-				data.ShuttingDown = true
+				data.BeginShutdown()
 				show()
 			})
 		},

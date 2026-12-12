@@ -3,6 +3,7 @@ package store
 import (
 	"maps"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -77,6 +78,7 @@ func (l *listeners[T]) call(value T) {
 // EventRouter delivers live batches to typed listeners on the main thread,
 // keeping publication order. All methods run on the main thread.
 type EventRouter struct {
+	disconnect  func()
 	entries     listeners[*logic.TrafficEntry]
 	patches     listeners[*logic.TrafficPatch]
 	liveUpdates listeners[proxyservice.TrafficLiveUpdate]
@@ -162,16 +164,56 @@ func (r *EventRouter) Dispatch(batch proxyservice.LiveBatch) {
 	}
 }
 
-// Connect feeds batches from live through post, which must run its function
-// on the main thread. One batch causes one redraw. Each batch is claimed until
-// it has been dispatched, so at most one batch waits for the main thread and
-// events published meanwhile stay within the backend's pending bound.
+// Connect owns the live source until disconnection or replacement. A claim
+// keeps later events in the service's bounded pending buffer. Disconnecting
+// also releases a queued claim when the main loop can no longer run it.
 func (r *EventRouter) Connect(live Topic[proxyservice.LiveBatch], post func(func())) (off func()) {
-	return live.Subscribe(func(batch proxyservice.LiveBatch) {
-		release := batch.Claim()
+	if r.disconnect != nil {
+		r.disconnect()
+	}
+	type delivery struct {
+		batch   proxyservice.LiveBatch
+		release func()
+	}
+	var mu sync.Mutex
+	var pending *delivery
+	var closed bool
+	unsubscribe := live.Subscribe(func(batch proxyservice.LiveBatch) {
+		job := &delivery{batch, batch.Claim()}
+		mu.Lock()
+		if closed {
+			mu.Unlock()
+			job.release()
+			return
+		}
+		pending = job
+		mu.Unlock()
 		post(func() {
-			defer release()
-			r.Dispatch(batch)
+			mu.Lock()
+			if pending == job {
+				pending = nil
+			}
+			active := !closed
+			mu.Unlock()
+			defer job.release()
+			if active {
+				r.Dispatch(job.batch)
+			}
 		})
 	})
+	r.disconnect = sync.OnceFunc(func() {
+		unsubscribe()
+		mu.Lock()
+		closed = true
+		job := pending
+		pending = nil
+		if job != nil {
+			job.batch = proxyservice.LiveBatch{}
+		}
+		mu.Unlock()
+		if job != nil {
+			job.release()
+		}
+	})
+	return r.disconnect
 }

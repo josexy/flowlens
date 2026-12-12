@@ -335,7 +335,7 @@ func (w *Workspace) syncTabs() {
 	if workspace.ActiveKey == w.lastActive {
 		if _, open := historyKeyOf(workbench.CaptureSelection); open && workspace.FindTab(logic.HistoryTabKey) == nil {
 			w.lastSelection = store.CaptureItemLive
-			workbench.CaptureSelection = store.CaptureItemLive
+			workbench.SetCaptureSelection(store.CaptureItemLive)
 		}
 		return
 	}
@@ -350,7 +350,7 @@ func (w *Workspace) syncTabs() {
 	if _, open := historyKeyOf(selection); open && workspace.FindTab(logic.HistoryTabKey) == nil {
 		selection = store.CaptureItemLive
 	}
-	workbench.CaptureSelection = selection
+	workbench.SetCaptureSelection(selection)
 	w.lastSelection = selection
 }
 
