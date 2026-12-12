@@ -144,6 +144,7 @@ type SaveResult struct {
 
 // SettingsStore holds saved settings and the Settings window's draft.
 type SettingsStore struct {
+	changes
 	rt   Runtime
 	deps SettingsDependencies
 
@@ -179,6 +180,7 @@ type SettingsStore struct {
 	shortcutChanges changes
 	languageChanges changes
 	detailChanges   changes
+	tableChanges    changes
 }
 
 // NewSettingsStore returns an unloaded settings store.
@@ -194,6 +196,8 @@ func (s *SettingsStore) Load() error {
 	}
 	NormalizeSettings(current)
 	s.Current = current
+	defer s.publish()
+	s.tableChanges.publish()
 	s.ActiveFrameMode = sanitizeFrameMode(s.deps.Backend.GetActiveWindowFrameMode())
 	if s.deps.Shortcuts != nil {
 		s.ShortcutRuntime = s.deps.Shortcuts.GetShortcutRuntimeState()
@@ -272,6 +276,7 @@ func (s *SettingsStore) TrafficDetailLayout() settingservice.TrafficDetailLayout
 
 // HiddenTrafficColumns returns the saved hidden column keys.
 func (s *SettingsStore) HiddenTrafficColumns() []string {
+	s.tableChanges.Observe()
 	if s.Current == nil || s.Current.TrafficTableConfig == nil {
 		return nil
 	}
@@ -408,12 +413,14 @@ func (s *SettingsStore) Save(done func(SaveResult, error)) bool {
 		return false
 	}
 	s.Saving = true
+	s.publish()
 	draft := s.Draft.Clone()
 	sections := s.DirtySections()
 	runtime.Run(s.rt.Jobs, settingsSaveJob, func(context.Context) (saveOutcome, error) {
 		return s.persist(draft, sections)
 	}, func(outcome saveOutcome, err error) {
 		s.Saving = false
+		defer s.publish()
 		s.applySaveOutcome(outcome, err)
 		if done != nil {
 			done(SaveResult{Complete: outcome.complete}, err)
@@ -560,6 +567,7 @@ func (s *SettingsStore) applySaveOutcome(outcome saveOutcome, err error) {
 		s.dirtySections = map[SettingsSection]bool{SectionShortcuts: true}
 	}
 	s.Current = outcome.persisted
+	s.tableChanges.publish()
 	if s.Draft != nil {
 		NormalizeSettings(s.Draft)
 		s.baseline = s.Current.Clone()
@@ -685,6 +693,7 @@ func (s *SettingsStore) replaceHiddenColumns(values []string, done func(error)) 
 
 // TrafficColumnLayout returns the saved column order and widths.
 func (s *SettingsStore) TrafficColumnLayout() ([]string, map[string]float32) {
+	s.tableChanges.Observe()
 	if s.Current == nil || s.Current.TrafficTableConfig == nil {
 		return nil, nil
 	}
@@ -708,6 +717,7 @@ func (s *SettingsStore) SetTrafficColumnLayout(order []string, widths map[string
 	}
 	if s.SavingTrafficTableConfig {
 		s.columnLayoutDirty = true
+		s.tableChanges.publish()
 		return
 	}
 	s.saveTrafficTableConfig(nil)
@@ -719,11 +729,13 @@ func (s *SettingsStore) saveTrafficTableConfig(done func(error)) {
 	config.ColumnOrder = slices.Clone(config.ColumnOrder)
 	config.ColumnWidths = maps.Clone(config.ColumnWidths)
 	s.SavingTrafficTableConfig = true
+	s.tableChanges.publish()
 	s.columnLayoutDirty = false
 	runtime.Run(s.rt.Jobs, trafficTableJob, func(context.Context) (struct{}, error) {
 		return struct{}{}, s.deps.Backend.SaveTrafficTableConfig(&config)
 	}, func(_ struct{}, err error) {
 		s.SavingTrafficTableConfig = false
+		defer s.tableChanges.publish()
 		if done != nil {
 			done(err)
 		}
@@ -744,13 +756,16 @@ func (s *SettingsStore) UpdateProxyConfig(mutate func(*settingservice.ProxyConfi
 	NormalizeSettings(draft)
 	mutate(draft.ProxyConfig)
 	s.Saving = true
+	s.publish()
 	runtime.Run(s.rt.Jobs, settingsSaveJob, func(context.Context) (saveOutcome, error) {
 		return s.persist(draft, []SettingsSection{SectionProxy})
 	}, func(outcome saveOutcome, err error) {
 		s.Saving = false
+		defer s.publish()
 		if err == nil {
 			s.LastProxyApplyResult = outcome.proxyResult
 			s.Current = outcome.persisted
+			s.tableChanges.publish()
 			s.shortcutChanges.publish()
 			if s.unedited(SectionProxy) {
 				s.Draft.ProxyConfig = outcome.persisted.ProxyConfig.Clone()

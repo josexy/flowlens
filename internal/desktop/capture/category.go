@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -24,52 +26,47 @@ const (
 	sectionStructure = "structure"
 )
 
-type categoryTreeItem struct {
-	node   *logic.StructureNode
-	anchor ui.Handle
+// categoryView retains navigation, with derived data only while visible.
+type categoryView struct {
+	search                                            *ui.Signal[string]
+	sections                                          *ui.Signal[[]string]
+	expanded, hostSelection, processSelection         *ui.Set[string]
+	hostActive, processActive, activeNode, activeLeaf *ui.Signal[string]
+	scroll                                            *ui.ScrollState
+	hostView, processView, structureView              categoryViewport
+	hostList                                          *ui.ListElement[logic.HostSummaryItem, string]
+	processList                                       *ui.ListElement[logic.ProcessSummaryItem, string]
+	tree                                              *ui.TreeElement[*logic.StructureNode, string]
+	timer                                             func()
+	wake, versionUI, treeVersion, facetVersion        *ui.Signal[uint64]
+	menu                                              *ui.Signal[bool]
+	target                                            *logic.StructureNode
+
+	context                             string
+	version                             uint64
+	computed                            time.Time
+	selectedHosts                       []string
+	selectedProcessKeys                 []string
+	entryCount                          int
+	roots                               []*logic.StructureNode
+	baseVersion                         uint64
+	ready                               bool
+	locale, fallback                    string
+	query, sourceSearch, sourceTab      string
+	hosts                               []logic.HostSummaryItem
+	processes                           []logic.ProcessSummaryItem
+	filteredHosts                       []logic.HostSummaryItem
+	filteredProcesses                   []logic.ProcessSummaryItem
+	filteredRoots                       []*logic.StructureNode
+	facetBuilds, rootBuilds, itemBuilds int
 }
 
-// categoryView is the Categories sidebar.
-type categoryView struct {
-	search     string
-	sections   []string
-	expanded   map[string]bool
-	activeLeaf string
-	activeNode string
-
-	context                        string
-	version                        uint64
-	computed                       time.Time
-	selectedHosts                  []string
-	selectedProcessKeys            []string
-	entryCount                     int
-	roots                          []*logic.StructureNode
-	baseVersion                    uint64
-	ready                          bool
-	locale, fallback               string
-	query, sourceSearch, sourceTab string
-	hosts                          []logic.HostSummaryItem
-	processes                      []logic.ProcessSummaryItem
-	filteredHosts                  []logic.HostSummaryItem
-	filteredProcesses              []logic.ProcessSummaryItem
-	filteredRoots                  []*logic.StructureNode
-	processByID                    map[string]logic.ProcessSummaryItem
-
-	scroll                          ui.ScrollState
-	hostSelection, processSelection nui.SelectionState[string]
-	hostList                        *nui.ListboxState
-	processList                     *nui.ListboxState
-	hostView                        categoryViewport
-	processView                     categoryViewport
-	structureView                   categoryViewport
-	tree                            *nui.TreeState
-	treeDirty                       bool
-	treeSearch                      string
-	treeItems                       map[string]*categoryTreeItem
-	visible                         []*categoryTreeItem
-	facetBuilds                     int
-	rootBuilds                      int
-	itemBuilds                      int
+func newCategoryView() categoryView {
+	return categoryView{search: ui.NewSignal(""), sections: ui.NewSignalFunc([]string{sectionHost, sectionProcess, sectionStructure}, slices.Equal[[]string]),
+		expanded: ui.NewSet[string](), hostSelection: ui.NewSet[string](), processSelection: ui.NewSet[string](),
+		hostActive: ui.NewSignal(""), processActive: ui.NewSignal(""), activeNode: ui.NewSignal(""), activeLeaf: ui.NewSignal(""),
+		scroll: ui.NewScrollState(), menu: ui.NewSignal(false), wake: ui.NewSignal(uint64(0)),
+		versionUI: ui.NewSignal(uint64(0)), treeVersion: ui.NewSignal(uint64(0)), facetVersion: ui.NewSignal(uint64(0))}
 }
 
 // CategorySource is the traffic a category view summarizes.
@@ -92,7 +89,7 @@ func (w *Workspace) categoryDataset() *categorySource {
 		}
 		return &categorySource{
 			key: "history:" + key, label: locales.CategorySourceHistory(label), filter: history.Filter,
-			focus: func(id uint64) { history.Traffic.PendingFocusID = id },
+			focus: history.Traffic.FocusEntry,
 		}
 	}
 	traffic := w.Data.Traffic
@@ -102,7 +99,7 @@ func (w *Workspace) categoryDataset() *categorySource {
 func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
 	filter := source.filter
 	version, baseVersion := filter.Version(), filter.BaseVersion()
-	query := strings.ToLower(strings.TrimSpace(v.search))
+	query := strings.ToLower(strings.TrimSpace(v.search.Peek()))
 	locale, fallback := c.Locale(), locales.CategoryProcessUnidentified()
 	changedContext := source.key != v.context
 	changedSelection := !slices.Equal(v.selectedHosts, filter.SelectedHosts) ||
@@ -116,19 +113,23 @@ func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
 	now := c.Now()
 	if v.ready && !changedContext && !changedSelection && !changedLocale && !changedQuery && !changedFilter && source.key == "capture" {
 		if remaining := categoryRefreshInterval - now.Sub(v.computed); remaining > 0 {
-			c.After(remaining)
+			if v.timer == nil {
+				v.timer = c.After(remaining, func() { v.timer = nil; v.wake.Set(v.wake.Peek() + 1) })
+			}
 			return
 		}
 	}
 	if changedContext {
 		v.reset()
 	}
+	if v.timer != nil {
+		v.timer()
+		v.timer = nil
+	}
 	reopened := !v.ready
 	facetsChanged := reopened || changedContext || changedSelection || changedLocale || baseVersion != v.baseVersion
 	rootsChanged := reopened || changedContext || version != v.version
-	if v.tree != nil && v.treeItems != nil {
-		v.activeNode = v.tree.Active
-	}
+
 	// Base is borrowed until the filter's next refresh; keep only its size.
 	base := filter.Base()
 	v.entryCount = len(base)
@@ -136,8 +137,8 @@ func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
 		v.hosts, v.processes = logic.BuildCategoryFacets(base, toSet(filter.SelectedHosts), toSet(filter.SelectedProcessKeys), fallback)
 		v.facetBuilds++
 		v.selectedHosts, v.selectedProcessKeys = slices.Clone(filter.SelectedHosts), slices.Clone(filter.SelectedProcessKeys)
-		v.hostSelection.Set(filter.SelectedHosts)
-		v.processSelection.Set(filter.SelectedProcessKeys)
+		v.hostSelection.Replace(filter.SelectedHosts...)
+		v.processSelection.Replace(filter.SelectedProcessKeys...)
 	}
 	if rootsChanged {
 		v.roots = logic.BuildStructureTree(filter.Filtered())
@@ -151,31 +152,18 @@ func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
 	if facetsChanged || changedQuery {
 		v.filteredHosts = logic.FilterHostSummary(v.hosts, query)
 		v.filteredProcesses = logic.FilterProcessSummary(v.processes, query)
-		hostItems := make([]nui.ListboxItem, len(v.filteredHosts))
-		for i, host := range v.filteredHosts {
-			hostItems[i] = nui.ListboxItem{ID: host.Host, Label: host.Host, Icon: lucide.Globe()}
-		}
-		processItems := make([]nui.ListboxItem, len(v.filteredProcesses))
-		v.processByID = make(map[string]logic.ProcessSummaryItem, len(v.filteredProcesses))
-		for i, process := range v.filteredProcesses {
-			processItems[i] = nui.ListboxItem{ID: process.ProcessKey, Label: process.Label}
-			v.processByID[process.ProcessKey] = process
-		}
-		v.hostList.SetItems(hostItems)
-		v.processList.SetItems(processItems)
 		v.itemBuilds += 2
+		v.facetVersion.Set(v.facetVersion.Peek() + 1)
 	}
 	if rootsChanged || changedQuery {
 		v.filteredRoots = logic.FilterStructureByHost(v.roots, query)
-		v.treeDirty = true
-		// Empty/no-match states skip the tree control entirely. Drop its old
-		// nodes now, and replace rather than mutate an already-built state.
-		v.tree = &nui.TreeState{}
-		v.treeItems, v.visible = nil, nil
+		v.closeMenu()
+		v.treeVersion.Set(v.treeVersion.Peek() + 1)
 	}
 	v.context, v.version, v.baseVersion, v.computed = source.key, version, baseVersion, now
 	v.locale, v.fallback, v.query = locale, fallback, query
 	v.sourceSearch, v.sourceTab, v.ready = filter.SearchText, filter.ActiveTab, true
+	v.versionUI.Set(v.versionUI.Peek() + 1)
 }
 
 // releaseDerived preserves same-source navigation, but retains no derived
@@ -184,50 +172,39 @@ func (v *categoryView) releaseDerived() {
 	v.ready = false
 	v.entryCount, v.roots, v.filteredRoots = 0, nil, nil
 	v.hosts, v.filteredHosts, v.processes, v.filteredProcesses = nil, nil, nil, nil
-	v.processByID = nil
 	v.selectedHosts, v.selectedProcessKeys = nil, nil
-	v.hostSelection.Clear()
-	v.processSelection.Clear()
-	hostActive, processActive := "", ""
-	if v.hostList != nil {
-		hostActive = v.hostList.Active
-		v.hostList.Close()
+	v.hostSelection.Replace()
+	v.processSelection.Replace()
+	if v.timer != nil {
+		v.timer()
+		v.timer = nil
 	}
-	if v.processList != nil {
-		processActive = v.processList.Active
-		v.processList.Close()
-	}
-	v.hostList = &nui.ListboxState{Active: hostActive}
-	v.processList = &nui.ListboxState{Active: processActive}
-	v.scroll = ui.ScrollState{Y: v.scroll.Y}
-	v.hostView.release()
-	v.processView.release()
-	v.structureView.release()
-	if v.tree != nil {
-		v.activeNode = v.tree.Active
-	}
-	// An already-built tree may still be used during this frame's layout.
-	v.tree = &nui.TreeState{}
-	v.treeItems, v.visible, v.treeDirty = nil, nil, true
+	v.closeMenu()
 }
 
-// reset also discards the previous source's navigation intent.
+func (v *categoryView) closeMenu() {
+	v.menu.Set(false)
+	v.target = nil
+}
+
+// reset also discards navigation in the previous source.
 func (v *categoryView) reset() {
 	v.releaseDerived()
-	v.context, v.version, v.computed, v.activeLeaf = "", 0, time.Time{}, ""
-	v.activeNode = ""
-	v.scroll = ui.ScrollState{}
-	v.hostView, v.processView, v.structureView = categoryViewport{}, categoryViewport{}, categoryViewport{}
-	v.hostList, v.processList = &nui.ListboxState{}, &nui.ListboxState{}
-	v.expanded = map[string]bool{}
+	v.context, v.version, v.computed = "", 0, time.Time{}
+	v.expanded.Replace()
+	v.hostActive.Set("")
+	v.processActive.Set("")
+	v.activeNode.Set("")
+	v.activeLeaf.Set("")
+	v.scroll.ScrollTo(0, 0)
 }
 
 func (v *categoryView) pruneIntent() {
-	missing := make(map[string]bool, len(v.expanded)+2)
-	for key := range v.expanded {
+	missing := make(map[string]bool, v.expanded.PeekLen()+2)
+	for _, key := range v.expanded.PeekKeys() {
 		missing[key] = true
 	}
-	missing[v.activeLeaf], missing[v.activeNode] = true, true
+	missing[v.activeLeaf.Peek()], missing[v.activeNode.Peek()] = true, true
 	var visit func([]*logic.StructureNode)
 	visit = func(nodes []*logic.StructureNode) {
 		for _, node := range nodes {
@@ -237,13 +214,13 @@ func (v *categoryView) pruneIntent() {
 	}
 	visit(v.roots)
 	for key := range missing {
-		delete(v.expanded, key)
+		v.expanded.Delete(key)
 	}
-	if missing[v.activeLeaf] {
-		v.activeLeaf = ""
+	if missing[v.activeLeaf.Peek()] {
+		v.activeLeaf.Set("")
 	}
-	if missing[v.activeNode] {
-		v.activeNode = ""
+	if missing[v.activeNode.Peek()] {
+		v.activeNode.Set("")
 	}
 }
 
@@ -251,7 +228,6 @@ func (v *categoryView) pruneIntent() {
 // view. Applied filters and same-source navigation remain available on return.
 func (w *Workspace) CategorySidebarHidden() {
 	w.category.releaseDerived()
-	w.categoryMenus.Reset()
 }
 
 func toSet(values []string) map[string]bool {
@@ -267,125 +243,120 @@ func (v *categoryView) facets(_ *store.FilterStore) ([]logic.HostSummaryItem, []
 }
 
 // CategorySidebar builds the Categories section's sidebar.
-func (w *Workspace) CategorySidebar(c *ui.Context, theme nui.Theme) {
-	view := &w.category
-	if view.hostList == nil {
-		view.hostList = &nui.ListboxState{}
-	}
-	if view.processList == nil {
-		view.processList = &nui.ListboxState{}
-	}
-	if view.tree == nil {
-		view.tree = &nui.TreeState{}
-	}
-	if view.expanded == nil {
-		view.sections = []string{sectionHost, sectionProcess, sectionStructure}
-		view.expanded = map[string]bool{}
-	}
-	source := w.categoryDataset()
-	ui.Column(c).Fill().MinHeight(0).Children(func() {
-		header := ui.Row(c.Key("category-header")).FillWidth().Shrink(0).MinHeight(32).AlignItems(ui.Center).PaddingX(8).Background(theme.Elevated)
-		header.BorderWidth(0, 0, 1, 0).BorderColor(theme.Border).Children(func() {
-			if source != nil {
-				ui.Text(c, source.label).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Muted)
+func (w *Workspace) CategorySidebar(theme nui.Theme) {
+	v := &w.category
+	c := ui.Current()
+	ui.OnCleanup(w.CategorySidebarHidden)
+	dataset := ui.NewMemoFunc(func() *categorySource {
+		w.Data.Workbench.Observe()
+		if history := w.Data.History; history != nil {
+			history.Observe()
+			history.Traffic.ObserveEntries()
+		}
+		return w.categoryDataset()
+	}, nil)
+	ui.WatchFunc(func() *categorySource {
+		v.wake.Get()
+		v.search.Get()
+		c.Locale()
+		source := dataset.Get()
+		if source != nil {
+			source.filter.Observe()
+			if source.key == "capture" {
+				w.Data.Traffic.ObserveEntries()
 			}
-		})
-		ui.Column(c.Key("category-body")).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-			w.categoryBody(c, theme, view, source)
-		})
-		search := ui.Box(c.Key("category-search")).FillWidth().Shrink(0).Padding(6, 8).Background(theme.Elevated)
-		search.BorderWidth(1, 0, 0, 0).BorderColor(theme.Border).Children(func() {
-			nui.Input(c, theme, &view.search, nui.InputOptions{
-				Label: locales.CategorySearchPlaceholder(), Placeholder: locales.CategorySearchPlaceholder(),
-				Leading: lucide.Search(), Clearable: true, ClearLabel: locales.ToolbarClear(),
-			})
-		})
-	})
-}
-
-// categoryBody is the tree of the sidebar, or why there is none.
-func (w *Workspace) categoryBody(c *ui.Context, theme nui.Theme, view *categoryView, source *categorySource) {
-	defer w.categoryMenus.SweepHidden()
-	status := func(text string) {
-		ui.Column(c).Fill().Center().Padding(16).Children(func() {
-			ui.Text(c, text).FontSize(apptheme.TextSize(c, 14)).TextAlign(ui.Center).TextColor(theme.Muted)
-		})
-	}
-	if source == nil {
-		if view.ready {
-			w.CategorySidebarHidden()
 		}
-		status(locales.CategoryUnsupported())
-		return
-	}
-	view.refresh(c, source)
-	if view.entryCount == 0 {
-		status(locales.CategoryEmpty())
-		return
-	}
-	hosts, processes := view.facets(source.filter)
-	roots := view.filteredRoots
-	if strings.TrimSpace(view.search) != "" && len(hosts)+len(processes)+len(roots) == 0 {
-		status(locales.CategoryEmptyFiltered())
-		return
-	}
-	ui.Scroll(c.Key("category-sections")).TrackScroll(&view.scroll).Fill().Label(locales.CategoryTitle()).Children(func() {
-		nui.Accordion(c.Key("groups"), theme, &view.sections, []nui.AccordionItem{
-			{ID: sectionHost, Label: locales.CategoryHost(), Content: func(c *ui.Context, theme nui.Theme) {
-				view.hostView.build(c.Key("hosts"), &view.scroll, categoryContentHeight(theme, len(hosts), 8), func(height float32) {
-					options := categoryListOptions(theme, locales.CategoryHost(), height, &view.hostView, &view.hostList.List)
-					options.OnChange = func() { source.filter.SelectedHosts = view.hostSelection.Values() }
-					nui.Listbox(c, theme, &view.hostSelection, view.hostList, options).FillWidth()
-				})
-			}},
-			{ID: sectionProcess, Label: locales.CategoryProcess(), Content: func(c *ui.Context, theme nui.Theme) {
-				w.categoryProcesses(c, theme, source, processes)
-			}},
-			{ID: sectionStructure, Label: locales.CategoryStructure(), Content: func(c *ui.Context, theme nui.Theme) {
-				w.categoryStructure(c, theme, source, roots)
-			}},
-		}, nui.AccordionOptions{
-			Multiple: true, Collapsible: nui.Set(true),
-			UI: nui.Styles{
-				nui.Trigger: {PaddingX: nui.Set(float32(12)), PaddingY: nui.Set(float32(6))},
-				nui.Body:    {PaddingY: nui.Set(float32(0))},
-			},
-		}).FillWidth()
-	})
-}
-
-func categoryListOptions(theme nui.Theme, label string, height float32, viewport *categoryViewport, list *ui.ListState) nui.ListboxOptions {
-	return nui.ListboxOptions{
-		Label: locales.CategoryTitle() + ": " + label, Multiple: true, SelectionBehavior: nui.SelectionToggle,
-		Height: height, Size: nui.MD, EmptyText: locales.CategoryEmptyFiltered(),
-		Style: func(slot nui.Slot, element ui.Element) {
-			viewport.styleList(slot, element, list)
-		}, UI: nui.Styles{
-			nui.Root:      {BorderWidth: nui.Set(float32(0)), Radius: nui.Set(float32(0))},
-			nui.Indicator: {Foreground: nui.Set(theme.Primary)},
-		},
-	}
-}
-
-func (w *Workspace) categoryProcesses(c *ui.Context, theme nui.Theme, source *categorySource, processes []logic.ProcessSummaryItem) {
-	view := &w.category
-	byID := view.processByID
-	view.processView.build(c.Key("processes"), &view.scroll, categoryContentHeight(theme, len(processes), 8), func(height float32) {
-		options := categoryListOptions(theme, locales.CategoryProcess(), height, &view.processView, &view.processList.List)
-		options.Build = func(c *ui.Context, theme nui.Theme, item nui.ListboxItem) {
-			process := byID[item.ID]
-			ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-				size := apptheme.TextSize(c, 20)
-				if process.Kind == logic.ProcessResolved && w.Table.deps.Icons != nil {
-					widgets.ProcessIcon(c, w.Table.deps.Icons, process.IconKey, size, theme.Muted).Shrink(0)
-				} else {
-					ui.Icon(c, lucide.AppWindow()).Size(size, size).Shrink(0).TextColor(theme.Muted)
+		return source
+	}, func(source, _ *categorySource) {
+		if source == nil {
+			v.releaseDerived()
+			v.versionUI.Set(v.versionUI.Peek() + 1)
+			return
+		}
+		v.refresh(c, source)
+	}, nil)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		bg := s.Background(func() s.Color { return theme.Get().Elevated })
+		border := s.BorderColor(func() s.Color { return theme.Get().Border })
+		ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.MinHeight(32), s.Align(s.Center), s.Padding(0, 8), bg, s.BorderWidth(0, 0, 1, 0), border).Children(func() {
+			ui.Text(func() string {
+				if source := dataset.Get(); source != nil {
+					return source.label
 				}
-				ui.Text(c, item.Label).SingleLine().Grow(1).MinWidth(0)
+				return ""
+			}).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), apptheme.FontSize(14), s.FontWeight(600), s.TextColor(func() s.Color { return theme.Get().Muted }))
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+			ui.DynamicOn(func() string {
+				v.versionUI.Get()
+				if !v.ready {
+					return "unsupported"
+				}
+				if v.entryCount == 0 {
+					return "empty"
+				}
+				if v.query != "" && len(v.filteredHosts)+len(v.filteredProcesses)+len(v.filteredRoots) == 0 {
+					return "no-matches"
+				}
+				return v.context
+			}, func(key string) {
+				switch key {
+				case "unsupported", "empty", "no-matches":
+					text := locales.CategoryUnsupported
+					switch key {
+					case "empty":
+						text = locales.CategoryEmpty
+					case "no-matches":
+						text = locales.CategoryEmptyFiltered
+					}
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(16)).Children(func() {
+						ui.Text(text).Style(apptheme.FontSize(14), s.TextAlign(s.Center), s.TextColor(func() s.Color { return theme.Get().Muted }))
+					})
+				default:
+					w.categoryBody(theme, dataset.Peek())
+				}
 			})
-		}
-		options.OnChange = func() { source.filter.SelectedProcessKeys = view.processSelection.Values() }
-		nui.Listbox(c, theme, &view.processSelection, view.processList, options).FillWidth()
+		})
+		ui.Box().Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(6, 8), bg, s.BorderWidth(1, 0, 0, 0), border).Children(func() {
+			nui.Input(theme, v.search, func() nui.InputOptions {
+				return nui.InputOptions{Label: locales.CategorySearchPlaceholder(), Placeholder: locales.CategorySearchPlaceholder(), Leading: lucide.Search(), Clearable: true, ClearLabel: locales.ToolbarClear()}
+			})
+		})
+	})
+}
+
+func (w *Workspace) categoryBody(theme nui.Theme, source *categorySource) {
+	v := &w.category
+	outer := ui.ScrollView().TrackScroll(v.scroll).Style(s.Width(s.Fill), s.Height(s.Fill)).Label(locales.CategoryTitle)
+	outer.Children(func() {
+		nui.Accordion(theme, v.sections, func() []nui.AccordionItem {
+			return []nui.AccordionItem{
+				{ID: sectionHost, Label: locales.CategoryHost(), Content: func(theme nui.Theme) {
+					items := func() []logic.HostSummaryItem { v.facetVersion.Get(); return v.filteredHosts }
+					v.hostList = categoryList(theme, outer, v.scroll, &v.hostView, locales.CategoryHost, items, v.hostActive, v.hostSelection,
+						func(host logic.HostSummaryItem) string { return host.Host }, func(host logic.HostSummaryItem) string { return host.Host }, source.filter.ToggleHost,
+						func(logic.HostSummaryItem) { categoryIcon(theme, lucide.Globe()) })
+					ui.OnCleanup(func() { v.hostList = nil })
+				}},
+				{ID: sectionProcess, Label: locales.CategoryProcess(), Content: func(theme nui.Theme) {
+					items := func() []logic.ProcessSummaryItem { v.facetVersion.Get(); return v.filteredProcesses }
+					v.processList = categoryList(theme, outer, v.scroll, &v.processView, locales.CategoryProcess, items, v.processActive, v.processSelection,
+						func(p logic.ProcessSummaryItem) string { return p.ProcessKey }, func(p logic.ProcessSummaryItem) string { return p.Label }, source.filter.ToggleProcess,
+						func(p logic.ProcessSummaryItem) {
+							if p.Kind == logic.ProcessResolved && w.Table.deps.Icons != nil {
+								widgets.ProcessIcon(w.Table.deps.Icons, func() string { return p.IconKey }, 20, theme).Style(s.NoShrink(true))
+							} else {
+								categoryIcon(theme, lucide.AppWindow())
+							}
+						})
+					ui.OnCleanup(func() { v.processList = nil })
+				}},
+				{ID: sectionStructure, Label: locales.CategoryStructure(), Content: func(theme nui.Theme) { w.categoryStructure(theme, source, outer) }},
+			}
+		}, nui.AccordionOptions{Multiple: true, Collapsible: nui.Set(true), Decoration: nui.Decoration{Slots: nui.Slots{
+			nui.Trigger: s.Of(s.Padding(6, 12), s.MinHeight(32), s.FontWeight(600), s.Background(func() s.Color { return theme.Get().Elevated }), s.TextColor(func() s.Color { return theme.Get().Muted }), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })),
+			nui.Body:    s.Padding(0),
+		}}}).Style(s.Width(s.Fill), s.NoShrink(true))
 	})
 }
 
@@ -423,114 +394,118 @@ func structureIcon(node *logic.StructureNode, expanded bool) *ui.SVG {
 	}
 }
 
-func (v *categoryView) updateTree(roots []*logic.StructureNode) {
-	if !v.treeDirty && v.treeSearch == v.query && v.treeItems != nil {
-		return
-	}
-	v.treeDirty, v.treeSearch = false, v.query
-	v.treeItems = map[string]*categoryTreeItem{}
-	var build func([]*logic.StructureNode) []nui.TreeNode
-	build = func(nodes []*logic.StructureNode) []nui.TreeNode {
-		var result []nui.TreeNode
-		for _, node := range nodes {
-			item := &categoryTreeItem{node: node}
-			v.treeItems[node.Key] = item
-			result = append(result, nui.TreeNode{
-				ID: node.Key, Label: node.Label, Children: build(node.Children),
-				DefaultExpanded: v.expanded[node.Key],
-				Style: func(slot nui.Slot, element ui.Element) {
-					if slot == nui.Item && node.Type == logic.StructureLeaf {
-						element.Bind(&item.anchor)
-						v.visible = append(v.visible, item)
-					}
-				},
-			})
-		}
-		return result
-	}
-	v.tree.SetNodes(build(roots))
-	if v.treeItems[v.activeNode] != nil {
-		v.tree.Active = v.activeNode
-	}
-}
-
-func (w *Workspace) categoryStructure(c *ui.Context, theme nui.Theme, source *categorySource, roots []*logic.StructureNode) {
-	view := &w.category
-	view.updateTree(roots)
-	view.tree.Selection.Clear()
-	if view.treeItems[view.activeLeaf] != nil {
-		view.tree.Selection.Add(view.activeLeaf)
-	}
-	view.visible = view.visible[:0]
-	// The outer scroll area includes the full height of all expanded rows.
+func (w *Workspace) categoryStructure(theme nui.Theme, source *categorySource, outer ui.Element) {
+	c := ui.Current()
+	v := &w.category
+	nodes := func() []*logic.StructureNode { v.treeVersion.Get(); return v.filteredRoots }
+	// Count visible nodes only. Keep the actual hierarchy in logic and
+	// let the keyed tree virtualize the same expanded branches.
 	var count func([]*logic.StructureNode) int
-	count = func(nodes []*logic.StructureNode) int {
-		n := len(nodes)
-		for _, node := range nodes {
-			if view.expanded[node.Key] {
+	count = func(items []*logic.StructureNode) int {
+		n := len(items)
+		for _, node := range items {
+			if len(node.Children) > 0 && v.expanded.Has(node.Key) {
 				n += count(node.Children)
 			}
 		}
 		return n
 	}
-	view.structureView.build(c.Key("structure"), &view.scroll, categoryContentHeight(theme, count(roots), 0), func(height float32) {
-		nui.Tree(c, theme, view.tree, nui.TreeOptions{
-			Label:  locales.CategoryTitle() + ": " + locales.CategoryStructure(),
-			Height: height, Size: nui.MD, EmptyText: locales.CategoryEmptyFiltered(),
-			Style:             view.structureView.style,
-			SelectionBehavior: nui.SelectionReplace, ExpandOnClick: nui.Set(false),
-			BuildLeading: func(c *ui.Context, theme nui.Theme, item nui.TreeItemState) {
-				size := apptheme.TextSize(c, 20)
-				ui.Icon(c, structureIcon(view.treeItems[item.ID].node, item.Expanded)).Size(size, size).TextColor(theme.Muted)
-			},
-			OnSelect: func(event *nui.TreeEvent) {
-				node := view.treeItems[event.ID].node
-				if node.Type != logic.StructureLeaf {
-					event.PreventDefault()
-					view.expanded[event.ID] = !event.Expanded
-					view.tree.SetExpanded(event.ID, !event.Expanded)
-					return
-				}
-				w.selectCategoryLeaf(node, source)
-			},
-			OnToggle: func(event *nui.TreeEvent) { view.expanded[event.ID] = !event.Expanded },
-		}).FillWidth()
-	})
-	// Tree's synchronous style slot binds handles; resolve only this build's
-	// visible leaves to attach menus without retaining Elements or Contexts.
-	for _, item := range view.visible {
-		node := item.node
-		anchor := c.Resolve(item.anchor)
-		menu := w.categoryMenus.For(node.Key)
-		widgets.ContextMenu(c.Key("leaf-menu:"+node.Key), theme, anchor, menu, func() []nui.MenuItem {
-			return w.categoryLeafMenuItems(node)
-		}, nui.MenuOptions{Label: node.Label}, node, view.version, w.exporter != nil && w.exporter.Exporting)
-		if !menu.Open && item.anchor.Focused(c) {
-			// Menus restore their trigger; Tree keeps focus on its list.
-			view.tree.Outline.List.Focus(c)
+	n := ui.NewMemo(func() int { return count(nodes()) })
+	activate := func(node *logic.StructureNode) {
+		if node.Type != logic.StructureLeaf {
+			v.expanded.Toggle(node.Key)
+			return
 		}
-		// ContextMenu makes the surface interactive. Forward its primary click
-		// to the same action as Tree, keeping keyboard navigation on the tree.
-		anchor.TabStop(false).KeepFocus().OnClick(func() {
-			w.selectCategoryLeaf(node, source)
-			view.tree.Outline.List.Focus(c)
-		})
-		if view.tree.Active == node.Key {
-			open := func() { menu.Open = true }
-			view.tree.Outline.List.OnShortcut(c, 0, ui.KeyContextMenu, open)
-			view.tree.Outline.List.OnShortcut(c, ui.Shift, ui.KeyF10, open)
+		v.activeLeaf.Set(node.Key)
+		if len(node.EntryIDs) > 0 {
+			source.focus(node.EntryIDs[0])
 		}
 	}
+	v.structureView.build(theme, outer, v.scroll, n.Get, func() (ui.Element, func(int, s.Alignment, ...ui.Animation)) {
+		tree := ui.TreeBase(nodes, func(node *logic.StructureNode) string { return node.Key }, func(node *logic.StructureNode) []*logic.StructureNode {
+			if len(node.Children) == 0 {
+				return nil
+			}
+			return node.Children
+		}, func(node *logic.StructureNode, r ui.TreeRow) {
+			active := func() bool { return v.activeLeaf.Get() == node.Key }
+			row := categoryRow(theme, active).Style(s.Padding(0, 12, 0, 12+float32(16*r.Depth())))
+			row.OnClick(func() { v.tree.Focus(); v.activeNode.Set(node.Key); activate(node) })
+			row.Children(func() {
+				ui.DynamicOn(r.Expanded, func(open bool) { categoryIcon(theme, structureIcon(node, open)) })
+				categoryLabel(theme, node.Label)
+				if r.HasChildren() {
+					ui.Icon(lucide.ChevronRight()).Style(appthemeSize(16), s.NoShrink(true), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Rotate(func() float32 {
+						if r.Expanded() {
+							return 90
+						}
+						return 0
+					}))
+				}
+			})
+			if node.Type == logic.StructureLeaf {
+				row.OnMenuPress(func(ui.Point) { v.target = node })
+				ui.OnCleanup(func() {
+					if v.target == node {
+						v.closeMenu()
+					}
+				})
+			}
+		}).Expanded(v.expanded).Select(v.activeNode).RowLabel(func(node *logic.StructureNode) string { return node.Label }).
+			Label(func() string { return locales.CategoryTitle() + ": " + locales.CategoryStructure() })
+		v.tree = tree
+		tree.SelectionColor(s.Transparent)
+		tree.OnActivate(activate)
+		ui.Watch(func() float32 { return apptheme.TextSize(c, 20) + 12*theme.Get().Density }, func(h, _ float32) { tree.RowHeight(h) })
+		ui.WatchFunc(nodes, func(items, _ []*logic.StructureNode) {
+			if len(items) > 0 && v.activeNode.Peek() == "" {
+				v.activeNode.Set(items[0].Key)
+			}
+		}, nil)
+		ui.Watch(v.menu.Get, func(open, _ bool) {
+			if !open {
+				v.target = nil
+				return
+			}
+			if v.target == nil {
+				v.target = structureByKey(v.filteredRoots, v.activeNode.Peek())
+				if v.target != nil && v.target.Type != logic.StructureLeaf {
+					v.target = nil
+				}
+			}
+		})
+		widgets.ContextMenu(theme, tree.Element, v.menu, func() []nui.MenuItem {
+			w.activeTable().revision.Get()
+			if v.target == nil {
+				return nil
+			}
+			return w.categoryLeafMenuItems(v.target)
+		}, func() nui.MenuOptions {
+			if v.target != nil {
+				return nui.MenuOptions{Label: v.target.Label}
+			}
+			return nui.MenuOptions{}
+		})
+		ui.OnCleanup(func() {
+			v.closeMenu()
+			if v.tree == tree {
+				v.tree = nil
+			}
+		})
+		return tree.Element, tree.ScrollTo
+	})
 }
 
-func (w *Workspace) selectCategoryLeaf(node *logic.StructureNode, source *categorySource) {
-	view := &w.category
-	view.activeLeaf, view.tree.Active = node.Key, node.Key
-	view.tree.Selection.Clear()
-	view.tree.Selection.Add(node.Key)
-	if len(node.EntryIDs) > 0 {
-		source.focus(node.EntryIDs[0])
+func structureByKey(items []*logic.StructureNode, key string) *logic.StructureNode {
+	for _, node := range items {
+		if node.Key == key {
+			return node
+		}
+		if found := structureByKey(node.Children, key); found != nil {
+			return found
+		}
 	}
+	return nil
 }
 
 // categoryLeafMenuItems are the actions on a leaf's entries, as the
@@ -547,7 +522,7 @@ func (w *Workspace) categoryLeafMenuItems(node *logic.StructureNode) []nui.MenuI
 			entries = append(entries, entry)
 		}
 	}
-	return table.entryMenuItems(entries)
+	return table.guardActions(table.entryMenuItems(entries), entries, false)
 }
 
 func (w *Workspace) activeTable() *Table {

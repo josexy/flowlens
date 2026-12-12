@@ -47,6 +47,7 @@ type HistoryBackend interface {
 
 // HistoryTraffic holds the entries of the opened history.
 type HistoryTraffic struct {
+	trafficChanges
 	detailChanges changes
 	rt            Runtime
 	backend       HistoryBackend
@@ -265,10 +266,14 @@ func (t *HistoryTraffic) Load(key string, entries []*logic.TrafficEntry) {
 	t.Key = key
 	t.Entries = entries
 	t.EntriesVersion++
+	defer t.entries.publish()
 }
 
 // Reset empties the store.
 func (t *HistoryTraffic) Reset() {
+	t.sourceEpoch++
+	defer t.counts.publish()
+	defer t.focus.publish()
 	defer t.detailChanges.publish()
 	if t.rt.Jobs != nil {
 		t.rt.Jobs.CancelPrefix(jobHistoryAction)
@@ -276,6 +281,7 @@ func (t *HistoryTraffic) Reset() {
 	t.clearBody()
 	t.Key, t.Entries, t.Selected, t.SelectedCount, t.ShowDetailPanel, t.PendingFocusID = "", nil, nil, 0, false, 0
 	t.EntriesVersion++
+	defer t.entries.publish()
 	t.Highlights = map[uint64]string{}
 	if t.OnReset != nil {
 		t.OnReset()
@@ -292,6 +298,7 @@ func (t *HistoryTraffic) Delete(ids []uint64) {
 	}
 	t.Entries = slices.DeleteFunc(slices.Clone(t.Entries), func(entry *logic.TrafficEntry) bool { return remove[entry.ID] })
 	t.EntriesVersion++
+	defer t.entries.publish()
 	if t.Selected != nil && remove[t.Selected.ID] {
 		t.Select(nil)
 	}
@@ -299,11 +306,21 @@ func (t *HistoryTraffic) Delete(ids []uint64) {
 
 // SetHighlight colors a row; an empty color removes the highlight.
 func (t *HistoryTraffic) SetHighlight(id uint64, color string) {
+	defer t.marks.publish()
 	if color != "" {
 		t.Highlights[id] = color
 		return
 	}
 	delete(t.Highlights, id)
+}
+
+func (t *HistoryTraffic) FocusEntry(id uint64) { t.PendingFocusID = id; t.focus.publish() }
+
+func (t *HistoryTraffic) SetSelectedCount(n int) {
+	if t.SelectedCount != n {
+		t.SelectedCount = n
+		t.counts.publish()
+	}
 }
 
 // HARImportSummary reports a finished import.
@@ -318,6 +335,7 @@ type HARImportSummary struct {
 
 // HistoryStore lists saved histories and holds the opened one.
 type HistoryStore struct {
+	changes
 	rt      Runtime
 	backend HistoryBackend
 
@@ -346,6 +364,7 @@ func NewHistoryStore(rt Runtime, backend HistoryBackend) *HistoryStore {
 }
 
 func (s *HistoryStore) clearSelection() {
+	defer s.publish()
 	s.rt.Jobs.Cancel(jobHistoryLoad)
 	s.SelectedKey, s.LoadingHistory, s.LoadingHistoryKey = "", false, ""
 	s.Traffic.Reset()
@@ -363,10 +382,12 @@ func (s *HistoryStore) CloseOpened() {
 // exists is closed.
 func (s *HistoryStore) LoadList() {
 	s.Loading = true
+	s.publish()
 	runtime.Run(s.rt.Jobs, jobHistoryList, func(context.Context) ([]*proxyservice.HistoryMetadata, error) {
 		return s.backend.ListHistoryKeys()
 	}, func(list []*proxyservice.HistoryMetadata, err error) {
 		s.Loading = false
+		defer s.publish()
 		if err != nil {
 			logger.G().Errorf("Failed to list history keys: %v", err)
 			return
@@ -404,6 +425,7 @@ func (s *HistoryStore) Select(key string) {
 		previous = s.SelectedKey
 	}
 	s.SelectedKey, s.LoadingHistory, s.LoadingHistoryKey = key, true, key
+	s.publish()
 	runtime.Run(s.rt.Jobs, jobHistoryLoad, func(ctx context.Context) ([]*logic.TrafficEntry, error) {
 		entries, err := s.backend.ListHistoryEntries(ctx, key)
 		if err != nil {
@@ -424,6 +446,7 @@ func (s *HistoryStore) Select(key string) {
 		return entries, ctx.Err()
 	}, func(entries []*logic.TrafficEntry, err error) {
 		s.LoadingHistory, s.LoadingHistoryKey = false, ""
+		defer s.publish()
 		if err != nil {
 			logger.G().Errorf("Failed to get history: %v", err)
 			s.SelectedKey = previous
@@ -455,6 +478,7 @@ func (s *HistoryStore) Rename(key, alias string, done func(*proxyservice.History
 		if err == nil {
 			s.rt.Jobs.Cancel(jobHistoryList)
 			s.Loading = false
+			defer s.publish()
 			if index := slices.IndexFunc(s.Metadata, func(item *proxyservice.HistoryMetadata) bool { return item.Key == key }); index >= 0 {
 				s.Metadata = slices.Clone(s.Metadata)
 				s.Metadata[index] = metadata
@@ -477,6 +501,7 @@ func (s *HistoryStore) Delete(key string, done func(error)) {
 		if err == nil {
 			s.rt.Jobs.Cancel(jobHistoryList)
 			s.Loading = false
+			defer s.publish()
 			s.Metadata = slices.DeleteFunc(slices.Clone(s.Metadata), func(item *proxyservice.HistoryMetadata) bool { return item.Key == key })
 			s.ListVersion++
 			if s.SelectedKey == key {
@@ -520,6 +545,7 @@ func (s *HistoryStore) ImportHAR(paths []string, windows bool, done func(HARImpo
 		return false
 	}
 	s.Importing, s.CurrentFile, s.TotalFiles = true, 0, len(unique)
+	s.publish()
 	runtime.Run(s.rt.Jobs, jobHistoryImport, func(ctx context.Context) (HARImportSummary, error) {
 		var summary HARImportSummary
 		fail := func(path, message string, noEntries bool) {
@@ -529,7 +555,7 @@ func (s *HistoryStore) ImportHAR(paths []string, windows bool, done func(HARImpo
 			}
 		}
 		for index, path := range unique {
-			s.rt.Dispatcher.Post(func() { s.CurrentFile = index + 1 })
+			s.rt.Dispatcher.Post(func() { s.CurrentFile = index + 1; s.publish() })
 			result, err := s.backend.ImportHAR(ctx, historyservice.HARImportRequest{Path: path})
 			if err != nil {
 				logger.G().Errorf("Failed to import HAR file %s: %v", path, err)
@@ -551,6 +577,7 @@ func (s *HistoryStore) ImportHAR(paths []string, windows bool, done func(HARImpo
 		return summary, nil
 	}, func(summary HARImportSummary, _ error) {
 		s.Importing, s.CurrentFile, s.TotalFiles = false, 0, 0
+		defer s.publish()
 		if done != nil {
 			done(summary)
 		}

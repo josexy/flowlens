@@ -19,7 +19,7 @@ import (
 func TestSidebarItemsKeepRightInset(t *testing.T) {
 	f := newHistoryFixture(t)
 	for _, label := range []string{"session one", "old format"} {
-		row, ok := f.tester.Access(label)
+		row, ok := f.tester.AccessNamed(label)
 		if !ok || row.Bounds.X != 6 || row.Bounds.X+row.Bounds.W != 234 {
 			t.Fatalf("%q must leave 6px on both sides of the 240px sidebar: %+v", label, row)
 		}
@@ -38,15 +38,15 @@ func TestTableKeepsSavedWidthsWithFlexRowFill(t *testing.T) {
 			f := newFixture(t, rendertest.Traffic()...)
 			table := f.workspace.Table
 			widths := map[string]float32{"path": 150, "size": 110}
-			table.state.List.Columns.Widths = maps.Clone(widths)
+			table.layout.Set(ui.TableLayout{Widths: maps.Clone(widths), Order: table.layout.Peek().Order})
 			if name == "hidden-path" {
 				f.data.Settings.SetTrafficColumnVisible(logic.ColumnPath, false, nil)
 			}
 			if name == "reordered" {
-				table.state.List.Columns.Order = append(slices.DeleteFunc(slices.Clone(table.state.List.Columns.Order), func(key string) bool { return key == "host" }), "host")
+				table.layout.Set(ui.TableLayout{Order: append(slices.DeleteFunc(slices.Clone(table.layout.Peek().Order), func(key string) bool { return key == "host" }), "host"), Widths: table.layout.Peek().Widths})
 			}
 			for _, width := range []int{2000, 2400, 2000} {
-				f.tester.SetSize(width, 800)
+				f.tester.Resize(float32(width), 800)
 				f.settle()
 				viewport, ok := f.tester.AccessByRole(ui.RoleTable, locales.TrafficColumns())
 				if !ok {
@@ -77,9 +77,9 @@ func TestTableKeepsSavedWidthsWithFlexRowFill(t *testing.T) {
 			}
 			rendertest.ShootThemes(t, f.tester, "table-fill-"+name, f.setDark)
 			// A narrow viewport keeps saved widths and scrolls horizontally.
-			f.tester.SetSize(1000, 800)
+			f.tester.Resize(1000, 800)
 			f.settle()
-			f.tester.Scroll(500, 200, 3000, 0)
+			f.tester.Scroll(ui.Point{X: 500, Y: 200}, 3000, 0)
 			f.settle()
 			title, want := locales.TrafficSize(), widths["size"]
 			if name == "reordered" {
@@ -99,14 +99,14 @@ func TestPathColumnDefaultAndUserWidth(t *testing.T) {
 		t.Fatalf("default path header = %+v", header)
 	}
 	narrowWidth := header.Bounds.W
-	f.tester.SetSize(2000, 800)
+	f.tester.Resize(2000, 800)
 	f.settle()
 	header, ok = f.tester.AccessByRole(ui.RoleColumnHeader, locales.TrafficPath())
 	if !ok || header.Bounds.W <= narrowWidth {
 		t.Fatalf("default path did not grow into spare room: %+v", header)
 	}
-	f.workspace.Table.state.List.Columns.Widths = map[string]float32{"path": 150}
-	f.tester.SetSize(1400, 800)
+	f.workspace.Table.layout.Set(ui.TableLayout{Widths: map[string]float32{"path": 150}, Order: f.workspace.Table.layout.Peek().Order})
+	f.tester.Resize(1400, 800)
 	f.settle()
 	header, ok = f.tester.AccessByRole(ui.RoleColumnHeader, locales.TrafficPath())
 	if !ok || header.Bounds.W != 150 {
@@ -133,9 +133,10 @@ func TestSidebarToggleFillsTrafficRowsInEveryPaint(t *testing.T) {
 					if source == "history" {
 						rowIDs = []string{"11", "12"}
 					}
-					tester = ui.NewTester(func(c *ui.Context) {
-						app.View(c)
-						c.Root().DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+					f.tester.Close()
+					tester = rendertest.New(t, func() {
+						app.View()
+						ui.Current().Root().DrawOver(func(_ *ui.Painter, _ ui.Rect) {
 							if !checking {
 								return
 							}
@@ -159,11 +160,11 @@ func TestSidebarToggleFillsTrafficRowsInEveryPaint(t *testing.T) {
 					}
 					switch layout {
 					case "saved-path":
-						table.state.List.Columns.Widths = map[string]float32{"path": 150, "size": 110}
+						table.layout.Set(ui.TableLayout{Widths: map[string]float32{"path": 150, "size": 110}, Order: table.layout.Peek().Order})
 					case "hidden-path":
 						f.data.Settings.SetTrafficColumnVisible(logic.ColumnPath, false, nil)
 					case "path-last":
-						table.state.List.Columns.Order = append(slices.DeleteFunc(slices.Clone(table.state.List.Columns.Order), func(key string) bool { return key == "path" }), "path")
+						table.layout.Set(ui.TableLayout{Order: append(slices.DeleteFunc(slices.Clone(table.layout.Peek().Order), func(key string) bool { return key == "path" }), "path"), Widths: table.layout.Peek().Widths})
 					}
 					table.replaceSelection(0)
 					f.settle()
@@ -186,7 +187,7 @@ func TestSidebarToggleFillsTrafficRowsInEveryPaint(t *testing.T) {
 						}
 					}
 					for _, width := range []int{2400, 1920} {
-						tester.SetSize(width, 800)
+						tester.Resize(float32(width), 800)
 					}
 					if paints < 8 {
 						t.Fatalf("only checked %d paints", paints)
@@ -231,7 +232,8 @@ func TestTrafficTableEdgesMeetSplitters(t *testing.T) {
 			app := shell.New(f.data, shell.Host{})
 			app.Surfaces[store.WorkspaceCapture] = shell.Surface{Sidebar: f.workspace.Sidebar, Content: f.workspace.Content}
 			f.workspace.Dispatcher = app.Dispatcher
-			f.tester = ui.NewTester(app.View, 1400, 800)
+			f.tester.Close()
+			f.tester = rendertest.New(t, app.View, 1400, 800)
 			f.tester.SetLocale("en")
 			if source == "history" {
 				f.click("session one")
@@ -239,7 +241,7 @@ func TestTrafficTableEdgesMeetSplitters(t *testing.T) {
 			} else {
 				f.openDetails("live.test")
 			}
-			f.tester.Move(1, 1)
+			f.tester.MoveTo(ui.Point{X: 1, Y: 1})
 			for _, dark := range []bool{false, true} {
 				f.setDark(dark)
 				for _, scale := range []float32{1, 1.25, 1.5, 2} {
@@ -255,14 +257,15 @@ func TestTrafficTableEdgesMeetSplitters(t *testing.T) {
 						pixelAt := func(dip float32) int { return int(math.Round(float64(dip * scale))) }
 						left, bottom := pixelAt(bounds.X), pixelAt(bounds.Y+bounds.H)
 						middleX, middleY := bounds.X+bounds.W/2, bounds.Y+bounds.H/2
+						// Nuxt centers the wide pointer target on its one-DIP visual separator.
 						var sidebar, detail bool
 						for _, node := range f.tester.AccessAll() {
 							if node.Role != ui.RoleSplitter {
 								continue
 							}
 							r := node.Bounds
-							sidebar = sidebar || r.H > r.W && r.Y <= middleY && middleY < r.Y+r.H && pixelAt(r.X+r.W) == left
-							detail = detail || r.W > r.H && r.X <= middleX && middleX < r.X+r.W && pixelAt(r.Y) == bottom
+							sidebar = sidebar || r.H > r.W && r.Y <= middleY && middleY < r.Y+r.H && math.Abs(float64(pixelAt(r.X+r.W/2+0.5)-left)) <= 1
+							detail = detail || r.W > r.H && r.X <= middleX && middleX < r.X+r.W && math.Abs(float64(pixelAt(r.Y+r.H/2-0.5)-bottom)) <= 1
 						}
 						if !sidebar || !detail {
 							t.Fatalf("dark=%v scale=%v zoom=%v: table meets sidebar=%t and detail=%t", dark, scale, zoom, sidebar, detail)
@@ -282,25 +285,25 @@ func TestHeaderResizeKeepsCaptureAcrossFastMoves(t *testing.T) {
 				f.setDark(dark)
 				table := f.workspace.Table
 				header := headerRect(t, f, title)
-				order, sort := slices.Clone(table.state.List.Columns.Order), table.state.Sort
+				order, sort := slices.Clone(table.layout.Peek().Order), table.sort.Peek()
 				x, y := header.X+header.W-2, header.Y+header.H/2
-				f.tester.Move(x, y)
+				f.tester.MoveTo(ui.Point{X: x, Y: y})
 				f.settle()
-				f.tester.Press(x, y)
+				f.tester.Press(ui.Point{X: x, Y: y}, 0)
 				f.tester.Frame()
 				for _, delta := range []ui.Rect{{X: 120}, {X: -80}, {X: 220, Y: 70}, {X: 100, Y: -60}, {X: 160}} {
-					f.tester.Move(x+delta.X, y+delta.Y)
+					f.tester.MoveTo(ui.Point{X: x + delta.X, Y: y + delta.Y})
 					f.tester.Frame()
 					if got := headerRect(t, f, title).W; got != header.W+delta.X {
 						t.Fatalf("move %+v: width %v, want %v", delta, got, header.W+delta.X)
 					}
 				}
-				f.tester.Release(x+180, y)
+				f.tester.Release(ui.Point{X: x + 180, Y: y})
 				f.settle()
 				if got := headerRect(t, f, title).W; got != header.W+180 {
 					t.Fatalf("release: width %v, want %v", got, header.W+180)
 				}
-				if !slices.Equal(order, table.state.List.Columns.Order) || sort != table.state.Sort {
+				if !slices.Equal(order, table.layout.Peek().Order) || sort != table.sort.Peek() {
 					t.Fatal("resizing also reordered or sorted columns")
 				}
 				snapshot, err := f.service.Snapshot()
@@ -322,9 +325,9 @@ func TestHeaderResizeKeepsCaptureAcrossFastMoves(t *testing.T) {
 func TestResizingLastPathColumnPersistsItsWidth(t *testing.T) {
 	f := newFixtureSized(t, []*logic.TrafficEntry{entry(1, "a.test")}, 2000, 800)
 	table := f.workspace.Table
-	table.state.List.Columns.Order = append(slices.DeleteFunc(slices.Clone(table.state.List.Columns.Order), func(key string) bool { return key == "path" }), "path")
+	table.layout.Set(ui.TableLayout{Order: append(slices.DeleteFunc(slices.Clone(table.layout.Peek().Order), func(key string) bool { return key == "path" }), "path"), Widths: table.layout.Peek().Widths})
 	f.settle()
-	order := slices.Clone(table.state.List.Columns.Order)
+	order := slices.Clone(table.layout.Peek().Order)
 	for _, want := range []float32{150, 120} {
 		header := headerRect(t, f, locales.TrafficPath())
 		x, y := header.X+header.W-2, header.Y+header.H/2
@@ -332,10 +335,10 @@ func TestResizingLastPathColumnPersistsItsWidth(t *testing.T) {
 		if want == 120 {
 			target -= 100 // The native grip must stop at the 120-DIP minimum.
 		}
-		f.tester.Move(x, y)
-		f.tester.Press(x, y)
-		f.tester.Move(target, y)
-		f.tester.Release(target, y)
+		f.tester.MoveTo(ui.Point{X: x, Y: y})
+		f.tester.Press(ui.Point{X: x, Y: y}, 0)
+		f.tester.MoveTo(ui.Point{X: target, Y: y})
+		f.tester.Release(ui.Point{X: target, Y: y})
 		f.settle()
 		if got := headerRect(t, f, locales.TrafficPath()).W; got != want {
 			t.Fatalf("dragged path width %v, want %v", got, want)
@@ -352,7 +355,8 @@ func TestResizingLastPathColumnPersistsItsWidth(t *testing.T) {
 		}
 	}
 	f.workspace.Table = NewTable(table.source, table.deps)
-	f.tester.SetSize(2400, 800)
+	f.mount.Set(f.mount.Peek() + 1)
+	f.tester.Resize(2400, 800)
 	f.settle()
 	if got := headerRect(t, f, locales.TrafficPath()).W; got != 120 {
 		t.Fatalf("recreated table did not retain dragged width: %v", got)

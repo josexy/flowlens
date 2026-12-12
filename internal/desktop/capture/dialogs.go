@@ -3,8 +3,11 @@ package capture
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
+
+	s "github.com/egoist/mygo/style"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
@@ -30,7 +33,8 @@ type hostFilterRow struct {
 }
 
 type hostFilterDialog struct {
-	open             bool
+	open             *ui.Signal[bool]
+	version          *ui.Signal[int]
 	include, exclude []hostFilterRow
 	nextID           int
 	// focusID is the row added last, whose input takes the focus.
@@ -48,13 +52,14 @@ func (d *hostFilterDialog) rows(values []string) []hostFilterRow {
 
 func (d *hostFilterDialog) show(config *settingservice.ProxyConfig) {
 	d.include, d.exclude, d.focusID = d.rows(config.IncludeHosts), d.rows(config.ExcludeHosts), 0
-	d.open = true
+	d.open.Set(true)
 }
 
 func (d *hostFilterDialog) add(rows *[]hostFilterRow) {
 	d.nextID++
 	d.focusID = d.nextID
-	*rows = append(*rows, hostFilterRow{id: d.nextID})
+	*rows = append(slices.Clone(*rows), hostFilterRow{id: d.nextID})
+	d.version.Set(d.version.Peek() + 1)
 }
 
 func normalizeHostRows(rows []hostFilterRow) []string {
@@ -67,42 +72,70 @@ func normalizeHostRows(rows []hostFilterRow) []string {
 	return values
 }
 
-func (d *hostFilterDialog) section(c *ui.Context, theme nui.Theme, key, title string, rows *[]hostFilterRow, saving bool) {
-	ui.Column(c.Key(key)).FillWidth().Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Margin(0, 0, 8, 0).Children(func() {
-			ui.Text(c, title).Bold().FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Highlighted)
-			ui.Text(c, strconv.Itoa(len(*rows))).SingleLine().FontSize(apptheme.TextSize(c, 14)).FontWeight(500).TextColor(theme.Muted).Background(theme.Elevated).PaddingX(6).MinWidth(18).MinHeight(18).Radius(9)
-			ui.Box(c).Grow(1)
-			add := nui.Button(c.Key(key+"-add"), theme, locales.CommonAdd(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Leading: lucide.Plus(), Disabled: saving}).DimDisabled(false)
-			if !saving {
-				add.OnClick(func() { d.add(rows) })
-			}
-		})
-		if len(*rows) == 0 {
-			return
+func (d *hostFilterDialog) section(theme nui.Theme, title func() string, rows *[]hostFilterRow, saving func() bool) {
+	ids := ui.NewMemoFunc(func() []int {
+		d.version.Get()
+		keys := make([]int, len(*rows))
+		for i, row := range *rows {
+			keys[i] = row.id
 		}
-		ui.Scroll(c.Key("rows")).FillWidth().MinHeight(0).MaxHeight(220).Border(1, theme.Border).Radius(8).Background(theme.Elevated).Children(func() {
-			ui.Column(c).FillWidth().Gap(8).Padding(10).Children(func() {
-				for index := range *rows {
-					row := &(*rows)[index]
-					id := row.id
-					ui.Row(c.Key(id)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-							options := nui.InputOptions{
-								Label: title, Placeholder: locales.SettingsHostFilterPlaceholder(), Disabled: saving,
-								OnSubmit: func(string) { d.add(rows) },
+		return keys
+	}, slices.Equal[[]int])
+	ui.Column().Style(s.Width(s.Fill)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Margin(0, 0, 8, 0)).Children(func() {
+			ui.Text(title).Style(s.FontWeight(700), apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Highlighted }))
+			ui.Text(func() string { return strconv.Itoa(len(ids.Get())) }).Style(s.SingleLine(true), apptheme.FontSize(14), s.FontWeight(500), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Background(func() s.Color { return theme.Get().Elevated }), s.Padding(0, 6), s.MinWidth(18), s.MinHeight(18), s.Radius(9))
+			ui.Box().Style(s.Grow(1))
+			nui.Button(theme, locales.CommonAdd, func() nui.ButtonOptions {
+				return nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Leading: lucide.Plus(), Disabled: saving()}
+			}).OnClick(func() { d.add(rows) })
+		})
+		ui.Show(func() bool { return len(ids.Get()) > 0 }, func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.MinHeight(0), s.MaxHeight(220), s.BorderWidth(1), s.BorderColor(func() s.Color { return theme.Get().Border }), s.Radius(8), s.Background(func() s.Color { return theme.Get().Elevated })).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(10)).Children(func() {
+					ui.For(ids, func(id int) int { return id }, func(id int) {
+						find := func() *hostFilterRow {
+							for i := range *rows {
+								if (*rows)[i].id == id {
+									return &(*rows)[i]
+								}
 							}
-							if id == d.focusID {
-								options.Style = widgets.AutoFocus()
-							}
-							nui.Input(c, theme, &row.value, options).DimDisabled(false)
-						})
-						remove := nui.Button(c.Key("remove"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Square: true, Leading: lucide.Trash(), AccessibleLabel: locales.SettingsRemoveDomainFilter(), Disabled: saving}).DimDisabled(false)
-						if !saving {
-							remove.OnClick(func() { removeHostRow(rows, id) })
+							return nil
 						}
+						value := widgets.EditValue(func() string {
+							d.version.Get()
+							if row := find(); row != nil {
+								return row.value
+							}
+							return ""
+						}, func(next string) {
+							if row := find(); row != nil {
+								row.value = next
+							}
+						})
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+								input := nui.Input(theme, value, func() nui.InputOptions {
+									return nui.InputOptions{
+										Label: title(), Placeholder: locales.SettingsHostFilterPlaceholder(), Disabled: saving(),
+										OnSubmit: func(string) {
+											if !saving() {
+												d.add(rows)
+											}
+										},
+									}
+								})
+								input.DimDisabled(false)
+								if id == d.focusID {
+									input.AutoFocus()
+								}
+							})
+							nui.Button(theme, "", func() nui.ButtonOptions {
+								return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Square: true, Leading: lucide.Trash(), AccessibleLabel: locales.SettingsRemoveDomainFilter(), Disabled: saving()}
+							}).OnClick(func() { removeHostRow(rows, id); d.version.Set(d.version.Peek() + 1) })
+						})
 					})
-				}
+				})
 			})
 		})
 	})
@@ -118,71 +151,83 @@ func removeHostRow(rows *[]hostFilterRow, id int) {
 	*rows = next
 }
 
-func (d *hostFilterDialog) build(c *ui.Context, theme nui.Theme, w *Workspace, _ *settingservice.ProxyConfig) {
-	if !d.open {
-		return
-	}
-	w.Dispatcher.NoteModal()
-	saving := w.toolbar.applying
-	nui.ModalWithOptions(c.Key("host-filter-modal"), theme, &d.open, nui.ModalOptions{
-		Title: locales.ToolbarHostFilterTitle(), Dismissible: nui.Set(!saving), Close: &nui.ButtonOptions{Disabled: saving},
-		Footer: func(c *ui.Context, palette nui.Theme) {
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				cancel := nui.Button(c.Key("host-cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: saving}).DimDisabled(false)
-				if !saving {
-					cancel.OnClick(func() { d.open = false })
-				}
-				save := nui.Button(c.Key("host-save"), palette, locales.CommonSave(), nui.ButtonOptions{Leading: lucide.Save(), Loading: saving, Disabled: saving}).DimDisabled(false)
-				if !saving {
-					save.OnClick(func() {
-						include, exclude := normalizeHostRows(d.include), normalizeHostRows(d.exclude)
-						w.updateProxy(func(target *settingservice.ProxyConfig) {
-							target.IncludeHosts, target.ExcludeHosts = include, exclude
-						}, func(error) { d.open = false })
-					})
-				}
-			})
-		},
+func saveDialog(theme nui.Theme, open *ui.Signal[bool], title func() string, saving func() bool, save func(), content func(nui.Theme)) {
+	nui.Modal(theme, open, func() nui.ModalOptions {
+		return nui.ModalOptions{Title: title(), Dismissible: nui.Set(!saving()), Close: &nui.ButtonOptions{Disabled: saving()},
+			Footer: func(palette nui.Theme) {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+					nui.Button(palette, locales.CommonCancel, func() nui.ButtonOptions {
+						return nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: saving()}
+					}).DimDisabled(false).OnClick(func() { open.Set(false) })
+					nui.Button(palette, locales.CommonSave, func() nui.ButtonOptions {
+						return nui.ButtonOptions{Leading: lucide.Save(), Loading: saving(), Disabled: saving()}
+					}).OnClick(save)
+				})
+			}}
+	}, content)
+}
+
+func (d *hostFilterDialog) build(theme nui.Theme, w *Workspace) {
+	d.open = ui.NewSignal(false)
+	d.version = ui.NewSignal(0)
+	saving := w.toolbar.applying.Get
+	saveDialog(theme, d.open, locales.ToolbarHostFilterTitle, saving, func() {
+		include, exclude := normalizeHostRows(d.include), normalizeHostRows(d.exclude)
+		w.updateProxy(func(target *settingservice.ProxyConfig) { target.IncludeHosts, target.ExcludeHosts = include, exclude }, func(err error) {
+			if err == nil {
+				d.open.Set(false)
+			}
+		})
 	}, func(palette nui.Theme) {
-		ui.Column(c).FillWidth().Gap(18).Children(func() {
-			d.section(c, palette, "include", locales.SettingsIncludeHosts(), &d.include, saving)
-			d.section(c, palette, "exclude", locales.SettingsExcludeHosts(), &d.exclude, saving)
+		w.Dispatcher.NoteModal()
+		ui.Column().Style(s.Width(s.Fill), s.Gap(18)).Children(func() {
+			d.section(palette, locales.SettingsIncludeHosts, &d.include, saving)
+			d.section(palette, locales.SettingsExcludeHosts, &d.exclude, saving)
 		})
 	})
 }
 
 type aliasDialog struct {
-	open       bool
-	saving     bool
-	draft      string
-	historyKey string // Empty targets the live capture; otherwise a saved key.
+	open, saving *ui.Signal[bool]
+	draft        *ui.Signal[string]
+	historyKey   string
 }
 
-// ShowAliasDialog asks for a name for the current session.
-func (w *Workspace) ShowAliasDialog() {
-	if !w.alias.saving {
-		w.alias = aliasDialog{open: true, draft: w.Data.Proxy.Status.CaptureAlias}
+func newAliasDialog() aliasDialog {
+	return aliasDialog{open: ui.NewSignal(false), saving: ui.NewSignal(false), draft: ui.NewSignal("")}
+}
+
+func (d *aliasDialog) show(key, value string) {
+	if d.saving.Peek() {
+		return
 	}
+	d.historyKey = key
+	d.draft.Set(value)
+	d.open.Set(true)
+}
+
+func (w *Workspace) ShowAliasDialog() {
+	w.alias.show("", w.Data.Proxy.Status.CaptureAlias)
 }
 
 func (w *Workspace) showHistoryAliasDialog(key string) {
-	if w.alias.saving || w.clearingHistory {
+	if w.clearingHistory.Peek() {
 		return
 	}
 	if metadata := w.Data.History.MetadataFor(key); metadata != nil {
-		w.alias = aliasDialog{open: true, draft: metadata.Alias, historyKey: key}
+		w.alias.show(key, metadata.Alias)
 	}
 }
 
 func (d *aliasDialog) save(w *Workspace) {
-	if !d.open || d.saving {
+	if !d.open.Peek() || d.saving.Peek() {
 		return
 	}
-	alias := strings.TrimSpace(d.draft)
+	alias := strings.TrimSpace(d.draft.Peek())
 	historyKey := d.historyKey
-	d.saving = true
+	d.saving.Set(true)
 	finish := func(err error) {
-		d.saving = false
+		d.saving.Set(false)
 		if err != nil {
 			if historyKey == "" {
 				w.Notifier.Error(locales.CaptureAliasSaveFailed(err.Error()))
@@ -191,7 +236,7 @@ func (d *aliasDialog) save(w *Workspace) {
 			}
 			return
 		}
-		d.open = false
+		d.open.Set(false)
 		switch {
 		case historyKey != "" && alias == "":
 			w.Notifier.Success(locales.HistoryRenameCleared())
@@ -215,40 +260,30 @@ func (d *aliasDialog) save(w *Workspace) {
 	})
 }
 
-func (d *aliasDialog) build(c *ui.Context, theme nui.Theme, w *Workspace) {
-	if !d.open {
-		return
+func (d *aliasDialog) build(theme nui.Theme, w *Workspace) {
+	title := func() string {
+		d.open.Get()
+		if d.historyKey != "" {
+			return locales.HistoryRename()
+		}
+		return locales.CaptureRename()
 	}
-	w.Dispatcher.NoteModal()
-	saving := d.saving
-	title, placeholder := locales.CaptureRename(), locales.CaptureAliasPlaceholder()
-	if d.historyKey != "" {
-		title, placeholder = locales.HistoryRename(), locales.HistoryRenamePlaceholder()
-	}
-	nui.ModalWithOptions(c.Key("alias-modal"), theme, &d.open, nui.ModalOptions{
-		Title: title, Dismissible: nui.Set(!saving), Close: &nui.ButtonOptions{Disabled: saving},
-		Footer: func(c *ui.Context, palette nui.Theme) {
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				cancel := nui.Button(c.Key("alias-cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: saving}).DimDisabled(false)
-				if !saving {
-					cancel.OnClick(func() { d.open = false })
-				}
-				save := nui.Button(c.Key("alias-save"), palette, locales.CommonSave(), nui.ButtonOptions{Leading: lucide.Save(), Loading: saving, Disabled: saving}).DimDisabled(false)
-				if !saving {
-					save.OnClick(func() { d.save(w) })
-				}
-			})
-		},
-	}, func(palette nui.Theme) {
-		nui.Input(c.Key("alias-input"), palette, &d.draft, nui.InputOptions{
-			Label: title, Placeholder: placeholder, MaxLength: maxAliasLength, Disabled: saving,
-			OnSubmit: func(string) { d.save(w) }, Style: widgets.AutoFocus(),
-		}).DimDisabled(false)
+	saveDialog(theme, d.open, title, d.saving.Get, func() { d.save(w) }, func(palette nui.Theme) {
+		w.Dispatcher.NoteModal()
+		nui.Input(palette, d.draft, func() nui.InputOptions {
+			placeholder := locales.CaptureAliasPlaceholder()
+			if d.historyKey != "" {
+				placeholder = locales.HistoryRenamePlaceholder()
+			}
+			return nui.InputOptions{Label: title(), Placeholder: placeholder, MaxLength: maxAliasLength, Disabled: d.saving.Get(), OnSubmit: func(string) { d.save(w) }}
+		}).DimDisabled(false).AutoFocus()
 	})
 }
 
 // CanSaveCapture reports whether the current capture can be saved now.
 func (w *Workspace) CanSaveCapture() bool {
+	w.Data.Traffic.ObserveStatistics()
+	w.Data.Proxy.Observe()
 	return w.Data.Traffic.Statistics.Total > 0 && !w.Data.Proxy.Restarting
 }
 
@@ -290,15 +325,25 @@ func (w *Workspace) Restart() {
 
 // resendDialog sends one request repeatedly.
 type resendDialog struct {
-	open, sending, cancelled bool
-	entryID                  uint64
-	sequence                 uint64
+	open, sending, cancelled *ui.Signal[bool]
+	entryID, sequence        uint64
 	cancel                   context.CancelFunc
+	count, delay, interval   *ui.Signal[nui.Optional[float64]]
+	useProxy                 *ui.Signal[bool]
+	upstream                 *ui.Signal[string]
+}
 
-	count, delay, interval                nui.Optional[float64]
-	countState, delayState, intervalState nui.NumberState
-	useProxy                              bool
-	upstream                              string
+func newResendDialog() resendDialog {
+	return resendDialog{open: ui.NewSignal(false), sending: ui.NewSignal(false), cancelled: ui.NewSignal(false), useProxy: ui.NewSignal(true), upstream: ui.NewSignal(""),
+		count: ui.NewSignal(nui.Set[float64](3)), delay: ui.NewSignal(nui.Set[float64](0)), interval: ui.NewSignal(nui.Set[float64](1000))}
+}
+
+func (d *resendDialog) reset() {
+	d.stop()
+	d.sequence++
+	d.entryID = 0
+	d.sending.Set(false)
+	d.open.Set(false)
 }
 
 func validResendCount(value nui.Optional[float64]) bool {
@@ -306,13 +351,17 @@ func validResendCount(value nui.Optional[float64]) bool {
 }
 
 func (d *resendDialog) show(entryID uint64) {
-	if d.sending {
+	if d.sending.Peek() {
 		return
 	}
-	*d = resendDialog{
-		open: true, entryID: entryID, sequence: d.sequence, useProxy: true,
-		count: nui.Set[float64](3), delay: nui.Set[float64](0), interval: nui.Set[float64](1000),
-	}
+	d.entryID = entryID
+	d.count.Set(nui.Set[float64](3))
+	d.delay.Set(nui.Set[float64](0))
+	d.interval.Set(nui.Set[float64](1000))
+	d.cancelled.Set(false)
+	d.useProxy.Set(true)
+	d.upstream.Set("")
+	d.open.Set(true)
 }
 
 func (d *resendDialog) stop() {
@@ -323,36 +372,44 @@ func (d *resendDialog) stop() {
 
 func (d *resendDialog) config() proxyservice.ResendConfig {
 	config := proxyservice.ResendConfig{
-		Count: int(d.count.Value), DelayMs: int64(d.delay.Value), IntervalMs: int64(d.interval.Value), UseProxy: d.useProxy,
+		Count: int(d.count.Peek().Value), DelayMs: int64(d.delay.Peek().Value), IntervalMs: int64(d.interval.Peek().Value), UseProxy: d.useProxy.Peek(),
 	}
-	if !d.useProxy {
-		config.UpstreamProxy = d.upstream
+	if !d.useProxy.Peek() {
+		config.UpstreamProxy = d.upstream.Peek()
 	}
 	return config
 }
 
 func (d *resendDialog) start(t *Table) {
-	if d.sending || !validResendCount(d.count) || t.deps.Resend == nil {
+	if d.sending.Peek() || !validResendCount(d.count.Peek()) || t.deps.Resend == nil || t.rowIndex(d.entryID) < 0 {
 		return
 	}
 	config := d.config()
 	id := d.entryID
 	ctx, cancel := context.WithCancel(context.Background())
-	d.sending, d.cancelled, d.cancel = true, false, cancel
+	d.sending.Set(true)
+	d.cancelled.Set(false)
+	d.cancel = cancel
 	d.sequence++
+	sequence := d.sequence
+	resend := t.deps.Resend
 	runtime.Run(t.deps.Runtime.Jobs, jobResendPrefix+strconv.FormatUint(d.sequence, 10), func(context.Context) (proxyservice.ResendResult, error) {
-		return t.deps.Resend(ctx, id, config)
+		return resend(ctx, id, config)
 	}, func(result proxyservice.ResendResult, err error) {
 		cancel()
-		d.sending, d.cancel = false, nil
+		if sequence != d.sequence {
+			return
+		}
+		d.sending.Set(false)
+		d.cancel = nil
 		switch {
 		case errors.Is(err, context.Canceled):
-			d.cancelled = d.open
+			d.cancelled.Set(d.open.Peek())
 		case err != nil:
 			t.deps.Notifier.Error(locales.ResendModalError(err.Error()))
 		default:
 			t.deps.Notifier.Success(locales.ResendModalSuccess(strconv.Itoa(result.Failed), strconv.Itoa(result.Success)))
-			d.open = false
+			d.open.Set(false)
 		}
 	})
 }
@@ -361,8 +418,9 @@ func (d *resendDialog) start(t *Table) {
 // without the dialog.
 func (d *resendDialog) quick(t *Table, id uint64, config proxyservice.ResendConfig) {
 	d.sequence++
+	resend := t.deps.Resend
 	runtime.Run(t.deps.Runtime.Jobs, jobResendPrefix+strconv.FormatUint(d.sequence, 10), func(ctx context.Context) (proxyservice.ResendResult, error) {
-		return t.deps.Resend(ctx, id, config)
+		return resend(ctx, id, config)
 	}, func(result proxyservice.ResendResult, err error) {
 		if err != nil {
 			t.deps.Notifier.Error(locales.ResendModalError(err.Error()))
@@ -372,66 +430,63 @@ func (d *resendDialog) quick(t *Table, id uint64, config proxyservice.ResendConf
 	})
 }
 
-func (d *resendDialog) numberRow(c *ui.Context, theme nui.Theme, key, label string, value *nui.Optional[float64], state *nui.NumberState, options nui.InputNumberOptions) {
-	ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Text(c, label).Width(120).Shrink(0).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Toned)
-		ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			options.InputOptions = nui.InputOptions{Label: label, Disabled: d.sending}
-			options.Orientation = nui.Vertical
-			options.AllowInvalid = true
-			nui.InputNumber(c, theme, value, state, options)
-		})
-	})
-}
-
-func (d *resendDialog) build(c *ui.Context, theme nui.Theme, t *Table) {
-	if !d.open {
-		return
-	}
-	sending := d.sending
-	wasOpen := d.open
-	valid := validResendCount(d.count)
-	nui.ModalWithOptions(c.Key("resend-modal"), theme, &d.open, nui.ModalOptions{
-		Title: locales.ResendModalTitle(), Dismissible: nui.Set(!sending), CloseButton: nui.Set(!sending),
-		Footer: func(c *ui.Context, palette nui.Theme) {
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				cancel := nui.Button(c.Key("resend-cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: sending})
-				if !sending {
-					cancel.OnClick(func() { d.open = false })
-				}
-				if sending {
-					nui.Button(c.Key("resend-stop"), palette, locales.CommonStop(), nui.ButtonOptions{Color: nui.Error, Leading: lucide.Square()}).OnClick(d.stop)
-					return
-				}
-				confirm := nui.Button(c.Key("resend-confirm"), palette, locales.ResendModalConfirm(), nui.ButtonOptions{Disabled: !valid})
-				if valid {
-					confirm.OnClick(func() { d.start(t) })
-				}
-			})
-		},
-	}, func(palette nui.Theme) {
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			d.numberRow(c, palette, "count", locales.ResendModalCount(), &d.count, &d.countState, nui.InputNumberOptions{Min: nui.Set[float64](1), Max: nui.Set[float64](maxResendCount), Step: 1})
-			d.numberRow(c, palette, "delay", locales.ResendModalDelay(), &d.delay, &d.delayState, nui.InputNumberOptions{Min: nui.Set[float64](0), Step: 100})
-			d.numberRow(c, palette, "interval", locales.ResendModalInterval(), &d.interval, &d.intervalState, nui.InputNumberOptions{Min: nui.Set[float64](0), Step: 100})
-			ui.Row(c.Key("use-proxy")).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Text(c, locales.ResendModalUseProxy()).Width(120).Shrink(0).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Toned)
-				nui.Switch(c, palette, &d.useProxy, nui.SwitchOptions{Label: locales.ResendModalUseProxy(), Disabled: sending})
-			})
-			if !d.useProxy {
-				ui.Row(c.Key("upstream")).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-					ui.Text(c, locales.ResendModalUpstreamProxy()).Width(120).Shrink(0).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Toned)
-					ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-						nui.Input(c, palette, &d.upstream, nui.InputOptions{Label: locales.ResendModalUpstreamProxy(), Placeholder: locales.CommonProxyUrlPlaceholder(), Disabled: sending})
+func (d *resendDialog) build(theme nui.Theme, t *Table) {
+	nui.Modal(theme, d.open, func() nui.ModalOptions {
+		return nui.ModalOptions{Title: locales.ResendModalTitle(), Dismissible: nui.Set(!d.sending.Get()), CloseButton: nui.Set(!d.sending.Get()),
+			Footer: func(palette nui.Theme) {
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+					nui.Button(palette, locales.CommonCancel, func() nui.ButtonOptions {
+						return nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: d.sending.Get()}
+					}).OnClick(func() { d.open.Set(false) })
+					ui.Show(d.sending.Get, func() {
+						nui.Button(palette, locales.CommonStop, nui.ButtonOptions{Color: nui.Error, Leading: lucide.Square()}).OnClick(d.stop)
+					}, func() {
+						nui.Button(palette, locales.ResendModalConfirm, func() nui.ButtonOptions { return nui.ButtonOptions{Disabled: !validResendCount(d.count.Get())} }).OnClick(func() { d.start(t) })
 					})
 				})
-			}
-			if d.cancelled {
-				nui.Alert(c, palette, nui.AlertOptions{Title: locales.ResendModalCancelled(), Color: nui.Neutral, Variant: nui.Subtle, Icon: lucide.CircleStop()})
-			}
+			}}
+	}, func(palette nui.Theme) {
+		if t.deps.Dispatcher != nil {
+			t.deps.Dispatcher.NoteModal()
+		}
+		field := func(label func() string, control func()) {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Text(label).Style(s.Width(120), s.NoShrink(true), apptheme.FontSize(14), s.TextColor(func() s.Color { return palette.Get().Toned }))
+				ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(control)
+			})
+		}
+		number := func(label func() string, value *ui.Signal[nui.Optional[float64]], options nui.InputNumberOptions) {
+			field(label, func() {
+				nui.InputNumber(palette, value, func() nui.InputNumberOptions {
+					o := options
+					o.InputOptions = nui.InputOptions{Label: label(), Disabled: d.sending.Get()}
+					o.Orientation = nui.Vertical
+					o.AllowInvalid = true
+					return o
+				})
+			})
+		}
+		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+			number(locales.ResendModalCount, d.count, nui.InputNumberOptions{Min: nui.Set[float64](1), Max: nui.Set[float64](maxResendCount), Step: 1})
+			number(locales.ResendModalDelay, d.delay, nui.InputNumberOptions{Min: nui.Set[float64](0), Step: 100})
+			number(locales.ResendModalInterval, d.interval, nui.InputNumberOptions{Min: nui.Set[float64](0), Step: 100})
+			field(locales.ResendModalUseProxy, func() {
+				nui.Switch(palette, d.useProxy, func() nui.SwitchOptions {
+					return nui.SwitchOptions{Label: locales.ResendModalUseProxy(), Disabled: d.sending.Get()}
+				})
+			})
+			ui.Show(func() bool { return !d.useProxy.Get() }, func() {
+				field(locales.ResendModalUpstreamProxy, func() {
+					nui.Input(palette, d.upstream, func() nui.InputOptions {
+						return nui.InputOptions{Label: locales.ResendModalUpstreamProxy(), Placeholder: locales.CommonProxyUrlPlaceholder(), Disabled: d.sending.Get()}
+					})
+				})
+			})
+			ui.Show(d.cancelled.Get, func() {
+				nui.Alert(palette, func() nui.AlertOptions {
+					return nui.AlertOptions{Title: locales.ResendModalCancelled(), Color: nui.Neutral, Variant: nui.Subtle, Icon: lucide.CircleStop()}
+				})
+			})
 		})
 	})
-	if wasOpen && !d.open && sending {
-		d.stop()
-	}
 }

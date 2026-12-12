@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -157,11 +159,11 @@ func TestRowMenuTargetsAsIn105(t *testing.T) {
 	}
 	menutest.Close(f.tester, f.settle)
 
-	table, ok := f.tester.Access(locales.TrafficColumns())
+	table, ok := f.tester.AccessNamed(locales.TrafficColumns())
 	if !ok {
 		t.Fatal("no table")
 	}
-	f.tester.RightClickAt(table.Bounds.X+table.Bounds.W/2, table.Bounds.Y+table.Bounds.H-20)
+	f.tester.RightClickAt(ui.Point{X: table.Bounds.X + table.Bounds.W/2, Y: table.Bounds.Y + table.Bounds.H - 20})
 	f.settle()
 	if menutest.Shown(f.tester) {
 		t.Fatal("a right-click past the rows opened a menu")
@@ -193,12 +195,12 @@ func TestHeaderMenuAfterScrollingKeepsSelection(t *testing.T) {
 				f.click("session one")
 				table = f.workspace.HistoryTable
 			}
-			table.state.List.ScrollTo(40, ui.Start)
+			table.list.ScrollTo(40, s.Start)
 			f.settle()
 			f.click("host41.test")
 			for _, title := range []string{locales.TrafficHost(), locales.TrafficPath()} {
 				header := headerRect(t, f.fixture, title)
-				f.tester.RightClickAt(header.X+20, header.Y+header.H/2)
+				f.tester.RightClickAt(ui.Point{X: header.X + 20, Y: header.Y + header.H/2})
 				f.settle()
 				if !table.menuTarget.header || !menutest.Shown(f.tester) {
 					t.Fatalf("header %q opened target %+v", title, table.menuTarget)
@@ -221,12 +223,12 @@ func TestRowMenuAfterColumnChangesAndScrolling(t *testing.T) {
 	for _, layout := range []string{"default", "reordered-hidden", "fixed-path"} {
 		if layout == "reordered-hidden" {
 			f.data.Settings.SetTrafficColumnVisible(logic.ColumnID, false, nil)
-			table.state.List.Columns.Order = append([]string{"host"}, slices.DeleteFunc(slices.Clone(table.fullOrder), func(key string) bool { return key == "host" })...)
+			table.layout.Set(ui.TableLayout{Order: append([]string{"host"}, slices.DeleteFunc(slices.Clone(table.fullOrder), func(key string) bool { return key == "host" })...), Widths: table.layout.Peek().Widths})
 		}
 		if layout == "fixed-path" {
-			table.state.List.Columns.Widths = map[string]float32{"path": 150}
+			table.layout.Set(ui.TableLayout{Widths: map[string]float32{"path": 150}, Order: table.layout.Peek().Order})
 		}
-		table.state.List.ScrollTo(40, ui.Start)
+		table.list.ScrollTo(40, s.Start)
 		f.settle()
 		f.clickRow(0, "host41.test")
 		f.clickRow(ui.Shift, "host42.test")
@@ -236,7 +238,7 @@ func TestRowMenuAfterColumnChangesAndScrolling(t *testing.T) {
 			t.Fatal("scrolled row missing")
 		}
 		// Include the trailing fill cell when Path has a saved width.
-		f.tester.RightClickAt(viewport.Bounds.X+viewport.Bounds.W-8, row.Bounds.Y+row.Bounds.H/2)
+		f.tester.RightClickAt(ui.Point{X: viewport.Bounds.X + viewport.Bounds.W - 8, Y: row.Bounds.Y + row.Bounds.H/2})
 		f.settle()
 		if !menutest.Shown(f.tester) || !slices.Equal(table.menuTarget.ids, []uint64{41, 42}) {
 			t.Fatalf("%s: menu lost the selected group: %+v", layout, table.menuTarget)
@@ -246,7 +248,7 @@ func TestRowMenuAfterColumnChangesAndScrolling(t *testing.T) {
 	f.data.Traffic.ResetState()
 	f.settle()
 	viewport, _ := f.tester.AccessByRole(ui.RoleTable, locales.TrafficColumns())
-	f.tester.RightClickAt(viewport.Bounds.X+viewport.Bounds.W-8, viewport.Bounds.Y+100)
+	f.tester.RightClickAt(ui.Point{X: viewport.Bounds.X + viewport.Bounds.W - 8, Y: viewport.Bounds.Y + 100})
 	f.settle()
 	if menutest.Shown(f.tester) {
 		t.Fatal("empty table reused an old row's committed bounds")

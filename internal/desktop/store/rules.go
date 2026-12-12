@@ -109,6 +109,7 @@ type RuleSaveResult struct {
 
 // RuleStore holds one kind of rule and its drafts.
 type RuleStore[R any, P ruleset.Ptr[R]] struct {
+	changes
 	rt      Runtime
 	kind    RuleKind[R]
 	backend RuleBackend[R]
@@ -288,6 +289,7 @@ func syncRuleMetadata(rule, saved *ruleset.Meta) {
 }
 
 func (s *RuleStore[R, P]) applySnapshot(next ruleset.State[R]) {
+	defer s.publish()
 	if next.Revision <= s.State.Revision {
 		return
 	}
@@ -344,6 +346,7 @@ func (s *RuleStore[R, P]) reconcileSelection() {
 // Refresh reads the saved state. Reads coalesce, and a read overtaken by a
 // change is repeated.
 func (s *RuleStore[R, P]) Refresh(showLoading bool, done func()) {
+	defer s.publish()
 	if showLoading {
 		s.Loading = true
 	}
@@ -378,6 +381,7 @@ func (s *RuleStore[R, P]) read(token uint64) {
 }
 
 func (s *RuleStore[R, P]) finishRefresh() {
+	defer s.publish()
 	s.Loading, s.refreshing = false, false
 	waiters := s.waiters
 	s.waiters = nil
@@ -479,6 +483,7 @@ func (s *RuleStore[R, P]) mutate(mutation RuleMutation[R], operation func(revisi
 		return
 	}
 	s.Pending, s.Error = &mutation, ""
+	s.publish()
 	revision := s.State.Revision
 	runtime.Run(s.rt.Jobs, s.kind.Job+":mutate", func(context.Context) (ruleset.State[R], error) {
 		return operation(revision)
@@ -488,6 +493,7 @@ func (s *RuleStore[R, P]) mutate(mutation RuleMutation[R], operation func(revisi
 			s.Refresh(false, func() {
 				s.Error = message
 				s.Pending = nil
+				s.publish()
 				done(false)
 			})
 			return
@@ -498,6 +504,7 @@ func (s *RuleStore[R, P]) mutate(mutation RuleMutation[R], operation func(revisi
 		s.applySnapshot(next)
 		s.reconcileSelection()
 		s.Pending = nil
+		s.publish()
 		done(true)
 	})
 }
@@ -652,6 +659,7 @@ func (s *RuleStore[R, P]) Reorder(ids []string, done func(bool)) {
 
 // Cleanup stops following changes.
 func (s *RuleStore[R, P]) Cleanup() {
+	defer s.publish()
 	s.generation++
 	if s.off != nil {
 		s.off()

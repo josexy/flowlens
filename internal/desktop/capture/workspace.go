@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
@@ -51,60 +53,48 @@ type Workspace struct {
 	Notifier   *widgets.Notifier
 	Confirm    *widgets.ConfirmDialog
 	// Detail, when set, builds the panel for the selected entry.
-	Detail func(c *ui.Context, theme nui.Theme)
+	Detail func(theme nui.Theme)
 	// ReleaseDetail drops the live selection's viewer caches and jobs.
 	ReleaseDetail func()
 	// History, when set, builds the saved sessions below the capture item.
-	History func(c *ui.Context, theme nui.Theme)
+	History func(theme nui.Theme)
 
 	Table *Table
 	// HistoryTable shows the opened saved session.
 	HistoryTable *Table
 	// HistoryDetail, when set, builds the detail panel of a saved session.
-	HistoryDetail func(c *ui.Context, theme nui.Theme)
+	HistoryDetail func(theme nui.Theme)
 	// ReleaseHistoryDetail drops the saved session's viewer caches and jobs.
 	ReleaseHistoryDetail func()
 	// TabBar, when set, builds the workspace tab strip.
-	TabBar func(c *ui.Context, theme nui.Theme)
+	TabBar func(theme nui.Theme)
 	// RequestTab, when set, builds a request editor tab.
-	RequestTab func(c *ui.Context, theme nui.Theme, tab *logic.WorkspaceTab)
+	RequestTab func(theme nui.Theme, tab *logic.WorkspaceTab)
 
-	exporter           *Exporter
-	historyFilterFocus ui.Handle
-	clearingHistory    bool
-	filterFocus        ui.Handle
-	split              float32
-	splitName          string
-	category           categoryView
-	lastSelection      string
-	lastActive         string
-	historyListSeen    uint64
-	historyRowBuilds   int
-	historyList        ui.ListState
-	historyCursor      int
-	historyCursorKey   string
-	historyListVersion uint64
-	historyListCount   int
-	historyMenu        nui.MenuState
-	historyMenuTarget  *proxyservice.HistoryMetadata
-	historyMenuPress   *float32
-	historyMenuShown   bool
-	historyRowSpans    []historyRowSpan
-	toolbar            toolbarState
-	alias              aliasDialog
-	// captureMenu and categoryMenus are the states of the
-	// sidebars' context menus.
-	captureMenu   nui.MenuState
-	categoryMenus widgets.MenuStates
+	exporter                        *Exporter
+	historyFilterFocus, filterFocus func()
+	clearingHistory                 *ui.Signal[bool]
+	category                        categoryView
+	lastSelection, lastActive       string
+	historyListSeen                 uint64
+	historyRowBuilds                int
+	historyList                     *ui.ListElement[*proxyservice.HistoryMetadata, string]
+	historyScroll                   *ui.ScrollState
+	historyCursor                   *ui.Signal[string]
+	historyMenu                     *ui.Signal[bool]
+	historyMenuTarget               *proxyservice.HistoryMetadata
+	toolbar                         toolbarState
+	alias                           aliasDialog
 }
 
 // New returns the capture workspace.
 func New(data *store.Store, host Host, dispatcher *shortcuts.Dispatcher, notifier *widgets.Notifier, confirm *widgets.ConfirmDialog, icons *widgets.ProcessIcons) *Workspace {
-	w := &Workspace{Data: data, Host: host, Dispatcher: dispatcher, Notifier: notifier, Confirm: confirm, historyCursor: -1}
+	w := &Workspace{Data: data, Host: host, Dispatcher: dispatcher, Notifier: notifier, Confirm: confirm, historyCursor: ui.NewSignal(""), historyScroll: ui.NewScrollState(), historyMenu: ui.NewSignal(false), clearingHistory: ui.NewSignal(false), alias: newAliasDialog(), toolbar: newToolbar(), category: newCategoryView()}
 	if host.Export != nil {
 		w.exporter = &Exporter{Host: *host.Export, Runtime: data.Runtime, Notifier: notifier, RedactHAR: data.Settings.RedactHARExports}
 	}
 	deps := TableDependencies{
+		Dispatcher:     dispatcher,
 		OpenBreakpoint: host.OpenBreakpoint,
 		Settings:       data.Settings, Notifier: notifier, Confirm: confirm, Icons: icons,
 		Resend: host.Resend, OpenEditor: host.OpenEditor, Exporter: w.exporter,
@@ -121,7 +111,7 @@ func New(data *store.Store, host Host, dispatcher *shortcuts.Dispatcher, notifie
 		w.Table.Reset()
 		if w.category.context == "capture" {
 			w.category.reset()
-			w.categoryMenus.Reset()
+
 		}
 	}
 	if data.History != nil {
@@ -136,7 +126,7 @@ func New(data *store.Store, host Host, dispatcher *shortcuts.Dispatcher, notifie
 			w.HistoryTable.Reset()
 			if strings.HasPrefix(w.category.context, "history:") {
 				w.category.reset()
-				w.categoryMenus.Reset()
+
 			}
 		}
 		w.HistoryTable.HistoryKey = func() string { return data.History.Traffic.Key }
@@ -156,56 +146,53 @@ func New(data *store.Store, host Host, dispatcher *shortcuts.Dispatcher, notifie
 }
 
 // Sidebar builds the capture list of the secondary sidebar.
-func (w *Workspace) Sidebar(c *ui.Context, theme nui.Theme) {
-	ui.Column(c).Fill().MinHeight(0).Children(func() {
-		w.captureItem(c, theme)
+func (w *Workspace) Sidebar(theme nui.Theme) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		w.captureItem(theme)
 		if w.History != nil {
-			w.History(c, theme)
+			w.History(theme)
 		}
 	})
 }
 
-func (w *Workspace) captureItem(c *ui.Context, theme nui.Theme) {
-	workbench := w.Data.Workbench
-	active := workbench.CaptureSelection == store.CaptureItemLive
-	label := strings.TrimSpace(w.Data.Proxy.Status.CaptureAlias)
-	if label == "" {
-		label = locales.MenuCapture()
+func (w *Workspace) captureItem(theme nui.Theme) {
+	active := func() bool {
+		w.Data.Workbench.Observe()
+		return w.Data.Workbench.CaptureSelection == store.CaptureItemLive
 	}
-	row := ui.Row(c.Key("capture-item")).Role(ui.RoleGroup).TabStop(false).MinHeight(32).Shrink(0).AlignItems(ui.Center).Gap(6).PaddingX(8).Margin(4, 6, 0, 6).Radius(6)
-	switch {
-	case active:
-		row.Background(selectionBackground(theme)).Border(1, ui.Transparent)
-	case row.Hovered():
-		row.Background(theme.Elevated).Border(1, ui.Transparent)
-	default:
-		row.Background(theme.Elevated.Mix(theme.Background, 0.12)).Border(1, ui.Transparent)
-	}
-	row.OnClick(func() { w.selectItem(store.CaptureItemLive) })
-	row.Children(func() {
-		color := theme.Muted.Alpha(0.7)
-		if active {
-			color = theme.Primary
+	label := func() string {
+		w.Data.Proxy.Observe()
+		if alias := strings.TrimSpace(w.Data.Proxy.Status.CaptureAlias); alias != "" {
+			return alias
 		}
-		ui.ButtonBase(c.Key("open")).Grow(1).Basis(0).MinWidth(0).FillHeight().Justify(ui.Start).Gap(8).Radius(4).FocusRing(true).Label(label).
-			OnClick(func() { w.selectItem(store.CaptureItemLive) }).Children(func() {
-			ui.Icon(c, lucide.Radio()).Size(16, 16).Shrink(0).TextColor(color)
-			ui.Text(c, label).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Text)
+		return locales.MenuCapture()
+	}
+	open := func() { w.selectItem(store.CaptureItemLive) }
+	row := ui.Row().Key("capture-item").Role(ui.RoleGroup).TabStop(false).Style(s.MinHeight(32), s.NoShrink(true), s.Align(s.Center), s.Gap(6), s.Padding(0, 8), s.Margin(4, 6, 0, 6), s.Radius(6), sidebarRowStyle(theme, active, true))
+	row.OnClick(open).Children(func() {
+		ui.ButtonBase().Key("open").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill), s.Justify(s.Start), s.Gap(8), s.Radius(4)).FocusRing(true).Label(label).OnClick(open).Children(func() {
+			ui.Icon(lucide.Radio()).Style(s.Width(16), s.Height(16), s.NoShrink(true), sidebarColor(theme, active))
+			ui.Text(label).Style(s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0), apptheme.FontSize(14), s.FontWeight(600), s.TextColor(func() s.Color { return theme.Get().Text }))
 		})
-		restart := nui.Button(c.Key("restart"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: lucide.SkipForward(), AccessibleLabel: locales.CaptureRestart()})
-		restart.OnClick(w.Restart)
-		nui.Tooltip(c, theme, restart, locales.CaptureRestart(), nui.TooltipOptions{})
-		CountPill(c, theme, strconv.FormatInt(w.Data.Traffic.Statistics.Total, 10), false)
+		restart := nui.Button(theme, "", func() nui.ButtonOptions {
+			return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: lucide.SkipForward(), AccessibleLabel: locales.CaptureRestart()}
+		}).OnClick(w.Restart)
+		nui.Tooltip(theme, restart, locales.CaptureRestart, nui.TooltipOptions{})
+		CountPill(theme, func() string {
+			w.Data.Traffic.ObserveStatistics()
+			return strconv.FormatInt(w.Data.Traffic.Statistics.Total, 10)
+		}, nil)
 	})
-	widgets.ContextMenu(c.Key("capture-menu"), theme, row, &w.captureMenu, w.captureMenuItems, nui.MenuOptions{Label: label}, w.Data.Proxy.Status.CaptureAlias, w.exporter != nil && w.exporter.Exporting)
+	widgets.ContextMenu(theme, row, nil, w.captureMenuItems, func() nui.MenuOptions { return nui.MenuOptions{Label: label()} })
 }
 
 // captureMenuItems are the actions on the live capture.
 func (w *Workspace) captureMenuItems() []nui.MenuItem {
 	var items []nui.MenuItem
 	if w.exporter != nil {
+		w.Data.Proxy.Observe()
 		alias := w.Data.Proxy.Status.CaptureAlias
-		items = append(items, sessionExportItem(w.exporter.Exporting, func(format logic.TrafficExportFormat) {
+		items = append(items, sessionExportItem(w.exporter.Busy(), func(format logic.TrafficExportFormat) {
 			w.exporter.Export(format, ExportOptions{FilenameHint: alias})
 		}))
 	}
@@ -213,47 +200,89 @@ func (w *Workspace) captureMenuItems() []nui.MenuItem {
 }
 
 // selectionBackground tints the base surface shared by the sidebar and table.
-func selectionBackground(theme nui.Theme) ui.Color {
+func selectionBackground(theme nui.Tokens) s.Color {
 	return theme.Primary.Alpha(0.12).Over(theme.Background)
 }
 
-// CountPill is the rounded count at the end of a sidebar item, in the accent
-// on the chosen item.
-func CountPill(c *ui.Context, theme nui.Theme, count string, active bool) ui.Element {
-	background, foreground := theme.Elevated.Alpha(0.88), theme.Muted
-	if active {
-		background, foreground = theme.Primary.Alpha(0.14).Over(theme.Elevated), theme.Primary
-	}
-	return ui.Box(c).MinHeight(20).MinWidth(22).PaddingX(7).Radius(10).Center().Shrink(0).Background(background).Children(func() {
-		ui.Text(c, count).SingleLine().FontSize(apptheme.TextSize(c, 14)).LineHeight(20.0 / 14.0).TextColor(foreground)
+func sidebarRowStyle(theme nui.Theme, active func() bool, live bool) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		tk := theme.Get()
+		bg := s.Transparent
+		if live {
+			bg = tk.Elevated.Mix(tk.Background, 0.12)
+		}
+		if active() {
+			return s.Of(s.Background(selectionBackground(tk)), s.BorderWidth(1), s.BorderColor(s.Transparent))
+		}
+		return s.Of(s.Background(bg), s.Hover(s.Background(tk.Elevated)), s.BorderWidth(1), s.BorderColor(s.Transparent))
 	})
 }
 
-// Content builds the page.
-func (w *Workspace) Content(c *ui.Context, theme nui.Theme) {
-	w.declareShortcuts()
-	w.pruneHistoryTab()
-	w.syncTabs()
-	// The proxy toolbar heads every tab, above the tab strip.
-	w.buildToolbar(c, theme)
-	if w.TabBar != nil {
-		w.TabBar(c, theme)
-	}
-	if tab := w.requestTab(); tab != nil && w.RequestTab != nil {
-		ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() { w.RequestTab(c, theme, tab) })
-		w.alias.build(c, theme, w)
-		return
-	}
-	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-		if _, open := w.selectedHistory(); open {
-			w.historyPane(c, theme)
-			return
+func sidebarColor(theme nui.Theme, active func() bool) s.Attr {
+	return s.TextColor(func() s.Color {
+		if active() {
+			return theme.Get().Primary
 		}
-		BuildFilterBar(c, theme, w.Data.Filter, &w.filterFocus)
-		area := ui.Box(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() { w.tableAndDetail(c, theme) })
-		w.dropTarget(c, theme, area)
+		return theme.Get().Muted.Alpha(0.7)
 	})
-	w.alias.build(c, theme, w)
+}
+
+func CountPill(theme nui.Theme, count func() string, active func() bool) ui.Element {
+	return ui.Box().Style(s.MinHeight(20), s.MinWidth(22), s.Padding(0, 7), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		s.Background(func() s.Color {
+			tk := theme.Get()
+			if active != nil && active() {
+				return tk.Primary.Alpha(0.14).Over(tk.Elevated)
+			}
+			return tk.Elevated.Alpha(0.88)
+		})).Children(func() {
+		ui.Text(count).Style(s.SingleLine(true), apptheme.FontSize(14), s.LineHeight(20.0/14.0), s.TextColor(func() s.Color {
+			if active != nil && active() {
+				return theme.Get().Primary
+			}
+			return theme.Get().Muted
+		}))
+	})
+}
+
+func (w *Workspace) Content(theme nui.Theme) {
+	w.declareShortcuts()
+	if history := w.Data.History; history != nil {
+		ui.Watch(func() uint64 { history.Observe(); return history.ListVersion }, func(_, _ uint64) { w.pruneHistoryTab() })
+	}
+	if ws := w.Data.Workspace; ws != nil {
+		ui.Watch(func() [2]uint64 { return [2]uint64{w.Data.Workbench.Observe(), ws.Observe()} }, func(_, _ [2]uint64) { w.syncTabs() })
+	}
+	w.buildToolbar(theme)
+	if w.TabBar != nil {
+		w.TabBar(theme)
+	}
+	type page struct {
+		tab     *logic.WorkspaceTab
+		history bool
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+		ui.DynamicOn(func() page {
+			w.Data.Workbench.Observe()
+			if tab := w.requestTab(); tab != nil && w.RequestTab != nil {
+				return page{tab: tab}
+			}
+			_, saved := w.selectedHistory()
+			return page{history: saved}
+		}, func(p page) {
+			switch {
+			case p.tab != nil:
+				w.RequestTab(theme, p.tab)
+			case p.history:
+				w.historyPane(theme)
+			default:
+				BuildFilterBar(theme, w.Data.Filter, &w.filterFocus)
+				area := ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() { w.tableAndDetail(theme) })
+				w.dropTarget(theme, area)
+			}
+		})
+	})
+	w.alias.build(theme, w)
 }
 
 func (w *Workspace) requestTab() *logic.WorkspaceTab {
@@ -370,42 +399,47 @@ func (w *Workspace) detailVisible() bool {
 	return w.Detail != nil && w.Data.Traffic.Selected != nil && w.Data.Traffic.ShowDetailPanel
 }
 
-func (w *Workspace) tableAndDetail(c *ui.Context, theme nui.Theme) {
-	if !w.detailVisible() {
-		w.Table.Build(c, theme)
-		return
-	}
-	w.buildSplit(c, theme, "tableDetail", func() { w.Table.Build(c, theme) }, func() { w.Detail(c, theme) })
+func (w *Workspace) tableAndDetail(theme nui.Theme) {
+	ui.Show(func() bool { w.Data.Traffic.ObserveDetail(); return w.detailVisible() }, func() {
+		w.buildSplit(theme, "tableDetail", func() { w.Table.Build(theme) }, func() { w.Detail(theme) })
+	}, func() { w.Table.Build(theme) })
 }
 
-func (w *Workspace) buildSplit(c *ui.Context, theme nui.Theme, prefix string, first, second func()) {
+func (w *Workspace) buildSplit(theme nui.Theme, prefix string, first, second func()) {
 	settings := w.Data.Settings
-	layout := settings.TrafficDetailLayout()
-	name := prefix + ":" + string(layout)
-	if name != w.splitName {
-		w.splitName, w.split = name, settings.TrafficDetailSplit(name, defaultTableSplit)
-	}
-	nui.Splitter(c.Key(prefix), theme, &w.split, nui.SplitterOptions{
-		Percent: true, Vertical: layout == settingservice.TrafficDetailLayoutHorizontal,
-		Min: nui.Set[float32](minTableSplit), Max: nui.Set[float32](maxTableSplit),
-		OnChange: func(percent float32) { settings.SetTrafficDetailSplit(name, percent) },
-	}, first, second).Fill()
+	ui.DynamicOn(settings.TrafficDetailLayout, func(layout settingservice.TrafficDetailLayout) {
+		name := prefix + ":" + string(layout)
+		split := ui.NewSignal(settings.TrafficDetailSplit(name, defaultTableSplit))
+		nui.Splitter(theme, split, nui.SplitterOptions{
+			Percent: true, Vertical: layout == settingservice.TrafficDetailLayoutHorizontal,
+			Min: nui.Set[float32](minTableSplit), Max: nui.Set[float32](maxTableSplit),
+			OnChange: func(percent float32) { settings.SetTrafficDetailSplit(name, percent) },
+		}, first, second).Style(s.Width(s.Fill), s.Height(s.Fill))
+	})
 }
 
 func (w *Workspace) declareShortcuts() {
 	w.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.CaptureFocusFilter,
-		Run:       func() { w.filterFocus.Focus() },
+		Run: func() {
+			if w.historyFilterFocus != nil {
+				w.historyFilterFocus()
+			} else if w.filterFocus != nil {
+				w.filterFocus()
+			}
+		},
 	})
 	w.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.CaptureToggleProxy,
-		When:      func() bool { return !w.Data.Proxy.Toggling && !w.toolbar.applying },
+		When:      func() bool { return !w.Data.Proxy.Toggling && !w.toolbar.applying.Peek() },
 		Run:       w.toggleProxy,
 	})
 	w.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.CaptureToggleRecording,
-		When:      func() bool { return w.Data.Proxy.Status.Running && !w.Data.Proxy.Toggling && !w.toolbar.applying },
-		Run:       w.toggleRecording,
+		When: func() bool {
+			return w.Data.Proxy.Status.Running && !w.Data.Proxy.Toggling && !w.toolbar.applying.Peek()
+		},
+		Run: w.toggleRecording,
 	})
 	w.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.CaptureToggleSystemProxy,

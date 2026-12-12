@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/inspect"
@@ -105,7 +107,7 @@ func TestHistoryRowSwitchRetainsDetailsUntilLoaded(t *testing.T) {
 	}
 	f.requireText("detail-" + first.Host)
 	f.requireNoText("detail-" + second.Host)
-	if copy, ok := f.tester.Access(locales.DetailCopyResponseHeadersText()); !ok || !copy.Disabled {
+	if copy, ok := f.tester.AccessNamed(locales.DetailCopyResponseHeadersText()); !ok || !copy.Disabled {
 		t.Fatal("previous history headers remain actionable")
 	}
 	f.settle()
@@ -121,13 +123,13 @@ func TestHistoryRowSwitchRetainsDetailsUntilLoaded(t *testing.T) {
 			bodyTab = info
 		}
 	}
-	f.tester.ClickAt(bodyTab.Bounds.X+bodyTab.Bounds.W/2, bodyTab.Bounds.Y+bodyTab.Bounds.H/2)
+	f.tester.ClickAt(ui.Point{X: bodyTab.Bounds.X + bodyTab.Bounds.W/2, Y: bodyTab.Bounds.Y + bodyTab.Bounds.H/2})
 	f.settle()
 	editor, ok := f.tester.AccessByRole(ui.RoleTextField, "Code editor")
 	if !ok {
 		t.Fatal("history body editor missing")
 	}
-	f.tester.ClickAt(editor.Bounds.X+30, editor.Bounds.Y+10)
+	f.tester.ClickAt(ui.Point{X: editor.Bounds.X + 30, Y: editor.Bounds.Y + 10})
 	if err := f.tester.Click(first.Host); err != nil {
 		t.Fatal(err)
 	}
@@ -186,26 +188,29 @@ func TestHistoryOpensAtTop(t *testing.T) {
 			}
 			table := f.workspace.HistoryTable
 			if descending {
-				table.state.Sort = ui.SortOrder{Column: string(logic.ColumnID), Descending: true}
+				table.sort.Set(ui.SortOrder{Column: string(logic.ColumnID), Descending: true})
 			}
 			requireTop := func() {
 				t.Helper()
-				if first, _ := table.state.List.Visible(); first != 0 {
+				if first, _ := table.list.Visible(); first != 0 {
 					t.Fatalf("opened history starts at row %d, want 0", first)
 				}
 				f.requireText(table.rows[0].Host)
 			}
 			for _, key := range []string{"k1", "k2", "k1"} {
-				before, _ := table.state.List.Visible()
+				before := 0
+				if table.list != nil {
+					before, _ = table.list.Visible()
+				}
 				beginHistoryLoad(f, key)
-				if first, _ := table.state.List.Visible(); f.data.History.Traffic.Key != "" && first != before {
+				if first, _ := table.list.Visible(); f.data.History.Traffic.Key != "" && first != before {
 					t.Fatalf("loading moved the previous history from row %d to %d", before, first)
 				}
 				f.settle()
 				requireTop()
-				table.state.List.ScrollTo(100, ui.Start)
+				table.list.ScrollTo(100, s.Start)
 				f.settle()
-				if first, _ := table.state.List.Visible(); first != 100 {
+				if first, _ := table.list.Visible(); first != 100 {
 					t.Fatalf("reading history starts at row %d, want 100", first)
 				}
 			}
@@ -215,9 +220,9 @@ func TestHistoryOpensAtTop(t *testing.T) {
 			f.click("session one")
 			requireTop()
 			// Explicit navigation can still reveal an entry away from the top.
-			f.data.History.Traffic.PendingFocusID = table.rows[150].ID
+			f.data.History.Traffic.FocusEntry(table.rows[150].ID)
 			f.settle()
-			if first, _ := table.state.List.Visible(); first != 150 {
+			if first, _ := table.list.Visible(); first != 150 {
 				t.Fatalf("focused history starts at row %d, want 150", first)
 			}
 		})
@@ -272,8 +277,8 @@ func TestHistoryLoadingKeepsRowsAndDetail(t *testing.T) {
 			f.setDark(horizontal)
 			rendertest.SettleTheme(f.tester)
 			detailClicks := 0
-			f.workspace.HistoryDetail = func(c *ui.Context, theme nui.Theme) {
-				nui.Button(c, theme, "history-detail", nui.ButtonOptions{}).OnClick(func() { detailClicks++ })
+			f.workspace.HistoryDetail = func(theme nui.Theme) {
+				nui.Button(theme, "history-detail", nui.ButtonOptions{}).OnClick(func() { detailClicks++ })
 			}
 			f.click("session one")
 			f.click("saved.test")
@@ -300,10 +305,10 @@ func TestHistoryLoadingKeepsRowsAndDetail(t *testing.T) {
 				if !ok {
 					t.Fatalf("missing %q", label)
 				}
-				f.tester.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+				f.tester.ClickAt(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
 			}
 			f.tester.Frame()
-			if f.data.History.Traffic.Selected.ID != 11 || f.workspace.HistoryTable.state.Sort.Column != "" || detailClicks != 1 {
+			if f.data.History.Traffic.Selected.ID != 11 || f.workspace.HistoryTable.sort.Peek().Column != "" || detailClicks != 1 {
 				t.Fatal("mask did not isolate table input from the detail panel")
 			}
 			f.settle()
@@ -322,23 +327,25 @@ func historySidebarFixture(t *testing.T, count int) *fixture {
 		key := fmt.Sprintf("session-%04d", i)
 		backend.list = append(backend.list, &proxyservice.HistoryMetadata{Key: key, Alias: key, CreatedAt: int64(count - i), Total: 1234})
 	}
-	return newFixtureSized(t, nil, 1400, 800, backend)
+	f := newFixtureSized(t, nil, 1400, 800, backend)
+	f.historyBackend = backend
+	return f
 }
 
 func TestHistorySidebarVirtualizesAndReachesLastRow(t *testing.T) {
 	for _, count := range []int{100, 1000} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			f := historySidebarFixture(t, count)
-			f.workspace.historyRowBuilds = 0
+			initial := f.workspace.historyRowBuilds
 			f.tester.Frame()
-			if rows := f.workspace.historyRowBuilds; rows == 0 || rows > 30 {
+			if rows := f.workspace.historyRowBuilds; rows == 0 || rows > 30 || rows != initial {
 				t.Fatalf("unbounded row construction: %d", rows)
 			}
 			f.click("session-0000")
 			f.tester.Key(0, ui.KeyEnd)
 			f.settle()
 			want := fmt.Sprintf("session-%04d", count-1)
-			if f.workspace.historyCursorKey != want || f.data.History.Traffic.Key == want {
+			if f.workspace.historyCursor.Peek() != want || f.data.History.Traffic.Key == want {
 				t.Fatal("navigation activated unexpectedly or lost identity")
 			}
 			f.tester.Key(0, ui.KeyEnter)
@@ -347,9 +354,9 @@ func TestHistorySidebarVirtualizesAndReachesLastRow(t *testing.T) {
 				t.Fatal("keyboard activation did not open last session")
 			}
 			for _, height := range []int{450, 950} {
-				f.tester.SetSize(1400, height)
+				f.tester.Resize(1400, float32(height))
 				f.tester.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1.5})
-				f.workspace.historyList.ScrollTo(count-1, ui.End)
+				f.workspace.historyList.ScrollTo(count-1, s.End)
 				f.settle()
 				row, ok := f.tester.AccessByRole(ui.RoleListItem, want)
 				list, _ := f.tester.AccessByRole(ui.RoleList, locales.HistoryTitle())
@@ -364,22 +371,26 @@ func TestHistorySidebarVirtualizesAndReachesLastRow(t *testing.T) {
 func TestHistorySidebarRefreshKeepsIdentityAndMenuTarget(t *testing.T) {
 	f := historySidebarFixture(t, 1000)
 	f.click("session-0000")
-	slices.Reverse(f.data.History.Metadata)
-	f.data.History.ListVersion++
+	for i, item := range f.historyBackend.list {
+		changed := *item
+		changed.CreatedAt = int64(i + 1)
+		f.historyBackend.list[i] = &changed
+	}
+	f.data.History.LoadList()
 	f.settle()
-	if f.workspace.historyCursorKey != "session-0000" || f.data.History.Traffic.Key != "session-0000" || f.workspace.historyCursor != 999 {
+	if f.workspace.historyCursor.Peek() != "session-0000" || f.data.History.Traffic.Key != "session-0000" || f.data.History.Metadata[999].Key != f.workspace.historyCursor.Peek() {
 		t.Fatal("reorder retargeted focused/open session")
 	}
-	f.workspace.historyList.ScrollTo(999, ui.End)
+	f.workspace.historyList.ScrollTo(999, s.End)
 	f.settle()
 	f.tester.Key(ui.Shift, ui.KeyF10)
 	f.settle()
 	if !menutest.Shown(f.tester) || f.workspace.historyMenuTarget == nil || f.workspace.historyMenuTarget.Key != "session-0000" {
 		t.Fatal("keyboard menu targets wrong session")
 	}
-	f.workspace.historyList.ScrollTo(0, ui.Start)
+	f.workspace.historyList.ScrollTo(0, s.Start)
 	f.settle()
-	if f.workspace.historyMenu.Open || f.workspace.historyMenuTarget != nil || menutest.Shown(f.tester) {
+	if f.workspace.historyMenu.Peek() || f.workspace.historyMenuTarget != nil || menutest.Shown(f.tester) {
 		t.Fatal("offscreen menu retained its old anchor")
 	}
 	if err := menutest.Open(f.tester, f.settle, "session-0999"); err != nil {
@@ -389,17 +400,17 @@ func TestHistorySidebarRefreshKeepsIdentityAndMenuTarget(t *testing.T) {
 		t.Fatal("pointer menu targets wrong session")
 	}
 	f.workspace.HistorySidebarHidden()
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.settle()
-	if f.workspace.historyMenuTarget != nil || f.workspace.historyMenu.Open {
+	if f.workspace.historyMenuTarget != nil || f.workspace.historyMenu.Peek() {
 		t.Fatal("hidden sidebar retained menu")
 	}
-	f.showCategories = false
-	f.data.History.Metadata = f.data.History.Metadata[:999]
-	f.data.History.ListVersion++
+	f.showCategories.Set(false)
+	f.historyBackend.list = f.historyBackend.list[1:]
+	f.data.History.LoadList()
 	f.settle()
-	if f.workspace.historyCursor != -1 || f.data.History.Traffic.Key != "" {
-		t.Fatalf("cursor removal: cursor=%d key=%q open=%q", f.workspace.historyCursor, f.workspace.historyCursorKey, f.data.History.Traffic.Key)
+	if f.workspace.historyCursor.Peek() != "" || f.data.History.Traffic.Key != "" {
+		t.Fatalf("cursor removal: cursor=%s key=%q open=%q", f.workspace.historyCursor.Peek(), f.workspace.historyCursor.Peek(), f.data.History.Traffic.Key)
 	}
 }
 
@@ -420,9 +431,12 @@ func TestHistorySidebarNarrowScaledRowsStayReadable(t *testing.T) {
 	for _, item := range f.data.History.Metadata {
 		item.Total = 100000
 	}
-	f.tester = ui.NewTester(func(c *ui.Context) {
-		palette := apptheme.Begin(c, apptheme.Resolve(apptheme.Appearance{AppFontSize: 24, DisableAnimations: true}).Config)
-		ui.Column(c).Fill().Children(func() { f.workspace.historySidebar(c, palette) })
+	f.tester.Close()
+	f.tester = rendertest.New(t, func() {
+		palette := apptheme.Begin(func() nui.AppConfig {
+			return apptheme.Resolve(apptheme.Appearance{AppFontSize: 24, DisableAnimations: true}).Config
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { f.workspace.historySidebar(palette) })
 	}, 170, 714)
 	f.settle()
 	label := historyTime(f.data.History.Metadata[0])
@@ -443,14 +457,13 @@ func TestRenderHistoryAndCategorySidebars(t *testing.T) {
 				t.Run(fmt.Sprintf("%s-%s-%d", language, mode, size), func(t *testing.T) {
 					f := historySidebarFixture(t, 1000)
 					i18n.SetLocaleFunc(func() string { return language })
-					f.tester = ui.NewTester(func(c *ui.Context) {
-						palette := apptheme.Begin(c, apptheme.Resolve(apptheme.Appearance{Mode: mode, AppFontSize: size, DisableAnimations: true}).Config)
-						ui.Column(c).Fill().Background(palette.Background).Children(func() {
-							if f.showCategories {
-								f.workspace.CategorySidebar(c, palette)
-							} else {
-								f.workspace.historySidebar(c, palette)
-							}
+					f.tester.Close()
+					f.tester = rendertest.New(t, func() {
+						palette := apptheme.Begin(func() nui.AppConfig {
+							return apptheme.Resolve(apptheme.Appearance{Mode: mode, AppFontSize: size, DisableAnimations: true}).Config
+						})
+						ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Style(s.Background(func() s.Color { return palette.Get().Background })).Children(func() {
+							ui.Show(f.showCategories.Get, func() { f.workspace.CategorySidebar(palette) }, func() { f.workspace.historySidebar(palette) })
 						})
 					}, 320, 714)
 					f.tester.SetLocale(language)
@@ -458,7 +471,7 @@ func TestRenderHistoryAndCategorySidebars(t *testing.T) {
 					rendertest.Shoot(t, f.tester, "history-sidebar-"+t.Name())
 					f.data.History.Traffic.Load("categories", rangeOfEntries(1000))
 					f.data.Workbench.SelectCaptureItem(historyItemPrefix + "categories")
-					f.showCategories = true
+					f.showCategories.Set(true)
 					f.workspace.HistorySidebarHidden()
 					f.settle()
 					rendertest.Shoot(t, f.tester, "category-sidebar-"+t.Name())
@@ -507,9 +520,12 @@ func TestRenderHistoryMemoryMatrix(t *testing.T) {
 					f := newRenderFixture(t)
 					i18n.SetLocaleFunc(func() string { return language })
 					table := f.workspace.Table
-					tester := ui.NewTester(func(c *ui.Context) {
-						palette := apptheme.Begin(c, apptheme.Resolve(apptheme.Appearance{Mode: mode, AppFontSize: size, DisableAnimations: true}).Config)
-						table.Build(c, palette)
+					f.tester.Close()
+					tester := rendertest.New(t, func() {
+						palette := apptheme.Begin(func() nui.AppConfig {
+							return apptheme.Resolve(apptheme.Appearance{Mode: mode, AppFontSize: size, DisableAnimations: true}).Config
+						})
+						table.Build(palette)
 					}, 1160, 714)
 					tester.SetLocale(language)
 					for range 6 {
@@ -519,13 +535,13 @@ func TestRenderHistoryMemoryMatrix(t *testing.T) {
 						t.Fatal("native table role missing")
 					}
 					rendertest.Shoot(t, tester, "history-memory-"+t.Name()+"-table")
-					table.state.List.Columns.Widths = map[string]float32{"path": 160}
-					table.state.List.Columns.Order = []string{"host", "path", "id", "method"}
+					table.layout.Set(ui.TableLayout{Widths: map[string]float32{"path": 160}, Order: table.layout.Peek().Order})
+					table.layout.Set(ui.TableLayout{Order: []string{"host", "path", "id", "method"}, Widths: table.layout.Peek().Widths})
 					for range 4 {
 						tester.Frame()
 					}
 					rendertest.Shoot(t, tester, "history-memory-"+t.Name()+"-fixed-reordered")
-					f.data.Filter.SearchText = "no matching row"
+					f.data.Filter.SetSearch("no matching row")
 					for range 4 {
 						tester.Frame()
 					}
@@ -533,11 +549,12 @@ func TestRenderHistoryMemoryMatrix(t *testing.T) {
 						t.Fatal("empty state retained rows")
 					}
 					rendertest.Shoot(t, tester, "history-memory-"+t.Name()+"-empty")
-					f.data.Filter.SearchText = ""
+					f.data.Filter.SetSearch("")
 					// Test the fill-only path directly; the settings menu normally
 					// prevents hiding the last data column.
 					definitions := columnDefinitions
 					columnDefinitions = nil
+					table.epoch.Set(table.epoch.Peek() + 1)
 					defer func() { columnDefinitions = definitions }()
 					for range 4 {
 						tester.Frame()

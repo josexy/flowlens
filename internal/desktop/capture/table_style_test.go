@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -38,9 +40,9 @@ func closer(p, a, b color.RGBA) bool {
 	return dist(p, a) < dist(p, b)
 }
 
-func rgba(c ui.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
+func rgba(c s.Color) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
 
-func (f *fixture) theme() nui.Theme {
+func (f *fixture) theme() nui.Tokens {
 	config := f.data.Settings.Theme().Config
 	if f.data.Settings.Theme().Mode == "dark" {
 		return config.Dark
@@ -52,10 +54,11 @@ func (f *fixture) theme() nui.Theme {
 // title.
 func headerRect(t *testing.T, f *fixture, title string) ui.Rect {
 	t.Helper()
-	rect, ok := f.tester.Find(title)
+	node, ok := f.tester.AccessByRole(ui.RoleColumnHeader, title)
 	if !ok {
 		t.Fatalf("no header %q", title)
 	}
+	rect := node.Bounds
 	return rect
 }
 
@@ -66,7 +69,7 @@ func TestHeaderShowsNativeDividersAtRest(t *testing.T) {
 		theme := f.theme()
 		host := headerRect(t, f, locales.TrafficHost())
 		y := host.Y + host.H/2
-		f.tester.Move(1, 1)
+		f.tester.MoveTo(ui.Point{X: 1, Y: 1})
 		f.settle()
 		boundary := host.X + host.W
 		for x := boundary - 4; x <= boundary+4; x++ {
@@ -95,13 +98,13 @@ func TestTrafficRowsAlternateInCaptureAndHistory(t *testing.T) {
 				f.click("session one")
 				f.requireText("saved.test")
 			}
-			f.tester.Move(1, 1)
+			f.tester.MoveTo(ui.Point{X: 1, Y: 1})
 			for _, dark := range []bool{false, true} {
 				f.setDark(dark)
 				rendertest.SettleTheme(f.tester)
 				var colors [2]color.RGBA
 				for index, id := range source.ids {
-					f.tester.Move(1, 1)
+					f.tester.MoveTo(ui.Point{X: 1, Y: 1})
 					f.settle()
 					row, ok := f.tester.AccessByRole(ui.RoleRow, id)
 					if !ok {
@@ -110,7 +113,7 @@ func TestTrafficRowsAlternateInCaptureAndHistory(t *testing.T) {
 					firstCell := headerRect(t, f, locales.TrafficId())
 					x, y := firstCell.X+firstCell.W-6, row.Bounds.Y+row.Bounds.H/2
 					colors[index] = pixel(f.tester, x, y)
-					f.tester.Move(x, y)
+					f.tester.MoveTo(ui.Point{X: x, Y: y})
 					f.settle()
 					if hovered := pixel(f.tester, x, y); hovered != colors[index] {
 						t.Fatalf("dark=%v: hovering row %s changed its background from %v to %v", dark, id, colors[index], hovered)
@@ -143,7 +146,7 @@ func TestHoveredResizeEdgeUsesOnlyNativeGrip(t *testing.T) {
 		host := headerRect(t, f, locales.TrafficHost())
 		edge := host.X + host.W
 		y := host.Y + host.H/2
-		f.tester.Move(edge-2, y)
+		f.tester.MoveTo(ui.Point{X: edge - 2, Y: y})
 		f.settle()
 		for x := edge - 4; x < edge-1; x++ {
 			if got, want := pixel(f.tester, x, y), rgba(headerBackground(theme, true)); !near(got, want) {
@@ -153,7 +156,7 @@ func TestHoveredResizeEdgeUsesOnlyNativeGrip(t *testing.T) {
 		if got, want := pixel(f.tester, edge-1, y), rgba(theme.Primary); !near(got, want) {
 			t.Fatalf("dark=%v: native grip pixel %v, want %v", dark, got, want)
 		}
-		if f.tester.Cursor() != ui.CursorResizeEW {
+		if f.tester.Cursor() != s.CursorResizeColumn {
 			t.Fatalf("cursor %v over the resize edge", f.tester.Cursor())
 		}
 		suffix := "light"
@@ -166,8 +169,8 @@ func TestHoveredResizeEdgeUsesOnlyNativeGrip(t *testing.T) {
 
 func TestSortedHeaderShowsAccentArrow(t *testing.T) {
 	f := newRenderFixture(t)
-	f.workspace.Table.state.Sort = ui.SortOrder{Column: string(logic.ColumnID), Descending: true}
-	f.workspace.Table.lastSort = f.workspace.Table.state.Sort
+	f.workspace.Table.sort.Set(ui.SortOrder{Column: string(logic.ColumnID), Descending: true})
+
 	f.settle()
 	arrow, ok := f.tester.Find("sort-arrow")
 	if !ok {
@@ -228,8 +231,8 @@ func TestBadgeStaysOpaqueOnSelectedDarkRow(t *testing.T) {
 	before := sample()
 	for _, entry := range f.workspace.Table.rows {
 		if entry.ID == 72 {
-			f.workspace.Table.state.Selection.Clear()
-			f.workspace.Table.state.Selection.Add(72)
+			f.workspace.Table.selection.Clear()
+			f.workspace.Table.selection.Add(72)
 		}
 	}
 	f.settle()
@@ -277,7 +280,7 @@ func TestClickedRowOutlineSpansAllCells(t *testing.T) {
 	request.StatusCode = 200
 	f := newFixtureSized(t, []*logic.TrafficEntry{request, entry(102, "other.test")}, 2048, 640)
 	f.click("selected.test")
-	f.tester.Move(1, 1)
+	f.tester.MoveTo(ui.Point{X: 1, Y: 1})
 	for _, dark := range []bool{false, true} {
 		f.setDark(dark)
 		theme := f.theme()
@@ -364,10 +367,10 @@ func TestTrafficRowDecorationFollowsDisplayedColumns(t *testing.T) {
 	for _, layout := range []string{"default", "hidden-reordered", "fixed-path"} {
 		if layout == "hidden-reordered" {
 			f.data.Settings.SetTrafficColumnVisible(logic.ColumnID, false, nil)
-			table.state.List.Columns.Order = append([]string{"host"}, slices.DeleteFunc(slices.Clone(table.fullOrder), func(key string) bool { return key == "host" })...)
+			table.layout.Set(ui.TableLayout{Order: append([]string{"host"}, slices.DeleteFunc(slices.Clone(table.fullOrder), func(key string) bool { return key == "host" })...), Widths: table.layout.Peek().Widths})
 		}
 		if layout == "fixed-path" {
-			table.state.List.Columns.Widths = map[string]float32{"path": 150}
+			table.layout.Set(ui.TableLayout{Widths: map[string]float32{"path": 150}, Order: table.layout.Peek().Order})
 		}
 		for _, dark := range []bool{false, true} {
 			f.setDark(dark)
@@ -382,7 +385,7 @@ func TestTrafficRowDecorationFollowsDisplayedColumns(t *testing.T) {
 				if dark {
 					tint, alpha = 0.35, 0.45
 				}
-				red := ui.Hex("#ef4444")
+				red := s.Hex("#ef4444")
 				background := red.Alpha(tint).Over(f.theme().Background)
 				line := rgba(red.Alpha(alpha).Over(background))
 				left, right := at(row.Bounds.X), at(viewport.Bounds.X+viewport.Bounds.W)
@@ -413,9 +416,9 @@ func newRenderFixture(t *testing.T) *fixture {
 	for id, color := range rendertest.Highlighted {
 		f.data.Traffic.SetHighlight(id, color)
 	}
-	for _, entry := range f.data.Traffic.Entries {
+	for index, entry := range f.data.Traffic.Entries {
 		if entry.ID == rendertest.Inspected {
-			f.data.Traffic.Select(entry)
+			f.workspace.Table.replaceSelection(index)
 			f.data.Traffic.SetShowDetailPanel(true)
 		}
 	}

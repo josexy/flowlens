@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/editor"
@@ -26,19 +28,20 @@ func TestWorkspaceTabsPreserveSidebarNavigation(t *testing.T) {
 					app.Surfaces[store.WorkspaceCapture] = shell.Surface{Sidebar: f.workspace.Sidebar, Content: f.workspace.Content}
 					app.Surfaces[store.WorkspaceCategory] = shell.Surface{Sidebar: f.workspace.CategorySidebar, Content: f.workspace.Content, SidebarHidden: f.workspace.CategorySidebarHidden}
 					app.Surfaces[store.WorkspaceAPICollection] = shell.Surface{
-						Sidebar: func(c *ui.Context, _ nui.Theme) { ui.Text(c, "api-sidebar") }, Content: f.workspace.Content,
+						Sidebar: func(_ nui.Theme) { ui.Text("api-sidebar") }, Content: f.workspace.Content,
 					}
 					f.workspace.Dispatcher = app.Dispatcher
 					ed := editor.New(f.data, editor.Host{}, app.Dispatcher, &app.Notifier, &app.Confirm)
 					f.workspace.TabBar, f.workspace.RequestTab = ed.TabBar, ed.Build
-					f.tester = ui.NewTester(app.View, 1400, 800)
+					f.tester.Close()
+					f.tester = rendertest.New(t, app.View, 1400, 800)
 					i18n.SetLocaleFunc(func() string { return language })
 					t.Cleanup(func() { i18n.SetLocaleFunc(func() string { return "en" }) })
 					f.tester.SetLocale(language)
 					f.setDark(appearance == "dark")
 					workbench, workspace := f.data.Workbench, f.data.Workspace
 					workbench.ShowSection(section)
-					workbench.SecondarySidebarPercent = 27
+					workbench.ResizeSidebar(27)
 					f.settle()
 
 					clickTab := func(key string) {
@@ -47,7 +50,7 @@ func TestWorkspaceTabsPreserveSidebarNavigation(t *testing.T) {
 						if !ok {
 							t.Fatalf("missing tab %q", key)
 						}
-						f.tester.ClickAt(tab.Bounds.X+tab.Bounds.W/2, tab.Bounds.Y+tab.Bounds.H/2)
+						f.tester.ClickAt(ui.Point{X: tab.Bounds.X + tab.Bounds.W/2, Y: tab.Bounds.Y + tab.Bounds.H/2})
 						f.settle()
 					}
 					check := func(active, selection string, visible bool) {
@@ -71,7 +74,9 @@ func TestWorkspaceTabsPreserveSidebarNavigation(t *testing.T) {
 						}
 					}
 					for _, visible := range []bool{true, false} {
-						workbench.SecondarySidebarVisible = visible
+						if visible != workbench.SecondarySidebarVisible {
+							workbench.ActivateSection(section)
+						}
 						f.settle()
 						clickTab(logic.CaptureTabKey)
 						check(logic.CaptureTabKey, store.CaptureItemLive, visible)
@@ -91,7 +96,9 @@ func TestWorkspaceTabsPreserveSidebarNavigation(t *testing.T) {
 					f.workspace.openHistory("k1")
 					f.settle()
 					workbench.ShowSection(section)
-					workbench.SecondarySidebarVisible = false
+					if workbench.SecondarySidebarVisible {
+						workbench.ActivateSection(section)
+					}
 					key := workspace.CreateHTTPRequestTab(logic.DraftNew, nil)
 					check(key, historyItemPrefix+"k1", false)
 					workspace.CloseTab(logic.HistoryTabKey)
@@ -144,14 +151,14 @@ func TestCategoryKeyboardNavigationAndHiddenEntries(t *testing.T) {
 	f.tabToCategory(ui.RoleDisclosure, locales.CategoryHost())
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
-	if slices.Contains(f.workspace.category.sections, sectionHost) {
+	if slices.Contains(f.workspace.category.sections.Peek(), sectionHost) {
 		t.Fatal("keyboard did not collapse the host group")
 	}
-	f.showCategories = false
+	f.showCategories.Set(false)
 	f.settle()
 	f.tester.Key(0, ui.KeySpace)
 	f.settle()
-	if slices.Contains(f.workspace.category.sections, sectionHost) || len(f.data.Filter.SelectedHosts) != 1 {
+	if slices.Contains(f.workspace.category.sections.Peek(), sectionHost) || len(f.data.Filter.SelectedHosts) != 1 {
 		t.Fatal("hidden category handled a key")
 	}
 }
@@ -159,7 +166,7 @@ func TestCategoryKeyboardNavigationAndHiddenEntries(t *testing.T) {
 func TestCategoryListboxKeyboardFollowsVisibleItems(t *testing.T) {
 	f := categoryFixture(t)
 	f.tabToCategory(ui.RoleListItem, "api.test")
-	f.workspace.category.search = "cdn.test"
+	f.workspace.category.search.Set("cdn.test")
 	f.settle()
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
@@ -173,7 +180,7 @@ func TestCategoryListboxKeyboardFollowsVisibleItems(t *testing.T) {
 	}
 }
 
-func (f *fixture) tabToCategory(role ui.Role, label string) {
+func (f *fixture) tabToCategory(role ui.AccessRole, label string) {
 	f.t.Helper()
 	for range 64 {
 		for _, item := range f.tester.AccessAll() {
@@ -193,8 +200,8 @@ func TestAliasDialogTakesTypingWithoutClick(t *testing.T) {
 	f.tester.Key(ui.Cmd, ui.KeyA)
 	f.tester.Type("session")
 	f.settle()
-	if f.workspace.alias.draft != "session" {
-		t.Fatalf("draft = %q", f.workspace.alias.draft)
+	if f.workspace.alias.draft.Peek() != "session" {
+		t.Fatalf("draft = %q", f.workspace.alias.draft.Peek())
 	}
 }
 

@@ -3,13 +3,16 @@ package capture
 import (
 	"context"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/store"
-	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 	"github.com/josexy/flowlens/locales"
@@ -17,16 +20,12 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
-// revealFrames is how many frames scrolling to the newest requests does not
-// count as the user moving away from them.
-const revealFrames = 3
-
 type columnDefinition struct {
 	key      logic.TrafficColumnKey
 	title    func() string
 	width    float32
 	minWidth float32
-	align    ui.Align
+	align    s.Alignment
 }
 
 var columnDefinitions = []columnDefinition{
@@ -45,6 +44,7 @@ var columnDefinitions = []columnDefinition{
 
 // TableDependencies are what a table needs besides its traffic.
 type TableDependencies struct {
+	Dispatcher     *shortcuts.Dispatcher
 	OpenBreakpoint func(entry *logic.TrafficEntry)
 	Runtime        store.Runtime
 	Settings       *store.SettingsStore
@@ -57,100 +57,85 @@ type TableDependencies struct {
 	MacOS          bool
 }
 
-// Table shows traffic in a virtualized table: only the rows in view are built.
+// Only mounted rows own a position and record signal. A large history
+// requires one numeric ID per entry besides the borrowed sorted view.
+type visibleRecord struct {
+	index *ui.Signal[int]
+	value *ui.Signal[*logic.TrafficEntry]
+	cells int
+}
+
+// Table owns the durable state. list only points to a mounted native list.
 type Table struct {
 	source Source
 	deps   TableDependencies
 
-	state       nui.KeyedTableState[*logic.TrafficEntry, uint64]
-	selectedRow int
-	lastSort    ui.SortOrder
+	items             *ui.Signal[[]uint64]
+	selection         *ui.Set[uint64]
+	active, inspected *ui.Signal[uint64]
+	sort              *ui.Signal[ui.SortOrder]
+	layout            *ui.Signal[ui.TableLayout]
+	scroll            *ui.ScrollState
+	list              *ui.ListElement[uint64, uint64]
+	mounted           map[uint64]*visibleRecord
+	revision          *ui.Signal[uint64]
+	epoch             *ui.Signal[uint64]
+	sorter            *logic.TrafficTableSorter
+	rows              []*logic.TrafficEntry
+	rowsVersion       uint64
+	rowsSort          logic.TrafficSort
+	rowsComputed      bool
+	fullOrder         []string
 
-	sorter       *logic.TrafficTableSorter
-	rows         []*logic.TrafficEntry
-	rowsVersion  uint64
-	rowsSort     logic.TrafficSort
-	rowsComputed bool
+	hovered, wasAtEdge, focusRequested bool
+	revealing                          bool
 
-	fullOrder   []string
-	layoutOrder []string
-	layoutWidth map[string]float32
-	loaded      bool
-
-	hovered        bool
-	wasAtEdge      bool
-	lastFirst      int
-	revealing      int
-	observer       func(ui.InputEvent)
-	menuSpans      []rowSpan
-	focusRequested bool
-	// historyShown is the HistoryKey the selection belongs to.
-	historyShown string
-	resend       resendDialog
-	// clipboard is text waiting for the next build to copy, for work that
-	// finishes outside one.
-	clipboard *string
-
-	// menu is the context menu of the rows and the header, and menuTarget
-	// what it acts on.
-	menu         nui.MenuState
-	menuTarget   tableMenuTarget
-	menuShown    bool
-	menuRevision uint64
-	// menuPress is where a right-click went down, relative to the table,
-	// until the build after it finds what it pressed.
-	menuPress *float32
-	// headerBottom is where the header ended in the last frame, in window
-	// coordinates.
-	headerBottom float32
-
-	// HistoryKey, when set, names the saved session the table shows.
-	HistoryKey func() string
-	// HistoryAlias, when set, returns the alias of the saved session the
-	// table shows, "" for none.
-	HistoryAlias func() string
-
-	// CellBuilds counts built cells, to verify that a frame's work follows
-	// the rows in view.
-	CellBuilds int
+	menu, headerOpen         *ui.Signal[bool]
+	menuTarget               tableMenuTarget
+	resend                   resendDialog
+	clipboard                *ui.Signal[*string]
+	HistoryKey, HistoryAlias func() string
+	CellBuilds               int
 }
 
-// NewTable returns a table of source.
 func NewTable(source Source, deps TableDependencies) *Table {
-	t := &Table{source: source, deps: deps, selectedRow: -1, sorter: logic.NewTrafficTableSorter(source.Filter().ProcessingPolicy()), lastFirst: -1}
-	t.state.List.Selected = &t.selectedRow
-	t.state.List.DragSelect = true
-	t.observer = t.observePointer
-	return t
+	return &Table{source: source, deps: deps, resend: newResendDialog(), sorter: logic.NewTrafficTableSorter(source.Filter().ProcessingPolicy()),
+		items: ui.NewSignalFunc([]uint64(nil), nil), selection: ui.NewSet[uint64](),
+		active: ui.NewSignal(uint64(0)), inspected: ui.NewSignal(uint64(0)), sort: ui.NewSignal(ui.SortOrder{}),
+		layout: ui.NewSignalFunc(ui.TableLayout{}, ui.TableLayout.Equal), scroll: ui.NewScrollState(),
+		mounted: make(map[uint64]*visibleRecord), revision: ui.NewSignal(uint64(0)), epoch: ui.NewSignal(uint64(0)),
+		clipboard: ui.NewSignal[*string](nil), menu: ui.NewSignal(false), headerOpen: ui.NewSignal(false), wasAtEdge: true,
+	}
 }
 
-// Reset drops the rows, the sorter's remembered values, and the selection and
-// scroll state, so the table keeps no entry of a source that was closed. The
-// column layout and sort order stay.
+// Reset releases a discarded source immediately, including hidden views.
+// A new native list also discards the previous Shift anchor and drag.
 func (t *Table) Reset() {
-	columns, sort := t.state.List.Columns, t.state.Sort
-	t.state = nui.KeyedTableState[*logic.TrafficEntry, uint64]{}
-	t.state.List.Selected = &t.selectedRow
-	t.state.List.DragSelect = true
-	t.state.List.Columns, t.state.Sort = columns, sort
-	t.selectedRow, t.lastFirst, t.revealing = -1, -1, 0
-	t.sorter = logic.NewTrafficTableSorter(t.source.Filter().ProcessingPolicy())
 	t.rows, t.rowsComputed, t.rowsVersion, t.rowsSort = nil, false, 0, logic.TrafficSort{}
-	t.historyShown = ""
+	t.sorter = logic.NewTrafficTableSorter(t.source.Filter().ProcessingPolicy())
+	t.hovered, t.wasAtEdge, t.focusRequested, t.revealing = false, true, false, false
+	t.scroll.ScrollTo(0, 0)
 	t.menuTarget = tableMenuTarget{}
+	t.menu.Set(false)
+	t.clipboard.Set(nil)
+	t.resend.reset()
+	t.items.Set(nil)
+	t.active.Set(0)
+	t.inspected.Set(0)
+	t.selection.Replace()
+	t.epoch.Set(t.epoch.Peek() + 1)
 }
-
-func trafficEntryID(entry *logic.TrafficEntry) uint64 { return entry.ID }
 
 func (t *Table) trafficSort() logic.TrafficSort {
-	if t.state.Sort.Column == "" {
+	sort := t.sort.Peek()
+	if sort.Column == "" {
 		return logic.TrafficSort{}
 	}
 	order := logic.SortAsc
-	if t.state.Sort.Descending {
+	if sort.Descending {
 		order = logic.SortDesc
 	}
-	return logic.TrafficSort{Key: logic.TrafficColumnKey(t.state.Sort.Column), Order: order}
+	return logic.TrafficSort{Key: logic.TrafficColumnKey(sort.Column), Order: order}
 }
 
 func (t *Table) visibleColumns() []columnDefinition {
@@ -168,58 +153,24 @@ func (t *Table) visibleColumns() []columnDefinition {
 }
 
 func (t *Table) loadLayout() {
-	if t.loaded {
-		return
-	}
-	t.loaded = true
 	order, widths := t.deps.Settings.TrafficColumnLayout()
 	t.fullOrder = logic.CompleteColumnOrder(order)
-	t.state.List.Columns = ui.TableLayout{Order: slices.Clone(t.fullOrder), Widths: widths}
-	t.layoutOrder, t.layoutWidth = slices.Clone(t.fullOrder), maps.Clone(widths)
+	t.layout.Set(ui.TableLayout{Order: slices.Clone(t.fullOrder), Widths: widths})
 }
 
-// syncLayout merges the table's new column order into the full order and
-// saves a change the user made.
+// Persist only a completed gesture. Hidden columns keep their original slots.
 func (t *Table) syncLayout(visible []columnDefinition) {
-	order := t.state.List.Columns.Order
-	if !slices.Equal(order, t.layoutOrder) {
-		shown := make(map[string]bool, len(visible))
-		for _, column := range visible {
-			shown[string(column.key)] = true
-		}
-		movedVisible := make([]string, 0, len(visible))
-		for _, key := range order {
-			if shown[key] {
-				movedVisible = append(movedVisible, key)
-			}
-		}
-		t.fullOrder = logic.MergeVisibleColumnOrder(t.fullOrder, movedVisible)
-		t.state.List.Columns.Order = slices.Clone(t.fullOrder)
-		t.layoutOrder = slices.Clone(t.fullOrder)
-		t.deps.Settings.SetTrafficColumnLayout(t.fullOrder, t.state.List.Columns.Widths)
-		t.layoutWidth = maps.Clone(t.state.List.Columns.Widths)
-		return
-	}
-	if !maps.Equal(t.state.List.Columns.Widths, t.layoutWidth) && !t.state.List.DragSelecting() {
-		t.layoutWidth = maps.Clone(t.state.List.Columns.Widths)
-		t.deps.Settings.SetTrafficColumnLayout(t.fullOrder, t.state.List.Columns.Widths)
-	}
+	layout := t.layout.Peek()
+	moved := t.displayOrder(visible)
+	order := logic.MergeVisibleColumnOrder(t.fullOrder, moved)
+	widths := maps.Clone(layout.Widths)
+	delete(widths, "row-fill")
+	t.fullOrder = order
+	t.deps.Settings.SetTrafficColumnLayout(order, widths)
 }
 
-// applySortCycle turns the table's two-way header click into ascending,
-// descending, then unsorted.
-func (t *Table) applySortCycle(visible []columnDefinition) {
-	if t.state.Sort != t.lastSort {
-		if t.state.Sort.Column == t.lastSort.Column && t.lastSort.Descending && !t.state.Sort.Descending {
-			t.state.Sort = ui.SortOrder{}
-		}
-		t.lastSort = t.state.Sort
-	}
-	if t.state.Sort.Column != "" && !slices.ContainsFunc(visible, func(column columnDefinition) bool { return string(column.key) == t.state.Sort.Column }) {
-		t.state.Sort, t.lastSort = ui.SortOrder{}, ui.SortOrder{}
-	}
-}
-
+// refreshRows consumes a borrowed result synchronously. Only a changed
+// order reaches the native key scan. Patches update just mounted records.
 func (t *Table) refreshRows() bool {
 	filter := t.source.Filter()
 	version := filter.Version()
@@ -229,106 +180,61 @@ func (t *Table) refreshRows() bool {
 	}
 	t.rowsComputed, t.rowsVersion, t.rowsSort = true, version, sort
 	t.rows = t.sorter.Sort(filter.Filtered(), sort, version)
-	if t.state.SetBorrowedRows(t.rows, trafficEntryID) {
-		t.pruneSelection()
+	current := t.items.Peek()
+	changed := len(current) != len(t.rows)
+	if !changed {
+		for i, item := range current {
+			if t.rows[i].ID != item {
+				changed = true
+				break
+			}
+		}
 	}
+	if changed {
+		items := make([]uint64, len(t.rows))
+		for i, row := range t.rows {
+			items[i] = row.ID
+			if mounted := t.mounted[row.ID]; mounted != nil {
+				mounted.index.Set(i)
+			}
+		}
+		t.pruneSelection(items)
+		t.items.Set(items)
+	}
+	for id, mounted := range t.mounted {
+		i := mounted.index.Peek()
+		if i >= 0 && i < len(t.rows) && t.rows[i].ID == id {
+			mounted.value.Set(t.rows[i])
+		}
+	}
+	t.syncChoice(true)
+	t.revision.Set(t.revision.Peek() + 1)
 	return true
 }
 
-// pruneSelection reconciles traffic details after Nuxt removes absent IDs.
-func (t *Table) pruneSelection() {
-	if t.state.Selection.Len() == 0 {
-		t.selectedRow = -1
-		t.focusEntry(nil)
-		return
-	}
-	if focused := t.source.SelectedEntry(); focused != nil && t.state.Selection.Has(focused.ID) {
-		return
-	}
-	for _, entry := range t.rows {
-		if t.state.Selection.Has(entry.ID) {
-			t.selectedRow = t.rowIndex(entry.ID)
-			t.source.SelectEntry(entry)
-			return
+func (t *Table) bindRow(id uint64) *visibleRecord {
+	row := t.mounted[id]
+	if row == nil {
+		i := t.rowIndex(id)
+		var entry *logic.TrafficEntry
+		if i >= 0 {
+			entry = t.rows[i]
 		}
+		row = &visibleRecord{value: ui.NewSignal(entry), index: ui.NewSignal(i)}
+		t.mounted[id] = row
 	}
-}
-
-// followHistory starts another saved session at the top and clears its
-// selection, focus and context-menu target. Sessions number their entries
-// alike, so the rows chosen in one are not the same rows in another.
-func (t *Table) followHistory() {
-	if t.HistoryKey == nil {
-		return
-	}
-	key := t.HistoryKey()
-	if key == t.historyShown {
-		return
-	}
-	t.historyShown = key
-	t.state.Selection.Clear()
-	t.selectedRow = -1
-	t.menuPress, t.menuTarget = nil, tableMenuTarget{}
-	t.menu.Open = false
-	t.focusEntry(nil)
-	t.state.List.ScrollTo(0, ui.Start)
-}
-
-func (t *Table) replaceSelection(index int) {
-	t.state.Selection.Clear()
-	entry := t.rows[index]
-	t.state.Selection.Add(entry.ID)
-	t.selectedRow = index
-}
-
-func (t *Table) applyPendingFocus() {
-	id := t.source.PendingFocus()
-	if id == 0 {
-		return
-	}
-	index := slices.IndexFunc(t.rows, func(entry *logic.TrafficEntry) bool { return entry.ID == id })
-	if index < 0 {
-		return
-	}
-	t.replaceSelection(index)
-	t.source.SelectEntry(t.rows[index])
-	t.state.List.ScrollTo(index, ui.Start)
-	t.source.ClearPendingFocus()
+	row.cells++
+	ui.OnCleanup(func() {
+		row.cells--
+		if row.cells == 0 {
+			delete(t.mounted, id)
+		}
+	})
+	return row
 }
 
 func (t *Table) atLatestEdge(first, last int) bool {
-	return logic.IsAtLatestEdge(t.rowsSort, first, last, len(t.rows))
-}
-
-// followNewest keeps the newest requests in view while the user is at them.
-func (t *Table) followNewest(rowsChanged bool) {
-	live := t.source.Live()
-	edge := logic.TrafficLatestEdge(t.rowsSort)
-	t.state.List.FollowEnd = live != nil && edge == logic.EdgeEnd
-	if live != nil && edge == logic.EdgeStart && rowsChanged && t.wasAtEdge && live.PendingLiveEntryCount() == 0 {
-		t.state.List.ScrollTo(0, ui.Start)
-	}
-}
-
-// holdWhileReading keeps the window in place while the pointer is over the
-// table or the user has scrolled away from the newest requests.
-func (t *Table) holdWhileReading(element ui.Element) {
-	live := t.source.Live()
-	first, last := t.state.List.Visible()
-	atEdge := t.atLatestEdge(first, last)
-	hovered := element.Hovered()
-	if live != nil {
-		moved := first != t.lastFirst && t.lastFirst >= 0
-		if t.revealing > 0 {
-			t.revealing--
-		} else if (hovered && !t.hovered) || (moved && !atEdge) {
-			live.PauseLiveEviction()
-		}
-		if !hovered && t.hovered && !t.state.List.DragSelecting() && atEdge && live.PendingLiveEntryCount() == 0 {
-			live.ResumeLiveEviction()
-		}
-	}
-	t.hovered, t.wasAtEdge, t.lastFirst = hovered, atEdge, first
+	return logic.IsAtLatestEdge(t.rowsSort, first, last-1, len(t.rows))
 }
 
 func (t *Table) showNewRequests() {
@@ -336,7 +242,7 @@ func (t *Table) showNewRequests() {
 	if live == nil {
 		return
 	}
-	t.revealing = revealFrames
+	t.revealing = true
 	live.ResumeLiveEviction()
 	t.refreshRows()
 	newest := -1
@@ -346,231 +252,286 @@ func (t *Table) showNewRequests() {
 			newest, newestID = index, entry.ID
 		}
 	}
-	if newest >= 0 {
-		t.state.List.ScrollTo(newest, ui.Start)
+	if newest >= 0 && t.list != nil {
+		t.list.ScrollTo(newest, s.Start)
 	}
 	if t.hovered {
 		live.PauseLiveEviction()
 	}
 }
 
-// Build builds the table.
-func (t *Table) Build(c *ui.Context, theme nui.Theme) {
-	if t.clipboard != nil {
-		c.WriteClipboard(*t.clipboard)
-		t.clipboard = nil
+func (t *Table) applyPendingFocus() bool {
+	id := t.source.PendingFocus()
+	if id == 0 || t.list == nil {
+		return false
 	}
-	t.loadLayout()
-	visible := t.visibleColumns()
-	t.applySortCycle(visible)
-	t.followHistory()
-	rowsChanged := t.refreshRows()
-	t.applyPendingFocus()
-	t.followNewest(rowsChanged)
+	index := t.rowIndex(id)
+	if index < 0 {
+		return false
+	}
+	t.replaceSelection(index)
+	t.list.ScrollTo(index, s.Start)
+	t.source.ClearPendingFocus()
+	return true
+}
 
-	columns := make([]nui.TableColumn[*logic.TrafficEntry], len(visible))
-	// Marked cells share paint callbacks without retaining row data.
-	outlines := make(map[rowOutlineStyle]func(*ui.Painter, ui.Rect))
-	order := t.displayOrder(visible)
-	// A resized Path uses its saved width; an unsized Path stays flexible.
-	flexPath := slices.ContainsFunc(visible, func(column columnDefinition) bool {
-		return column.key == logic.ColumnPath && t.state.List.Columns.Widths[string(column.key)] <= 0
+func (t *Table) refresh() {
+	before := t.items.Peek()
+	previousSort := t.rowsSort
+	t.refreshRows()
+	if t.list == nil {
+		return
+	}
+	if t.applyPendingFocus() {
+		return
+	}
+	if t.source.Live() == nil || t.hovered || t.list.DragSelecting() {
+		return
+	}
+	after := t.items.Peek()
+	if len(after) == 0 || len(before) == len(after) && &before[0] == &after[0] {
+		return
+	}
+	if !t.wasAtEdge && len(before) > 0 && previousSort == t.rowsSort {
+		return
+	}
+	switch logic.TrafficLatestEdge(t.rowsSort) {
+	case logic.EdgeStart:
+		t.list.ScrollTo(0, s.Start)
+	case logic.EdgeEnd:
+		t.list.ScrollTo(len(after)-1, s.End)
+	}
+}
+
+func (t *Table) holdWhileReading(hovered bool) {
+	if t.list == nil || t.source.Live() == nil {
+		return
+	}
+	first, last := t.list.Visible()
+	if first == last {
+		return
+	}
+	atEdge := t.atLatestEdge(first, last)
+	entered, left := hovered && !t.hovered, !hovered && t.hovered
+	t.hovered, t.wasAtEdge = hovered, atEdge
+	live := t.source.Live()
+	switch {
+	case !t.revealing && (entered || !atEdge && logic.TrafficLatestEdge(t.rowsSort) != logic.EdgeUnknown || t.list.DragSelecting()):
+		live.PauseLiveEviction()
+	case left && atEdge && live.PendingLiveEntryCount() == 0:
+		live.ResumeLiveEviction()
+	}
+	if atEdge || logic.TrafficLatestEdge(t.rowsSort) == logic.EdgeUnknown {
+		t.revealing = false
+	}
+}
+
+type columnSet struct {
+	hidden              uint16
+	epoch               uint64
+	language            string
+	fixedPath, pathLast bool
+}
+
+func (t *Table) Build(theme nui.Theme) {
+	c := ui.Current()
+	ui.Watch(t.clipboard.Get, func(text, _ *string) {
+		if text != nil {
+			c.WriteClipboard(*text)
+			t.clipboard.Set(nil)
+		}
 	})
-	// Keep a flex tail after fixed columns and a small resize-grip tail after Path.
-	fill := !flexPath || len(order) > 0 && order[len(order)-1] == string(logic.ColumnPath)
-	var doubleClicked bool
-	buildCell := func(key logic.TrafficColumnKey, first, last bool) func(*ui.Context, nui.Theme, ui.Element, nui.TableCell[*logic.TrafficEntry]) {
-		return func(c *ui.Context, theme nui.Theme, element ui.Element, cell nui.TableCell[*logic.TrafficEntry]) {
-			if first {
-				t.noteRowSpan(element, cell.Index)
+	ui.WatchFunc(func() ui.TableLayout {
+		order, widths := t.deps.Settings.TrafficColumnLayout()
+		return ui.TableLayout{Order: order, Widths: widths}
+	}, func(_, _ ui.TableLayout) { t.loadLayout() }, ui.TableLayout.Equal)
+	// The native table only publishes the layout when a gesture commits.
+	// Observe it outside the table mount, since fixing Path replaces its
+	// elastic tail in the same transaction.
+	ui.WatchFunc(t.layout.Get, func(next, previous ui.TableLayout) {
+		if previous.Order != nil && !next.Equal(previous) {
+			t.syncLayout(ui.Untrack(t.visibleColumns))
+		}
+	}, ui.TableLayout.Equal)
+	hidden := ui.NewSignal(uint16(0))
+	ui.Watch(func() uint16 {
+		// Keep the menu's native trigger alive during multi-column edits.
+		if t.headerOpen.Get() {
+			return hidden.Peek()
+		}
+		keys := t.deps.Settings.HiddenTrafficColumns()
+		var mask uint16
+		for i, column := range columnDefinitions {
+			if slices.Contains(keys, string(column.key)) {
+				mask |= 1 << i
 			}
-			if element.RowDoubleClicked() {
-				doubleClicked = true
+		}
+		return mask
+	}, func(mask, _ uint16) {
+		hidden.Set(mask)
+		for i, column := range columnDefinitions {
+			if mask&(1<<i) != 0 && string(column.key) == t.sort.Peek().Column {
+				t.sort.Set(ui.SortOrder{})
 			}
-			t.cellBackground(element, theme, cell.Index, first, last, outlines)
+		}
+	})
+	type input struct {
+		entries, filter, epoch uint64
+		sort                   ui.SortOrder
+	}
+	ui.Watch(func() input {
+		return input{t.source.ObserveEntries(), t.source.Filter().Observe(), t.epoch.Get(), t.sort.Get()}
+	}, func(next, prev input) {
+		if next.sort.Column != "" && next.sort.Column == prev.sort.Column && prev.sort.Descending && !next.sort.Descending {
+			t.sort.Set(ui.SortOrder{})
+		}
+		t.refresh()
+	})
+	ui.WatchFunc(func() int { t.active.Get(); return t.selection.Len() }, func(_, _ int) { t.syncChoice(true) }, nil)
+	ui.Column().Key("traffic-table-pane").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+		ui.DynamicOn(func() columnSet {
+			layout := t.layout.Get()
+			mask := hidden.Get()
+			last := ""
+			for _, name := range layout.Order {
+				for i, column := range columnDefinitions {
+					if name == string(column.key) && mask&(1<<i) == 0 {
+						last = name
+						break
+					}
+				}
+			}
+			return columnSet{mask, t.epoch.Get(), locales.TrafficColumns(), layout.Widths[string(logic.ColumnPath)] > 0, last == string(logic.ColumnPath)}
+		}, func(set columnSet) { t.buildTable(theme, set) })
+		if live := t.source.Live(); live != nil {
+			ui.Show(func() bool { return live.PendingLiveEntryCount() > 0 }, func() { t.newRequestsButton(theme, live) })
+		}
+	})
+	t.resend.build(theme, t)
+}
+
+func (t *Table) buildTable(theme nui.Theme, set columnSet) {
+	visible := make([]columnDefinition, 0, len(columnDefinitions))
+	for i, column := range columnDefinitions {
+		if set.hidden&(1<<i) == 0 {
+			visible = append(visible, column)
+		}
+	}
+	flex := !set.fixedPath && slices.ContainsFunc(visible, func(col columnDefinition) bool { return col.key == logic.ColumnPath })
+	fill := !flex || set.pathLast
+	columns := make([]nui.TableColumn[uint64], 0, len(visible)+1)
+	order := ui.NewMemoFunc(func() []string { t.layout.Get(); return t.displayOrder(visible) }, slices.Equal[[]string])
+	build := func(key logic.TrafficColumnKey) func(uint64) {
+		return func(item uint64) {
+			row := t.bindRow(item)
 			if key != "" {
 				t.CellBuilds++
-				t.cell(c, theme, cell.Value, key)
 			}
+			t.buildCell(theme, key, item, row, order, fill)
 		}
 	}
-	for index, column := range visible {
-		key := string(column.key)
-		columns[index] = nui.TableColumn[*logic.TrafficEntry]{
-			Title: column.title(), ID: key, Width: column.width, MinWidth: column.minWidth, Align: column.align, Sortable: nui.Set(true),
-			BuildCell: buildCell(column.key, key == order[0], !fill && key == order[len(order)-1]),
-		}
+	for _, column := range visible {
+		columns = append(columns, nui.TableColumn[uint64]{Title: column.title(), ID: string(column.key), Width: column.width, MinWidth: column.minWidth, Align: column.align, Sortable: nui.Set(true), Cell: build(column.key)})
 	}
 	if fill {
 		var width float32
-		if flexPath {
+		if flex {
 			width = 16
 		}
-		columns = append(columns, nui.TableColumn[*logic.TrafficEntry]{
-			ID: "row-fill", Width: width, Fixed: true,
-			BuildCell: buildCell("", len(order) == 0, true),
-		})
+		columns = append(columns, nui.TableColumn[uint64]{ID: "row-fill", Width: width, Fixed: true, Cell: build("")})
 	}
-	t.state.List.HeaderCell = t.headerCell(c, theme, visible)
-	t.menuSpans = t.menuSpans[:0]
-	var element ui.Element
-	ui.Box(c.Key("traffic-table-pane")).Fill().MinHeight(0).Background(theme.Background).Children(func() {
-		element = widgets.Table(c.Key("traffic-table"), theme, &t.state, columns, nui.KeyedTableOptions[uint64]{
-			Label: locales.TrafficColumns(), ManualSorting: true,
-			BuildEmpty: func(*ui.Context, nui.Theme) {},
-		})
-		element.ObserveInput(t.observer).OnSubmit(func() {
-			// Modifier double-clicks only change selection.
-			if c.Modifiers() == 0 {
-				if doubleClicked && t.source.ShowDetail() {
-					t.CloseDetails()
-				} else {
-					t.openFocusedDetails()
+	var pointer bool
+	var mods ui.Modifiers
+	table := widgets.Table(theme, t.items, func(item uint64) uint64 { return item }, columns, func() nui.KeyedTableOptions[uint64] {
+		return nui.KeyedTableOptions[uint64]{Label: locales.TrafficColumns(), ManualSorting: true, Selected: t.selection, Active: t.active, Sort: t.sort, Columns: t.layout, BuildEmpty: func() {},
+			OnActivate: func(id uint64) {
+				if mods != 0 {
+					return
 				}
-			}
-		})
-		if live := t.source.Live(); live != nil && live.PendingLiveEntryCount() > 0 {
-			t.newRequestsButton(c, theme, live.PendingLiveEntryCount())
+				if pointer && t.source.ShowDetail() {
+					t.CloseDetails()
+					return
+				}
+				if i := t.rowIndex(id); i >= 0 {
+					t.showDetails(t.rows[i])
+				}
+			},
 		}
 	})
-	t.resolveMenu(element)
-	t.syncChoice(element.Changed() || rowsChanged)
-	if t.focusRequested && t.state.List.Focus(c) {
+	// The native header reserves a track at the right even on an empty
+	// table. Match the rest of the header band behind that track.
+	table.Style(s.Background(func() s.Color { return headerBackground(theme.Get(), false) }))
+	table.KeepOffset(true).DragSelect().HeaderCell(t.headerCell(theme, visible))
+	list := table.Rows.Label(locales.TrafficColumns)
+	// Keep the native scrollbar over the row. MyGo reserves a track in
+	// every row, even in the absence of a scrollbar. Extend the rows by
+	// that track, then inset the native thumb back inside the viewport.
+	ui.Watch(func() float32 { return (ui.ScrollbarStyle{}).Resolve(theme.Get().Native()).TrackWidth }, func(track, _ float32) {
+		list.ScrollbarInsets(s.Edges{Right: track})
+	})
+	list.Style(s.Background(func() s.Color { return theme.Get().Background }), s.MarginRight(func() float32 { return -(ui.ScrollbarStyle{}).Resolve(theme.Get().Native()).TrackWidth }))
+	list.SelectionColor(s.Transparent)
+	t.list = list
+	if t.source.PendingFocus() == 0 && t.source.Live() != nil && t.wasAtEdge && logic.TrafficLatestEdge(t.rowsSort) == logic.EdgeEnd && !t.hovered {
+		t.scroll.ScrollTo(0, math.MaxFloat32)
+	}
+	// A reveal may have arrived while this page was hidden. Replace
+	// TrackScroll's restoration intent before binding the new list.
+	if id := t.source.PendingFocus(); id != 0 {
+		if index := t.rowIndex(id); index >= 0 {
+			t.scroll.ScrollTo(0, float32(index)*widgets.TableRowHeight(theme.Peek()))
+		}
+	}
+	list.TrackScroll(t.scroll)
+	ui.Watch(t.source.ObserveFocus, func(_, _ uint64) { t.applyPendingFocus() })
+	if t.focusRequested {
+		list.Focus()
 		t.focusRequested = false
 	}
-	t.syncLayout(visible)
-	t.holdWhileReading(element)
-	var columnConfig any
-	if current := t.deps.Settings.Current; current != nil {
-		columnConfig = current.TrafficTableConfig
-	}
-	widgets.ContextMenu(c.Key("traffic-menu"), theme, element, &t.menu, t.menuItems, nui.MenuOptions{Label: t.menuLabel()}, t.menuRevision, t.rowsVersion, columnConfig, t.deps.Settings.SavingTrafficTableConfig, t.deps.Exporter != nil && t.deps.Exporter.Exporting)
-	t.resend.build(c, theme, t)
-}
-
-func (t *Table) newRequestsButton(c *ui.Context, theme nui.Theme, count int) {
-	icon := lucide.RefreshCw()
-	switch logic.TrafficLatestEdge(t.rowsSort) {
-	case logic.EdgeStart:
-		icon = lucide.ArrowUpToLine()
-	case logic.EdgeEnd:
-		icon = lucide.ArrowDownToLine()
-	}
-	ui.Row(c).Absolute().Left(0).Right(0).Bottom(12).Justify(ui.Center).Children(func() {
-		nui.Button(c.Key("show-new"), theme, locales.TrafficShowNewRequests(strconv.Itoa(count)), nui.ButtonOptions{Size: nui.SM, Leading: icon}).OnClick(t.showNewRequests)
+	ui.OnCleanup(func() {
+		if list.FocusWithin() {
+			t.focusRequested = true
+		}
+		if t.list == list {
+			t.hovered = false
+			t.list = nil
+		}
 	})
+	keyboard := ui.NewSignal(false)
+	list.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			keyboard.Set(false)
+			pointer, mods = true, ev.Mods
+		case ui.InputKeyDown:
+			keyboard.Set(true)
+			pointer, mods = false, ev.Mods
+		case ui.InputPointerUp:
+			if ev.Canceled {
+				pointer = false
+			}
+			t.holdWhileReading(t.hovered)
+		}
+	})
+	table.OnHover(t.holdWhileReading)
+	ui.Watch(func() [2]float32 { return [2]float32{t.scroll.Y(), t.scroll.MaxY()} }, func(_, _ [2]float32) { t.holdWhileReading(t.hovered) })
+	t.bindMenu(theme, list.Element, keyboard)
 }
 
-// cellBackground colors selected and highlighted rows, stripes other rows, and marks
-// the entry the detail panel shows, and highlighted rows, with a bar along
-// the row's start and a 1 px outline, as 1.0.5 did. Tints and outlines are
-// stronger in the dark theme. first and last say whether the cell starts or
-// ends the row as shown.
-func (t *Table) cellBackground(cell ui.Element, theme nui.Theme, row int, first, last bool, outlines map[rowOutlineStyle]func(*ui.Painter, ui.Rect)) {
-	entry := t.rows[row]
-	chosen := t.state.Selection.Has(entry.ID)
-	highlight := t.source.Highlight(entry.ID)
-	// Opaque cell backgrounds cover the native table's hover tint.
-	background := theme.Background
-	switch {
-	case chosen:
-		background = selectionBackground(theme)
-	case highlight != "":
-		alpha := float32(0.15)
-		if theme.Dark {
-			alpha = 0.35
-		}
-		background = ui.Hex(highlight).Alpha(alpha).Over(background)
-	case row%2 == 0:
-		background = trafficStripeColor(theme).Over(background)
-	}
-	cell.Background(background)
-	var bar, outline ui.Color
-	switch {
-	case t.source.SelectedEntry() != nil && t.source.SelectedEntry().ID == entry.ID:
-		alpha := float32(0.22)
-		if theme.Dark {
-			alpha = 0.35
-		}
-		bar, outline = theme.Primary, theme.Primary.Alpha(alpha)
-	case !chosen && highlight != "":
-		alpha := float32(0.25)
-		if theme.Dark {
-			alpha = 0.45
-		}
-		bar, outline = ui.Hex(highlight), ui.Hex(highlight).Alpha(alpha)
-	default:
-		return
-	}
-	style := rowOutlineStyle{outline: outline, marker: bar, first: first, last: last}
-	paint := outlines[style]
-	if paint == nil {
-		paint = style.paint
-		outlines[style] = paint
-	}
-	cell.DrawOver(paint)
-}
-
-func cellText(c *ui.Context, theme nui.Theme, text string) ui.Element {
-	return ui.Text(c, logic.TrafficCellPreview(text)).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Text)
-}
-
-// numericText is a cell of numbers that line up across rows.
-func numericText(c *ui.Context, theme nui.Theme, text string) ui.Element {
-	return cellText(c, theme, text).FontFeatures("tnum")
-}
-
-func mutedText(c *ui.Context, theme nui.Theme, text string) ui.Element {
-	return ui.Text(c, logic.TrafficCellPreview(text)).SingleLine().FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-}
-
-func (t *Table) cell(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry, key logic.TrafficColumnKey) {
-	switch key {
-	case logic.ColumnID:
-		cellText(c, theme, strconv.FormatUint(entry.ID, 10))
-	case logic.ColumnProcess:
-		t.processCell(c, theme, entry)
-	case logic.ColumnMethod:
-		if entry.Method == "" {
-			mutedText(c, theme, logic.UnknownValue)
-			return
-		}
-		badge(c, theme, logic.TrafficMethodLabel(entry), methodTone(entry.Method))
-	case logic.ColumnHost:
-		target := logic.TrafficTarget(entry)
-		if target == "" {
-			target = logic.UnknownValue
-		}
-		cellText(c, theme, target)
-	case logic.ColumnPath:
-		cellText(c, theme, logic.TrafficPathLabel(entry))
-	case logic.ColumnStatusCode:
-		switch {
-		case entry.BreakpointState != "":
-			badge(c, theme, locales.BreakpointsPaused(), toneWarning)
-		case entry.Error != nil:
-			badge(c, theme, "ERR", toneError)
-		case entry.StatusCode != 0:
-			tone, _ := statusTone(entry.StatusCode)
-			badge(c, theme, strconv.Itoa(entry.StatusCode), tone)
-		default:
-			mutedText(c, theme, logic.UnknownValue)
-		}
-	case logic.ColumnType:
-		cellText(c, theme, logic.TrafficTypeLabel(entry))
-	case logic.ColumnDestination:
-		cellText(c, theme, logic.TrafficDestinationIP(entry))
-	case logic.ColumnProtocol:
-		protocol := logic.TrafficProtocol(entry)
-		if protocol == "" {
-			protocol = logic.UnknownValue
-		}
-		cellText(c, theme, protocol)
-	case logic.ColumnDuration:
-		numericText(c, theme, durationLabel(entry))
-	case logic.ColumnSize:
-		numericText(c, theme, sizeLabel(entry))
-	}
+func (t *Table) newRequestsButton(theme nui.Theme, live LiveControl) {
+	ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(12), s.Justify(s.Center)).Children(func() {
+		nui.Button(theme, func() string { return locales.TrafficShowNewRequests(strconv.Itoa(live.PendingLiveEntryCount())) }, func() nui.ButtonOptions {
+			icon := lucide.RefreshCw()
+			t.sort.Get()
+			switch logic.TrafficLatestEdge(t.trafficSort()) {
+			case logic.EdgeStart:
+				icon = lucide.ArrowUpToLine()
+			case logic.EdgeEnd:
+				icon = lucide.ArrowDownToLine()
+			}
+			return nui.ButtonOptions{Size: nui.SM, Leading: icon}
+		}).OnClick(t.showNewRequests)
+	})
 }
 
 func durationLabel(entry *logic.TrafficEntry) string {
@@ -599,32 +560,6 @@ func processName(process *proxyservice.ProcessInfo) string {
 		return locales.TrafficProcessPid(strconv.FormatUint(uint64(process.PID), 10))
 	default:
 		return ""
-	}
-}
-
-func (t *Table) processCell(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
-	if entry.Metadata == nil || entry.Metadata.Process == nil {
-		mutedText(c, theme, logic.UnknownValue)
-		return
-	}
-	process := entry.Metadata.Process
-	switch process.Status {
-	case proxyservice.ProcessStatusPending:
-		ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-			widgets.Spinner(c, theme).Size(14, 14).TextColor(theme.Muted)
-			mutedText(c, theme, locales.TrafficProcessIdentifying())
-		})
-	case proxyservice.ProcessStatusResolved:
-		ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-			if t.deps.Icons != nil {
-				widgets.ProcessIcon(c, t.deps.Icons, process.IconKey, 16, theme.Muted).Shrink(0)
-			}
-			cellText(c, theme, processName(process))
-		})
-	case proxyservice.ProcessStatusRemote:
-		mutedText(c, theme, locales.TrafficProcessRemote())
-	default:
-		mutedText(c, theme, logic.UnknownValue)
 	}
 }
 

@@ -23,13 +23,13 @@ func TestCategoryListboxKeepsHiddenSelections(t *testing.T) {
 	f := categoryFixture(t)
 	f.click("api.test")
 	f.click("cdn.test")
-	f.workspace.category.search = "cdn"
+	f.workspace.category.search.Set("cdn")
 	f.settle()
 	f.click("cdn.test")
 	if !slices.Equal(f.data.Filter.SelectedHosts, []string{"api.test"}) {
 		t.Fatalf("search discarded a hidden selection: %v", f.data.Filter.SelectedHosts)
 	}
-	f.workspace.category.search = ""
+	f.workspace.category.search.Set("")
 	f.settle()
 	f.click(locales.CategoryHost())
 	f.click(locales.CategoryHost())
@@ -60,9 +60,9 @@ func TestCategoryTreePreservesExpansionAndSelection(t *testing.T) {
 	f.click("cdn.test")
 	f.click("assets")
 	f.click("app.js")
-	leaf := f.workspace.category.activeLeaf
+	leaf := f.workspace.category.activeLeaf.Peek()
 	for _, query := range []string{"api", "", "nothing matches", ""} {
-		f.workspace.category.search = query
+		f.workspace.category.search.Set(query)
 		f.settle()
 	}
 	f.data.Traffic.AddOrUpdate(entry(3, "new.test"))
@@ -70,7 +70,7 @@ func TestCategoryTreePreservesExpansionAndSelection(t *testing.T) {
 	f.tester.Advance(time.Second)
 	f.settle()
 	item, ok := f.tester.AccessByRole(ui.RoleTreeItem, "app.js")
-	if !ok || !item.Selected || f.workspace.category.activeLeaf != leaf {
+	if !ok || !item.Selected || f.workspace.category.activeLeaf.Peek() != leaf {
 		t.Fatalf("expanded selected leaf lost after search/refresh: %+v", item)
 	}
 	f.click(locales.CategoryStructure())
@@ -96,7 +96,7 @@ func TestCategoryLeafMenusUseCurrentSource(t *testing.T) {
 				h.history.entries["k1"] = []*logic.TrafficEntry{saved}
 				f.click("session one")
 			}
-			f.showCategories = true
+			f.showCategories.Set(true)
 			f.settle()
 			f.click(locales.CategoryHost())
 			f.click(locales.CategoryProcess())
@@ -143,19 +143,19 @@ func TestCategoryGroupsShareOuterScroll(t *testing.T) {
 		}}
 	}
 	f := newFixture(t, entries...)
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	f.settle()
 	view := &f.workspace.category
-	if first, last := view.hostList.List.Visible(); last-first > 40 {
+	if first, last := view.hostList.Visible(); last-first > 40 {
 		t.Fatalf("host list built an unbounded viewport: %d..%d", first, last)
 	}
-	f.tester.Scroll(120, 150, 0, 480)
+	f.tester.Scroll(ui.Point{X: 120, Y: 150}, 0, 480)
 	f.settle()
-	if view.scroll.Y != 480 {
-		t.Fatalf("wheel over hosts moved an inner list instead of the outer scroller: %v", view.scroll.Y)
+	if view.scroll.Y() != 480 {
+		t.Fatalf("wheel over hosts moved an inner list instead of the outer scroller: %v", view.scroll.Y())
 	}
-	if first, _ := view.hostList.List.Visible(); first < 10 {
+	if first, _ := view.hostList.Visible(); first < 10 {
 		t.Fatalf("host viewport did not follow the outer scroller: first=%d", first)
 	}
 	// Every group contributes its complete height, while its native control
@@ -165,21 +165,22 @@ func TestCategoryGroupsShareOuterScroll(t *testing.T) {
 		if !ok {
 			t.Fatal("no outer category scroller")
 		}
-		view.scroll.Y += group.bounds.Y - scroll.Bounds.Y
+		view.scroll.ScrollTo(0, view.scroll.Y()+group.bounds().Y-scroll.Bounds.Y)
 		f.settle()
-		before := view.scroll.Y
-		f.tester.Scroll(120, 150, 0, 240)
+		before := view.scroll.Y()
+		f.tester.Scroll(ui.Point{X: 120, Y: 150}, 0, 240)
 		f.settle()
-		if view.scroll.Y != before+240 {
-			t.Fatalf("wheel over group did not move outer scroll: %v -> %v", before, view.scroll.Y)
+		if view.scroll.Y() != before+240 {
+			t.Fatalf("wheel over group did not move outer scroll: %v -> %v", before, view.scroll.Y())
 		}
 	}
-	view.scroll.Y = view.scroll.MaxY
+	view.scroll.ScrollTo(0, view.scroll.MaxY())
 	f.settle()
-	if n := view.tree.RowBuilds; n > 40 {
+	if start, end := view.tree.Visible(); end-start > 40 {
+		n := end - start
 		t.Fatalf("tree built %d rows for its bounded viewport", n)
 	}
-	if first, last := view.tree.Outline.List.Visible(); first < 4900 || last != len(entries)-1 {
+	if first, last := view.tree.Visible(); first < 4900 || last != len(entries) {
 		t.Fatalf("cannot scroll to late tree nodes: first=%d", first)
 	}
 	for _, dark := range []bool{false, true} {
@@ -188,12 +189,12 @@ func TestCategoryGroupsShareOuterScroll(t *testing.T) {
 		rendertest.Shoot(t, f.tester, fmt.Sprintf("category-large-dark-%v", dark))
 	}
 	for _, height := range []int{500, 950} {
-		f.tester.SetSize(1400, height)
+		f.tester.Resize(1400, float32(height))
 		f.tester.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1.25})
 		f.settle()
-		view.scroll.Y = view.scroll.MaxY
+		view.scroll.ScrollTo(0, view.scroll.MaxY())
 		f.settle()
-		last := view.treeItems[view.tree.Item(view.tree.Rows()-1)].node.Label
+		last := view.filteredRoots[len(view.filteredRoots)-1].Label
 		item, ok := f.tester.AccessByRole(ui.RoleTreeItem, last)
 		scroll, _ := f.tester.AccessByRole(ui.RoleScroll, locales.CategoryTitle())
 		if !ok || item.Offscreen || item.Bounds.Y+item.Bounds.H > scroll.Bounds.Y+scroll.Bounds.H+1 {
@@ -205,7 +206,7 @@ func TestCategoryGroupsShareOuterScroll(t *testing.T) {
 func TestCategoryKeyboardRevealsRowsInOuterScroll(t *testing.T) {
 	f := newFixture(t, manyEntries(200)...)
 	f.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.settle()
 	view := &f.workspace.category
 	hosts, _ := view.facets(f.data.Filter)
@@ -213,10 +214,10 @@ func TestCategoryKeyboardRevealsRowsInOuterScroll(t *testing.T) {
 	f.tester.Key(0, ui.KeyEnd)
 	f.settle()
 	last := hosts[len(hosts)-1].Host
-	if view.scroll.Y == 0 || view.hostList.Active != last {
-		t.Fatalf("End failed to scroll the outer container: y=%v, active=%q", view.scroll.Y, view.hostList.Active)
+	if view.scroll.Y() == 0 || view.hostActive.Peek() != last {
+		t.Fatalf("End failed to scroll the outer container: y=%v, active=%q", view.scroll.Y(), view.hostActive.Peek())
 	}
-	checkVisible := func(role ui.Role, label string) {
+	checkVisible := func(role ui.AccessRole, label string) {
 		t.Helper()
 		item, ok := f.tester.AccessByRole(role, label)
 		viewport, _ := f.tester.AccessByRole(ui.RoleScroll, locales.CategoryTitle())
@@ -240,17 +241,17 @@ func TestCategoryKeyboardRevealsRowsInOuterScroll(t *testing.T) {
 	f.tester.Key(0, ui.KeyRight)
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
-	leaf := view.treeItems[view.activeLeaf]
+	leaf := structureByKey(view.filteredRoots, view.activeLeaf.Peek())
 	if leaf == nil {
 		t.Fatal("keyboard did not select the last request")
 	}
-	checkVisible(ui.RoleTreeItem, leaf.node.Label)
-	before := view.scroll.Y
+	checkVisible(ui.RoleTreeItem, leaf.Label)
+	before := view.scroll.Y()
 	for range 8 {
 		f.settle()
 	}
-	if view.scroll.Y != before {
-		t.Fatalf("shared scroll drifted without input: %v -> %v", before, view.scroll.Y)
+	if view.scroll.Y() != before {
+		t.Fatalf("shared scroll drifted without input: %v -> %v", before, view.scroll.Y())
 	}
 }
 
@@ -266,7 +267,7 @@ func TestCategoryReopenMatchesSettledOnFirstFrame(t *testing.T) {
 	view := &f.workspace.category
 
 	// First open must not collapse the inner viewport to 32 DIPs on frame 1.
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.tester.Frame()
 	if view.hostView.viewportHeight < 200 {
 		t.Fatalf("first open frame collapsed host viewport height to %v", view.hostView.viewportHeight)
@@ -288,28 +289,28 @@ func TestCategoryReopenMatchesSettledOnFirstFrame(t *testing.T) {
 	assertReopenFirstFrame := func(name string, scrollY float32, selectedHost string) {
 		t.Helper()
 		if selectedHost != "" {
-			f.data.Filter.SelectedHosts = []string{selectedHost}
+			f.data.Filter.SetSelectedHosts([]string{selectedHost})
 		} else {
-			f.data.Filter.SelectedHosts = nil
+			f.data.Filter.SetSelectedHosts(nil)
 		}
-		view.scroll.Y = scrollY
+		view.scroll.ScrollTo(0, scrollY)
 		f.settle()
 		want := sidebarPixels()
 
 		// Switch away to another sidebar so the category subtree unmounts.
-		f.showCategories = false
+		f.showCategories.Set(false)
 		f.workspace.CategorySidebarHidden()
 		f.settle()
 
 		// Switch back and check the very first rendered frame (no settle).
-		f.showCategories = true
+		f.showCategories.Set(true)
 		f.tester.Frame()
 		firstFrame := sidebarPixels()
 		f.settle()
 		settled := sidebarPixels()
 
 		if !slices.Equal(firstFrame, settled) {
-			t.Fatalf("%s: first frame after switching back differed from settled frame (viewportH=%v, scrollY=%v)", name, view.hostView.viewportHeight, view.scroll.Y)
+			t.Fatalf("%s: first frame after switching back differed from settled frame (viewportH=%v, scrollY=%v)", name, view.hostView.viewportHeight, view.scroll.Y())
 		}
 		if !slices.Equal(firstFrame, want) {
 			t.Fatalf("%s: first frame after switching back differed from pre-hide frame", name)
@@ -322,20 +323,20 @@ func TestCategoryReopenMatchesSettledOnFirstFrame(t *testing.T) {
 	assertReopenFirstFrame("scrolled-hosts", 480, entries[0].Host)
 	// 3) Scrolled into Processes.
 	scroll, _ := f.tester.AccessByRole(ui.RoleScroll, locales.CategoryTitle())
-	processY := view.scroll.Y + view.processView.bounds.Y - scroll.Bounds.Y + 120
+	processY := view.scroll.Y() + view.processView.bounds().Y - scroll.Bounds.Y + 120
 	assertReopenFirstFrame("scrolled-processes", processY, "")
 	// 4) Scrolled into Structure.
 	scroll, _ = f.tester.AccessByRole(ui.RoleScroll, locales.CategoryTitle())
-	structureY := view.scroll.Y + view.structureView.bounds.Y - scroll.Bounds.Y + 240
+	structureY := view.scroll.Y() + view.structureView.bounds().Y - scroll.Bounds.Y + 240
 	assertReopenFirstFrame("scrolled-structure", structureY, "")
 
 	// 5) Growing the window while hidden must not clip frame 1 to the old smaller height.
-	f.showCategories = false
+	f.showCategories.Set(false)
 	f.workspace.CategorySidebarHidden()
 	f.settle()
-	f.tester.SetSize(1400, 1000)
+	f.tester.Resize(1400, 1000)
 	f.settle()
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.tester.Frame()
 	if view.hostView.viewportHeight < 800 {
 		t.Fatalf("reopen after taller window resize clipped host viewport height to %v", view.hostView.viewportHeight)
@@ -416,7 +417,7 @@ func TestCategoryAccordionCollapsesAndRestoresItems(t *testing.T) {
 
 func TestCategoryCachesFollowBaseRevisionSearchAndLocale(t *testing.T) {
 	f := newFixture(t, entry(1, "chosen.test"), entry(2, "outside.test"))
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.settle()
 	v := &f.workspace.category
 	before := [3]int{v.facetBuilds, v.rootBuilds, v.itemBuilds}
@@ -426,7 +427,7 @@ func TestCategoryCachesFollowBaseRevisionSearchAndLocale(t *testing.T) {
 	if before != [3]int{v.facetBuilds, v.rootBuilds, v.itemBuilds} {
 		t.Fatal("unchanged frame rebuilt categories")
 	}
-	f.data.Filter.SelectedHosts = []string{"chosen.test"}
+	f.data.Filter.SetSelectedHosts([]string{"chosen.test"})
 	f.settle()
 	before = [3]int{v.facetBuilds, v.rootBuilds, v.itemBuilds}
 	updated := entry(2, "new-outside.test")
@@ -434,13 +435,17 @@ func TestCategoryCachesFollowBaseRevisionSearchAndLocale(t *testing.T) {
 	f.data.Traffic.AddOrUpdate(updated)
 	f.data.Traffic.FlushPending()
 	f.window.Drain()
-	f.tester.Advance(time.Second)
+	f.tester.Frame()
+	if v.facetBuilds != before[0] {
+		t.Fatal("live update bypassed category refresh throttle")
+	}
+	f.tester.Advance(categoryRefreshInterval)
 	f.settle()
 	if v.facetBuilds != before[0]+1 || v.rootBuilds != before[1] || !slices.ContainsFunc(v.hosts, func(h logic.HostSummaryItem) bool { return h.Host == "new-outside.test" }) {
 		t.Fatal("base-only update did not refresh facets independently")
 	}
 	before = [3]int{v.facetBuilds, v.rootBuilds, v.itemBuilds}
-	v.search = "new-outside"
+	v.search.Set("new-outside")
 	f.settle()
 	if v.facetBuilds != before[0] || v.rootBuilds != before[1] || v.itemBuilds != before[2]+2 || !slices.Equal(f.data.Filter.SelectedHosts, []string{"chosen.test"}) {
 		t.Fatal("sidebar search rebuilt source data or lost hidden selection")
@@ -455,19 +460,19 @@ func TestCategoryCachesFollowBaseRevisionSearchAndLocale(t *testing.T) {
 
 func TestCategoryIntentSurvivesTemporaryTableFilter(t *testing.T) {
 	f := newFixture(t, entry(1, "a.test"), entry(2, "b.test"))
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.settle()
 	v := &f.workspace.category
 	const key = "host:b.test"
 	if !slices.ContainsFunc(v.roots, func(root *logic.StructureNode) bool { return root.Key == key }) {
 		t.Fatalf("missing %s root", key)
 	}
-	v.expanded[key] = true
-	f.data.Filter.SearchText = "no-match"
+	v.expanded.Add(key)
+	f.data.Filter.SetSearch("no-match")
 	f.settle()
-	f.data.Filter.SearchText = ""
+	f.data.Filter.SetSearch("")
 	f.settle()
-	if !v.expanded[key] {
+	if !v.expanded.PeekHas(key) {
 		t.Fatal("a temporary table search discarded category expansion")
 	}
 }
@@ -477,26 +482,28 @@ func TestCategoryHideReleasesLargeTreeAndPreservesIntent(t *testing.T) {
 	entries := rangeOfEntries(100000)
 	f.data.History.Traffic.Load("large", entries)
 	f.data.Workbench.SelectCaptureItem(historyItemPrefix + "large")
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.settle()
 	v := &f.workspace.category
 	rootKey := v.roots[0].Key
-	v.expanded[rootKey] = true
-	v.search = "h"
-	f.data.History.Filter.SelectedHosts = []string{entries[0].Host}
+	v.expanded.Add(rootKey)
+	v.search.Set("h")
+	f.data.History.Filter.SetSelectedHosts([]string{entries[0].Host})
 	f.settle()
 	rootKey = v.roots[0].Key
-	v.expanded[rootKey] = true
-	v.scroll.Y = 50
+	v.expanded.Add(rootKey)
+	v.scroll.ScrollTo(0, 50)
+	f.settle()
 	oldRoot := weak.Make(v.roots[0])
-	menu := f.workspace.categoryMenus.For("hidden")
-	menu.Open = true
-	f.showCategories = false
+	menu := v.menu
+	v.target = v.roots[0]
+	menu.Set(true)
+	f.showCategories.Set(false)
 	f.workspace.CategorySidebarHidden()
-	if v.entryCount != 0 || v.roots != nil || v.treeItems != nil || v.hostSelection.Len() != 0 || v.processSelection.Len() != 0 || menu.Open {
+	if v.entryCount != 0 || v.roots != nil || v.tree != nil || v.hostSelection.Len() != 0 || v.processSelection.Len() != 0 || menu.Peek() {
 		t.Fatal("hidden category retains derived data/menu")
 	}
-	if v.context != "history:large" || v.search != "h" || !v.expanded[rootKey] || v.scroll.Y != 50 || len(f.data.History.Filter.SelectedHosts) != 1 {
+	if v.context != "history:large" || v.search.Peek() != "h" || !v.expanded.PeekHas(rootKey) || v.scroll.Y() != 50 || len(f.data.History.Filter.SelectedHosts) != 1 {
 		t.Fatal("hide discarded same-source intent")
 	}
 	f.settle()
@@ -506,19 +513,19 @@ func TestCategoryHideReleasesLargeTreeAndPreservesIntent(t *testing.T) {
 		t.Fatal("hidden sidebar retained old tree through UI callbacks")
 	}
 	before := [3]int{v.facetBuilds, v.rootBuilds, v.itemBuilds}
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.settle()
-	if v.facetBuilds != before[0]+1 || v.rootBuilds != before[1]+1 || v.itemBuilds != before[2]+2 || !v.expanded[rootKey] {
+	if v.facetBuilds != before[0]+1 || v.rootBuilds != before[1]+1 || v.itemBuilds != before[2]+2 || !v.expanded.PeekHas(rootKey) {
 		t.Fatal("reopen failed to rebuild exactly once/restore expansion")
 	}
-	if v.scroll.Y > v.scroll.MaxY {
+	if v.scroll.Y() > v.scroll.MaxY() {
 		t.Fatal("reopen did not clamp scroll")
 	}
-	f.showCategories = false
+	f.showCategories.Set(false)
 	f.workspace.CategorySidebarHidden()
 	f.data.History.Traffic.Load("replacement", []*logic.TrafficEntry{entry(1, "fresh.test")})
 	f.data.Workbench.SelectCaptureItem(historyItemPrefix + "replacement")
-	if v.context != "" || len(v.expanded) != 0 || v.activeLeaf != "" {
+	if v.context != "" || v.expanded.PeekLen() != 0 || v.activeLeaf.Peek() != "" {
 		t.Fatal("hidden source replacement kept source intent")
 	}
 	f.data.History.CloseOpened()
@@ -533,37 +540,54 @@ func TestHistoryMemoryCyclesSettleAfterCollection(t *testing.T) {
 	beforeRecords := collectedHeap()
 	records := rangeOfEntries(100000)
 	afterRecords := collectedHeap()
+	var discarded []weak.Pointer[logic.TrafficEntry]
 	cycle := func() {
-		f.data.History.Traffic.Load("cycle", slices.Clone(records))
+		source := slices.Clone(records)
+		// A distinct visible record must become collectable, even when
+		// the renderer keeps its style table at its high-water size.
+		first := *source[0]
+		source[0] = &first
+		discarded = append(discarded, weak.Make(&first))
+		f.data.History.Traffic.Load("cycle", source)
 		f.data.Workbench.SelectCaptureItem(historyItemPrefix + "cycle")
-		f.data.History.Filter.SearchText = "h"
+		f.data.History.Filter.SetSearch("h")
 		table := f.workspace.HistoryTable
-		table.state.Sort = ui.SortOrder{Column: string(logic.ColumnStatusCode)}
-		f.showCategories = true
+		table.sort.Set(ui.SortOrder{Column: string(logic.ColumnStatusCode)})
+		f.showCategories.Set(true)
 		f.settle()
 		for _, row := range table.rows {
-			table.state.Selection.Add(row.ID)
+			table.selection.Add(row.ID)
 		}
-		table.state.ClearSelection()
-		f.data.History.Filter.SearchText = "h1.test"
+		table.selection.Replace()
+		f.data.History.Filter.SetSearch("h1.test")
 		f.settle()
-		f.showCategories = false
+		f.showCategories.Set(false)
 		f.workspace.CategorySidebarHidden()
 		f.data.History.CloseOpened()
 		f.data.Workbench.SelectCaptureItem(store.CaptureItemLive)
 		f.settle()
-		if table.rows != nil || table.state.Len() != 0 || f.workspace.category.entryCount != 0 || f.workspace.category.treeItems != nil {
+		if table.rows != nil || len(table.items.Peek()) != 0 || f.workspace.category.entryCount != 0 || f.workspace.category.tree != nil {
 			t.Fatal("cycle left history working state reachable")
 		}
 	}
+	// The first close frees the views. MyGo's style slots first reach
+	// their reusable capacity on the next mount. Measure both steps.
+	cycle()
+	firstClose := collectedHeap()
 	cycle()
 	before := collectedHeap()
+	t.Logf("first remount heap delta %d B", int64(before.HeapAlloc)-int64(firstClose.HeapAlloc))
 	for range 4 {
 		cycle()
 	}
 	after := collectedHeap()
 	growth := int64(after.HeapAlloc) - int64(before.HeapAlloc)
 	t.Logf("100k source records: %d B; four post-warmup cycles: heap delta=%d B, object delta=%d", int64(afterRecords.HeapAlloc)-int64(beforeRecords.HeapAlloc), growth, int64(after.HeapObjects)-int64(before.HeapObjects))
+	for i, record := range discarded {
+		if record.Value() != nil {
+			t.Fatalf("close %d retained a source record", i+1)
+		}
+	}
 	if growth > 2<<20 {
 		t.Fatalf("collected lifecycle heap grew by %d B", growth)
 	}

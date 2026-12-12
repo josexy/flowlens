@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
@@ -190,6 +193,7 @@ type resendCall struct {
 }
 
 type fixture struct {
+	historyBackend *fakeHistoryBackend
 	t              testing.TB
 	backend        *fakeBackend
 	data           *store.Store
@@ -207,11 +211,10 @@ type fixture struct {
 	opened         []uint64
 	exported       []string
 	harRedact      []bool
-	showCategories bool
+	showCategories *ui.Signal[bool]
 	pickedName     string
 	savePath       string
-	// afterBuild, when set, runs at the end of each build of the view.
-	afterBuild func()
+	mount          *ui.Signal[uint64]
 }
 
 func (f *fixture) settle() {
@@ -286,31 +289,25 @@ func newFixtureSized(t testing.TB, entries []*logic.TrafficEntry, width, height 
 		Export: f.exportHost(),
 	}, dispatch, notifier, confirm, nil)
 	f.workspace = workspace
-	view := func(c *ui.Context) {
-		theme := nui.App(c, data.Settings.Theme().Config)
-		dispatch.Begin()
-		ui.Row(c).Fill().Children(func() {
-			ui.Box(c).Width(240).FillHeight().Shrink(0).Children(func() {
-				if f.showCategories {
-					workspace.CategorySidebar(c, theme)
-					return
-				}
-				workspace.Sidebar(c, theme)
+	f.showCategories = ui.NewSignal(false)
+	f.mount = ui.NewSignal(uint64(0))
+	view := func() {
+		theme := apptheme.Begin(func() nui.AppConfig { return data.Settings.Theme().Config })
+		frame := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill))
+		frame.Children(func() {
+			ui.DynamicOn(f.mount.Get, func(_ uint64) {
+				ui.Box().Style(s.Width(240), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+					ui.Show(f.showCategories.Get, func() { workspace.CategorySidebar(theme) }, func() { workspace.Sidebar(theme) })
+				})
+				ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() { workspace.Content(theme) })
 			})
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() { workspace.Content(c, theme) })
 		})
-		notifier.Show(c, theme)
-		nui.ToastViewport(c, theme, nui.ToastViewportOptions{Limit: 3})
-		if confirm.Open() {
-			dispatch.NoteModal()
-		}
-		confirm.Build(c, theme)
-		dispatch.Install(c)
-		if f.afterBuild != nil {
-			f.afterBuild()
-		}
+		notifier.Show(theme)
+		ui.Show(confirm.Open, dispatch.NoteModal)
+		confirm.Build(theme)
+		dispatch.Install(frame)
 	}
-	f.tester = ui.NewTester(view, width, height)
+	f.tester = rendertest.New(t, view, float32(width), float32(height))
 	f.tester.SetLocale("en")
 	t.Cleanup(rt.Close)
 	data.Proxy.Initialize(&proxyservice.Events{})
@@ -437,7 +434,7 @@ func TestFilterTabsNarrowRows(t *testing.T) {
 
 func TestSearchNarrowsRowsAndKeepsTotal(t *testing.T) {
 	f := newFixture(t, entry(1, "a.test"), entry(2, "b.test"))
-	f.data.Filter.SearchText = "b.test"
+	f.data.Filter.SetSearch("b.test")
 	f.settle()
 	f.requireNoText("a.test")
 	f.requireText("b.test")
@@ -563,7 +560,7 @@ func TestInvalidPortIsRejectedAndSavedPortUnchanged(t *testing.T) {
 	saved := f.data.Settings.Current.ProxyConfig.Port
 	f.click("Proxy port: 8080")
 	f.requireText("Port")
-	f.workspace.toolbar.portValue = nui.Set[float64](70000)
+	f.workspace.toolbar.portValue.Set(nui.Set[float64](70000))
 	f.settle()
 	f.requireText("Enter a port between 1 and 65535")
 	if err := f.tester.Click("Save"); err == nil {
@@ -577,13 +574,13 @@ func TestInvalidPortIsRejectedAndSavedPortUnchanged(t *testing.T) {
 func TestValidPortSaves(t *testing.T) {
 	f := newFixture(t)
 	f.click("Proxy port: 8080")
-	f.workspace.toolbar.portValue = nui.Set[float64](9090)
+	f.workspace.toolbar.portValue.Set(nui.Set[float64](9090))
 	f.settle()
 	f.click("Save")
 	if f.data.Settings.Current.ProxyConfig.Port != 9090 {
 		t.Fatalf("port %d", f.data.Settings.Current.ProxyConfig.Port)
 	}
-	if f.workspace.toolbar.portOpen {
+	if f.workspace.toolbar.portOpen.Peek() {
 		t.Fatal("popover should close")
 	}
 }
@@ -637,7 +634,7 @@ func TestDNSValidationBounds(t *testing.T) {
 func TestDNSInvalidDurationKeepsConfiguration(t *testing.T) {
 	f := newFixture(t)
 	f.click("DNS Cache")
-	f.workspace.toolbar.dnsTTL = nui.Set[float64](4000)
+	f.workspace.toolbar.dnsTTL.Set(nui.Set[float64](4000))
 	f.settle()
 	f.requireText("3600")
 	if err := f.tester.Click("Apply"); err == nil {
@@ -651,8 +648,8 @@ func TestDNSInvalidDurationKeepsConfiguration(t *testing.T) {
 func TestDNSApplyAndClear(t *testing.T) {
 	f := newFixture(t)
 	f.click("DNS Cache")
-	f.workspace.toolbar.dnsEnabled = true
-	f.workspace.toolbar.dnsTTL = nui.Set[float64](120)
+	f.workspace.toolbar.dnsEnabled.Set(true)
+	f.workspace.toolbar.dnsTTL.Set(nui.Set[float64](120))
 	f.settle()
 	f.click("Clear cache")
 	if f.backend.dnsClear != 1 {
@@ -667,7 +664,8 @@ func TestDNSApplyAndClear(t *testing.T) {
 
 func TestSystemProxyAbsentWhenUnsupported(t *testing.T) {
 	f := newFixture(t)
-	f.data.Proxy.SystemProxy = proxyservice.SystemProxyStatus{Supported: false}
+	f.backend.system = proxyservice.SystemProxyStatus{Supported: false}
+	f.data.Proxy.Initialize(&proxyservice.Events{})
 	f.settle()
 	if _, ok := f.tester.Find("System proxy: off"); ok {
 		t.Fatal("control shown on Linux")
@@ -676,7 +674,8 @@ func TestSystemProxyAbsentWhenUnsupported(t *testing.T) {
 
 func TestSystemProxyDisabledForUnsupportedMode(t *testing.T) {
 	f := newFixture(t)
-	f.data.Proxy.SystemProxy = proxyservice.SystemProxyStatus{Supported: true, ModeSupported: false}
+	f.backend.system = proxyservice.SystemProxyStatus{Supported: true, ModeSupported: false}
+	f.data.Proxy.Initialize(&proxyservice.Events{})
 	f.settle()
 	label := "System proxy is not supported for HTTP mode on this platform"
 	f.requireTextLabel(label)
@@ -704,25 +703,25 @@ func TestSortCycleAndIncompleteValues(t *testing.T) {
 	table := f.workspace.Table
 	// Column minimum widths can exceed the viewport, so later columns are
 	// reached through the table's native horizontal scrolling.
-	f.tester.Scroll(700, 150, 400, 0)
+	f.tester.Scroll(ui.Point{X: 700, Y: 150}, 400, 0)
 	f.settle()
 	f.click("Duration")
-	if table.state.Sort.Column != "duration" || table.state.Sort.Descending {
-		t.Fatalf("first click %+v", table.state.Sort)
+	if table.sort.Peek().Column != "duration" || table.sort.Peek().Descending {
+		t.Fatalf("first click %+v", table.sort.Peek())
 	}
 	if got := rowIDs(table); !slices.Equal(got, []uint64{2, 1, 3}) {
 		t.Fatal(got)
 	}
 	f.click("Duration")
-	if !table.state.Sort.Descending {
-		t.Fatalf("second click %+v", table.state.Sort)
+	if !table.sort.Peek().Descending {
+		t.Fatalf("second click %+v", table.sort.Peek())
 	}
 	if got := rowIDs(table); !slices.Equal(got, []uint64{2, 1, 3}) {
 		t.Fatal(got)
 	}
 	f.click("Duration")
-	if table.state.Sort.Column != "" {
-		t.Fatalf("third click %+v", table.state.Sort)
+	if table.sort.Peek().Column != "" {
+		t.Fatalf("third click %+v", table.sort.Peek())
 	}
 	if got := rowIDs(table); !slices.Equal(got, []uint64{1, 2, 3}) {
 		t.Fatal(got)
@@ -741,7 +740,7 @@ func TestHidingColumnsPersistsAndClearsItsSort(t *testing.T) {
 	f := newFixture(t, entry(1, "a.test"))
 	table := f.workspace.Table
 	f.click("Host")
-	if table.state.Sort.Column != "host" {
+	if table.sort.Peek().Column != "host" {
 		t.Fatal("sort")
 	}
 	if !f.data.Settings.SetTrafficColumnVisible(logic.ColumnHost, false, nil) {
@@ -749,8 +748,8 @@ func TestHidingColumnsPersistsAndClearsItsSort(t *testing.T) {
 	}
 	f.settle()
 	f.requireNoText("a.test")
-	if table.state.Sort.Column != "" {
-		t.Fatalf("sort stayed on a hidden column: %+v", table.state.Sort)
+	if table.sort.Peek().Column != "" {
+		t.Fatalf("sort stayed on a hidden column: %+v", table.sort.Peek())
 	}
 	snapshot, err := f.service.Snapshot()
 	if err != nil || !slices.Contains(snapshot.TrafficTableConfig.HiddenColumns, "host") {
@@ -761,10 +760,10 @@ func TestHidingColumnsPersistsAndClearsItsSort(t *testing.T) {
 func TestColumnLayoutPersists(t *testing.T) {
 	f := newFixture(t, entry(1, "a.test"))
 	table := f.workspace.Table
-	order := slices.Clone(table.state.List.Columns.Order)
+	order := slices.Clone(table.layout.Peek().Order)
 	order[0], order[1] = order[1], order[0]
-	table.state.List.Columns.Order = order
-	table.state.List.Columns.Widths = map[string]float32{"host": 333}
+	table.layout.Set(ui.TableLayout{Order: order, Widths: table.layout.Peek().Widths})
+	table.layout.Set(ui.TableLayout{Widths: map[string]float32{"host": 333}, Order: table.layout.Peek().Order})
 	f.settle()
 	snapshot, err := f.service.Snapshot()
 	if err != nil {
@@ -776,8 +775,8 @@ func TestColumnLayoutPersists(t *testing.T) {
 	}
 	restored := NewTable(table.source, table.deps)
 	restored.loadLayout()
-	if restored.state.List.Columns.Order[0] != "method" || restored.state.List.Columns.Widths["host"] != 333 {
-		t.Fatalf("%+v", restored.state.List.Columns)
+	if restored.layout.Peek().Order[0] != "method" || restored.layout.Peek().Widths["host"] != 333 {
+		t.Fatalf("%+v", restored.layout.Peek())
 	}
 }
 
@@ -802,9 +801,12 @@ func TestHeaderMenuHidesColumn(t *testing.T) {
 // clickRow clicks the row of host with mods.
 func (f *fixture) clickRow(mods ui.Modifiers, host string) {
 	f.t.Helper()
-	if err := f.tester.ClickWith(mods, host); err != nil {
-		f.t.Fatalf("click %q: %v", host, err)
+	rect, ok := f.tester.Find(host)
+	if !ok {
+		f.t.Fatalf("no host %s", host)
 	}
+	f.tester.Press(rect.Center(), mods)
+	f.tester.Release(rect.Center())
 	f.settle()
 }
 
@@ -836,6 +838,16 @@ func TestClickSelectsWithoutOpeningDetails(t *testing.T) {
 	f := newFixture(t, manyEntries(3)...)
 	f.clickRow(0, "host2.test")
 	f.requireSelection([]uint64{2}, 2, false)
+}
+
+func (f *fixture) doubleClickRow(host string) {
+	f.t.Helper()
+	rect, ok := f.tester.Find(host)
+	if !ok {
+		f.t.Fatalf("missing %s", host)
+	}
+	f.tester.ClickCount(rect.Center(), 2)
+	f.settle()
 }
 
 func (f *fixture) openDetails(host string) {
@@ -909,16 +921,16 @@ func TestKeyboardSelectionLeavesDetailsAsTheyWere(t *testing.T) {
 func TestClickAfterTheTableScrollsUnderAStillPointer(t *testing.T) {
 	f := newFixture(t, manyEntries(200)...)
 	table := f.workspace.Table
-	table.state.List.ScrollTo(0, ui.Start)
+	table.list.ScrollTo(0, s.Start)
 	f.settle()
 	row, ok := f.tester.Find("host5.test")
 	if !ok {
 		t.Fatal("row 5")
 	}
 	x, y := row.X+row.W/2, row.Y+row.H/2
-	f.tester.Move(x, y)
+	f.tester.MoveTo(ui.Point{X: x, Y: y})
 	f.settle()
-	table.state.List.ScrollTo(40, ui.Start)
+	table.list.ScrollTo(40, s.Start)
 	f.settle()
 	var under uint64
 	for _, entry := range table.rows {
@@ -930,7 +942,7 @@ func TestClickAfterTheTableScrollsUnderAStillPointer(t *testing.T) {
 	if under == 0 || under == 5 {
 		t.Fatalf("row under the pointer %d", under)
 	}
-	f.tester.ClickAt(x, y)
+	f.tester.ClickAt(ui.Point{X: x, Y: y})
 	f.settle()
 	f.requireSelection([]uint64{under}, under, false)
 }
@@ -954,10 +966,11 @@ func (f *fixture) rowCenter(host string) (x, y float32) {
 
 func TestQuickDragUsesNativeAnchor(t *testing.T) {
 	f := newFixture(t, manyEntries(9)...)
-	f.tester.Press(f.rowCenter("host3.test"))
+	sx, sy := f.rowCenter("host3.test")
+	f.tester.Press(ui.Point{X: sx, Y: sy}, 0)
 	x, y := f.rowCenter("host6.test")
-	f.tester.Move(x, y)
-	f.tester.Release(x, y)
+	f.tester.MoveTo(ui.Point{X: x, Y: y})
+	f.tester.Release(ui.Point{X: x, Y: y})
 	f.settle()
 	f.requireSelection([]uint64{3, 4, 5, 6}, 6, false)
 }
@@ -968,9 +981,9 @@ func TestReleaseOutsideTheTableLeavesTheKeysWorking(t *testing.T) {
 	_, y := f.rowCenter("host4.test")
 	// The table begins where the 240 DIP sidebar ends: the release lands
 	// on the sidebar, short of a drag.
-	f.tester.Press(241, y)
-	f.tester.Move(238, y)
-	f.tester.Release(238, y)
+	f.tester.Press(ui.Point{X: 241, Y: y}, 0)
+	f.tester.MoveTo(ui.Point{X: 238, Y: y})
+	f.tester.Release(ui.Point{X: 238, Y: y})
 	f.settle()
 	f.requireSelection([]uint64{4}, 4, false)
 	f.tester.Key(0, ui.KeyDown)
@@ -981,7 +994,8 @@ func TestReleaseOutsideTheTableLeavesTheKeysWorking(t *testing.T) {
 func TestLosingTheWindowFocusDuringAPressLeavesTheKeysWorking(t *testing.T) {
 	f := newFixture(t, manyEntries(6)...)
 	f.clickRow(0, "host2.test")
-	f.tester.Press(f.rowCenter("host4.test"))
+	sx, sy := f.rowCenter("host4.test")
+	f.tester.Press(ui.Point{X: sx, Y: sy}, 0)
 	f.tester.SetFocused(false)
 	f.tester.SetFocused(true)
 	f.settle()
@@ -999,15 +1013,15 @@ func TestAReleaseAfterAPressElsewhereClicksNoRow(t *testing.T) {
 	f.clickRow(0, "host2.test")
 	// A press on row 4 whose release the table never sees.
 	_, y := f.rowCenter("host4.test")
-	f.tester.Press(241, y)
-	f.tester.Move(238, y)
-	f.tester.Release(238, y)
+	f.tester.Press(ui.Point{X: 241, Y: y}, 0)
+	f.tester.MoveTo(ui.Point{X: 238, Y: y})
+	f.tester.Release(ui.Point{X: 238, Y: y})
 	f.settle()
 	// A press on the sidebar, released over the table.
 	x, ry := f.rowCenter("host5.test")
-	f.tester.Press(100, ry)
-	f.tester.Move(x, ry)
-	f.tester.Release(x, ry)
+	f.tester.Press(ui.Point{X: 100, Y: ry}, 0)
+	f.tester.MoveTo(ui.Point{X: x, Y: ry})
+	f.tester.Release(ui.Point{X: x, Y: ry})
 	f.settle()
 	f.requireSelection([]uint64{4}, 4, false)
 }
@@ -1015,8 +1029,8 @@ func TestAReleaseAfterAPressElsewhereClicksNoRow(t *testing.T) {
 func TestEvictionFocusesTheFirstRowLeftInTableOrder(t *testing.T) {
 	f := newFixture(t, entry(1, "d.test"), entry(2, "b.test"), entry(3, "a.test"), entry(4, "c.test"))
 	table := f.workspace.Table
-	table.state.Sort = ui.SortOrder{Column: string(logic.ColumnHost)}
-	table.lastSort = table.state.Sort
+	table.sort.Set(ui.SortOrder{Column: string(logic.ColumnHost)})
+
 	f.settle()
 	f.clickRow(0, "d.test")
 	f.clickRow(ui.Cmd, "c.test")
@@ -1087,13 +1101,13 @@ func TestHoldWhileReadingAndShowNew(t *testing.T) {
 	}
 	f := newFixtureSized(t, entries, 1400, 800)
 	table := f.workspace.Table
-	table.state.List.ScrollTo(100, ui.Start)
+	table.list.ScrollTo(100, s.Start)
 	f.settle()
 	f.settle()
 	if !f.data.Traffic.LiveEvictionPaused() {
 		t.Fatal("scrolling away should hold the window")
 	}
-	first, _ := table.state.List.Visible()
+	first, _ := table.list.Visible()
 	if first < 90 {
 		t.Fatalf("first %d", first)
 	}
@@ -1101,7 +1115,7 @@ func TestHoldWhileReadingAndShowNew(t *testing.T) {
 	if f.data.Traffic.PendingLiveEntryCount() != 1 {
 		t.Fatalf("queued %d", f.data.Traffic.PendingLiveEntryCount())
 	}
-	now, _ := table.state.List.Visible()
+	now, _ := table.list.Visible()
 	if now != first {
 		t.Fatalf("view moved from %d to %d", first, now)
 	}
@@ -1219,8 +1233,8 @@ func TestDeleteSingleAndMultiple(t *testing.T) {
 		t.Fatal(f.backend.deleted)
 	}
 	table := f.workspace.Table
-	table.state.Selection.Add(2)
-	table.state.Selection.Add(3)
+	table.selection.Add(2)
+	table.selection.Add(3)
 	f.settle()
 	openRowMenu(t, f, "b.test")
 	f.choose("Delete")
@@ -1277,23 +1291,23 @@ func TestResendNTimesBounds(t *testing.T) {
 	openRowMenu(t, f, "a.test")
 	f.choose("Resend", "Resend N Times")
 	dialog := &f.workspace.Table.resend
-	if !dialog.open {
+	if !dialog.open.Peek() {
 		t.Fatal("not open")
 	}
-	dialog.count = nui.Set[float64](1001)
+	dialog.count.Set(nui.Set[float64](1001))
 	f.settle()
 	_ = f.tester.Click(resendConfirmLabel())
 	f.settle()
 	if len(f.resends) != 0 {
 		t.Fatal("over limit sent")
 	}
-	dialog.count = nui.Set[float64](7)
+	dialog.count.Set(nui.Set[float64](7))
 	f.settle()
 	if err := dialog.startLabelClick(f); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.resends) != 1 || f.resends[0].config.Count != 7 || dialog.open {
-		t.Fatalf("%+v open=%v", f.resends, dialog.open)
+	if len(f.resends) != 1 || f.resends[0].config.Count != 7 || dialog.open.Peek() {
+		t.Fatalf("%+v open=%v", f.resends, dialog.open.Peek())
 	}
 }
 
@@ -1324,14 +1338,14 @@ func TestResendStopKeepsDialog(t *testing.T) {
 	}
 	f.window.Drain()
 	f.tester.Frame()
-	if !dialog.sending {
+	if !dialog.sending.Peek() {
 		t.Fatal("should be sending")
 	}
 	if err := f.tester.Click(locales.CommonStop()); err != nil {
 		t.Fatal(err)
 	}
 	f.settle()
-	if dialog.sending || !dialog.cancelled || !dialog.open {
+	if dialog.sending.Peek() || !dialog.cancelled.Peek() || !dialog.open.Peek() {
 		t.Fatalf("%+v", dialog)
 	}
 }
@@ -1344,7 +1358,7 @@ func TestEditLimit(t *testing.T) {
 	f := newFixtureSized(t, entries, 1400, 800)
 	table := f.workspace.Table
 	for _, item := range entries {
-		table.state.Selection.Add(item.ID)
+		table.selection.Add(item.ID)
 	}
 	f.settle()
 	openRowMenu(t, f, "/p51")
@@ -1353,7 +1367,7 @@ func TestEditLimit(t *testing.T) {
 		t.Fatalf("%v", f.opened)
 	}
 	f.requireText("50")
-	table.state.Selection.Remove(1)
+	table.selection.Delete(1)
 	f.settle()
 	openRowMenu(t, f, "/p51")
 	f.choose("Edit")
@@ -1449,7 +1463,7 @@ func TestSessionAlias(t *testing.T) {
 	f.workspace.ShowAliasDialog()
 	f.settle()
 	f.requireText("Rename")
-	f.workspace.alias.draft = "  my session "
+	f.workspace.alias.draft.Set("  my session ")
 	f.settle()
 	f.click("Save")
 	if f.backend.alias != "my session" || f.data.Proxy.Status.CaptureAlias != "my session" {
@@ -1497,7 +1511,7 @@ func TestSidebarRestartAndAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.choose("Rename")
-	if !f.workspace.alias.open {
+	if !f.workspace.alias.open.Peek() {
 		t.Fatal("alias dialog should open")
 	}
 	f.requireText("Rename")
@@ -1535,16 +1549,16 @@ func (f *fixture) drag(from, to string, during func()) {
 		f.t.Fatalf("row %s", to)
 	}
 	x, y := start.X+start.W/2, start.Y+start.H/2
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
-	f.tester.Move(x, y+8)
+	f.tester.MoveTo(ui.Point{X: x, Y: y + 8})
 	f.tester.Frame()
 	if during != nil {
 		during()
 	}
-	f.tester.Move(end.X+end.W/2, end.Y+end.H/2)
+	f.tester.MoveTo(ui.Point{X: end.X + end.W/2, Y: end.Y + end.H/2})
 	f.tester.Frame()
-	f.tester.Release(end.X+end.W/2, end.Y+end.H/2)
+	f.tester.Release(ui.Point{X: end.X + end.W/2, Y: end.Y + end.H/2})
 	f.settle()
 }
 
@@ -1559,10 +1573,10 @@ func TestDragSelectsRangeOfRows(t *testing.T) {
 func TestDragNearTheEdgeScrollsAndExtends(t *testing.T) {
 	f := newFixture(t, manyEntries(200)...)
 	table := f.workspace.Table
-	table.state.List.ScrollTo(0, ui.Start)
+	table.list.ScrollTo(0, s.Start)
 	f.settle()
 	f.clickRow(0, "host1.test")
-	first, last := table.state.List.Visible()
+	first, last := table.list.Visible()
 	if first != 0 {
 		t.Fatalf("first %d", first)
 	}
@@ -1571,18 +1585,18 @@ func TestDragNearTheEdgeScrollsAndExtends(t *testing.T) {
 		t.Fatalf("row %d", last-2)
 	}
 	x, y := row.X+row.W/2, row.Y+row.H/2
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
-	f.tester.Move(x, y+10)
+	f.tester.MoveTo(ui.Point{X: x, Y: y + 10})
 	f.tester.Frame()
-	f.tester.Move(x, 790)
+	f.tester.MoveTo(ui.Point{X: x, Y: 790})
 	for range 30 {
 		f.tester.Advance(16 * time.Millisecond)
 		f.tester.Frame()
 	}
-	f.tester.Release(x, 790)
+	f.tester.Release(ui.Point{X: x, Y: 790})
 	f.settle()
-	if now, _ := table.state.List.Visible(); now == 0 {
+	if now, _ := table.list.Visible(); now == 0 {
 		t.Fatal("the table did not scroll")
 	}
 	ids := selectedIDs(table)
@@ -1597,7 +1611,7 @@ func TestDragNearTheEdgeScrollsAndExtends(t *testing.T) {
 func TestDraggingAHeaderReordersAndSaves(t *testing.T) {
 	f := newFixture(t, entry(1, "a.test"))
 	// A flex fill is a layout detail, never a persisted/reorderable column.
-	f.workspace.Table.state.List.Columns.Widths = map[string]float32{"path": 150}
+	f.workspace.Table.layout.Set(ui.TableLayout{Widths: map[string]float32{"path": 150}, Order: f.workspace.Table.layout.Peek().Order})
 	f.settle()
 	method, ok := f.tester.Find("Method")
 	if !ok {
@@ -1608,15 +1622,15 @@ func TestDraggingAHeaderReordersAndSaves(t *testing.T) {
 		t.Fatal("host header")
 	}
 	y := method.Y + method.H/2
-	f.tester.Press(method.X+method.W/2, y)
+	f.tester.Press(ui.Point{X: method.X + method.W/2, Y: y}, 0)
 	f.tester.Frame()
 	for x := method.X + method.W/2; x < host.X+host.W+40; x += 20 {
-		f.tester.Move(x, y)
+		f.tester.MoveTo(ui.Point{X: x, Y: y})
 		f.tester.Frame()
 	}
-	f.tester.Release(host.X+host.W+40, y)
+	f.tester.Release(ui.Point{X: host.X + host.W + 40, Y: y})
 	f.settle()
-	order := f.workspace.Table.state.List.Columns.Order
+	order := f.workspace.Table.layout.Peek().Order
 	if slices.Index(order, "method") < slices.Index(order, "host") {
 		t.Fatalf("order %v", order)
 	}
@@ -1635,7 +1649,7 @@ func TestDraggingAHeaderReordersAndSaves(t *testing.T) {
 
 func TestDetailPanelOpensBesideTheTable(t *testing.T) {
 	f := newFixture(t, entry(1, "a.test"))
-	f.workspace.Detail = func(c *ui.Context, _ nui.Theme) { ui.Text(c, "detail-content") }
+	f.workspace.Detail = func(_ nui.Theme) { ui.Text("detail-content") }
 	f.settle()
 	f.requireNoText("detail-content")
 	f.click("a.test")
@@ -1773,7 +1787,7 @@ func TestSidebarAndWorkspaceTabsStayTogether(t *testing.T) {
 func TestRequestTabReplacesTrafficContent(t *testing.T) {
 	f := newFixture(t, entry(1, "live.test"))
 	shown := false
-	f.workspace.RequestTab = func(c *ui.Context, theme nui.Theme, tab *logic.WorkspaceTab) { shown = tab.HTTP != nil }
+	f.workspace.RequestTab = func(theme nui.Theme, tab *logic.WorkspaceTab) { shown = tab.HTTP != nil }
 	key := f.data.Workspace.CreateHTTPRequestTab(logic.DraftNew, nil)
 	f.settle()
 	if !shown || f.tester.HasText("live.test") {
@@ -1833,7 +1847,7 @@ func TestHARImportFromDropOpensResult(t *testing.T) {
 	if !ok {
 		t.Fatal("row")
 	}
-	if !f.tester.DropFiles(rect.X, rect.Y, "/tmp/a.har") {
+	if !f.tester.DropFiles(ui.Point{X: rect.X, Y: rect.Y}, "/tmp/a.har") {
 		t.Fatal("drop not taken")
 	}
 	f.settle()
@@ -1895,7 +1909,7 @@ func TestExportDialogCancelDoesNothing(t *testing.T) {
 	f.workspace.exporter.Host.PickSavePath = func(string, string, string) (string, error) { return " ", nil }
 	f.workspace.exporter.Export(logic.ExportHAR, ExportOptions{})
 	f.settle()
-	if len(f.exported) != 0 || f.workspace.exporter.Exporting {
+	if len(f.exported) != 0 || f.workspace.exporter.Busy() {
 		t.Fatal(f.exported)
 	}
 }
@@ -1931,7 +1945,7 @@ func categoryFixture(t *testing.T) *fixture {
 	cdn.URL, cdn.Path = "http://cdn.test/assets/app.js", "/assets/app.js"
 	f := newFixture(t, api, cdn)
 	f.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.settle()
 	return f
 }
@@ -1956,7 +1970,7 @@ func TestCategoryTreeListsAndFilters(t *testing.T) {
 
 func TestCategorySearchAndSections(t *testing.T) {
 	f := categoryFixture(t)
-	f.workspace.category.search = "cdn"
+	f.workspace.category.search.Set("cdn")
 	f.settle()
 	labels := []string{}
 	hosts, _ := f.workspace.category.facets(f.data.Filter)
@@ -1966,13 +1980,13 @@ func TestCategorySearchAndSections(t *testing.T) {
 	if !slices.Equal(labels, []string{"cdn.test"}) {
 		t.Fatal(labels)
 	}
-	f.workspace.category.search = "no such thing"
+	f.workspace.category.search.Set("no such thing")
 	f.settle()
 	f.requireText(locales.CategoryEmptyFiltered())
-	f.workspace.category.search = ""
+	f.workspace.category.search.Set("")
 	f.settle()
 	f.click(locales.CategoryHost())
-	if slices.Contains(f.workspace.category.sections, sectionHost) {
+	if slices.Contains(f.workspace.category.sections.Peek(), sectionHost) {
 		t.Fatal("collapse")
 	}
 }
@@ -2007,7 +2021,7 @@ func TestCategoryStructureFollowsSelections(t *testing.T) {
 			} else {
 				f = newFixture(t, entries...)
 			}
-			f.showCategories = true
+			f.showCategories.Set(true)
 			f.settle()
 
 			for _, step := range []struct {
@@ -2045,7 +2059,7 @@ func TestClosingHistoryTabReleasesTheHistory(t *testing.T) {
 	f.click("session one")
 	opened := released
 	f.requireText("saved.test")
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.settle()
 	view := &f.workspace.category
 	if len(f.workspace.HistoryTable.rows) != 2 || view.context != "history:k1" || view.entryCount != 2 || len(view.roots) == 0 {
@@ -2061,7 +2075,7 @@ func TestClosingHistoryTabReleasesTheHistory(t *testing.T) {
 	if history.Traffic.Key != "" || history.Traffic.Entries != nil || len(history.Filter.Base()) != 0 {
 		t.Fatalf("closed history kept its entries: key %q entries %d", history.Traffic.Key, len(history.Traffic.Entries))
 	}
-	if rows := f.workspace.HistoryTable.rows; len(rows) != 0 || f.workspace.HistoryTable.state.Len() != 0 {
+	if rows := f.workspace.HistoryTable.rows; len(rows) != 0 || len(f.workspace.HistoryTable.items.Peek()) != 0 {
 		t.Fatalf("history table kept %d rows", len(rows))
 	}
 	for _, root := range view.roots {
@@ -2075,7 +2089,7 @@ func TestClosingHistoryTabReleasesTheHistory(t *testing.T) {
 	f.requireText("live.test")
 	rendertest.ShootThemes(t, f.tester, "history-closed", f.setDark)
 
-	f.showCategories = false
+	f.showCategories.Set(false)
 	f.settle()
 	f.click("session one")
 	f.requireText("saved.test")

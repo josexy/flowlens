@@ -98,11 +98,13 @@ func (d *utf8StreamDecoder) decode(chunk []byte) string {
 // ascending ID order. Newer events and backend snapshots are reconciled by
 // revision, and a lost event leads to recovery from a backend snapshot.
 type TrafficStore struct {
-	detailChanges changes
-	rt            Runtime
-	backend       TrafficBackend
-	clock         Clock
-	router        *EventRouter
+	trafficChanges
+	pendingChanges, statisticsChanges changes
+	detailChanges                     changes
+	rt                                Runtime
+	backend                           TrafficBackend
+	clock                             Clock
+	router                            *EventRouter
 
 	// Entries is in ascending ID order. Treat it as read-only.
 	Entries []*logic.TrafficEntry
@@ -185,7 +187,10 @@ func NewTrafficStore(rt Runtime, backend TrafficBackend, router *EventRouter, cl
 }
 
 // PendingLiveEntryCount returns how many new requests wait while reading.
-func (s *TrafficStore) PendingLiveEntryCount() int { return s.pausedEntries.Len() }
+func (s *TrafficStore) PendingLiveEntryCount() int {
+	s.pendingChanges.Observe()
+	return s.pausedEntries.Len()
+}
 
 // LiveEvictionPaused reports whether the window is held for reading.
 func (s *TrafficStore) LiveEvictionPaused() bool { return s.paused }
@@ -202,7 +207,28 @@ func (s *TrafficStore) setBodyView(view *proxyservice.TrafficBodyView) {
 	s.BodyViewVersion++
 }
 
-func (s *TrafficStore) entriesChanged() { s.EntriesVersion++ }
+// trafficChanges separates batch delivery from selection and presentation.
+// An installation may reuse all the numeric IDs of the previous source.
+type trafficChanges struct {
+	entries, marks, focus, counts changes
+	sourceEpoch                   uint64
+}
+
+func (t *trafficChanges) ObserveEntries() uint64 { return t.entries.Observe() }
+func (t *trafficChanges) ObserveMarks() uint64   { return t.marks.Observe() }
+func (t *trafficChanges) ObserveFocus() uint64   { return t.focus.Observe() }
+func (t *trafficChanges) ObserveCounts() uint64  { return t.counts.Observe() }
+func (t *trafficChanges) Generation() uint64     { return t.sourceEpoch }
+
+func (s *TrafficStore) ObserveStatistics() uint64 { return s.statisticsChanges.Observe() }
+func (s *TrafficStore) SetSelectedCount(n int) {
+	if s.SelectedCount != n {
+		s.SelectedCount = n
+		s.counts.publish()
+	}
+}
+
+func (s *TrafficStore) entriesChanged() { s.EntriesVersion++; s.entries.publish() }
 
 // syncDetail reacts to a change of the selected entry, the detail panel, or
 // whether the capture is on screen.
@@ -576,6 +602,11 @@ func (s *TrafficStore) handleLiveUpdate(update proxyservice.TrafficLiveUpdate) {
 
 // ResetState empties the store, as when a new capture session starts.
 func (s *TrafficStore) ResetState() {
+	s.sourceEpoch++
+	defer s.statisticsChanges.publish()
+	defer s.pendingChanges.publish()
+	defer s.counts.publish()
+	defer s.focus.publish()
 	s.rt.Jobs.Cancel(jobTrafficStatistics)
 	s.recoveryEpoch++
 	s.resyncRequested = false
@@ -628,6 +659,7 @@ func (s *TrafficStore) updateStatistics() {
 	}, func(statistics proxyservice.TrafficStatistics, err error) {
 		if err == nil {
 			s.Statistics = statistics
+			s.statisticsChanges.publish()
 		}
 	})
 }
@@ -796,6 +828,7 @@ func (s *TrafficStore) mergeRecoveredSnapshot(snapshot normalizedSnapshot) {
 			queued[entry.ID] = entry
 		}
 		s.pausedEntries.Clear()
+		s.pendingChanges.publish()
 		merged := make([]*logic.TrafficEntry, 0, len(queued))
 		for _, entry := range queued {
 			merged = append(merged, entry)
@@ -1119,6 +1152,7 @@ func (s *TrafficStore) queuePaused(entry *logic.TrafficEntry) {
 	if current, ok := s.pausedEntries.Get(entry.ID); ok && current.Revision > entry.Revision {
 		return
 	}
+	defer s.pendingChanges.publish()
 	if evicted := setBoundedEntry(s.pausedEntries, entry); evicted != nil {
 		s.advanceEviction(evicted.ID)
 	}
@@ -1130,6 +1164,7 @@ func (s *TrafficStore) PauseLiveEviction() { s.paused = true }
 // ResumeLiveEviction releases the window and applies the queued requests.
 func (s *TrafficStore) ResumeLiveEviction() {
 	s.paused = false
+	defer s.pendingChanges.publish()
 	queued := s.pausedEntries.Values()
 	s.pausedEntries.Clear()
 	s.applyBatch(queued)
@@ -1145,6 +1180,7 @@ func (s *TrafficStore) Delete(ids []uint64) {
 	if len(idSet) == 0 {
 		return
 	}
+	defer s.pendingChanges.publish()
 	recoverAfter := s.resyncRequested || s.resyncInFlight
 	s.recoveryEpoch++
 	backendIDs := make([]uint64, 0, len(idSet))
@@ -1190,6 +1226,7 @@ func (s *TrafficStore) Delete(ids []uint64) {
 
 // SetHighlight colors a row; an empty color removes the highlight.
 func (s *TrafficStore) SetHighlight(id uint64, color string) {
+	defer s.marks.publish()
 	if color != "" {
 		s.Highlights[id] = color
 		return
@@ -1198,10 +1235,10 @@ func (s *TrafficStore) SetHighlight(id uint64, color string) {
 }
 
 // FocusEntry asks the table to reveal an entry.
-func (s *TrafficStore) FocusEntry(id uint64) { s.PendingFocusID = id }
+func (s *TrafficStore) FocusEntry(id uint64) { s.PendingFocusID = id; s.focus.publish() }
 
 // ClearPendingFocus forgets a focus request.
-func (s *TrafficStore) ClearPendingFocus() { s.PendingFocusID = 0 }
+func (s *TrafficStore) ClearPendingFocus() { s.PendingFocusID = 0; s.focus.publish() }
 
 func (s *TrafficStore) releaseListeners() {
 	for _, off := range s.offs {

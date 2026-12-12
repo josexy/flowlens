@@ -76,10 +76,11 @@ History scans skip unused headers, trailers, certificates, and TLS fields. Detai
 ## Application-Owned UI Resources
 
 - **App icon:** `widgets.AppIcon` shares one bitmap decoded at 256 pixels; title bars and Software Update draw it at 18 and 48 DIPs. GPU textures are per window.
-- **Traffic table:** `widgets.Table` binds `nui.KeyedTableState[*logic.TrafficEntry, uint64]` with `SetBorrowedRows`. Nuxt keeps the borrowed rows, one ordered-ID snapshot, and the selection, and compacts selection storage after a clear or shrink. Other tables use Nuxt's copied, string-keyed API.
-- **Cells:** Each built traffic cell keeps one decoration container for backgrounds, markers, and hit testing. `BuildCell` passes it only during the callback, and drawing callbacks keep visual values, never elements.
-- **Labels:** Cell text is cut to 256 UTF-8 bytes, including the ellipsis, without splitting runes. Search, sorting, copy, inspection, and export use full values. Visual clipping alone does not bound text shaping.
-- **Choices and menus:** `widgets.SelectState` resubmits options only when its key, usually the locale, changes. Menu revisions must cover the items and the targets their callbacks capture. Context menus build items when opened; dropdowns also build them while closed.
+- **Traffic table** — `capture.Table` sorts a borrowed result, then publishes a new immutable sequence of numeric IDs with their positions only for a new order or membership. `widgets.Table` lends MyGo the app's active ID, selected set, column layout and sort signals through `nui.Table`. The native list keeps missing selection keys until FlowLens prunes them. A bulk shrink replaces the set contents and releases old map capacity.
+- **Cells** — Mounted cells of a row share a single signal pointing at the record for its ID and position. Their final cleanup removes that row's signal. Replacing the record with the same ID updates the visible values without submitting the list again. The process icon cache holds at most 256 bitmaps, with subscriptions scoped to mounted consumers.
+- **Labels** — Traffic cells shape at most 256 UTF-8 bytes including the ellipsis, without splitting runes. Search, sort, copy, inspection and export use the full value.
+- **Choices and menus** — Inputs own their selected values separately from the available choices. A context menu computes its items only while open. Dropdowns may prepare choices while closed. Unmounting releases the anchor. A source replacement dismisses row actions, and deferred commands recheck the source and records before use.
+- **Viewer memory** — The hex viewer keeps the original bytes plus the visible rows and bounded overscan. A large logical offset does not require a per-row ID array. Closing or replacing a document releases obsolete viewers even when their tab is hidden.
 
 ### Live and Snapshot Policies
 
@@ -94,9 +95,11 @@ Every filter and sort result is borrowed until the next refresh or release. Back
 
 ## Sidebar Cache Lifetimes
 
-- **Categories:** Facets are rebuilt when the source, `BaseVersion`, selected hosts/processes, or locale changes; the structure tree follows `Version`; sidebar search only re-filters prepared items. Live capture rebuilds at most every 250 ms, while user actions refresh at once.
-- **Hiding Categories:** Leaving the page or collapsing the sidebar releases entries, summaries, tree and listbox state, handles, and menus. Search, filters, expansion, and scroll survive for the same source. Reopening rebuilds once and drops expansion for nodes that no longer exist; a table filter that hides nodes while the sidebar is visible keeps their expansion. Closing or replacing the source clears its navigation, even while hidden.
-- **History list:** A native keyed list builds only visible session rows, so UI cost does not grow with the number of saved sessions (metadata still does). Activation uses native notices, so reordering cannot open a session. The row menu follows its session key and closes when the row scrolls out, is removed, or the sidebar hides.
+- **Categories** — Facets follow the source, `BaseVersion`, selected hosts and processes, and locale. The structure tree follows `Version`. Category search filters the prepared items. Live data changes are coalesced over 250 ms. User edits refresh immediately. The three groups use one outer scroll range, with each native list or tree laying out a bounded viewport.
+- **Hiding Categories** — Leaving the page or collapsing the sidebar releases the derived rows, summaries, tree, menus and pending refresh. The same source keeps search, filters, expansion and scroll position. Reopening prunes invalid expansion keys. A temporary table filter preserves expansion. Closing or replacing the source clears the previous source's navigation even while hidden.
+- **Saved sessions** — The history store owns immutable metadata. The sidebar creates visible rows plus overscan. The keyboard cursor uses the session key independently of which history is installed. A new metadata revision, scrolling away or hiding the sidebar dismisses the menu.
+
+The MyGo window can retain style capacity after releasing records. `TestHistoryMemoryCyclesSettleAfterCollection` reports the first remount separately, then checks four more 100,000-record cycles with two forced collections per heap sample. It checks weak references to discarded records from every cycle. Compare the steady growth with the 2 MiB bound, and profile the first remount independently if it changes.
 
 ## Table and Sidebar Benchmarks
 
@@ -114,12 +117,14 @@ go tool pprof -sample_index=inuse_space -top /tmp/flowlens-profiles/BenchmarkTra
 
 | Benchmark | Measures |
 | --- | --- |
-| `TableStorage` | Table bookkeeping after two GCs, with no UI and the source records kept alive. All, filtered, sorted, and filtered+sorted run separately; selection and shrink-to-two-rows are separate cases. |
-| `TableStress` | Warmed UI heap; the mutable `Patch1` case uses the live policy. |
+| `TableStorage` | Filtering, sorting, row identity and selection storage after two GCs with the source records kept alive. Includes selection clear and shrinking to two rows before native table mount. |
+| `TableStress` | Warmed UI heap above prepared table storage. The mutable `Patch1` case uses the live policy. |
 | `TableLive` | Live updates with selection, sorting, and churn. |
 | `TableLongPathScroll` | Newly visible rows with 64-byte to 64-KiB paths. |
-| `TableViewport` | Built rows/cells, node and state counts, and UI heap at 1160 DIP wide, three heights, and 5k/50k/100k rows. |
+| `TableViewport` | Mounted rows, new cells per frame and UI heap at 1160 DIP wide, three heights and 5k/50k/100k rows. The tester reports cumulative nodes made and binding evaluations before timing. |
 | `HistorySidebar` | UI for 100 and 1000 sessions at 240 × 714 DIP, excluding metadata. |
 | `CategorySidebar` | Derived data and UI for 100k rows, with and without search changes, excluding records. |
+
+A warmed idle frame can create zero rows or cells. Use `mounted-rows` to measure the retained viewport, and `TestVisibleCellBuildsDoNotGrowWithTotalRows` to verify the displayed status changes under repeated patches. The optional `BenchmarkTrafficSetRows` alternates two row positions to measure structural updates including native key validation. Its workload changed in MyGo 1.0.
 
 Compare medians of matched runs. `B/op` is cumulative allocation, not retained or peak memory. Table bookkeeping, selection, UI heap, and source records are separate measurements; do not add whole-process profiles to them. Process-memory claims need real HBIN files and native idle/recovery runs; native acceptance for this work is still open in the [archived change's tasks](../../openspec/changes/archive/2026-11-27-reduce-history-table-retained-memory/tasks.md).

@@ -3,6 +3,12 @@ package capture
 import (
 	"math"
 	"slices"
+	"strconv"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/josexy/flowlens/internal/desktop/widgets"
+	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
+	"github.com/josexy/flowlens/locales"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -14,13 +20,13 @@ import (
 // cellPaddingX is the table's horizontal cell padding, Space(2.5).
 const cellPaddingX float32 = 10
 
-func trafficStripeColor(theme nui.Theme) ui.Color {
+func trafficStripeColor(theme nui.Tokens) s.Color {
 	return theme.Accented.Alpha(0.4)
 }
 
 // headerBackground is the header band's color, and its color under the
 // pointer.
-func headerBackground(theme nui.Theme, hovered bool) ui.Color {
+func headerBackground(theme nui.Tokens, hovered bool) s.Color {
 	if hovered {
 		return theme.Accented
 	}
@@ -29,31 +35,44 @@ func headerBackground(theme nui.Theme, hovered bool) ui.Color {
 
 // headerCell draws the traffic header's band, title, and sort arrow. The
 // overlay lets input through to MyGo's sorting, moving, and resizing controls.
-func (t *Table) headerCell(c *ui.Context, theme nui.Theme, visible []columnDefinition) func(cell ui.Element, col int) {
+func (t *Table) headerCell(theme nui.Theme, visible []columnDefinition) func(ui.Element, int) {
 	return func(cell ui.Element, col int) {
-		if col == len(visible) {
-			cell.Background(headerBackground(theme, false)).Role(ui.RoleNone)
-			return
-		}
-		if col < 0 || col >= len(visible) {
+		open := ui.NewSignal(false)
+		cell.OnMenuPress(func(ui.Point) { t.menuTarget = tableMenuTarget{header: true} })
+		ui.Watch(open.Get, func(on, was bool) {
+			if on || was {
+				t.headerOpen.Set(on)
+			}
+		})
+		ui.OnCleanup(func() {
+			if open.Peek() {
+				t.headerOpen.Set(false)
+			}
+		})
+		widgets.ContextMenu(theme, cell, open, t.columnMenuItems, func() nui.MenuOptions { return nui.MenuOptions{Label: locales.TrafficColumns()} })
+		background := s.Background(func() s.Color { return headerBackground(theme.Get(), false) })
+		if col >= len(visible) {
+			cell.Style(background).Role(ui.RoleNone)
 			return
 		}
 		column := visible[col]
-		bounds := cell.Bounds()
-		if bounds.H > 0 {
-			t.headerBottom = bounds.Y + bounds.H
-		}
-		overlay := ui.Row(c.Key("header-face")).Absolute().Top(0).Bottom(0).Left(0).Right(0).IgnoreInput(true).
-			AlignItems(ui.Center).PaddingX(cellPaddingX).Background(headerBackground(theme, cell.Hovered()))
-		overlay.Children(func() {
-			ui.Text(c, column.title()).SingleLine().Shrink(1).MinWidth(0).FontSize(desktoptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Text)
-			if t.state.Sort.Column == string(column.key) {
+		hover := ui.NewSignal(false)
+		cell.OnHover(hover.Set)
+		cell.Style(s.Background(func() s.Color { return headerBackground(theme.Get(), hover.Get()) }))
+		ui.Row().Key("header-face").PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Right(1),
+			s.Align(s.Center), s.Padding(0, cellPaddingX), s.Background(func() s.Color { return headerBackground(theme.Get(), hover.Get()) })).Children(func() {
+			ui.Text(column.title).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), desktoptheme.FontSize(14), s.FontWeight(600), s.TextColor(func() s.Color { return theme.Get().Text }))
+			ui.Dynamic(func() {
+				order := t.sort.Get()
+				if order.Column != string(column.key) {
+					return
+				}
 				icon := lucide.ArrowUp()
-				if t.state.Sort.Descending {
+				if order.Descending {
 					icon = lucide.ArrowDown()
 				}
-				ui.Icon(c.Key("sort-arrow"), icon).Size(12, 12).Shrink(0).MarginStart(4).TextColor(theme.Primary).Label("sort-arrow")
-			}
+				ui.Icon(icon).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.MarginStart(4), s.TextColor(func() s.Color { return theme.Get().Primary })).Label("sort-arrow")
+			})
 		})
 	}
 }
@@ -66,7 +85,7 @@ func (t *Table) displayOrder(visible []columnDefinition) []string {
 		shown[string(column.key)] = true
 	}
 	order := make([]string, 0, len(visible))
-	for _, key := range t.state.List.Columns.Order {
+	for _, key := range t.layout.Peek().Order {
 		if shown[key] && !slices.Contains(order, key) {
 			order = append(order, key)
 		}
@@ -82,7 +101,7 @@ func (t *Table) displayOrder(visible []columnDefinition) []string {
 // rowOutlineStyle is copied into a drawing method value. It owns only visual
 // scalars, never a table, record, context, or frame element.
 type rowOutlineStyle struct {
-	outline, marker ui.Color
+	outline, marker s.Color
 	first, last     bool
 }
 
@@ -106,15 +125,15 @@ func (s rowOutlineStyle) paint(p *ui.Painter, r ui.Rect) {
 
 // Badge tones of 1.0.5's badgeToneClass, by status class.
 type badgeTone struct {
-	text       ui.Color
-	background ui.Color // over the panel; Transparent for the control color
+	text       s.Color
+	background s.Color // over the panel; Transparent for the control color
 }
 
 var (
-	toneSuccess = badgeTone{ui.Hex("#16a34a"), ui.RGBA(34, 197, 94, 0.14)}
-	toneInfo    = badgeTone{ui.Hex("#0284c7"), ui.RGBA(14, 165, 233, 0.14)}
-	toneWarning = badgeTone{ui.Hex("#b45309"), ui.RGBA(245, 158, 11, 0.16)}
-	toneError   = badgeTone{ui.Hex("#dc2626"), ui.RGBA(239, 68, 68, 0.14)}
+	toneSuccess = badgeTone{s.Hex("#16a34a"), s.RGBA(34, 197, 94, 0.14)}
+	toneInfo    = badgeTone{s.Hex("#0284c7"), s.RGBA(14, 165, 233, 0.14)}
+	toneWarning = badgeTone{s.Hex("#b45309"), s.RGBA(245, 158, 11, 0.16)}
+	toneError   = badgeTone{s.Hex("#dc2626"), s.RGBA(239, 68, 68, 0.14)}
 )
 
 func statusTone(status int) (badgeTone, bool) {
@@ -139,20 +158,173 @@ func methodTone(method string) badgeTone {
 	return badgeTone{text: color, background: color.Alpha(0.13)}
 }
 
+type badgeValue struct {
+	text string
+	tone badgeTone
+}
+
 // badge draws a pill whose colors are opaque against the panel, so a chosen,
 // inspected, highlighted, or striped row does not change them.
-func badge(c *ui.Context, theme nui.Theme, text string, tone badgeTone) ui.Element {
-	background, color := theme.Elevated, tone.text
-	if tone.background != ui.Transparent {
-		background = tone.background.Over(theme.Background)
+func badge(theme nui.Theme, read func() badgeValue) ui.Element {
+	background := func() s.Color {
+		tk := theme.Get()
+		tone := read().tone
+		if tone.background != s.Transparent {
+			return tone.background.Over(tk.Background)
+		}
+		return tk.Elevated
 	}
-	if color == ui.Transparent {
-		color = theme.Muted
+	color := func() s.Color {
+		tone := read().tone
+		if tone.text != s.Transparent {
+			return tone.text
+		}
+		return theme.Get().Muted
 	}
-	pill := ui.Box(c).Shrink(0).PaddingX(8).MinWidth(36).MinHeight(20).Radius(10).Center().
-		Background(background).Border(1, color.Alpha(0.1).Over(background))
+	pill := ui.Box().Style(s.NoShrink(true), s.Padding(0, 8), s.MinWidth(36), s.MinHeight(20), s.Radius(10), s.Align(s.Center), s.Justify(s.Center),
+		s.Background(background), s.BorderWidth(1), s.BorderColor(func() s.Color { return color().Alpha(0.1).Over(background()) }))
 	pill.Children(func() {
-		ui.Text(c, logic.TrafficCellPreview(text)).SingleLine().FontSize(desktoptheme.TextSize(c, 12)).Bold().TextColor(color)
+		ui.Text(func() string { return read().text }).Style(s.SingleLine(true), desktoptheme.FontSize(12), s.FontWeight(700), s.TextColor(color))
 	})
 	return pill
+}
+
+type rowPaint struct {
+	background s.Color
+	outline    rowOutlineStyle
+}
+
+func (t *Table) buildCell(theme nui.Theme, key logic.TrafficColumnKey, id uint64, record *visibleRecord, order *ui.Memo[[]string], fill bool) {
+	row := record.value
+	paint := ui.NewMemo(func() rowPaint {
+		tk := theme.Get()
+		t.source.ObserveMarks()
+		chosen, highlight := t.selection.Has(id), t.source.Highlight(id)
+		bg := tk.Background
+		switch {
+		case chosen:
+			bg = selectionBackground(tk)
+		case highlight != "":
+			alpha := float32(0.15)
+			if tk.Dark {
+				alpha = 0.35
+			}
+			bg = s.Hex(highlight).Alpha(alpha).Over(bg)
+		case record.index.Get()%2 == 0:
+			bg = trafficStripeColor(tk).Over(bg)
+		}
+		result := rowPaint{background: bg}
+		var bar s.Color
+		var alpha float32
+		switch {
+		case t.inspected.Get() == id:
+			bar, alpha = tk.Primary, 0.22
+			if tk.Dark {
+				alpha = 0.35
+			}
+		case !chosen && highlight != "":
+			bar, alpha = s.Hex(highlight), 0.25
+			if tk.Dark {
+				alpha = 0.45
+			}
+		default:
+			return result
+		}
+		keys := order.Get()
+		first := len(keys) == 0 || keys[0] == string(key)
+		last := key == "" || !fill && len(keys) > 0 && keys[len(keys)-1] == string(key)
+		result.outline = rowOutlineStyle{outline: bar.Alpha(alpha), marker: bar, first: first, last: last}
+		return result
+	})
+	// The Nuxt Item slot provides the cell inset. Extend the colored
+	// surface to the native cell edges, keeping the same content inset.
+	inset := func() float32 { n := theme.Get().Native(); return max(n.Spacing, n.FontSize*4/14) * 2.5 }
+	cell := ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.AlignSelf(s.Stretch), s.Align(s.Center), s.Overflow(s.Clip),
+		s.Dynamic(func() s.Attr { x := inset(); return s.Of(s.Margin(0, -x), s.Padding(0, x)) }),
+		s.Background(func() s.Color { return paint.Get().background }))
+
+	cell.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if o := paint.Peek().outline; o.marker != s.Transparent {
+			o.paint(p, r)
+		}
+	})
+	cell.Children(func() {
+		switch key {
+		case "":
+			return
+		case logic.ColumnProcess:
+			ui.DynamicOn(func() *proxyservice.ProcessInfo {
+				entry := row.Get()
+				if entry != nil && entry.Metadata != nil {
+					return entry.Metadata.Process
+				}
+				return nil
+			}, func(process *proxyservice.ProcessInfo) { t.processCell(theme, process) })
+		case logic.ColumnStatusCode, logic.ColumnMethod:
+			read := func() badgeValue {
+				entry := row.Get()
+				if entry == nil {
+					return badgeValue{}
+				}
+				if key == logic.ColumnMethod {
+					if entry.Method == "" {
+						return badgeValue{}
+					}
+					return badgeValue{logic.TrafficCellPreview(logic.TrafficMethodLabel(entry)), methodTone(entry.Method)}
+				}
+				switch {
+				case entry.BreakpointState != "":
+					return badgeValue{locales.BreakpointsPaused(), toneWarning}
+				case entry.Error != nil:
+					return badgeValue{"ERR", toneError}
+				case entry.StatusCode != 0:
+					tone, _ := statusTone(entry.StatusCode)
+					return badgeValue{strconv.Itoa(entry.StatusCode), tone}
+				}
+				return badgeValue{}
+			}
+			current := ui.NewMemo(read)
+			ui.Show(func() bool { return current.Get().text != "" }, func() { badge(theme, current.Get) }, func() { cellText(theme, func() string { return logic.UnknownValue }, true) })
+		default:
+			text := cellText(theme, func() string {
+				if entry := row.Get(); entry != nil {
+					return t.columnText(entry, key)
+				}
+				return ""
+			}, false)
+			if key == logic.ColumnDuration || key == logic.ColumnSize {
+				text.Style(s.FontFeatures("tnum"))
+			}
+		}
+	})
+}
+
+func cellText(theme nui.Theme, value func() string, muted bool) ui.Element {
+	return ui.Text(func() string { return logic.TrafficCellPreview(value()) }).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), desktoptheme.FontSize(14), s.TextColor(func() s.Color {
+		if muted {
+			return theme.Get().Muted
+		}
+		return theme.Get().Text
+	}))
+}
+
+func (t *Table) processCell(theme nui.Theme, process *proxyservice.ProcessInfo) {
+	if process != nil {
+		switch process.Status {
+		case proxyservice.ProcessStatusPending:
+			widgets.Spinner(theme).Style(s.Width(14), s.Height(14), s.Margin(0, 6, 0, 0), s.TextColor(func() s.Color { return theme.Get().Muted }))
+			cellText(theme, locales.TrafficProcessIdentifying, true)
+			return
+		case proxyservice.ProcessStatusResolved:
+			if t.deps.Icons != nil {
+				widgets.ProcessIcon(t.deps.Icons, func() string { return process.IconKey }, 16, theme).Style(s.NoShrink(true), s.Margin(0, 6, 0, 0))
+			}
+			cellText(theme, func() string { return processName(process) }, false)
+			return
+		case proxyservice.ProcessStatusRemote:
+			cellText(theme, locales.TrafficProcessRemote, true)
+			return
+		}
+	}
+	cellText(theme, func() string { return logic.UnknownValue }, true)
 }

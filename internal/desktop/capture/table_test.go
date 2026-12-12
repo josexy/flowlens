@@ -2,12 +2,15 @@ package capture
 
 import (
 	"fmt"
-	"reflect"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+
+	s "github.com/egoist/mygo/style"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/inspect"
@@ -25,16 +28,16 @@ func TestNativeSelectionFollowsIdentityAndDisplayedRange(t *testing.T) {
 	f := newFixture(t, entry(1, "d.test"), entry(2, "b.test"), entry(3, "a.test"), entry(4, "c.test"))
 	f.clickRow(0, "b.test")
 	table := f.workspace.Table
-	table.state.Sort = ui.SortOrder{Column: string(logic.ColumnHost)}
-	table.lastSort = table.state.Sort
+	table.sort.Set(ui.SortOrder{Column: string(logic.ColumnHost)})
+
 	f.settle()
 	f.requireSelection([]uint64{2}, 2, false)
 	f.clickRow(ui.Shift, "d.test")
 	f.requireSelection([]uint64{2, 4, 1}, 1, false)
-	f.data.Filter.SearchText = "b.test"
+	f.data.Filter.SetSearch("b.test")
 	f.settle()
 	f.requireSelection([]uint64{2}, 2, false)
-	f.data.Filter.SearchText = "no-such-host"
+	f.data.Filter.SetSearch("no-such-host")
 	f.settle()
 	f.requireSelection(nil, 0, false)
 }
@@ -47,7 +50,7 @@ func TestNativeDoubleClickTogglesDetails(t *testing.T) {
 				f := newHistoryFixture(t, manyEntries(3)...).fixture
 				f.setDark(dark)
 				table := f.workspace.Table
-				var data inspect.Data = inspect.LiveData{Traffic: f.data.Traffic}
+				var data inspect.DetailSource = inspect.LiveData{Traffic: f.data.Traffic}
 				if history {
 					f.click("session one")
 					table = f.workspace.HistoryTable
@@ -76,7 +79,7 @@ func TestNativeDoubleClickTogglesDetails(t *testing.T) {
 					f.tester.Advance(time.Second)
 					f.clickRow(0, first.Host)
 					check([]uint64{first.ID}, first.ID, !visible)
-					f.clickRow(0, first.Host)
+					f.doubleClickRow(first.Host)
 					check([]uint64{first.ID}, first.ID, visible)
 				}
 				// Enter opens details even after a double-click; it never hides them.
@@ -108,7 +111,7 @@ func TestNativeDoubleClickTogglesDetails(t *testing.T) {
 				f.tester.Advance(time.Second)
 				f.clickRow(0, second.Host)
 				check([]uint64{second.ID}, second.ID, true)
-				f.clickRow(0, second.Host)
+				f.doubleClickRow(second.Host)
 				check([]uint64{second.ID}, second.ID, false)
 			})
 		}
@@ -121,7 +124,7 @@ func TestDetailCloseRetainsSelectionAndReturnsFocus(t *testing.T) {
 			h := newHistoryFixture(t, entry(1, "a.test"), entry(2, "b.test"))
 			f := h.fixture
 			table := f.workspace.Table
-			var data inspect.Data = inspect.LiveData{Traffic: f.data.Traffic}
+			var data inspect.DetailSource = inspect.LiveData{Traffic: f.data.Traffic}
 			if history {
 				f.click("session one")
 				table = f.workspace.HistoryTable
@@ -141,7 +144,7 @@ func TestDetailCloseRetainsSelectionAndReturnsFocus(t *testing.T) {
 			keytest.TabTo(t, f.tester, locales.DetailClosePanel())
 			f.tester.Key(0, ui.KeySpace)
 			f.settle()
-			if table.source.ShowDetail() || !table.state.Selection.Has(row.ID) || table.state.Selection.Len() != 1 || !f.tester.Focused(locales.TrafficColumns()) {
+			if table.source.ShowDetail() || !table.selection.Has(row.ID) || table.selection.Len() != 1 || !f.tester.Focused(locales.TrafficColumns()) {
 				t.Fatalf("close: visible %v selected %v focus %v", table.source.ShowDetail(), table.selectedIDs(), f.tester.Focused(locales.TrafficColumns()))
 			}
 			f.tester.Key(0, ui.KeyDown)
@@ -212,22 +215,22 @@ func TestNumericSelectionPreservesHighIDsAndShrinks(t *testing.T) {
 	f.clickRow(0, "first.test")
 	f.clickRow(ui.Cmd, "second.test")
 	table := f.workspace.Table
-	if !table.state.Selection.Has(high) || !table.state.Selection.Has(high+1) {
+	if !table.selection.Has(high) || !table.selection.Has(high+1) {
 		t.Fatal("numeric identity lost precision")
 	}
 	f.tester.Key(ui.Cmd, ui.KeyA)
 	f.settle()
-	if table.state.Selection.Len() != 2 {
+	if table.selection.Len() != 2 {
 		t.Fatal("native Select All failed")
 	}
-	bound := table.state.List.Selection
-	table.state.ClearSelection()
-	if bound != table.state.List.Selection || !reflect.ValueOf(&table.state.Selection).Elem().FieldByName("keys").IsNil() {
+	bound := table.selection
+	table.selection.Replace()
+	if bound != table.selection || table.selection.PeekLen() != 0 {
 		t.Fatal("clear retained buckets or changed the bound selector address")
 	}
 	f.tester.Key(0, ui.KeyUp)
 	f.settle()
-	if table.state.Selection.Len() != 1 {
+	if table.selection.Len() != 1 {
 		t.Fatal("clear interrupted native keyboard choice")
 	}
 }
@@ -239,15 +242,15 @@ func TestNumericSelectionReleasesLargeMapAfterShrink(t *testing.T) {
 	table := NewTable(benchmarkUncappedSource{Source: f.workspace.Table.source, filter: filter}, f.workspace.Table.deps)
 	table.refreshRows()
 	for _, entry := range entries {
-		table.state.Selection.Add(entry.ID)
+		table.selection.Add(entry.ID)
 	}
 	entries, version = entries[:2], version+1
 	table.refreshRows()
-	if table.state.Selection.Len() != 2 || table.state.Len() != 2 {
+	if table.selection.Len() != 2 || len(table.items.Peek()) != 2 {
 		t.Fatal("selection/identity storage retained the old full source")
 	}
 	table.Reset()
-	if table.state.Len() != 0 {
+	if len(table.items.Peek()) != 0 {
 		t.Fatal("reset retained numeric identities")
 	}
 }
@@ -274,26 +277,26 @@ func TestSnapshotSelectionSurvivesFilterDeleteAndSort(t *testing.T) {
 	table := NewTable(benchmarkUncappedSource{Source: f.workspace.Table.source, filter: filter}, f.workspace.Table.deps)
 	table.refreshRows()
 	table.replaceSelection(0)
-	table.state.Selection.Add(2)
-	table.state.Sort = ui.SortOrder{Column: string(logic.ColumnID), Descending: true}
+	table.selection.Add(2)
+	table.sort.Set(ui.SortOrder{Column: string(logic.ColumnID), Descending: true})
 	table.refreshRows()
 	filter.SearchText = "keep.test"
 	table.refreshRows()
-	if table.state.Selection.Len() != 2 || table.rows[0].ID != 2 {
+	if table.selection.Len() != 2 || table.rows[0].ID != 2 {
 		t.Fatal("filter/sort lost surviving selection")
 	}
 	entries, version = entries[1:], version+1
 	table.refreshRows()
-	if table.state.Selection.Len() != 1 || !table.state.Selection.Has(2) {
+	if table.selection.Len() != 1 || !table.selection.Has(2) {
 		t.Fatal("deletion did not reconcile selection by ID")
 	}
-	table.state.Sort = ui.SortOrder{}
+	table.sort.Set(ui.SortOrder{})
 	table.refreshRows()
 	if table.rows[0] != entries[0] {
 		t.Fatal("unsorted snapshot failed to restore source order")
 	}
 	table.Reset()
-	if table.rows != nil || table.state.Selection.Len() != 0 {
+	if table.rows != nil || table.selection.Len() != 0 {
 		t.Fatal("reset retained history state")
 	}
 }
@@ -330,7 +333,7 @@ func TestTableStablePatchesHaveBoundedAllocations(t *testing.T) {
 			filter.SearchText = "h" // Exercise predicate reuse as well as sorted/unsorted rows.
 			table := NewTable(benchmarkUncappedSource{Source: f.workspace.Table.source, filter: filter}, f.workspace.Table.deps)
 			if sorted {
-				table.state.Sort = ui.SortOrder{Column: string(logic.ColumnStatusCode)}
+				table.sort.Set(ui.SortOrder{Column: string(logic.ColumnStatusCode)})
 			}
 			table.refreshRows()
 			table.replaceSelection(4999)
@@ -351,18 +354,18 @@ func TestTableStablePatchesHaveBoundedAllocations(t *testing.T) {
 			if allocs > 25 {
 				t.Fatalf("stable patch rebuilt full-list storage: %.0f allocations", allocs)
 			}
-			if table.state.Selection.Len() != 1 || !table.state.Selection.Has(5000) {
+			if table.selection.Len() != 1 || !table.selection.Has(5000) {
 				t.Fatal("stable patch changed selection")
 			}
 			entries, version = entries[:2], version+1
 			table.refreshRows()
-			if table.state.Selection.Len() != 0 || table.selectedRow != -1 || len(table.rows) != 2 ||
-				table.state.Len() != 2 {
+			if table.selection.Len() != 0 || table.rowIndex(table.active.Peek()) != -1 || len(table.rows) != 2 ||
+				len(table.items.Peek()) != 2 {
 				t.Fatal("shrinking failed to prune selection or release identity storage")
 			}
 			entries, version = nil, version+1
 			table.refreshRows()
-			if table.state.Len() != 0 || len(table.rows) != 0 {
+			if len(table.items.Peek()) != 0 || len(table.rows) != 0 {
 				t.Fatal("empty table retained identity storage")
 			}
 		})
@@ -377,7 +380,7 @@ func TestTableAllSelectedPatchesHaveBoundedAllocations(t *testing.T) {
 	table.refreshRows()
 	table.replaceSelection(len(entries) - 1)
 	for _, entry := range entries {
-		table.state.Selection.Add(entry.ID)
+		table.selection.Add(entry.ID)
 	}
 	original := entries[len(entries)-1]
 	replacement := *original
@@ -391,7 +394,7 @@ func TestTableAllSelectedPatchesHaveBoundedAllocations(t *testing.T) {
 		}
 		changed := table.refreshRows()
 		table.syncChoice(changed)
-		if !changed || table.state.Selection.Len() != len(entries) || table.selectedRow != len(entries)-1 ||
+		if !changed || table.selection.Len() != len(entries) || table.rowIndex(table.active.Peek()) != len(entries)-1 ||
 			table.source.SelectedEntry() != entries[len(entries)-1] {
 			t.Fatal("patch lost selected identities, cursor or current detail")
 		}
@@ -411,8 +414,8 @@ func TestTableAllSelectedPatchesHaveBoundedAllocations(t *testing.T) {
 	}
 	entries, version = entries[:2], version+1
 	table.syncChoice(table.refreshRows())
-	if table.state.Selection.Len() != 2 || !table.state.Selection.Has(entries[0].ID) ||
-		!table.state.Selection.Has(entries[1].ID) || table.source.SelectedEntry() != entries[0] {
+	if table.selection.Len() != 2 || !table.selection.Has(entries[0].ID) ||
+		!table.selection.Has(entries[1].ID) || table.source.SelectedEntry() != entries[0] {
 		t.Fatal("shrinking did not prune missing IDs and restore a surviving detail")
 	}
 }
@@ -427,8 +430,8 @@ func longPathTable(t testing.TB, size int) (*fixture, *Table, *ui.Tester) {
 	}
 	filter := store.NewFilterStore(func() ([]*logic.TrafficEntry, uint64) { return entries, 1 })
 	table := NewTable(benchmarkUncappedSource{Source: f.workspace.Table.source, filter: filter}, f.workspace.Table.deps)
-	tester := ui.NewTester(func(c *ui.Context) {
-		table.Build(c, nui.App(c, f.data.Settings.Theme().Config))
+	tester := rendertest.New(t, func() {
+		table.Build(apptheme.Begin(func() nui.AppConfig { return f.data.Settings.Theme().Config }))
 	}, 1160, 714)
 	tester.SetLocale("en")
 	tester.SetDark(false)
@@ -444,7 +447,7 @@ func TestLongTrafficPathsHaveBoundedScrollAllocations(t *testing.T) {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		for row := 27; row <= 108; row += 27 {
-			table.state.List.ScrollTo(row, ui.Start)
+			table.list.ScrollTo(row, s.Start)
 			tester.Frame()
 		}
 		runtime.ReadMemStats(&after)
@@ -469,7 +472,7 @@ func BenchmarkTrafficTableLongPathScroll(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
-				table.state.List.ScrollTo(row, ui.Start)
+				table.list.ScrollTo(row, s.Start)
 				tester.Frame()
 				row = (row + 27) % (1000 - 27)
 			}
@@ -508,5 +511,51 @@ func TestRenderTrafficCellPreviews(t *testing.T) {
 				rendertest.Shoot(t, f.tester, fmt.Sprintf("traffic-preview-dark-%t-history-%t", dark, history))
 			})
 		}
+	}
+}
+
+func TestHoldAtNewestEdgeInBothDirections(t *testing.T) {
+	for _, descending := range []bool{false, true} {
+		t.Run(fmt.Sprint(descending), func(t *testing.T) {
+			f := newFixtureSized(t, manyEntries(store.TrafficEntryCap), 1500, 640)
+			table := f.workspace.Table
+			if descending {
+				table.sort.Set(ui.SortOrder{Column: string(logic.ColumnID), Descending: true})
+				f.settle()
+			}
+			if !table.atLatestEdge(table.list.Visible()) {
+				t.Fatal("not at newest edge before hover")
+			}
+			f.tester.MoveTo(ui.Point{X: 720, Y: 200})
+			f.settle()
+			if !f.data.Traffic.LiveEvictionPaused() {
+				t.Fatal("hover did not hold live eviction")
+			}
+			before, _ := table.list.Visible()
+			f.deliver(entry(store.TrafficEntryCap+1, "newest.test"))
+			if first, _ := table.list.Visible(); first != before || f.data.Traffic.PendingLiveEntryCount() != 1 {
+				t.Fatal("new entries moved a held view")
+			}
+			f.click(locales.TrafficShowNewRequests("1"))
+			if !table.atLatestEdge(table.list.Visible()) || f.data.Traffic.PendingLiveEntryCount() != 0 {
+				t.Fatal("queued rows did not return to newest edge")
+			}
+			f.requireText("newest.test")
+		})
+	}
+}
+
+func TestPendingFocusWaitsForTableMount(t *testing.T) {
+	f := newFixture(t, manyEntries(100)...)
+	f.workspace.RequestTab = func(theme nui.Theme, _ *logic.WorkspaceTab) { ui.Text("editor") }
+	key := f.data.Workspace.CreateHTTPRequestTab(logic.DraftNew, nil)
+	f.settle()
+	f.data.Traffic.FocusEntry(2)
+	f.data.Workspace.CloseTab(key)
+	f.settle()
+	f.requireText("host2.test")
+	f.requireSelection([]uint64{2}, 2, false)
+	if f.data.Traffic.PendingFocusID != 0 {
+		t.Fatal("focus request retained after navigation")
 	}
 }

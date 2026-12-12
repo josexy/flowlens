@@ -662,9 +662,14 @@ func activeTrafficCounts(data *store.Store) (total, selected int) {
 		}
 	}
 	if !fromHistory {
+		data.Traffic.ObserveStatistics()
+		data.Traffic.ObserveCounts()
 		return int(data.Traffic.Statistics.Total), data.Traffic.SelectedCount
 	}
+	history.Observe()
 	traffic := history.Traffic
+	traffic.ObserveEntries()
+	traffic.ObserveCounts()
 	if history.LoadingHistory || history.SelectedKey != traffic.Key {
 		return len(traffic.Entries), 0
 	}

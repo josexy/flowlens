@@ -1,117 +1,155 @@
 package capture
 
 import (
+	"math"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+	"github.com/josexy/flowlens/locales"
+	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
-// Both controls use Nuxt's MD single-line recipe: a 20-DIP line and 6-DIP
-// vertical padding. Listbox also has a 4-DIP inset at each end.
-func categoryContentHeight(theme nui.Theme, count int, inset float32) float32 {
-	density, scale, font := theme.Density, theme.TextScale, theme.FontSize
-	if density <= 0 {
-		density = 1
-	}
-	if scale <= 0 {
-		scale = 1
-	}
-	if font <= 0 {
-		font = 14
-	}
-	line := 20 * font / 14 * scale
-	if count == 0 {
-		return line + 48*density
-	}
-	return float32(count)*(line+12*density) + inset*density
-}
-
-// categoryViewport gives a native Listbox or Tree its full place in the outer
-// scroll area while building only a window of rows. The native list offset is
-// the window's offset within that place, not an independent user scroll area.
+// categoryViewport holds only the last geometry. Its mount owns the elements.
 type categoryViewport struct {
-	anchor                                        ui.Handle
-	list                                          ui.ScrollState
-	offset, outerY, contentHeight, viewportHeight float32
-	bounds                                        ui.Rect
-
-	// Pure numeric geometry retained across hide/reopen so the first remount
-	// frame lays out at the committed size and offset without flashing.
-	savedOffsetY   float32
-	savedViewportH float32
-	savedWindowH   float32
-	hasSavedOffset bool
-	suppressReveal bool
+	bounds         func() ui.Rect
+	viewportHeight float32
 }
 
-// release drops handles and per-mount scroll state while preserving numeric
-// layout hints for the same source.
-func (v *categoryViewport) release() {
-	*v = categoryViewport{
-		savedOffsetY:   v.savedOffsetY,
-		savedViewportH: v.savedViewportH,
-		savedWindowH:   v.savedWindowH,
-		hasSavedOffset: v.hasSavedOffset,
-	}
+type categoryLayout struct {
+	frame, outer, list ui.Element
+	inner              *ui.ScrollState
+	align              func(int, s.Alignment, ...ui.Animation)
+	rowHeight          func() float32
+	size               *categoryViewport
+	offset             float32
+	keyboard           bool
 }
 
-func (v *categoryViewport) style(slot nui.Slot, element ui.Element) {
-	if slot == nui.List {
-		element.TrackScroll(&v.list).Scrollbars(false)
+func (p *categoryLayout) ContentSize() (float32, float32) { return 0, 0 }
+
+func (p *categoryLayout) Place(width, height float32) {
+	shown := p.frame.Shown() // Reposition on every change to the visible clip.
+	rect, viewport := p.frame.LayoutBounds(), p.outer.LayoutBounds()
+	rowHeight := ui.Untrack(p.rowHeight)
+	// Place on a whole-row boundary and let the outer clip handle
+	// partial rows. The native list can take this index before layout,
+	// even on the first frame after the sidebar returns.
+	limit := min(height, max(float32(32), viewport.H))
+	y := max(float32(0), viewport.Y-rect.Y)
+	if !shown.Empty() {
+		y = shown.Y
 	}
+	index := int(min(y, max(float32(0), height-limit)) / rowHeight)
+	y = float32(index) * rowHeight
+	limit = min(height-y, limit+rowHeight)
+	p.size.viewportHeight = limit
+	if p.offset != y {
+		p.offset = y
+		p.align(index, s.Start)
+	}
+	p.list.Place(0, y, width, limit)
 }
 
-func (v *categoryViewport) styleList(slot nui.Slot, element ui.Element, list *ui.ListState) {
-	if slot == nui.List {
-		if v.suppressReveal && list != nil {
-			// Cancel Listbox's initial data-bind ScrollIntoView so the first
-			// mount/remount frame honors the shared scroller's offset.
-			*list = ui.ListState{Handle: list.Handle, Key: list.Key}
-		}
-		element.TrackScroll(&v.list).Scrollbars(false)
-	}
-}
-
-func (v *categoryViewport) build(c *ui.Context, outer *ui.ScrollState, contentHeight float32, content func(float32)) {
-	bounds, viewport := v.anchor.Bounds(c), outer.Bounds(c)
-	_, windowH := c.Size()
-	viewportH := viewport.H
-	if viewportH > 0 {
-		v.savedViewportH, v.savedWindowH = viewportH, windowH
-	} else if v.savedViewportH > 0 && v.savedWindowH == windowH {
-		viewportH = v.savedViewportH
-	} else {
-		viewportH = windowH
-	}
-	height := min(contentHeight, max(float32(32), viewportH))
-	// Native keyboard navigation reveals rows in the list. Apply that movement
-	// to the shared scroller; resizing and changed data only recalculate layout.
-	if v.contentHeight == contentHeight && v.viewportHeight == height && v.list.FocusWithin(c) {
-		outer.Y = min(outer.MaxY, max(float32(0), outer.Y+v.list.Y-v.offset))
-	}
-	var top float32
-	if bounds.H > 0 && viewport.H > 0 {
-		v.savedOffsetY = bounds.Y - viewport.Y + v.outerY
-		v.hasSavedOffset = true
-		top = min(max(float32(0), viewport.Y-bounds.Y+outer.Y-v.outerY), max(float32(0), contentHeight-height))
-	} else if v.hasSavedOffset {
-		top = min(max(float32(0), outer.Y-v.savedOffsetY), max(float32(0), contentHeight-height))
-	}
-	v.suppressReveal = bounds.H == 0
-	if bounds != v.bounds || contentHeight != v.contentHeight || height != v.viewportHeight || outer.Y != v.outerY {
-		// Read the committed positions again after changed groups have laid out.
-		c.After(0)
-	}
-	v.list.Y, v.offset, v.outerY = top, top, outer.Y
-	v.bounds, v.contentHeight, v.viewportHeight = bounds, contentHeight, height
-	ui.Box(c).FillWidth().Height(contentHeight).Shrink(0).Bind(&v.anchor).HandleInput(func(event ui.InputEvent) bool {
-		if event.Kind != ui.InputScroll || event.DY == 0 || event.Mods&(ui.Ctrl|ui.Super|ui.Shift) != 0 {
+// Keep one scroll range across all accordion sections. Native row navigation
+// reveals its target through the same outer scroll state as wheel input.
+func (v *categoryViewport) build(theme nui.Theme, outer ui.Element, scroll *ui.ScrollState, count func() int, content func() (ui.Element, func(int, s.Alignment, ...ui.Animation))) {
+	c := ui.Current()
+	rowHeight := func() float32 { return apptheme.TextSize(c, 20) + 12*theme.Get().Density }
+	height := func() float32 { return float32(max(1, count())) * rowHeight() }
+	p := &categoryLayout{outer: outer, inner: ui.NewScrollState(), size: v, offset: -1, rowHeight: rowHeight}
+	p.frame = ui.Box().Style(s.Width(s.Fill), s.Height(height), s.NoShrink(true)).Placer(p)
+	v.bounds = p.frame.LayoutBounds
+	p.frame.Children(func() { p.list, p.align = content(); p.list.TrackScroll(p.inner).Scrollbars(false) })
+	p.list.OnScroll(func(ev ui.ScrollEvent) bool {
+		if ev.DY == 0 || ev.Mods&(ui.Ctrl|ui.Super|ui.Shift) != 0 {
 			return false
 		}
-		outer.Y = min(outer.MaxY, max(float32(0), outer.Y+event.DY))
+		scroll.ScrollTo(0, min(scroll.MaxY(), max(float32(0), scroll.Y()+ev.DY)))
 		return true
-	}).Children(func() {
-		ui.Box(c.Key("viewport")).Absolute().Top(top).Left(0).Right(0).Height(height).Children(func() {
-			content(height)
-		})
 	})
+	p.list.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputKeyDown {
+			p.keyboard = true
+		}
+		if ev.Kind == ui.InputPointerDown {
+			p.keyboard = false
+		}
+	})
+	ui.Watch(p.inner.Y, func(y, _ float32) {
+		if !p.keyboard || !p.list.FocusWithin() || math.Abs(float64(y-p.offset)) < 0.05 {
+			return
+		}
+		p.keyboard = false
+		origin := p.frame.LayoutBounds().Y - outer.LayoutBounds().Y + scroll.Y()
+		scroll.ScrollTo(0, max(float32(0), origin+y))
+	})
+	ui.OnCleanup(func() { *v = categoryViewport{} })
+}
+
+func categoryIcon(theme nui.Theme, icon *ui.SVG) {
+	ui.Icon(icon).Style(appthemeSize(20), s.NoShrink(true), s.TextColor(func() s.Color { return theme.Get().Muted }))
+}
+
+func appthemeSize(size float32) s.Attr {
+	c := ui.Current()
+	return s.Dynamic(func() s.Attr { x := apptheme.TextSize(c, size); return s.Of(s.Width(x), s.Height(x)) })
+}
+
+func categoryRow(theme nui.Theme, active func() bool) ui.Element {
+	return ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Radius(6), s.Padding(0, 12), s.Gap(6),
+		s.Dynamic(func() s.Attr {
+			t := theme.Get()
+			if active() {
+				return s.Background(selectionBackground(t))
+			}
+			return s.Of(s.Background(t.Background), s.Hover(s.Background(t.Elevated)))
+		}))
+}
+
+func categoryLabel(theme nui.Theme, label string) {
+	ui.Text(label).Style(apptheme.FontSize(14), s.Grow(1), s.Basis(0), s.MinWidth(0), s.SingleLine(true), s.TextColor(func() s.Color { return theme.Get().Text }))
+}
+
+// The list cursor is independent of the applied multi-selection. Filtering
+// choices may move the cursor without removing hidden checks.
+func categoryList[T any](theme nui.Theme, outer ui.Element, scroll *ui.ScrollState, v *categoryViewport, label func() string, items func() []T, active *ui.Signal[string], selected *ui.Set[string], key, text func(T) string, toggle func(string), icon func(T)) *ui.ListElement[T, string] {
+	c := ui.Current()
+	var list *ui.ListElement[T, string]
+	ui.WatchFunc(items, func(rows, _ []T) {
+		for _, item := range rows {
+			if key(item) == active.Peek() {
+				return
+			}
+		}
+		if len(rows) > 0 {
+			active.Set(key(rows[0]))
+		} else {
+			active.Set("")
+		}
+	}, nil)
+	v.build(theme, outer, scroll, func() int { return len(items()) }, func() (ui.Element, func(int, s.Alignment, ...ui.Animation)) {
+		list = ui.List(items, key, func(item T, r ui.ListRow) {
+			id := key(item)
+			chosen := func() bool { return selected.Has(id) }
+			categoryRow(theme, chosen).OnClick(func() { list.Focus(); active.Set(id); toggle(id) }).Children(func() {
+				icon(item)
+				categoryLabel(theme, text(item))
+				ui.Show(chosen, func() {
+					ui.Icon(lucide.Check()).Style(appthemeSize(16), s.NoShrink(true), s.TextColor(func() s.Color { return theme.Get().Primary }))
+				})
+			})
+		}).Select(active).RowLabel(text).Label(func() string { return locales.CategoryTitle() + ": " + label() })
+		list.SelectionColor(s.Transparent)
+		ui.Watch(func() float32 { return apptheme.TextSize(c, 20) + 12*theme.Get().Density }, func(h, _ float32) { list.RowHeight(h) })
+		list.OnActivate(func(item T) { toggle(key(item)) })
+		list.OnShortcut(0, ui.KeySpace, func() {
+			if id := active.Peek(); id != "" {
+				toggle(id)
+			}
+		})
+		return list.Element, list.ScrollTo
+	})
+	return list
 }

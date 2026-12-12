@@ -3,10 +3,11 @@ package capture
 import (
 	"context"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	s "github.com/egoist/mygo/style"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -29,6 +30,11 @@ const (
 type HistorySource struct {
 	History *store.HistoryStore
 }
+
+func (s HistorySource) ObserveEntries() uint64 { return s.History.Traffic.ObserveEntries() }
+func (s HistorySource) ObserveMarks() uint64   { return s.History.Traffic.ObserveMarks() }
+func (s HistorySource) ObserveFocus() uint64   { return s.History.Traffic.ObserveFocus() }
+func (s HistorySource) Generation() uint64     { return s.History.Traffic.Generation() }
 
 // Filter implements Source.
 func (s HistorySource) Filter() *store.FilterStore { return s.History.Filter }
@@ -65,10 +71,10 @@ func (s HistorySource) LoadEntry(entry *logic.TrafficEntry, done func(*logic.Tra
 func (s HistorySource) PendingFocus() uint64 { return s.History.Traffic.PendingFocusID }
 
 // ClearPendingFocus implements Source.
-func (s HistorySource) ClearPendingFocus() { s.History.Traffic.PendingFocusID = 0 }
+func (s HistorySource) ClearPendingFocus() { s.History.Traffic.FocusEntry(0) }
 
 // SetSelectedCount implements Source.
-func (s HistorySource) SetSelectedCount(count int) { s.History.Traffic.SelectedCount = count }
+func (s HistorySource) SetSelectedCount(count int) { s.History.Traffic.SetSelectedCount(count) }
 
 // Live implements Source.
 func (s HistorySource) Live() LiveControl { return nil }
@@ -87,7 +93,7 @@ func (w *Workspace) openHistory(key string) {
 	w.selectItem(historyItemPrefix + key)
 	w.Data.History.Select(key)
 	if w.Data.History.Traffic.Key == key {
-		w.HistoryTable.state.List.ScrollTo(0, ui.Start)
+		w.HistoryTable.scroll.ScrollTo(0, 0)
 	}
 }
 
@@ -117,185 +123,182 @@ func (w *Workspace) importLabel() string {
 }
 
 // historySidebar builds the list of saved sessions.
-func (w *Workspace) historySidebar(c *ui.Context, theme nui.Theme) {
+func (w *Workspace) historySidebar(theme nui.Theme) {
 	history := w.Data.History
 	if history == nil {
 		return
 	}
-	metadata := history.Metadata
-	w.historyRowSpans = w.historyRowSpans[:0]
-	w.historyList.Selected = &w.historyCursor
-	w.historyList.Key = func(index int) any { return metadata[index].Key }
-	w.historyList.Label = func(index int) string { return historyLabel(metadata[index]) }
-	if history.ListVersion != w.historyListVersion || len(metadata) != w.historyListCount {
-		// External changes reconcile by identity without triggering activation.
-		if w.historyCursorKey != "" {
-			w.historyList.Choose(slices.IndexFunc(metadata, func(item *proxyservice.HistoryMetadata) bool { return item.Key == w.historyCursorKey }))
+	items := ui.NewMemoFunc(func() []*proxyservice.HistoryMetadata {
+		history.Observe()
+		return history.Metadata
+	}, func(a, b []*proxyservice.HistoryMetadata) bool {
+		return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+	})
+	ui.Watch(func() uint64 { history.Observe(); return history.ListVersion }, func(_, _ uint64) {
+		w.closeHistoryMenu()
+		if key := w.historyCursor.Peek(); key != "" && history.MetadataFor(key) == nil {
+			w.historyCursor.Set("")
 		}
-		w.historyListVersion, w.historyListCount = history.ListVersion, len(metadata)
-	}
-	header := ui.Row(c).FillWidth().MinHeight(32).Shrink(0).Margin(4, 0, 0, 0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(0, 6, 0, 8).Background(theme.Elevated)
-	header.BorderWidth(0, 0, 1, 0).BorderColor(theme.Border)
-	header.Children(func() {
-		ui.Row(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, locales.HistoryTitle()).SingleLine().Shrink(1).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Muted)
-			ui.Box(c).PaddingX(6).PaddingY(1).Radius(8).Background(theme.Elevated.Mix(theme.Background, 0.18)).Children(func() {
-				ui.Text(c, strconv.Itoa(len(history.Metadata))).SingleLine().FontSize(apptheme.TextSize(c, 14)).LineHeight(1.6).TextColor(theme.Muted)
+	})
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(32), s.NoShrink(true), s.Margin(4, 0, 0, 0), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(0, 6, 0, 8),
+		s.Background(func() s.Color { return theme.Get().Elevated }), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
+		ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(6)).Children(func() {
+			ui.Text(locales.HistoryTitle).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), apptheme.FontSize(14), s.FontWeight(600), s.TextColor(func() s.Color { return theme.Get().Muted }))
+			ui.Box().Style(s.Padding(1, 6), s.Radius(8), s.Background(func() s.Color { tk := theme.Get(); return tk.Elevated.Mix(tk.Background, 0.18) })).Children(func() {
+				ui.Text(func() string { return strconv.Itoa(len(items.Get())) }).Style(s.SingleLine(true), apptheme.FontSize(14), s.LineHeight(1.6), s.TextColor(func() s.Color { return theme.Get().Muted }))
 			})
 		})
-		ui.Row(c).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
-			toolbarButton(c, theme, toolButton{key: "import", icon: lucide.FileInput(), tooltip: w.importLabel(), disabled: history.Importing || w.clearingHistory, run: func() { w.ImportHAR(nil) }})
-			toolbarButton(c, theme, toolButton{key: "refresh", icon: lucide.RefreshCw(), tooltip: locales.CommonRefresh(), disabled: history.Loading, run: history.LoadList})
-			toolbarButton(c, theme, toolButton{key: "clear-all", icon: lucide.Trash(), tooltip: locales.HistoryClearAll(), disabled: len(history.Metadata) == 0 || w.clearingHistory || history.Importing, run: w.askClearHistories})
+		ui.Row().Style(s.NoShrink(true), s.Gap(2), s.Align(s.Center)).Children(func() {
+			toolbarButton(theme, func() toolButton {
+				history.Observe()
+				return toolButton{key: "import", icon: lucide.FileInput(), tooltip: w.importLabel(), disabled: history.Importing || w.clearingHistory.Get(), run: func() { w.ImportHAR(nil) }}
+			})
+			toolbarButton(theme, func() toolButton {
+				history.Observe()
+				return toolButton{key: "refresh", icon: lucide.RefreshCw(), tooltip: locales.CommonRefresh(), disabled: history.Loading, run: history.LoadList}
+			})
+			toolbarButton(theme, func() toolButton {
+				history.Observe()
+				return toolButton{key: "clear-all", icon: lucide.Trash(), tooltip: locales.HistoryClearAll(), disabled: len(history.Metadata) == 0 || w.clearingHistory.Get() || history.Importing, run: w.askClearHistories}
+			})
 		})
 	})
-	ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() {
-		switch {
-		case history.Loading && len(history.Metadata) == 0:
-			ui.Column(c).Fill().Center().Children(func() { widgets.Spinner(c, theme).Size(20, 20).TextColor(theme.Muted) })
-		case len(history.Metadata) == 0:
-			ui.Column(c).Fill().Center().Padding(16).Children(func() {
-				ui.Text(c, locales.HistoryEmpty()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
-			})
-		default:
-			list := ui.List(c.Key("saved-histories"), &w.historyList, len(metadata)).Fill().PaddingX(6).Label(locales.HistoryTitle()).Rows(func(item ui.ListRow) {
-				ui.Box(item.Context).FillWidth().Background(theme.Background).Children(func() {
-					w.historyRow(item.Context, theme, metadata[item.Index], item.Hovered())
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+		ui.Show(func() bool { return len(items.Get()) == 0 }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(16)).Children(func() {
+				ui.Show(func() bool { history.Observe(); return history.Loading }, func() {
+					widgets.Spinner(theme).Style(s.Width(20), s.Height(20), s.TextColor(func() s.Color { return theme.Get().Muted }))
+				}, func() {
+					ui.Text(locales.HistoryEmpty).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
 				})
 			})
-			activate := func() {
-				if index := w.historyCursor; index >= 0 && index < len(metadata) {
-					w.historyCursorKey = metadata[index].Key
-					w.openHistory(w.historyCursorKey)
-				}
-			}
-			list.ObserveInput(w.observeHistoryPointer).OnSubmit(activate)
-			w.resolveHistoryMenu(list)
-			widgets.ContextMenu(c.Key("history-menu"), theme, list, &w.historyMenu, func() []nui.MenuItem {
-				if w.historyMenuTarget == nil {
-					return nil
-				}
-				return w.historyMenuItems(w.historyMenuTarget)
-			}, nui.MenuOptions{Label: locales.HistoryTitle()}, w.historyMenuTarget, history.ListVersion, w.clearingHistory, w.exporter != nil && w.exporter.Exporting)
-			if w.historyCursor >= 0 && w.historyCursor < len(metadata) {
-				w.historyCursorKey = metadata[w.historyCursor].Key
-			} else {
-				w.historyCursorKey = ""
-			}
-		}
+		}, func() { w.buildHistoryList(theme, items) })
 	})
-	if len(metadata) == 0 {
-		w.closeHistoryMenu()
-	}
 }
 
-// HistorySidebarHidden drops menu anchors while preserving native cursor and
-// scroll intent. Metadata remains owned by the history store.
-func (w *Workspace) HistorySidebarHidden() {
-	w.closeHistoryMenu()
-	w.historyRowSpans = nil
-	w.historyList.Key, w.historyList.Label = nil, nil
-}
-
-func (w *Workspace) historyRow(c *ui.Context, theme nui.Theme, metadata *proxyservice.HistoryMetadata, hovered bool) {
-	w.historyRowBuilds++
-	key := metadata.Key
-	active := w.Data.Workbench.CaptureSelection == historyItemPrefix+key
-	height := max(float32(38), apptheme.TextSize(c, 14)*1.5+apptheme.TextSize(c, 12)*4/3+2)
-	row := ui.Row(c.Key(key)).FillWidth().MinHeight(height).AlignItems(ui.Center).Justify(ui.Start).Gap(6).PaddingX(8).Margin(2, 0, 0, 0).Radius(6)
-	switch {
-	case active:
-		row.Background(selectionBackground(theme)).Border(1, ui.Transparent)
-	case hovered:
-		row.Background(theme.Elevated).Border(1, ui.Transparent)
-	default:
-		row.Border(1, ui.Transparent)
-	}
-	row.Children(func() {
-		color := theme.Muted.Alpha(0.7)
-		if active {
-			color = theme.Primary
-		}
-		ui.Icon(c, lucide.Archive()).Size(15, 15).Shrink(0).TextColor(color)
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, historyLabel(metadata)).SingleLine().FontSize(apptheme.TextSize(c, 14)).FontWeight(600).TextColor(theme.Text)
-			ui.Text(c, historyTime(metadata)).SingleLine().FontSize(apptheme.TextSize(c, 12)).LineHeight(16.0 / 12.0).TextColor(theme.Muted)
+func (w *Workspace) buildHistoryList(theme nui.Theme, items *ui.Memo[[]*proxyservice.HistoryMetadata]) {
+	history := w.Data.History
+	var pressed *proxyservice.HistoryMetadata
+	var pointer bool
+	list := ui.List(items, func(m *proxyservice.HistoryMetadata) string { return m.Key }, func(m *proxyservice.HistoryMetadata, r ui.ListRow) {
+		r.Element().OnMenuPress(func(ui.Point) { pressed = m })
+		ui.Box().Style(s.Width(s.Fill), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+			w.historyRow(theme, m)
 		})
-		CountPill(c, theme, strconv.Itoa(metadata.Total), active)
+	}).Select(w.historyCursor).RowLabel(historyLabel).Label(locales.HistoryTitle).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 6))
+	w.historyList = list
+	list.TrackScroll(w.historyScroll)
+	list.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			pointer = ev.Button == 0
+		case ui.InputKeyDown:
+			pointer = false
+		case ui.InputPointerUp:
+			clicked := pointer && ev.Button == 0 && !ev.Canceled
+			pointer = false
+			if clicked {
+				if key := w.historyCursor.Peek(); history.MetadataFor(key) != nil {
+					w.openHistory(key)
+				}
+			}
+		}
 	})
-	w.historyRowSpans = append(w.historyRowSpans, historyRowSpan{key, row.Bounds()})
-	// Observe the native row's activation notice without adding a child
-	// button or competing selection handler.
-	if row.RowClicked() {
-		w.openHistory(key)
-	}
+	list.OnActivate(func(m *proxyservice.HistoryMetadata) {
+		if !pointer {
+			w.openHistory(m.Key)
+		}
+	})
+	list.OnMenuPress(func(ui.Point) {
+		if pressed == nil {
+			pressed = &proxyservice.HistoryMetadata{}
+		}
+	})
+	ui.Watch(w.historyMenu.Get, func(open, _ bool) {
+		if open {
+			if pressed == nil {
+				pressed = history.MetadataFor(w.historyCursor.Peek())
+			}
+			w.historyMenuTarget = pressed
+			pressed = nil
+		} else {
+			w.historyMenuTarget = nil
+		}
+	})
+	ui.Watch(w.historyScroll.Y, func(next, prev float32) {
+		if next != prev {
+			w.closeHistoryMenu()
+		}
+	})
+	widgets.ContextMenu(theme, list.Element, w.historyMenu, func() []nui.MenuItem {
+		if w.historyMenuTarget == nil {
+			return nil
+		}
+		return w.historyMenuItems(w.historyMenuTarget)
+	}, func() nui.MenuOptions { return nui.MenuOptions{Label: locales.HistoryTitle()} })
+	ui.OnCleanup(func() {
+		if w.historyList == list {
+			w.historyList = nil
+			w.closeHistoryMenu()
+		}
+	})
 }
 
-type historyRowSpan struct {
-	key    string
-	bounds ui.Rect
-}
-
-func (w *Workspace) observeHistoryPointer(event ui.InputEvent) {
-	if event.Kind == ui.InputPointerDown && event.Button == 1 {
-		y := event.Y
-		w.historyMenuPress = &y
-	}
-}
+func (w *Workspace) HistorySidebarHidden() { w.closeHistoryMenu() }
 
 func (w *Workspace) closeHistoryMenu() {
-	w.historyMenu = nui.MenuState{}
-	w.historyMenuTarget, w.historyMenuPress, w.historyMenuShown = nil, nil, false
+	w.historyMenuTarget = nil
+	w.historyMenu.Set(false)
 }
 
-func (w *Workspace) resolveHistoryMenu(list ui.Element) {
-	opened := w.historyMenu.Open && !w.historyMenuShown
-	w.historyMenuShown = w.historyMenu.Open
-	bounds := list.Bounds()
-	if press := w.historyMenuPress; press != nil {
-		w.historyMenuPress = nil
-		w.historyMenuTarget = nil
-		y := bounds.Y + *press
-		for _, row := range w.historyRowSpans {
-			if row.bounds.H > 0 && y >= row.bounds.Y && y < row.bounds.Y+row.bounds.H {
-				w.historyMenuTarget = w.Data.History.MetadataFor(row.key)
-				break
-			}
-		}
-	} else if opened {
-		w.historyMenuTarget = w.Data.History.MetadataFor(w.historyCursorKey)
+func (w *Workspace) historyRow(theme nui.Theme, metadata *proxyservice.HistoryMetadata) {
+	w.historyRowBuilds++
+	c := ui.Current()
+	active := func() bool {
+		w.Data.Workbench.Observe()
+		return w.Data.Workbench.CaptureSelection == historyItemPrefix+metadata.Key
 	}
-	if w.historyMenuTarget == nil {
-		return
-	}
-	anchored := false
-	for _, row := range w.historyRowSpans {
-		if row.key == w.historyMenuTarget.Key && row.bounds.H > 0 && row.bounds.Y+row.bounds.H > bounds.Y && row.bounds.Y < bounds.Y+bounds.H {
-			anchored = true
-			break
-		}
-	}
-	if !anchored {
-		w.closeHistoryMenu()
-	}
+	height := func() float32 { return max(float32(38), apptheme.TextSize(c, 14)*1.5+apptheme.TextSize(c, 12)*4/3+2) }
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(height), s.Align(s.Center), s.Justify(s.Start), s.Gap(6), s.Padding(0, 8), s.Margin(2, 0, 0, 0), s.Radius(6), sidebarRowStyle(theme, active, false)).Children(func() {
+		ui.Icon(lucide.Archive()).Style(s.Width(15), s.Height(15), s.NoShrink(true), sidebarColor(theme, active))
+		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(historyLabel(metadata)).Style(s.SingleLine(true), apptheme.FontSize(14), s.FontWeight(600), s.TextColor(func() s.Color { return theme.Get().Text }))
+			ui.Text(historyTime(metadata)).Style(s.SingleLine(true), apptheme.FontSize(12), s.LineHeight(16.0/12.0), s.TextColor(func() s.Color { return theme.Get().Muted }))
+		})
+		CountPill(theme, func() string { return strconv.Itoa(metadata.Total) }, active)
+	})
 }
 
 // historyMenuItems are the actions on a saved session.
 func (w *Workspace) historyMenuItems(metadata *proxyservice.HistoryMetadata) []nui.MenuItem {
-	if current := w.Data.History.MetadataFor(metadata.Key); current != nil {
-		metadata = current
+	w.Data.History.Observe()
+	metadata = w.Data.History.MetadataFor(metadata.Key)
+	if metadata == nil {
+		return nil
 	}
-	disabled := w.exporter == nil || w.exporter.Exporting || !logic.IsHARExportableHistoryFormat(int(metadata.FormatVersion))
+	valid := func() bool { return w.Data.History.MetadataFor(metadata.Key) == metadata }
+	disabled := w.exporter == nil || w.exporter.Busy() || !logic.IsHARExportableHistoryFormat(int(metadata.FormatVersion))
 	return []nui.MenuItem{
 		sessionExportItem(disabled, func(format logic.TrafficExportFormat) {
+			if !valid() {
+				return
+			}
 			hint := metadata.Alias
 			if hint == "" {
 				hint = metadata.Key
 			}
 			w.exporter.Export(format, ExportOptions{HistoryKey: metadata.Key, FilenameHint: hint})
 		}),
-		{ID: "rename", Label: locales.HistoryRename(), Icon: lucide.Pencil(), Disabled: w.clearingHistory, OnSelect: func() { w.showHistoryAliasDialog(metadata.Key) }},
-		{ID: "delete", Label: locales.CommonDelete(), Icon: lucide.Trash(), Color: nui.Error, OnSelect: func() { w.askDeleteHistory(metadata) }},
+		{ID: "rename", Label: locales.HistoryRename(), Icon: lucide.Pencil(), Disabled: w.clearingHistory.Get(), OnSelect: func() {
+			if valid() {
+				w.showHistoryAliasDialog(metadata.Key)
+			}
+		}},
+		{ID: "delete", Label: locales.CommonDelete(), Icon: lucide.Trash(), Color: nui.Error, OnSelect: func() {
+			if valid() {
+				w.askDeleteHistory(metadata)
+			}
+		}},
 	}
 }
 
@@ -333,9 +336,9 @@ func (w *Workspace) askClearHistories() {
 	w.Confirm.Ask(widgets.ConfirmRequest{
 		Title: locales.HistoryClearAll(), Message: locales.HistoryClearAllConfirm(), CancelLabel: locales.CommonCancel(),
 		Confirm: widgets.ConfirmAction{Label: locales.HistoryClearAll(), Color: nui.Error, Run: func() {
-			w.clearingHistory = true
+			w.clearingHistory.Set(true)
 			w.Data.History.ClearAll(func(err error) {
-				w.clearingHistory = false
+				w.clearingHistory.Set(false)
 				if err != nil {
 					w.Notifier.Error(err.Error())
 					return
@@ -368,8 +371,9 @@ func (w *Workspace) ImportHAR(paths []string) {
 	if w.Host.PickHARFiles == nil {
 		return
 	}
+	pick := w.Host.PickHARFiles
 	desktopruntime.Run(w.Data.Runtime.Jobs, jobPickHAR, func(context.Context) ([]string, error) {
-		return w.Host.PickHARFiles()
+		return pick()
 	}, func(chosen []string, err error) {
 		if err != nil {
 			w.Notifier.Error(locales.HarImportFailed(err.Error()))
@@ -417,62 +421,65 @@ func (w *Workspace) finishImport(summary store.HARImportSummary) {
 }
 
 // dropTarget makes content accept dropped HAR files.
-func (w *Workspace) dropTarget(c *ui.Context, theme nui.Theme, element ui.Element) {
-	if w.Data.History == nil || w.Data.History.Importing {
+func (w *Workspace) dropTarget(theme nui.Theme, element ui.Element) {
+	history := w.Data.History
+	if history == nil {
 		return
 	}
-	if dropped := element.DroppedFiles(); len(dropped) > 0 {
-		w.ImportHAR(dropped)
-		return
-	}
-	if !element.FileDragOver() {
-		return
-	}
-	ui.Overlay(c, func() {
-		bounds := element.Bounds()
-		ui.Box(c).Absolute().Left(bounds.X).Top(bounds.Y).Width(bounds.W).Height(bounds.H).Center().IgnoreInput(true).
-			Background(theme.Elevated.Alpha(0.9)).Border(2, theme.Primary).Children(func() {
-			ui.Text(c, locales.HarImportDropHint()).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Primary)
+	over := ui.NewSignal(false)
+	element.OnFileDragOver(over.Set).OnFileDrop(func(paths []string) {
+		over.Set(false)
+		if len(paths) > 0 {
+			w.ImportHAR(paths)
+		}
+	})
+	element.Children(func() {
+		ui.Show(func() bool { history.Observe(); return over.Get() && !history.Importing }, func() {
+			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Right(0), s.Align(s.Center), s.Justify(s.Center),
+				s.Background(func() s.Color { return theme.Get().Elevated.Alpha(0.9) }), s.BorderWidth(2), s.BorderColor(func() s.Color { return theme.Get().Primary })).Children(func() {
+				ui.Text(locales.HarImportDropHint).Style(apptheme.FontSize(14), s.FontWeight(700), s.TextColor(func() s.Color { return theme.Get().Primary }))
+			})
 		})
 	})
 }
 
-// historyPane builds the opened saved session.
-func (w *Workspace) historyPane(c *ui.Context, theme nui.Theme) {
+func (w *Workspace) historyPane(theme nui.Theme) {
 	history := w.Data.History
-	if history.Traffic.Key == "" && !history.LoadingHistory {
-		ui.Column(c).Fill().Center().Children(func() {
-			ui.Text(c, locales.HistorySelectHint()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
+	ui.Show(func() bool {
+		history.Observe()
+		history.Traffic.ObserveEntries()
+		return history.Traffic.Key == "" && !history.LoadingHistory
+	}, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Text(locales.HistorySelectHint).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
 		})
-		return
-	}
-	BuildFilterBar(c, theme, history.Filter, &w.historyFilterFocus)
-	area := ui.Box(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Children(func() { w.historyTableAndDetail(c, theme) })
-	w.dropTarget(c, theme, area)
+	}, func() {
+		BuildFilterBar(theme, history.Filter, &w.historyFilterFocus)
+		area := ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+			ui.Show(func() bool {
+				store.HistoryDetailData{History: history}.ObserveDetail()
+				return w.HistoryDetail != nil && history.Traffic.Selected != nil && history.Traffic.ShowDetailPanel
+			}, func() {
+				w.buildSplit(theme, "history", func() { w.historyTable(theme) }, func() { w.HistoryDetail(theme) })
+			}, func() { w.historyTable(theme) })
+		})
+		w.dropTarget(theme, area)
+	})
 }
 
-func (w *Workspace) historyTableAndDetail(c *ui.Context, theme nui.Theme) {
-	traffic := w.Data.History.Traffic
-	if w.HistoryDetail == nil || traffic.Selected == nil || !traffic.ShowDetailPanel {
-		w.historyTable(c, theme)
-		return
-	}
-	w.buildSplit(c, theme, "history", func() { w.historyTable(c, theme) }, func() { w.HistoryDetail(c, theme) })
-}
-
-func (w *Workspace) historyTable(c *ui.Context, theme nui.Theme) {
-	loading := w.Data.History.LoadingHistory
-	ui.Box(c.Key("history-table")).Fill().MinWidth(0).MinHeight(0).Children(func() {
-		// Keep the table mounted so its header, rows and scroll position remain
-		// visible while the next session loads, without accepting row actions.
-		ui.Box(c.Key("content")).Fill().Disabled(loading).DimDisabled(false).Children(func() {
-			w.HistoryTable.Build(c, theme)
+func (w *Workspace) historyTable(theme nui.Theme) {
+	loading := func() bool { w.Data.History.Observe(); return w.Data.History.LoadingHistory }
+	ui.Box().Key("history-table").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Disabled(loading).DimDisabled(false).Children(func() { w.HistoryTable.Build(theme) })
+		ui.Watch(loading, func(on, _ bool) {
+			if on {
+				w.HistoryTable.menu.Set(false)
+			}
 		})
-		if loading {
-			ui.Column(c.Key("loading")).Absolute().Top(0).Bottom(0).Left(0).Right(0).ZIndex(1).
-				Center().Background(theme.Background.Alpha(0.65)).Role(ui.RoleStatus).Label(locales.AppLoading()).Busy(true).Children(func() {
-				widgets.Spinner(c, theme).Size(24, 24).TextColor(theme.Primary)
+		ui.Show(loading, func() {
+			ui.Column().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Right(0), s.ZIndex(1), s.Align(s.Center), s.Justify(s.Center), s.Background(func() s.Color { return theme.Get().Background.Alpha(0.65) })).Role(ui.RoleStatus).Label(locales.AppLoading).Busy(true).Children(func() {
+				widgets.Spinner(theme).Style(s.Width(24), s.Height(24), s.TextColor(func() s.Color { return theme.Get().Primary }))
 			})
-		}
+		})
 	})
 }

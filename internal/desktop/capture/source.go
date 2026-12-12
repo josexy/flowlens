@@ -15,6 +15,10 @@ type LiveControl interface {
 
 // Source is the traffic a table shows, live or saved.
 type Source interface {
+	ObserveEntries() uint64
+	ObserveMarks() uint64
+	ObserveFocus() uint64
+	Generation() uint64
 	Filter() *store.FilterStore
 	SelectedEntry() *logic.TrafficEntry
 	SelectEntry(entry *logic.TrafficEntry)
@@ -36,6 +40,11 @@ type LiveSource struct {
 	Traffic *store.TrafficStore
 	Filters *store.FilterStore
 }
+
+func (s LiveSource) ObserveEntries() uint64 { return s.Traffic.ObserveEntries() }
+func (s LiveSource) ObserveMarks() uint64   { return s.Traffic.ObserveMarks() }
+func (s LiveSource) ObserveFocus() uint64   { return s.Traffic.ObserveFocus() }
+func (s LiveSource) Generation() uint64     { return s.Traffic.Generation() }
 
 // Filter implements Source.
 func (s LiveSource) Filter() *store.FilterStore { return s.Filters }
@@ -73,7 +82,7 @@ func (s LiveSource) PendingFocus() uint64 { return s.Traffic.PendingFocusID }
 func (s LiveSource) ClearPendingFocus() { s.Traffic.ClearPendingFocus() }
 
 // SetSelectedCount implements Source.
-func (s LiveSource) SetSelectedCount(count int) { s.Traffic.SelectedCount = count }
+func (s LiveSource) SetSelectedCount(count int) { s.Traffic.SetSelectedCount(count) }
 
 // Live implements Source.
 func (s LiveSource) Live() LiveControl { return s.Traffic }

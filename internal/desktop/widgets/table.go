@@ -8,6 +8,10 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
+// TableRowHeight is the fixed row height shared by the table and its
+// scroll restoration and secondary-click targets.
+func TableRowHeight(t nui.Tokens) float32 { return max(float32(28), t.Native().FontSize*1.5+6) }
+
 // Table fills a pane and exposes the native table for navigation, column
 // gestures and context menus. Items and selection use the same domain keys.
 // The signals lent through options must remain stable for this mount.
@@ -16,7 +20,7 @@ func Table[T any, K nui.TableKey, I ui.ListValue[T]](theme nui.Theme, items I, k
 	props := ui.NewMemoFunc(func() nui.KeyedTableOptions[K] {
 		o := options()
 		native := palette.Get().Native()
-		o.RowHeight = max(28, native.FontSize*1.5+6)
+		o.RowHeight = TableRowHeight(palette.Get())
 		slots := make(nui.Slots, len(o.Slots)+3)
 		maps.Copy(slots, o.Slots)
 		slots[nui.Root] = s.Of(slots[nui.Root], s.Width(s.Fill), s.Height(s.Fill), s.BorderWidth(0), s.Radius(0))

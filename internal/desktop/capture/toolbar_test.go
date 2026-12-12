@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/keytest"
@@ -119,6 +121,7 @@ func newToolbarRuleFixture(t *testing.T, width int, populated bool) *toolbarRule
 	f.data.Rewrite.Initialize()
 	f.data.Breakpoint.Initialize()
 	f.data.BreakpointQueue.Initialize()
+	f.mount.Set(f.mount.Peek() + 1)
 	f.settle()
 	return &toolbarRuleFixture{fixture: f, rewrites: rb, breakpoints: bb}
 }
@@ -151,14 +154,14 @@ func TestToolbarRuleTogglesAndMenus(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := requireRuleMenuItem(t, f.fixture, "Second rule", false, false)
-	f.tester.Move(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	f.tester.MoveTo(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2})
 	f.tester.Advance(time.Second)
 	f.tester.Frame()
 	item = requireRuleMenuItem(t, f.fixture, "Second rule", false, false)
 	before := f.tester.Image()
 	openItem := requireRuleMenuItem(t, f.fixture, locales.ToolbarRulesOpen(), false, false)
 
-	f.tester.ClickAt(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	f.tester.ClickAt(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2})
 	f.tester.Frame()
 	after := f.tester.Image()
 	clicked := requireRuleMenuItem(t, f.fixture, "Second rule", true, false)
@@ -167,7 +170,7 @@ func TestToolbarRuleTogglesAndMenus(t *testing.T) {
 	}
 	rendertest.RequireSamePixels(t, before, after, openItem.Bounds, "Open")
 	// Second click while busy is ignored; menu stays open after settle.
-	f.tester.ClickAt(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+	f.tester.ClickAt(ui.Point{X: item.Bounds.X + item.Bounds.W/2, Y: item.Bounds.Y + item.Bounds.H/2})
 	f.settle()
 	if !menutest.Shown(f.tester) || !f.data.Rewrite.State.Rules[1].Enabled || f.data.Rewrite.State.Enabled {
 		t.Fatal("stay-open toggle failed or unexpectedly enabled master")
@@ -316,7 +319,7 @@ func TestQuickSettingSavesKeepProxyControlsStable(t *testing.T) {
 					f.click(label)
 					label = locales.ToolbarResumeRecording()
 				}
-				f.tester.Move(1, 1)
+				f.tester.MoveTo(ui.Point{X: 1, Y: 1})
 				f.tester.SetFocused(false)
 				f.tester.Advance(time.Second)
 				f.tester.Frame()
@@ -338,7 +341,7 @@ func TestQuickSettingSavesKeepProxyControlsStable(t *testing.T) {
 				if err := f.tester.Click(locales.ToolbarDisableHttp2()); err != nil {
 					t.Fatal(err)
 				}
-				if !f.workspace.toolbar.applying || !f.data.Settings.Saving {
+				if !f.workspace.toolbar.applying.Peek() || !f.data.Settings.Saving {
 					t.Fatal("quick setting did not start saving")
 				}
 				for range 3 {
@@ -357,7 +360,7 @@ func TestQuickSettingSavesKeepProxyControlsStable(t *testing.T) {
 				}
 				rendertest.Shoot(t, f.tester, "proxy-pending-"+t.Name())
 				f.settle()
-				if !f.data.Settings.Current.ProxyConfig.DisableHTTP2 || f.workspace.toolbar.applying || f.data.Proxy.Status != status {
+				if !f.data.Settings.Current.ProxyConfig.DisableHTTP2 || f.workspace.toolbar.applying.Peek() || f.data.Proxy.Status != status {
 					t.Fatal("quick setting failed to save or changed proxy status")
 				}
 				for _, control := range controls {
@@ -380,35 +383,37 @@ func TestQuickSettingSavesKeepFieldsStable(t *testing.T) {
 				f.setDark(dark)
 				var pending func()
 				type control struct {
-					role  ui.Role
+					role  ui.AccessRole
 					label string
 				}
 				var controls []control
 				switch kind {
 				case "port":
 					f.click("Proxy port: 8080")
-					pending = func() { f.workspace.toolbar.applying = true }
+					pending = func() { f.workspace.toolbar.applying.Set(true) }
 					controls = []control{{ui.RoleTextField, locales.ToolbarPort()}, {ui.RoleButton, locales.CommonCancel()}}
 				case "dns-apply", "dns-clear":
 					f.click(locales.ToolbarDnsCache())
 					pending = func() {
-						f.workspace.toolbar.dnsApplying = kind == "dns-apply"
-						f.workspace.toolbar.dnsClearing = kind == "dns-clear"
+						f.workspace.toolbar.dnsApplying.Set(kind == "dns-apply")
+						f.workspace.toolbar.dnsClearing.Set(kind == "dns-clear")
 					}
 					controls = []control{{ui.RoleSwitch, locales.ToolbarDnsCacheEnabled()}, {ui.RoleTextField, locales.ToolbarDnsCacheTtl()}}
 				case "hosts":
 					f.workspace.toolbar.hosts.show(f.workspace.proxyConfig())
-					f.workspace.toolbar.hosts.include = []hostFilterRow{{id: 1, value: "*.example.com"}}
+					f.workspace.toolbar.hosts.add(&f.workspace.toolbar.hosts.include)
+					f.tester.Frame()
+					f.tester.Type("*.example.com")
 					f.settle()
-					pending = func() { f.workspace.toolbar.applying = true }
+					pending = func() { f.workspace.toolbar.applying.Set(true) }
 					controls = []control{{ui.RoleTextField, locales.SettingsIncludeHosts()}, {ui.RoleButton, locales.CommonCancel()}}
 				case "alias":
 					f.workspace.ShowAliasDialog()
 					f.settle()
-					pending = func() { f.workspace.alias.saving = true }
+					pending = func() { f.workspace.alias.saving.Set(true) }
 					controls = []control{{ui.RoleTextField, locales.CaptureRename()}, {ui.RoleButton, locales.CommonCancel()}}
 				}
-				f.tester.Move(1, 1)
+				f.tester.MoveTo(ui.Point{X: 1, Y: 1})
 				f.tester.SetFocused(false)
 				f.tester.Advance(time.Second)
 				f.tester.Frame()
@@ -446,9 +451,9 @@ func wheelOverFilterTabs(t *testing.T, width int) (tabMoved float32, firstBefore
 	t.Helper()
 	f := newFixtureSized(t, manyEntries(300), width, 800)
 	table := f.workspace.Table
-	table.state.List.ScrollTo(100, ui.Start)
+	table.list.ScrollTo(100, s.Start)
 	f.settle()
-	firstBefore, _ = table.state.List.Visible()
+	firstBefore, _ = table.list.Visible()
 	before, ok := f.tester.Find("Binary")
 	if !ok {
 		t.Fatal("Binary tab")
@@ -457,11 +462,11 @@ func wheelOverFilterTabs(t *testing.T, width int) (tabMoved float32, firstBefore
 	if !ok {
 		t.Fatal("JSON tab")
 	}
-	f.tester.Wheel(over.X+over.W/2, over.Y+over.H/2, 0, 120)
+	f.tester.Wheel(ui.Point{X: over.X + over.W/2, Y: over.Y + over.H/2}, 0, 120, false, 0)
 	f.settle()
 	f.tester.Advance(time.Second)
 	f.settle()
-	firstAfter, _ = table.state.List.Visible()
+	firstAfter, _ = table.list.Visible()
 	after, _ := f.tester.Find("Binary")
 	return before.X - after.X, firstBefore, firstAfter
 }
