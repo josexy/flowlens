@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/pythonapi"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -27,207 +28,198 @@ type Help struct {
 	// changes.
 	Context func() string
 
-	tab       string
-	query     string
-	expanded  []string
-	seenQuery string
-	seenScope string
-	details   []string
-	clipboard *string
-	open      bool
-	opened    string
+	tab, query *ui.Signal[string]
+	details    *ui.Signal[[]string]
 }
 
-// NewHelp returns the panel of a window.
 func NewHelp(workbench *store.WorkbenchStore, notifier *widgets.Notifier, locale func() string) *Help {
-	return &Help{Workbench: workbench, Notifier: notifier, Locale: locale, tab: "quickstart"}
+	return &Help{Workbench: workbench, Notifier: notifier, Locale: locale, tab: ui.NewSignal("quickstart"), query: ui.NewSignal(""), details: ui.NewSignalFunc([]string(nil), nil)}
 }
 
 // Visible reports whether the panel is open.
-func (h *Help) Visible() bool { return h.Workbench.PythonHelpScope != "" }
+func (h *Help) Visible() bool { h.Workbench.Observe(); return h.Workbench.PythonHelpScope != "" }
 
-func (h *Help) prepare(c *ui.Context) {
-	if h.clipboard != nil {
-		c.WriteClipboard(*h.clipboard)
-		h.clipboard = nil
-	}
-	scope := h.Workbench.PythonHelpScope
-	if scope == "" {
-		h.seenScope = ""
-		return
-	}
-	context := ""
-	if h.Context != nil {
-		context = h.Context()
-	}
-	if context != h.opened && h.seenScope != "" {
-		h.seenScope = ""
-		h.Workbench.ClosePythonHelp()
-		return
-	}
-	if scope != h.seenScope {
-		if h.seenScope == "" {
-			h.tab, h.query, h.opened = "quickstart", "", context
-		}
-		h.seenScope = scope
-	}
-}
-
-func (h *Help) copy(text, success string) {
-	h.clipboard = &text
+func (h *Help) copy(c *ui.Context, text, success string) {
+	c.WriteClipboard(text)
 	h.Notifier.Success(success)
 }
 
-// Build shows the panel in a Slideover from the window's right edge. Call it
-// every frame, shown or not, so the panel slides out when it closes.
-func (h *Help) Build(c *ui.Context, theme nui.Theme) {
-	h.prepare(c)
-	h.open = h.Visible()
-	messages := pythonapi.MessagesFor(h.Locale())
-	nui.Slideover(c.Key("python-help"), theme, &h.open, nui.SlideoverOptions{
-		Side: nui.SideRight, Extent: nui.Set(helpWidth),
-		Title: messages.Title, Description: messages.Version, CloseLabel: messages.Close,
-		CloseButton: nui.Set(false),
-		// The close button, Escape and a click beside the panel close it
-		// after the build, which derives open from the store again.
-		OnClose: h.Workbench.ClosePythonHelp,
-		Header:  func(c *ui.Context, palette nui.Theme) { h.header(c, palette, messages) },
-		UI: nui.Styles{
-			nui.Header: {PaddingX: nui.Set[float32](16), PaddingY: nui.Set[float32](12)},
-			nui.Body:   {PaddingX: nui.Set[float32](16), PaddingY: nui.Set[float32](16), Gap: nui.Set[float32](16)},
-		},
-	}, func(palette nui.Theme) {
-		if h.tab == "reference" {
-			h.reference(c, palette, h.Locale(), messages)
+// Build keeps the header fixed. Scope and language changes replace the
+// localized contents without closing the native panel.
+func (h *Help) Build(theme nui.Theme) {
+	c := ui.Current()
+	type location struct{ scope, context string }
+	ui.Watch(func() location {
+		h.Workbench.Observe()
+		loc := location{scope: h.Workbench.PythonHelpScope}
+		if loc.scope != "" && h.Context != nil {
+			loc.context = h.Context()
+		}
+		return loc
+	}, func(next, last location) {
+		if next.scope == "" {
 			return
 		}
-		h.quickstart(c, palette, h.Workbench.PythonHelpScope, messages)
+		if last.scope == "" {
+			h.tab.Set("quickstart")
+			h.query.Set("")
+			return
+		}
+		if next.context != last.context {
+			h.Workbench.ClosePythonHelp()
+		}
+	})
+	open := widgets.EditValue(h.Visible, func(on bool) {
+		if !on {
+			h.Workbench.ClosePythonHelp()
+		}
+	})
+	type page struct{ scope, locale string }
+	current := func() page {
+		h.Workbench.Observe()
+		c.Locale()
+		return page{h.Workbench.PythonHelpScope, h.Locale()}
+	}
+	nui.Slideover(theme, open, func() nui.SlideoverOptions {
+		messages := pythonapi.MessagesFor(current().locale)
+		return nui.SlideoverOptions{Side: nui.SideRight, Extent: nui.Set(helpWidth), ModalOptions: nui.ModalOptions{
+			Title: messages.Title, Description: messages.Version, CloseLabel: messages.Close, CloseButton: nui.Set(false), OnClose: h.Workbench.ClosePythonHelp,
+			Header: func(palette nui.Theme) {
+				ui.DynamicOn(current, func(p page) { h.header(palette, pythonapi.MessagesFor(p.locale)) })
+			},
+			Decoration: nui.Decoration{Slots: nui.Slots{nui.Header: s.Padding(12, 16), nui.Body: s.Of(s.Padding(16), s.Gap(16))}},
+		}}
+	}, func(palette nui.Theme) {
+		ui.DynamicOn(current, func(p page) {
+			messages := pythonapi.MessagesFor(p.locale)
+			ui.DynamicOn(h.tab.Get, func(tab string) {
+				if tab == "reference" {
+					h.reference(palette, p.locale, messages)
+					return
+				}
+				h.quickstart(palette, p.scope, messages)
+			})
+		})
 	})
 }
 
 // header shows the title, the scope with the prompt to copy, and the tabs,
 // which stay in place as the body scrolls.
-func (h *Help) header(c *ui.Context, theme nui.Theme, messages *pythonapi.Messages) {
+func (h *Help) header(theme nui.Theme, messages *pythonapi.Messages) {
+	c := ui.Current()
 	scope := h.Workbench.PythonHelpScope
 	scopeLabel := messages.Global
 	if scope == pythonapi.ScopeInline {
 		scopeLabel = messages.Inline
 	}
-	ui.Column(c.Key("help-head")).FillWidth().MinWidth(0).Gap(12).Children(func() {
-		ui.Row(c.Key("title-row")).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {
-			ui.Column(c.Key("title")).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, messages.Title).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Highlighted).Role(ui.RoleHeading).Level(2)
-				ui.Text(c, messages.Version).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
+	ui.Column().Key("help-head").Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(12)).Children(func() {
+		ui.Row().Key("title-row").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(8)).Children(func() {
+			ui.Column().Key("title").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(messages.Title).Style(apptheme.FontSize(14), s.FontWeight(s.Bold), s.TextColor(func() s.Color { return theme.Get().Highlighted })).Role(ui.RoleHeading).Level(2)
+				ui.Text(messages.Version).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
 			})
-			nui.Button(c.Key("close"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: lucide.X(), AccessibleLabel: messages.Close}).Shrink(0).OnClick(h.Workbench.ClosePythonHelp)
+			nui.Button(theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM, Square: true, Leading: lucide.X(), AccessibleLabel: messages.Close}).Style(s.NoShrink(true)).OnClick(h.Workbench.ClosePythonHelp)
 		})
-		ui.Row(c.Key("scope")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Wrap().Children(func() {
-			nui.Badge(c.Key("badge"), theme, scopeLabel, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft, Size: nui.SM})
-			nui.Button(c.Key("copy-prompt"), theme, messages.CopyContext, nui.ButtonOptions{Size: nui.SM, Leading: lucide.Copy()}).OnClick(func() {
-				h.copy(pythonapi.SystemPrompt(scope, h.Locale()), messages.CopiedContext)
+		ui.Row().Key("scope").Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Wrap(true)).Children(func() {
+			nui.Badge(theme, scopeLabel, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft, Size: nui.SM})
+			nui.Button(theme, messages.CopyContext, nui.ButtonOptions{Size: nui.SM, Leading: lucide.Copy()}).OnClick(func() {
+				h.copy(c, pythonapi.SystemPrompt(scope, h.Locale()), messages.CopiedContext)
 			})
 		})
-		nui.Tabs(c.Key("tabs"), theme, &h.tab, []nui.TabItem{{ID: "quickstart", Label: messages.Quickstart}, {ID: "reference", Label: messages.Reference}}, nui.TabsOptions{Label: messages.Title, Size: nui.SM, Content: nui.Set(false)})
+		nui.Tabs(theme, h.tab, []nui.TabItem{{ID: "quickstart", Label: messages.Quickstart}, {ID: "reference", Label: messages.Reference}}, nui.TabsOptions{Label: messages.Title, Size: nui.SM, Content: nui.Set(false)})
 	})
 }
 
-func (h *Help) quickstart(c *ui.Context, theme nui.Theme, scope string, messages *pythonapi.Messages) {
-	ui.Column(c.Key("quickstart")).FillWidth().MinWidth(0).Gap(20).Children(func() {
-		ui.Text(c.Key("hint"), messages.Start.AIHint).FontSize(apptheme.TextSize(c, 13)).LineHeight(1.5).TextColor(theme.Muted).FillWidth()
+func (h *Help) quickstart(theme nui.Theme, scope string, messages *pythonapi.Messages) {
+	ui.Column().Key("quickstart").Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(20)).Children(func() {
+		ui.Text(messages.Start.AIHint).Key("hint").Style(apptheme.FontSize(13), s.LineHeight(1.5), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Width(s.Fill))
 		edit, enable := messages.Start.Global.Edit, messages.Start.Global.Enable
 		if scope == pythonapi.ScopeInline {
 			edit, enable = messages.Start.Inline.Edit, messages.Start.Inline.Enable
 		}
-		ui.Column(c.Key("steps")).FillWidth().Gap(12).Children(func() {
+		ui.Column().Key("steps").Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 			for index, step := range []pythonapi.Step{messages.Start.Runtime, edit, enable} {
-				ui.Row(c.Key(index)).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {
-					ui.Text(c, strconv.Itoa(index+1)).Width(16).Shrink(0).FontSize(apptheme.TextSize(c, 14)).LineHeight(20.0 / 14.0).Bold().TextColor(theme.Primary)
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, step.Title).FontSize(apptheme.TextSize(c, 14)).LineHeight(20.0 / 14.0).Bold().TextColor(theme.Highlighted).FillWidth()
-						ui.Text(c, step.Text).FontSize(apptheme.TextSize(c, 13)).LineHeight(1.5).TextColor(theme.Muted).FillWidth()
+				ui.Row().Key(index).Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(8)).Children(func() {
+					ui.Text(strconv.Itoa(index+1)).Style(s.Width(16), s.NoShrink(true), apptheme.FontSize(14), s.LineHeight(20.0/14.0), s.FontWeight(s.Bold), s.TextColor(func() s.Color { return theme.Get().Primary }))
+					ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Text(step.Title).Style(apptheme.FontSize(14), s.LineHeight(20.0/14.0), s.FontWeight(s.Bold), s.TextColor(func() s.Color { return theme.Get().Highlighted }), s.Width(s.Fill))
+						ui.Text(step.Text).Style(apptheme.FontSize(13), s.LineHeight(1.5), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Width(s.Fill))
 					})
 				})
 			}
 		})
-		ui.Column(c.Key("essentials")).FillWidth().Gap(8).Children(func() {
-			ui.Text(c, messages.Start.EssentialsTitle).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Highlighted)
-			helpBullets(c, theme, messages.Start.Essentials)
+		ui.Column().Key("essentials").Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			ui.Text(messages.Start.EssentialsTitle).Style(apptheme.FontSize(14), s.FontWeight(s.Bold), s.TextColor(func() s.Color { return theme.Get().Highlighted }))
+			helpBullets(theme, messages.Start.Essentials)
 		})
-		nui.Accordion(c.Key("details"), theme, &h.details, []nui.AccordionItem{
-			{ID: "template", Label: messages.MinimalTemplate, Content: func(c *ui.Context, palette nui.Theme) {
-				h.template(c, palette, messages)
+		nui.Accordion(theme, h.details, []nui.AccordionItem{
+			{ID: "template", Label: messages.MinimalTemplate, Content: func(palette nui.Theme) {
+				h.template(palette, messages)
 			}},
-			{ID: "runtime", Label: messages.RuntimeDetails, Content: func(c *ui.Context, palette nui.Theme) {
-				helpBullets(c, palette, messages.RuntimeSummary)
+			{ID: "runtime", Label: messages.RuntimeDetails, Content: func(palette nui.Theme) {
+				helpBullets(palette, messages.RuntimeSummary)
 			}},
 		}, nui.AccordionOptions{Multiple: true, Collapsible: nui.Set(true)})
 	})
 }
 
-func helpBullets(c *ui.Context, theme nui.Theme, items []string) {
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
+func helpBullets(theme nui.Theme, items []string) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 		for index, text := range items {
-			ui.Row(c.Key(index)).FillWidth().AlignItems(ui.Start).Gap(6).Children(func() {
-				ui.Text(c, "•").Width(8).Shrink(0).FontSize(apptheme.TextSize(c, 13)).LineHeight(1.5).TextColor(theme.Muted)
-				ui.Text(c, text).Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 13)).LineHeight(1.5).TextColor(theme.Toned)
+			ui.Row().Key(index).Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(6)).Children(func() {
+				ui.Text("•").Style(s.Width(8), s.NoShrink(true), apptheme.FontSize(13), s.LineHeight(1.5), s.TextColor(func() s.Color { return theme.Get().Muted }))
+				ui.Text(text).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), apptheme.FontSize(13), s.LineHeight(1.5), s.TextColor(func() s.Color { return theme.Get().Toned }))
 			})
 		}
 	})
 }
 
-func (h *Help) template(c *ui.Context, theme nui.Theme, messages *pythonapi.Messages) {
-	nui.Card(c.Key("template"), theme, nui.CardOptions{
+func (h *Help) template(theme nui.Theme, messages *pythonapi.Messages) {
+	c := ui.Current()
+	nui.Card(theme, nui.CardOptions{
 		Variant: nui.Subtle,
 		Header: func() {
-			ui.Row(c.Key("toolbar")).FillWidth().Justify(ui.End).Children(func() {
-				nui.Button(c.Key("copy"), theme, messages.CopyTemplate, nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Leading: lucide.Copy()}).OnClick(func() { h.copy(pythonapi.MinimalScript(), messages.CopiedTemplate) })
+			ui.Row().Key("toolbar").Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+				nui.Button(theme, messages.CopyTemplate, nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Leading: lucide.Copy()}).OnClick(func() { h.copy(c, pythonapi.MinimalScript(), messages.CopiedTemplate) })
 			})
 		},
-		Decoration: nui.Decoration{UI: nui.Styles{
-			nui.Header: {PaddingX: nui.Set(float32(8)), PaddingY: nui.Set(float32(4))},
-			nui.Body:   {PaddingX: nui.Set(float32(0)), PaddingY: nui.Set(float32(0))},
-		}},
+		Decoration: nui.Decoration{Slots: nui.Slots{nui.Header: s.Padding(4, 8), nui.Body: s.Padding(0)}},
 	}, func() {
 		// Preserve Python indentation and blank lines without wrapping code.
 		script := strings.TrimRight(pythonapi.MinimalScript(), "\n")
-		size := apptheme.TextSize(c, 12)
-		height := float32(strings.Count(script, "\n")+1)*size*1.5 + 24
-		ui.ScrollHorizontal(c.Key("code-scroll")).FillWidth().Height(height).Children(func() {
-			ui.Text(c.Key("script"), script).NoWrap().Shrink(0).Padding(12).FontSize(size).LineHeight(1.5).Font(theme.MonoFont).TextColor(theme.Text).Selectable()
+		height := func() float32 { return float32(strings.Count(script, "\n")+1)*apptheme.TextSize(c, 12)*1.5 + 24 }
+		ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.Height(height)).Children(func() {
+			ui.Text(script).Selectable().Style(s.NoWrap(true), s.NoShrink(true), s.Padding(12), apptheme.FontSize(12), s.LineHeight(1.5), s.Font(func() string { return theme.Get().MonoFont }), s.TextColor(func() s.Color { return theme.Get().Text }))
 		})
-	}).FillWidth()
+	}).Style(s.Width(s.Fill))
 }
 
-func (h *Help) reference(c *ui.Context, theme nui.Theme, locale string, messages *pythonapi.Messages) {
-	nui.Input(c.Key("search"), theme, &h.query, nui.InputOptions{Label: messages.Search, Placeholder: messages.Search, Leading: lucide.Search(), Size: nui.SM}).FillWidth()
-	ui.Text(c.Key("provided"), messages.ProvidedHint).FontSize(apptheme.TextSize(c, 13)).LineHeight(1.5).TextColor(theme.Muted).FillWidth()
-	groups := pythonapi.Groups(locale, h.query)
-	if len(groups) == 0 {
-		ui.Column(c.Key("none")).FillWidth().Padding(16).Center().Gap(4).Children(func() {
-			ui.Text(c, messages.NoResults).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Text)
-			ui.Text(c, messages.NoResultsHint).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
-		})
-		return
-	}
-	if h.query != h.seenQuery {
-		h.seenQuery = h.query
-		h.expanded = nil
-		if strings.TrimSpace(h.query) != "" {
-			for _, group := range groups {
-				h.expanded = append(h.expanded, group.Name)
-			}
+func (h *Help) reference(theme nui.Theme, locale string, messages *pythonapi.Messages) {
+	nui.Input(theme, h.query, nui.InputOptions{Label: messages.Search, Placeholder: messages.Search, Leading: lucide.Search(), Size: nui.SM}).Style(s.Width(s.Fill))
+	ui.Text(messages.ProvidedHint).Style(apptheme.FontSize(13), s.LineHeight(1.5), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Width(s.Fill))
+	ui.DynamicOn(h.query.Get, func(query string) {
+		groups := pythonapi.Groups(locale, query)
+		if len(groups) == 0 {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Align(s.Center), s.Justify(s.Center), s.Gap(4)).Children(func() {
+				ui.Text(messages.NoResults).Style(apptheme.FontSize(14), s.FontWeight(700), s.TextColor(func() s.Color { return theme.Get().Text }))
+				ui.Text(messages.NoResultsHint).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
+			})
+			return
 		}
-	}
-	items := make([]nui.AccordionItem, len(groups))
-	for index := range groups {
-		group := groups[index]
-		items[index] = nui.AccordionItem{ID: group.Name, Label: group.Name, Content: func(c *ui.Context, palette nui.Theme) { groupBody(c, palette, group, messages) }}
-	}
-	nui.Accordion(c.Key("groups"), theme, &h.expanded, items, nui.AccordionOptions{Multiple: true, Collapsible: nui.Set(true)})
+		var expanded []string
+		items := make([]nui.AccordionItem, 0, len(groups))
+		for _, group := range groups {
+			if strings.TrimSpace(query) != "" {
+				expanded = append(expanded, group.Name)
+			}
+			items = append(items, nui.AccordionItem{ID: group.Name, Label: group.Name, Content: func(palette nui.Theme) { groupBody(palette, group, messages) }})
+		}
+		nui.Accordion(theme, ui.NewSignalFunc(expanded, nil), items, nui.AccordionOptions{Multiple: true, Collapsible: nui.Set(true)})
+	})
 }
 
-func groupBody(c *ui.Context, theme nui.Theme, group pythonapi.Group, messages *pythonapi.Messages) {
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
+func groupBody(theme nui.Theme, group pythonapi.Group, messages *pythonapi.Messages) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 		tag := messages.Provided
 		switch {
 		case group.Name == "Hooks":
@@ -235,23 +227,23 @@ func groupBody(c *ui.Context, theme nui.Theme, group pythonapi.Group, messages *
 		case group.Importable:
 			tag = messages.Importable
 		}
-		ui.Row(c.Key("tag")).FillWidth().Children(func() {
-			nui.Badge(c, theme, tag, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Outline, Size: nui.SM})
+		ui.Row().Key("tag").Style(s.Width(s.Fill)).Children(func() {
+			nui.Badge(theme, tag, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Outline, Size: nui.SM})
 		})
 		if summary := messages.GroupSummaries[group.Name]; summary != "" {
-			ui.Text(c.Key("summary"), summary).FontSize(apptheme.TextSize(c, 13)).LineHeight(1.5).TextColor(theme.Muted).FillWidth()
+			ui.Text(summary).Key("summary").Style(apptheme.FontSize(13), s.LineHeight(1.5), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Width(s.Fill))
 		}
 		if group.Note != "" {
-			ui.Text(c.Key("note"), messages.UsageNotes+": "+group.Note).FontSize(apptheme.TextSize(c, 13)).LineHeight(1.5).TextColor(theme.Toned).FillWidth()
+			ui.Text(messages.UsageNotes+": "+group.Note).Key("note").Style(apptheme.FontSize(13), s.LineHeight(1.5), s.TextColor(func() s.Color { return theme.Get().Toned }), s.Width(s.Fill))
 		}
 		for index, entry := range group.Entries {
-			item := ui.Column(c.Key(index)).FillWidth().Gap(6).PaddingY(8)
+			item := ui.Column().Key(index).Style(s.Width(s.Fill), s.Gap(6), s.Padding(8, 0, 8, 0))
 			if index > 0 {
-				item.BorderWidth(1, 0, 0, 0).BorderColor(theme.BorderMuted)
+				item.Style(s.BorderWidth(1, 0, 0, 0), s.BorderColor(func() s.Color { return theme.Get().BorderMuted }))
 			}
 			item.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {
-					ui.Text(c, strings.TrimSuffix(entry.Signature, "  # read-only")).Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 12)).LineHeight(1.5).Font(theme.MonoFont).TextColor(theme.Text).Selectable()
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(8)).Children(func() {
+					ui.Text(strings.TrimSuffix(entry.Signature, "  # read-only")).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), apptheme.FontSize(12), s.LineHeight(1.5), s.Font(func() string { return theme.Get().MonoFont }), s.TextColor(func() s.Color { return theme.Get().Text })).Selectable()
 					label := messages.Method
 					switch entry.Kind {
 					case "property":
@@ -264,14 +256,14 @@ func groupBody(c *ui.Context, theme nui.Theme, group pythonapi.Group, messages *
 					case "hook":
 						label = messages.Hook
 					}
-					nui.Badge(c.Key("kind"), theme, label, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft, Size: nui.SM}).Shrink(0)
+					nui.Badge(theme, label, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft, Size: nui.SM}).Style(s.NoShrink(true))
 				})
-				ui.Text(c, entry.Description).FontSize(apptheme.TextSize(c, 13)).LineHeight(1.5).TextColor(theme.Muted).FillWidth().Selectable()
+				ui.Text(entry.Description).Style(apptheme.FontSize(13), s.LineHeight(1.5), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Width(s.Fill)).Selectable()
 				if len(entry.Parameters) > 0 {
-					ui.Text(c, messages.Parameters+": "+strings.Join(entry.Parameters, ", ")).FontSize(apptheme.TextSize(c, 13)).LineHeight(1.5).TextColor(theme.Toned).FillWidth()
+					ui.Text(messages.Parameters+": "+strings.Join(entry.Parameters, ", ")).Style(apptheme.FontSize(13), s.LineHeight(1.5), s.TextColor(func() s.Color { return theme.Get().Toned }), s.Width(s.Fill))
 				}
 				if entry.ReturnType != "" {
-					ui.Text(c, messages.Returns+": "+entry.ReturnType).FontSize(apptheme.TextSize(c, 13)).LineHeight(1.5).TextColor(theme.Toned).FillWidth()
+					ui.Text(messages.Returns+": "+entry.ReturnType).Style(apptheme.FontSize(13), s.LineHeight(1.5), s.TextColor(func() s.Color { return theme.Get().Toned }), s.Width(s.Fill))
 				}
 			})
 		}

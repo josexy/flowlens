@@ -63,9 +63,12 @@ type pluginDraft struct {
 
 // PluginsStore holds the Python plugins and their editors.
 type PluginsStore struct {
-	rt      Runtime
-	backend PluginBackend
-	connect PluginEvents
+	changes
+	drafts       changes
+	subscription uint64
+	rt           Runtime
+	backend      PluginBackend
+	connect      PluginEvents
 
 	Plugins          []*Plugin
 	SelectedPluginID string
@@ -107,7 +110,28 @@ func NewPluginsStore(rt Runtime, backend PluginBackend, connect PluginEvents) *P
 }
 
 // SelectedPlugin returns the plugin on show.
-func (s *PluginsStore) SelectedPlugin() *Plugin { return s.plugin(s.SelectedPluginID) }
+func (s *PluginsStore) SelectedPlugin() *Plugin { s.Observe(); return s.plugin(s.SelectedPluginID) }
+
+// ObserveDraft follows editor content independently from registry ordering.
+func (s *PluginsStore) ObserveDraft() { s.Observe(); s.drafts.Observe() }
+
+// EditFile ignores a retiring editor's event after navigation.
+func (s *PluginsStore) EditFile(id, path, content string) {
+	if id == "" || path == "" || id != s.editorPluginID || path != s.SelectedFilePath || id != s.SelectedPluginID {
+		return
+	}
+	s.EditorContent, s.EditorError = content, ""
+	s.drafts.publish()
+}
+
+// EditParams applies changes to the active plugin only.
+func (s *PluginsStore) EditParams(id, text, message string) {
+	if id == "" || id != s.SelectedPluginID {
+		return
+	}
+	s.ParamsDraft, s.ParamsError = text, message
+	s.drafts.publish()
+}
 
 func (s *PluginsStore) plugin(id string) *Plugin {
 	index := slices.IndexFunc(s.Plugins, func(plugin *Plugin) bool { return plugin.ID == id })
@@ -119,14 +143,15 @@ func (s *PluginsStore) plugin(id string) *Plugin {
 
 // EditorDirty reports whether the open file has unsaved edits.
 func (s *PluginsStore) EditorDirty() bool {
+	s.ObserveDraft()
 	return s.SelectedFilePath != "" && s.EditorContent != s.SavedEditor
 }
 
 // ParamsDirty reports whether the params have unsaved edits.
-func (s *PluginsStore) ParamsDirty() bool { return s.ParamsDraft != s.SavedParams }
+func (s *PluginsStore) ParamsDirty() bool { s.ObserveDraft(); return s.ParamsDraft != s.SavedParams }
 
 // IsMutating reports whether a keyed change is running.
-func (s *PluginsStore) IsMutating(key string) bool { return s.active[key] }
+func (s *PluginsStore) IsMutating(key string) bool { s.Observe(); return s.active[key] }
 
 func pluginMutationKey(kind string, parts ...string) string {
 	return strings.Join(append([]string{kind}, parts...), ":")
@@ -225,7 +250,8 @@ func runPlugin[T any](s *PluginsStore, job string, work func() (T, error), done 
 	// finish their callbacks (dialogs and registry refreshes depend on them).
 	// Reusing a Jobs key would silently discard a superseded read's callback.
 	s.readSequence++
-	runtime.Run(s.rt.Jobs, "plugins:"+job+":"+strconv.FormatUint(s.readSequence, 10), func(context.Context) (T, error) { return work() }, done)
+	s.publish()
+	runtime.Run(s.rt.Jobs, "plugins:"+job+":"+strconv.FormatUint(s.readSequence, 10), func(context.Context) (T, error) { return work() }, func(value T, err error) { defer s.publish(); done(value, err) })
 }
 
 // mutate runs one change per key; a second call joins the first.
@@ -238,7 +264,9 @@ func mutate[T any](s *PluginsStore, key string, work func() (T, error), after fu
 		return
 	}
 	s.active[key] = true
+	s.publish()
 	runtime.Run(s.rt.Jobs, "plugins:mutate:"+key, func(context.Context) (T, error) { return work() }, func(value T, err error) {
+		defer s.publish()
 		finish := func(result T, failure error) {
 			delete(s.active, key)
 			waiters := s.waiters[key]
@@ -291,10 +319,12 @@ func (s *PluginsStore) LoadPlugins(done func(error)) {
 			if len(plugins) > 0 {
 				s.SelectedPluginID = plugins[0].ID
 			}
-			if s.SelectedPluginID == "" {
-				s.Files = nil
-				s.clearEditor()
+			s.Files = nil
+			s.clearEditor()
+			if len(plugins) == 0 {
 				s.ParamsDraft, s.SavedParams, s.ParamsError = "{}", "{}", ""
+			} else {
+				s.restoreParams(plugins[0])
 			}
 		}
 		if done != nil {
@@ -367,6 +397,10 @@ func (s *PluginsStore) loadFile(id, path string, force bool, done func(error)) {
 			s.stashEditor()
 			done(nil)
 			return
+		}
+		// A user can keep typing until a different file finishes loading.
+		if s.editorPluginID == id && s.SelectedFilePath != value.Path {
+			s.stashEditor()
 		}
 		delete(s.editorDrafts, key)
 		s.editorPluginID, s.SelectedFilePath = id, value.Path
@@ -464,6 +498,7 @@ func (s *PluginsStore) SelectPlugin(id string, done func(error)) {
 
 // SelectFile opens a file of the selected plugin.
 func (s *PluginsStore) SelectFile(path string, done func(error)) {
+	defer s.publish()
 	id := s.SelectedPluginID
 	if id == "" || path == "" || path == s.SelectedFilePath {
 		done(nil)
@@ -493,6 +528,7 @@ func (s *PluginsStore) drainRegistry() {
 	}
 	events := s.pendingEvents
 	s.pendingEvents = nil
+	prior := s.SelectedPluginID
 	s.LoadPlugins(func(err error) {
 		if err != nil {
 			s.refreshing = false
@@ -508,6 +544,8 @@ func (s *PluginsStore) drainRegistry() {
 		}
 		next := func(error) { s.drainRegistry() }
 		switch {
+		case prior != selected && selected != "":
+			s.loadWorkspace(selected, next)
 		case !touched:
 			s.drainRegistry()
 		case files:
@@ -536,7 +574,9 @@ func (s *PluginsStore) onStatus(event PluginStatusEvent) {
 	}
 	s.lastStatus = event.EventID
 	status := event.Status
+	s.statusSequence++
 	s.Runtime = &status
+	s.publish()
 }
 
 // Initialize follows changes and loads the plugins once.
@@ -546,7 +586,14 @@ func (s *PluginsStore) Initialize() {
 	}
 	s.initialized = true
 	if s.connect.Registry != nil && s.connect.Status != nil {
-		post := s.rt.Dispatcher.Post
+		generation := s.subscription
+		post := func(fn func()) {
+			s.rt.Dispatcher.Post(func() {
+				if s.initialized && s.subscription == generation {
+					fn()
+				}
+			})
+		}
 		offRegistry := s.connect.Registry.Subscribe(func(event PluginRegistryEvent) { post(func() { s.onRegistry(event) }) })
 		offStatus := s.connect.Status.Subscribe(func(event PluginStatusEvent) { post(func() { s.onStatus(event) }) })
 		s.off = func() { offRegistry(); offStatus() }
@@ -567,6 +614,8 @@ func (s *PluginsStore) Initialize() {
 
 // Cleanup stops following changes.
 func (s *PluginsStore) Cleanup() {
+	s.subscription++
+	s.initialized = false
 	if s.off != nil {
 		s.off()
 		s.off = nil
@@ -716,10 +765,12 @@ func (s *PluginsStore) SetOrderLocal(ordered []*Plugin) {
 	}
 	s.Plugins = next
 	s.Version++
+	s.publish()
 }
 
 // ReorderPlugins saves the plugin order.
 func (s *PluginsStore) ReorderPlugins(ids []string, done func(error)) {
+	ids = slices.Clone(ids)
 	previous := slices.Clone(s.Plugins)
 	ordered := make([]*Plugin, 0, len(ids))
 	for _, id := range ids {
@@ -1003,6 +1054,7 @@ func (s *PluginsStore) DeleteRule(id, ruleID string, done func(error)) {
 
 // ReorderRules saves the rule order.
 func (s *PluginsStore) ReorderRules(id string, ruleIDs []string, done func(error)) {
+	ruleIDs = slices.Clone(ruleIDs)
 	previous := s.rulesOf(id)
 	byID := map[string]*PluginRule{}
 	for _, rule := range previous {

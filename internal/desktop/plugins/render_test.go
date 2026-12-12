@@ -44,8 +44,8 @@ func TestRenderPluginDrag(t *testing.T) {
 		setRenderTheme(t, f.data, dark)
 		f.settle()
 		x, y := f.center("Header signer")
-		f.tester.Press(x, y)
-		f.tester.Move(x+32, y+pluginRowHeight*1.3)
+		f.tester.Press(ui.Point{X: x, Y: y}, 0)
+		f.tester.MoveTo(ui.Point{X: x + 32, Y: y + pluginRowHeight*1.3})
 		f.tester.Frame()
 	})
 	f.tester.Key(0, ui.KeyEscape)
@@ -106,7 +106,7 @@ func TestFileDialogKeepsFieldsAndCancelStable(t *testing.T) {
 	if !ok {
 		t.Fatal("missing cancel button")
 	}
-	f.view.fileModal.busy = true
+	f.view.fileModal.busy.Set(true)
 	for range 3 {
 		f.tester.Frame()
 		f.tester.Advance(100 * time.Millisecond)

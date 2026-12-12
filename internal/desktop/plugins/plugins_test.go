@@ -8,6 +8,10 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -164,17 +168,17 @@ func newFixture(t *testing.T) *fixture {
 	f.view = New(data, f.dispatch, f.notifier)
 	f.help = NewHelp(data.Workbench, f.notifier, func() string { return "en" })
 	f.view.OpenHelp = data.Workbench.OpenPythonHelp
-	f.tester = ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, data.Settings.Theme().Config)
-		f.dispatch.Begin()
-		ui.Row(c).Fill().Children(func() {
-			ui.Box(c).Width(320).FillHeight().Shrink(0).Children(func() { f.view.Sidebar(c, theme) })
-			ui.Box(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() { f.view.Content(c, theme) })
+	f.tester = rendertest.New(t, func() {
+		theme := apptheme.Begin(func() nui.AppConfig { return data.Settings.Theme().Config })
+		root := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill))
+		root.Children(func() {
+			ui.Box().Style(s.Width(320), s.Height(s.Fill), s.NoShrink(true)).Children(func() { f.view.Sidebar(theme) })
+			ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() { f.view.Content(theme) })
 		})
-		f.help.Build(c, theme)
-		f.notifier.Show(c, theme)
-		nui.ToastViewport(c, theme, nui.ToastViewportOptions{Limit: 5})
-		f.dispatch.Install(c)
+		ui.Show(f.help.Visible, f.dispatch.NoteModal)
+		f.help.Build(theme)
+		f.notifier.Show(theme)
+		f.dispatch.Install(root)
 	}, 1500, 900)
 	f.tester.SetLocale("en")
 	f.settle()
@@ -232,14 +236,14 @@ func (f *fixture) drag(label string, dy float32) {
 
 func (f *fixture) dragFrom(x, y, dy float32) {
 	f.t.Helper()
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
 	const steps = 10
 	for step := 1; step <= steps; step++ {
-		f.tester.Move(x, y+dy*float32(step)/steps)
+		f.tester.MoveTo(ui.Point{X: x, Y: y + dy*float32(step)/steps})
 		f.tester.Frame()
 	}
-	f.tester.Release(x, y+dy)
+	f.tester.Release(ui.Point{X: x, Y: y + dy})
 	f.settle()
 }
 
@@ -253,24 +257,24 @@ func TestCreateSearchEnableAndDirectory(t *testing.T) {
 	if !f.has(locales.PythonPluginsNameRequired()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	f.view.create.name = "Alpha"
+	f.view.create.name.Set("Alpha")
 	f.settle()
 	f.click(locales.PythonPluginsCreate() + " " + locales.PythonPluginsCreateTitle())
 	if !f.has("Alpha") || f.data.Plugins.SelectedPlugin() == nil || f.data.Plugins.SelectedPlugin().Name != "Alpha" {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	f.create("Beta", "second one")
-	f.view.search = "second"
+	f.view.search.Set("second")
 	f.settle()
 	if f.has("Alpha") || !f.has("Beta") {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	f.view.search = "nothing"
+	f.view.search.Set("nothing")
 	f.settle()
 	if !f.has(locales.PythonPluginsNoSearchResults()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	f.view.search = ""
+	f.view.search.Set("")
 	f.settle()
 	f.click(locales.CommonEnabled() + " Alpha")
 	plugin, err := f.backend.GetPlugin(f.data.Plugins.Plugins[0].ID)
@@ -320,14 +324,14 @@ func TestPluginDragKeepsOrderUntilDropAndRestoresOnFailure(t *testing.T) {
 		return errors.New("disk full")
 	}
 	x, y := f.center("First")
-	f.tester.Press(x, y)
-	f.tester.Move(x, y+pluginRowHeight*1.2)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
+	f.tester.MoveTo(ui.Point{X: x, Y: y + pluginRowHeight*1.2})
 	f.tester.Frame()
 	if f.data.Plugins.Plugins[0].ID != first.ID || writes != 0 {
 		t.Fatal("drag changed the store before drop")
 	}
 	f.tester.Key(0, ui.KeyEscape)
-	f.tester.Release(x, y+pluginRowHeight*1.2)
+	f.tester.Release(ui.Point{X: x, Y: y + pluginRowHeight*1.2})
 	f.settle()
 	if writes != 0 || f.data.Plugins.SelectedPluginID != second.ID {
 		t.Fatal("canceling a drag saved or selected the dragged plugin")
@@ -336,7 +340,7 @@ func TestPluginDragKeepsOrderUntilDropAndRestoresOnFailure(t *testing.T) {
 	if writes != 1 || f.data.Plugins.Plugins[0].ID != first.ID || !f.has(locales.PythonPluginsReorderFailed("disk full")) {
 		t.Fatal("failed reorder did not restore the saved order", writes)
 	}
-	f.view.search = "First"
+	f.view.search.Set("First")
 	f.settle()
 	f.drag("First", pluginRowHeight*1.2)
 	if writes != 1 {
@@ -352,13 +356,13 @@ func TestFilesCreateSaveRenameDeleteAndEscape(t *testing.T) {
 		t.Fatalf("%q %v", plugins.SelectedFilePath, plugins.Files)
 	}
 	f.click(locales.PythonPluginsNewFile())
-	f.view.fileModal.path = "../outside.py"
+	f.view.fileModal.path.Set("../outside.py")
 	f.settle()
 	f.click(locales.PythonPluginsConfirm())
-	if !f.view.fileModal.open || f.view.fileModal.err == "" || !f.has(f.view.fileModal.err) {
+	if !f.view.fileModal.open.Peek() || f.view.fileModal.err.Peek() == "" || !f.has(f.view.fileModal.err.Peek()) {
 		t.Fatalf("escape rejected: %+v", f.view.fileModal)
 	}
-	f.view.fileModal = fileDialog{}
+	f.view.fileModal.open.Set(false)
 	f.settle()
 	if slices.Contains(plugins.Files, "../outside.py") {
 		t.Fatal(plugins.Files)
@@ -366,7 +370,7 @@ func TestFilesCreateSaveRenameDeleteAndEscape(t *testing.T) {
 	f.view.fileModal.show(false, "lib/util.py")
 	f.settle()
 	f.click(locales.PythonPluginsConfirm())
-	if f.view.fileModal.open || f.view.fileModal.busy {
+	if f.view.fileModal.open.Peek() || f.view.fileModal.busy.Peek() {
 		t.Fatal("create file dialog did not close")
 	}
 	if plugins.SelectedFilePath != "lib/util.py" || !slices.Contains(plugins.Files, "lib/util.py") {
@@ -375,7 +379,7 @@ func TestFilesCreateSaveRenameDeleteAndEscape(t *testing.T) {
 	if rows := fileTreeRows(plugins.Files); rows[0].key != "dir:lib" || !rows[0].directory {
 		t.Fatalf("%+v", rows)
 	}
-	plugins.EditorContent = "x = 1\n"
+	plugins.EditFile(plugins.SelectedPluginID, plugins.SelectedFilePath, "x = 1\n")
 	f.settle()
 	if !plugins.EditorDirty() || !f.dispatch.Invoke(shortcuts.AppSave) {
 		t.Fatal("dirty")
@@ -388,13 +392,13 @@ func TestFilesCreateSaveRenameDeleteAndEscape(t *testing.T) {
 	if err != nil || saved.Content != "x = 1\n" {
 		t.Fatal(err, saved)
 	}
-	plugins.EditorContent = "unsaved"
+	plugins.EditFile(plugins.SelectedPluginID, plugins.SelectedFilePath, "unsaved")
 	f.settle()
 	f.click(locales.PythonPluginsRenameFile())
-	f.view.fileModal.path = "lib/renamed.py"
+	f.view.fileModal.path.Set("lib/renamed.py")
 	f.settle()
 	f.click(locales.PythonPluginsConfirm())
-	if f.view.fileModal.open || f.view.fileModal.busy {
+	if f.view.fileModal.open.Peek() || f.view.fileModal.busy.Peek() {
 		t.Fatal("rename file dialog did not close")
 	}
 	if plugins.SelectedFilePath != "lib/renamed.py" || plugins.EditorContent != "unsaved" {
@@ -408,7 +412,7 @@ func TestFilesCreateSaveRenameDeleteAndEscape(t *testing.T) {
 		t.Fatal("the confirmation mentions unsaved content")
 	}
 	f.click(locales.CommonDelete())
-	if f.view.deleting.file || f.view.deleting.fileBusy {
+	if f.view.deleting.file.open.Peek() || f.view.deleting.file.busy.Peek() {
 		t.Fatal("delete file dialog did not close")
 	}
 	if slices.Contains(plugins.Files, "lib/renamed.py") || plugins.SelectedFilePath != "main.py" {
@@ -419,7 +423,7 @@ func TestFilesCreateSaveRenameDeleteAndEscape(t *testing.T) {
 func TestDraftsSurviveSwitchingPlugins(t *testing.T) {
 	f := newFixture(t)
 	first := f.create("First", "")
-	f.data.Plugins.EditorContent = "first draft"
+	f.data.Plugins.EditFile(f.data.Plugins.SelectedPluginID, f.data.Plugins.SelectedFilePath, "first draft")
 	f.settle()
 	second := f.create("Second", "")
 	if f.data.Plugins.SelectedPluginID != second.ID || f.data.Plugins.EditorContent == "first draft" {
@@ -442,7 +446,7 @@ func TestValidateSavesFirstAndFailureKeepsRevision(t *testing.T) {
 		}
 	})
 	f.settle()
-	plugins.EditorContent = "changed = True\n"
+	plugins.EditFile(plugins.SelectedPluginID, plugins.SelectedFilePath, "changed = True\n")
 	f.settle()
 	f.backend.validate = func(id string) (*store.Plugin, error) {
 		saved, err := f.backend.ReadPluginFile(id, "helpers.py")
@@ -475,7 +479,7 @@ func TestValidateSavesFirstAndFailureKeepsRevision(t *testing.T) {
 	}
 	f.backend.reload = func(string) (*store.Plugin, error) { return nil, errors.New("reload boom") }
 	f.click(locales.PythonPluginsReload())
-	if !f.has(locales.PythonPluginsReloadFailed("reload boom")) {
+	if !f.has(locales.PythonPluginsReloadFailed("reload boom")) || plugins.SelectedPlugin().ActiveRevision != validated.ActiveRevision {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 }
@@ -484,12 +488,12 @@ func TestMetadataAndDeletePlugin(t *testing.T) {
 	f := newFixture(t)
 	plugin := f.create("Old name", "old")
 	f.click(locales.PythonPluginsRenamePlugin())
-	f.view.metadata.name = "New name"
-	f.view.metadata.description = "new text"
+	f.view.metadata.name.Set("New name")
+	f.view.metadata.description.Set("new text")
 	f.settle()
 	f.click(locales.CommonSave() + " " + locales.PythonPluginsEditPlugin())
 	stored, err := f.backend.GetPlugin(plugin.ID)
-	if err != nil || stored.Name != "New name" || stored.Description != "new text" || f.view.metadata.open {
+	if err != nil || stored.Name != "New name" || stored.Description != "new text" || f.view.metadata.open.Peek() {
 		t.Fatal(err, stored)
 	}
 	f.click(locales.PythonPluginsDeletePlugin())
@@ -508,7 +512,7 @@ func TestParamsRejectNonObjects(t *testing.T) {
 	plugins := f.data.Plugins
 	f.click(locales.PythonPluginsParams())
 	for _, value := range []string{"[1, 2]", "3", "not json"} {
-		plugins.ParamsDraft = value
+		plugins.EditParams(plugins.SelectedPluginID, value, "")
 		f.settle()
 		f.click(locales.PythonPluginsSaveParams())
 		stored, _ := f.backend.GetPlugin(plugin.ID)
@@ -516,7 +520,7 @@ func TestParamsRejectNonObjects(t *testing.T) {
 			t.Fatalf("%q: %q %q", value, plugins.ParamsError, stored.ParamsJSON)
 		}
 	}
-	plugins.ParamsDraft = `{"b":1,"a":[2]}`
+	plugins.EditParams(plugins.SelectedPluginID, `{"b":1,"a":[2]}`, "")
 	f.settle()
 	f.click(locales.PythonPluginsFormat())
 	if plugins.ParamsDraft != "{\n  \"b\": 1,\n  \"a\": [\n    2\n  ]\n}" || plugins.ParamsError != "" {
@@ -527,7 +531,7 @@ func TestParamsRejectNonObjects(t *testing.T) {
 	if plugins.ParamsDirty() || !strings.Contains(stored.ParamsJSON, `"b"`) || !f.has(locales.PythonPluginsParamsSaved()) {
 		t.Fatalf("%q", stored.ParamsJSON)
 	}
-	plugins.ParamsDraft = "[]"
+	plugins.EditParams(plugins.SelectedPluginID, "[]", "")
 	f.settle()
 	f.click(locales.PythonPluginsFormat())
 	if plugins.ParamsError != locales.PythonPluginsParamsObjectRequired() {
@@ -603,15 +607,15 @@ func TestHelpSearchesAndCopiesPrompt(t *testing.T) {
 		t.Fatal("prompt")
 	}
 	f.click(messages.Reference)
-	if f.help.tab != "reference" {
-		t.Fatal(f.help.tab)
+	if f.help.tab.Peek() != "reference" {
+		t.Fatal(f.help.tab.Peek())
 	}
-	f.help.query = "write_file"
+	f.help.query.Set("write_file")
 	f.settle()
 	if !f.has("Body.write_file(path: str) -> FileDescriptor") && !strings.Contains(strings.Join(f.tester.Texts(), "\n"), "write_file") {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	f.help.query = "no such api at all"
+	f.help.query.Set("no such api at all")
 	f.settle()
 	if !f.has(messages.NoResults) {
 		t.Fatalf("%v", f.tester.Texts())
@@ -624,15 +628,15 @@ func TestHelpSearchesAndCopiesPrompt(t *testing.T) {
 
 func TestHelpClosesWhenItsContextChanges(t *testing.T) {
 	f := newFixture(t)
-	context := "a"
-	f.help.Context = func() string { return context }
+	context := ui.NewSignal("a")
+	f.help.Context = context.Get
 	f.data.Workbench.OpenPythonHelp(pythonapi.ScopeInline)
 	f.tester.Advance(time.Second)
 	f.settle()
 	if !f.help.Visible() || !f.has(pythonapi.MessagesFor("en").Inline) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	context = "b"
+	context.Set("b")
 	f.settle()
 	if f.help.Visible() {
 		t.Fatal("closes with its context")
@@ -646,7 +650,7 @@ func TestPythonEditorOffersTheAPI(t *testing.T) {
 	if state.OnCompletion == nil || state.OnHover == nil {
 		t.Fatal("assistance attached")
 	}
-	f.data.Plugins.EditorContent = "request.he"
+	f.data.Plugins.EditFile(f.data.Plugins.SelectedPluginID, f.data.Plugins.SelectedFilePath, "request.he")
 	f.settle()
 	f.view.python.State().SetSelections(selectionAt(len("request.he")))
 	state.OnCompletion(editorRequest(len("request.he")))
@@ -691,7 +695,7 @@ func editorRequest(offset int) editor.CompletionRequest {
 func TestKeyboardPluginAndFileNavigationPreservesDrafts(t *testing.T) {
 	f := newFixture(t)
 	first := f.create("First", "")
-	f.data.Plugins.EditorContent = "first draft"
+	f.data.Plugins.EditFile(f.data.Plugins.SelectedPluginID, f.data.Plugins.SelectedFilePath, "first draft")
 	f.settle()
 	second := f.create("Second", "")
 	keytest.TabTo(t, f.tester, locales.CommonEnabled()+" First")
@@ -713,7 +717,7 @@ func TestKeyboardPluginAndFileNavigationPreservesDrafts(t *testing.T) {
 		}
 	})
 	f.settle()
-	f.data.Plugins.EditorContent = "extra draft"
+	f.data.Plugins.EditFile(f.data.Plugins.SelectedPluginID, f.data.Plugins.SelectedFilePath, "extra draft")
 	f.settle()
 	keytest.TabTo(t, f.tester, "main.py")
 	f.tester.Key(0, ui.KeySpace)
@@ -734,8 +738,8 @@ func TestCreateDialogTakesTypingWithoutClick(t *testing.T) {
 	f.click(locales.PythonPluginsCreate())
 	f.tester.Type("Typed")
 	f.settle()
-	if f.view.create.name != "Typed" {
-		t.Fatalf("name = %q", f.view.create.name)
+	if f.view.create.name.Peek() != "Typed" {
+		t.Fatalf("name = %q", f.view.create.name.Peek())
 	}
 }
 
@@ -746,8 +750,8 @@ func TestRenameDialogTakesTypingWithoutClick(t *testing.T) {
 	f.tester.Key(ui.Cmd, ui.KeyA)
 	f.tester.Type("New")
 	f.settle()
-	if f.view.metadata.name != "New" {
-		t.Fatalf("name = %q", f.view.metadata.name)
+	if f.view.metadata.name.Peek() != "New" {
+		t.Fatalf("name = %q", f.view.metadata.name.Peek())
 	}
 }
 
@@ -757,17 +761,44 @@ func TestFileDialogTakesTypingWithoutClick(t *testing.T) {
 	f.click(locales.PythonPluginsNewFile())
 	f.tester.Type("util.py")
 	f.settle()
-	if f.view.fileModal.path != "util.py" {
-		t.Fatalf("path = %q", f.view.fileModal.path)
+	if f.view.fileModal.path.Peek() != "util.py" {
+		t.Fatalf("path = %q", f.view.fileModal.path.Peek())
 	}
-	f.view.fileModal.open = false
+	f.view.fileModal.open.Set(false)
 	f.settle()
 	f.click("helpers.py")
 	f.click(locales.PythonPluginsRenameFile())
 	f.tester.Key(ui.Cmd, ui.KeyA)
 	f.tester.Type("renamed.py")
 	f.settle()
-	if f.view.fileModal.path != "renamed.py" {
-		t.Fatalf("path = %q", f.view.fileModal.path)
+	if f.view.fileModal.path.Peek() != "renamed.py" {
+		t.Fatalf("path = %q", f.view.fileModal.path.Peek())
+	}
+}
+
+func TestRetiredEditorCannotWriteToAnotherFileOrPlugin(t *testing.T) {
+	f := newFixture(t)
+	p := f.create("Source", "")
+	plugins := f.data.Plugins
+	first := f.view.python
+	first.OnChange("source draft")
+	f.click("helpers.py")
+	text := plugins.EditorContent
+	first.OnChange("obsolete completion")
+	if plugins.EditorContent != text || f.view.python == first {
+		t.Fatal("late file edit reached a sibling")
+	}
+	next := f.create("Other", "")
+	text = plugins.EditorContent
+	first.OnChange("obsolete completion")
+	plugins.EditParams(p.ID, "[]", "")
+	if plugins.SelectedPluginID != next.ID || plugins.EditorContent != text || plugins.ParamsDirty() {
+		t.Fatal("late edits crossed plugins")
+	}
+	f.view.selectPlugin(p.ID)
+	f.settle()
+	f.click("main.py")
+	if plugins.EditorContent != "source draft" || !plugins.EditorDirty() {
+		t.Fatal("lost source draft")
 	}
 }

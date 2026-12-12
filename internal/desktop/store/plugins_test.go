@@ -171,3 +171,23 @@ func TestPluginFileDeleteDoesNotRestoreDeletedDraft(t *testing.T) {
 		t.Fatal("deleted file draft survived")
 	}
 }
+
+func TestPluginFileSwitchStashesTypingUntilReadCompletes(t *testing.T) {
+	s, window := pluginFilesStore(t)
+	done := func(err error) {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	s.SelectFile("main.py", done)
+	s.EditFile("first", "extra.py", "edited during navigation")
+	s.rt.Jobs.Wait()
+	window.Drain()
+	if s.SelectedFilePath != "main.py" || s.EditorContent != "saved" {
+		t.Fatal("wrong destination", s.SelectedFilePath)
+	}
+	s.SelectFile("extra.py", done)
+	if s.EditorContent != "edited during navigation" || !s.EditorDirty() {
+		t.Fatal("latest edit was lost", s.EditorContent)
+	}
+}
