@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
@@ -27,74 +28,72 @@ type ConfirmRequest struct {
 
 // ConfirmDialog shows one confirmation at a time for a window.
 type ConfirmDialog struct {
-	open    bool
-	request ConfirmRequest
-	chosen  bool
+	current *ui.Signal[*ConfirmRequest]
 }
 
-// Ask opens the dialog. A dialog already open is replaced and counts as
-// canceled.
+func (d *ConfirmDialog) request() *ui.Signal[*ConfirmRequest] {
+	if d.current == nil {
+		d.current = ui.NewSignal((*ConfirmRequest)(nil))
+	}
+	return d.current
+}
+
+// Ask replaces an existing confirmation and cancels the previous request.
 func (d *ConfirmDialog) Ask(request ConfirmRequest) {
-	if d.open {
-		d.finish(d.request.OnCancel)
-	}
-	d.request, d.open, d.chosen = request, true, false
+	d.Cancel()
+	d.request().Set(&request)
 }
 
-// Accept chooses the confirm action, as its button does.
+// Accept runs the current confirmation once.
 func (d *ConfirmDialog) Accept() {
-	if d.open {
-		d.finish(d.request.Confirm.Run)
+	if r := d.request().Peek(); r != nil {
+		d.finish(r, r.Confirm.Run)
 	}
 }
 
-// Cancel dismisses the dialog, as its cancel button does.
+// Cancel dismisses the active confirmation.
 func (d *ConfirmDialog) Cancel() {
-	if d.open {
-		d.finish(d.request.OnCancel)
+	if r := d.request().Peek(); r != nil {
+		d.finish(r, r.OnCancel)
 	}
 }
 
 // Open reports whether a confirmation is showing.
-func (d *ConfirmDialog) Open() bool { return d.open }
+func (d *ConfirmDialog) Open() bool { return d.request().Get() != nil }
 
-func (d *ConfirmDialog) finish(run func()) {
-	if d.chosen {
+func (d *ConfirmDialog) finish(request *ConfirmRequest, run func()) {
+	if d.request().Peek() != request {
 		return
 	}
-	d.chosen = true
-	d.open = false
+	d.current.Set(nil)
 	if run != nil {
 		run()
 	}
 }
 
-// Build shows the dialog while a confirmation is open. Build it once per frame.
-func (d *ConfirmDialog) Build(c *ui.Context, theme nui.Theme) {
-	if !d.open {
-		return
-	}
-	request := d.request
-	nui.ModalWithOptions(c.Key("confirm-dialog"), theme, &d.open, nui.ModalOptions{
-		Title:   request.Title,
-		Width:   nui.Set[float32](420),
-		OnClose: func() { d.finish(request.OnCancel) },
-		Footer: func(c *ui.Context, theme nui.Theme) {
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if request.CancelLabel != "" {
-					nui.Button(c.Key("cancel"), theme, request.CancelLabel, nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral}).
-						OnClick(func() { d.finish(request.OnCancel) })
-				}
-				if request.Secondary != nil {
-					secondary := *request.Secondary
-					nui.Button(c.Key("secondary"), theme, secondary.Label, nui.ButtonOptions{Variant: nui.Outline, Color: secondary.Color}).
-						OnClick(func() { d.finish(secondary.Run) })
-				}
-				nui.Button(c.Key("confirm"), theme, request.Confirm.Label, nui.ButtonOptions{Color: request.Confirm.Color}).
-					OnClick(func() { d.finish(request.Confirm.Run) })
-			})
-		},
-	}, func(theme nui.Theme) {
-		ui.Text(c, request.Message).TextColor(theme.Toned)
+// Build mounts a scoped modal per request. A stale close or action cannot
+// settle the next request, including one opened in a completion callback.
+func (d *ConfirmDialog) Build(theme nui.Theme) {
+	ui.DynamicOn(d.request().Get, func(request *ConfirmRequest) {
+		if request == nil {
+			return
+		}
+		cancel := func() { d.finish(request, request.OnCancel) }
+		nui.Modal(theme, ui.NewSignal(true), nui.ModalOptions{
+			Title: request.Title, Width: nui.Set[float32](420), OnClose: cancel,
+			Footer: func(palette nui.Theme) {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
+					if request.CancelLabel != "" {
+						nui.Button(palette, request.CancelLabel, nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral}).OnClick(cancel)
+					}
+					if second := request.Secondary; second != nil {
+						nui.Button(palette, second.Label, nui.ButtonOptions{Variant: nui.Outline, Color: second.Color}).OnClick(func() { d.finish(request, second.Run) })
+					}
+					nui.Button(palette, request.Confirm.Label, nui.ButtonOptions{Color: request.Confirm.Color}).OnClick(func() { d.finish(request, request.Confirm.Run) })
+				})
+			},
+		}, func(palette nui.Theme) {
+			ui.Text(request.Message).Style(s.TextColor(func() s.Color { return palette.Get().Toned }))
+		})
 	})
 }

@@ -6,20 +6,22 @@ import (
 	"reflect"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+	"github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/resources"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
 func TestWindowControlHoverReachesTitleBarBottom(t *testing.T) {
 	closed := false
-	frame := WindowFrame{Custom: true, Title: "FlowLens", Close: func() { closed = true }}
-	theme := nui.NewTheme(true, nui.DefaultPalettes())
-	tester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			frame.Build(c, theme)
-			ui.Box(c).FillWidth().Grow(1).Background(theme.MutedBackground).Label("content")
+	frame := WindowFrame{Custom: true, Title: func() string { return "FlowLens" }, Close: func() { closed = true }}
+	theme := nui.NewTokens(true, nui.DefaultPalettes())
+	tester := rendertest.New(t, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			frame.Build(nui.Fixed(theme))
+			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Background(theme.MutedBackground)).Label("content")
 		})
 	}, 360, 80)
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
@@ -53,11 +55,11 @@ func TestWindowControlHoverReachesTitleBarBottom(t *testing.T) {
 	}
 	x, bottom := button.X+4, content.Y
 	px, py := int(x*scale), int(bottom*scale)-1
-	tester.Move(x, button.Y+button.H/2)
+	tester.MoveTo(ui.Point{X: x, Y: button.Y + button.H/2})
 	if got := tester.Image().RGBAAt(px, py); !sameColor(got, closeHoverColor()) {
 		t.Fatalf("close hover bottom pixel is %v, want %v", got, closeHoverColor())
 	}
-	tester.ClickAt(x, bottom-0.5)
+	tester.ClickAt(ui.Point{X: x, Y: bottom - 0.5})
 	if !closed {
 		t.Fatal("click at the title bar bottom did not close the window")
 	}
@@ -85,10 +87,10 @@ func TestAppIconSharesBoundedPixelsAcrossWindows(t *testing.T) {
 		t.Fatalf("icon size %dx%d exceeds the shared thumbnail bound", w, h)
 	}
 	for range 3 {
-		tester := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Children(func() {
-				WindowFrame{Custom: true, Title: "FlowLens"}.Build(c, nui.NewTheme(false, nui.DefaultPalettes()))
-				ui.Image(c, AppIcon()).Size(48, 48)
+		tester := rendertest.New(t, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				WindowFrame{Custom: true, Title: func() string { return "FlowLens" }}.Build(nui.Fixed(nui.Light()))
+				ui.Image(AppIcon()).Style(s.Width(48), s.Height(48))
 			})
 		}, 360, 100)
 		for _, scale := range []float32{1, 1.5, 2, 4} {
@@ -111,10 +113,10 @@ func TestAppIconSharesBoundedPixelsAcrossWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyTester := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Children(func() {
-			ui.Image(c, legacy).Size(18, 18)
-			ui.Image(c, legacy).Size(48, 48)
+	legacyTester := rendertest.New(t, func() {
+		ui.Column().Children(func() {
+			ui.Image(legacy).Style(s.Width(18), s.Height(18))
+			ui.Image(legacy).Style(s.Width(48), s.Height(48))
 		})
 	}, 100, 100)
 	legacyTester.Frame()
@@ -127,8 +129,8 @@ func TestWindowFrameRemainsUsableWithoutAppIcon(t *testing.T) {
 	appIcon = func() *ui.Bitmap { return nil }
 	t.Cleanup(func() { appIcon = load })
 	closed := false
-	tester := ui.NewTester(func(c *ui.Context) {
-		WindowFrame{Custom: true, Title: "FlowLens", Close: func() { closed = true }}.Build(c, nui.NewTheme(false, nui.DefaultPalettes()))
+	tester := rendertest.New(t, func() {
+		WindowFrame{Custom: true, Title: func() string { return "FlowLens" }, Close: func() { closed = true }}.Build(nui.Fixed(nui.Light()))
 	}, 360, 80)
 	tester.Frame()
 	if _, ok := tester.Find("FlowLens"); !ok {
@@ -145,23 +147,58 @@ func TestWindowFrameRemainsUsableWithoutAppIcon(t *testing.T) {
 func TestRenderAppIcon(t *testing.T) {
 	for _, language := range []string{"en", "zh-Hans"} {
 		for _, dark := range []bool{false, true} {
-			theme := nui.NewTheme(dark, nui.DefaultPalettes())
+			theme := nui.NewTokens(dark, nui.DefaultPalettes())
 			titles := []string{"FlowLens", "Settings", "Software Update"}
 			if language == "zh-Hans" {
 				titles = []string{"FlowLens", "设置", "软件更新"}
 			}
-			tester := ui.NewTester(func(c *ui.Context) {
-				ui.Column(c).Fill().Background(theme.Background).Children(func() {
+			tester := rendertest.New(t, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(theme.Background)).Children(func() {
 					for _, title := range titles {
-						WindowFrame{Custom: true, Title: title}.Build(c, theme)
+						WindowFrame{Custom: true, Title: func() string { return title }}.Build(nui.Fixed(theme))
 					}
-					ui.Image(c, AppIcon()).Size(48, 48).Margin(12)
+					ui.Image(AppIcon()).Style(s.Width(48), s.Height(48), s.Margin(12))
 				})
 			}, 360, 180)
 			for _, scale := range []float32{1, 1.5, 2, 4} {
 				tester.SetScale(scale)
 				rendertest.Shoot(t, tester, fmt.Sprintf("app-icon-%s-dark-%t-scale-%g", language, dark, scale))
 			}
+		}
+	}
+}
+
+func TestWindowFrameTracksChromeAndControlBounds(t *testing.T) {
+	for _, mac := range []bool{false, true} {
+		for _, size := range []int{12, 24} {
+			t.Run(fmt.Sprintf("mac-%t-size-%d", mac, size), func(t *testing.T) {
+				maximized := false
+				f := WindowFrame{Custom: true, MacOS: mac, Title: func() string { return "Settings" }, IsMaximized: func() bool { return maximized }}
+				tt := rendertest.New(t, func() {
+					palette := nui.App(theme.Resolve(theme.Appearance{AppFontSize: size}).Config)
+					ui.Column().Style(s.Width(s.Fill)).Children(func() { f.Build(palette) })
+				}, 640, 200)
+				tt.SetTitleBar(ui.TitleBar{Height: 48, Left: 40})
+				title, ok := tt.Find("Settings")
+				if !ok || title.X < 40 || title.Y+title.H > 48 || !tt.DragRegionAt(title.Center()) {
+					t.Fatalf("title drag bounds %+v", title)
+				}
+				button, has := tt.Find("Maximize")
+				if mac {
+					if has || tt.MaximizeButton().W != 0 {
+						t.Fatal("duplicate native macOS controls")
+					}
+					return
+				}
+				if !has || button.H != 48 || tt.DragRegionAt(button.Center()) || tt.MaximizeButton() != button {
+					t.Fatalf("maximize bounds %+v / %+v", button, tt.MaximizeButton())
+				}
+				maximized = true
+				tt.Resize(720, 240)
+				if _, ok := tt.Find("Restore"); !ok {
+					t.Fatal("maximize action did not follow native resize")
+				}
+			})
 		}
 	}
 }

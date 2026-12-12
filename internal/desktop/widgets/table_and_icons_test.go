@@ -2,11 +2,16 @@ package widgets
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 
 	"github.com/egoist/mygo/ui"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -15,9 +20,9 @@ import (
 func TestKeyValueTableKeepsOrderDuplicatesAndCase(t *testing.T) {
 	rows := []KeyValue{{"Set-Cookie", "a=1"}, {"set-cookie", "b=2"}, {"X-Empty", ""}, {"Set-Cookie", "c=3"}}
 	config := nui.DefaultApp()
-	tester := ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, config)
-		KeyValueTable(c, theme, rows)
+	tester := rendertest.New(t, func() {
+		theme := nui.App(config)
+		KeyValueTable(theme, rows)
 	}, 600, 300)
 	var got []string
 	for _, text := range tester.Texts() {
@@ -157,11 +162,9 @@ func TestTableDividerFollowsNativeHeaderAtDifferentTextSizes(t *testing.T) {
 				config := nui.DefaultApp()
 				palette := config.Resolve(dark, ui.Preferences{})
 				palette.FontSize, palette.Density = fontSize, 0.8
-				var state nui.TableState[string]
-				state.SetRows([]string{"first row", "second row"}, func(row string) string { return row })
-				tester := ui.NewTester(func(c *ui.Context) {
-					nui.App(c, config)
-					Table(c, palette, &state, []nui.TableColumn[string]{{ID: "value", Title: "Value", Value: func(row string) string { return row }}}, nui.TableOptions{Label: "Records"})
+				tester := rendertest.New(t, func() {
+					nui.App(config)
+					Table(nui.Fixed(palette), []string{"first row", "second row"}, func(row string) string { return row }, []nui.TableColumn[string]{{ID: "value", Title: "Value", Value: func(row string) string { return row }}}, func() nui.TableOptions { return nui.TableOptions{Label: "Records"} })
 				}, 400, 200)
 				for _, scale := range []float32{1, 1.25, 1.5, 2} {
 					tester.SetScale(scale)
@@ -187,6 +190,158 @@ func TestTableDividerFollowsNativeHeaderAtDifferentTextSizes(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+func TestTableBindsKeysAndVisibleCellDataIndependently(t *testing.T) {
+	const high = uint64(1<<63) + 19
+	items, content := ui.NewSignalFunc([]uint64{high, 2}, nil), ui.NewSignal("initial")
+	selected, active := ui.NewSet[uint64](), ui.NewSignal(uint64(0))
+	sort := ui.NewSignal(ui.SortOrder{})
+	layout := ui.NewSignalFunc(ui.TableLayout{}, ui.TableLayout.Equal)
+	created, scanned := 0, 0
+	tt := rendertest.New(t, func() {
+		Table(nui.App(nui.DefaultApp()), items, func(id uint64) uint64 { scanned++; return id }, []nui.TableColumn[uint64]{
+			{ID: "name", Title: "Name", Sortable: nui.Set(true), Cell: func(id uint64) {
+				created++
+				if id == high {
+					ui.Text(content)
+				} else {
+					ui.Text("second")
+				}
+			}},
+		}, func() nui.KeyedTableOptions[uint64] {
+			return nui.KeyedTableOptions[uint64]{
+				Label: "Records", Selected: selected, Active: active, Sort: sort, Columns: layout, ManualSorting: true, EmptyText: "No records",
+			}
+		})
+	}, 450, 260)
+	if err := tt.Click("initial"); err != nil {
+		t.Fatal(err)
+	}
+	if !selected.PeekHas(high) || active.Peek() != high {
+		t.Fatal("numeric key was narrowed or lost")
+	}
+	tt.Frame()
+	before, keys := created, scanned
+	content.Set("changed")
+	tt.Frame()
+	if !tt.HasText("changed") || tt.HasText("initial") || created != before || scanned-keys >= len(items.Peek()) {
+		t.Fatalf("stale cell or resubmitted order: %d builds, %d scans, %v", created-before, scanned-keys, tt.Texts())
+	}
+	if err := tt.Click("Name"); err != nil {
+		t.Fatal(err)
+	}
+	if sort.Peek().Column != "name" {
+		t.Fatal(sort.Peek())
+	}
+	items.Set(nil)
+	selected.Clear()
+	active.Set(0)
+	tt.Frame()
+	if !tt.HasText("No records") || tt.HasText("changed") {
+		t.Fatal(tt.Texts())
+	}
+}
+
+func TestActionTableRepeatedActivationAndKeyboard(t *testing.T) {
+	var opened []string
+	tt := rendertest.New(t, func() {
+		ActionTable(nui.App(nui.DefaultApp()), []string{"alpha", "beta"}, func(s string) string { return s },
+			[]nui.TableColumn[string]{{ID: "name", Title: "Name", Value: func(s string) string { return s }}},
+			func() nui.TableOptions { return nui.TableOptions{Label: "Rows"} }, func(id string) { opened = append(opened, id) })
+	}, 480, 260)
+	for range 2 {
+		if err := tt.Click("alpha"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEnter)
+	if !slices.Equal(opened, []string{"alpha", "alpha", "beta"}) {
+		t.Fatal(opened)
+	}
+}
+
+func TestProcessIconDropsRetiredLoadsAndUpdatesMountedCells(t *testing.T) {
+	var loads []func(*ui.Bitmap, bool)
+	now := time.Unix(0, 0)
+	icons := &ProcessIcons{}
+	icons.cache = NewIconCache(2, func(key string, done func(*ui.Bitmap, bool)) {
+		loads = append(loads, func(b *ui.Bitmap, ok bool) { done(b, ok); icons.notify(key) })
+	})
+	icons.cache.now = func() time.Time { return now }
+	key := strings.Repeat("a", 64)
+	visible := ui.NewSignal(true)
+	tt := rendertest.New(t, func() {
+		palette := nui.App(nui.DefaultApp())
+		ui.Box().Style(s.Width(32), s.Height(32)).Children(func() {
+			ui.Show(visible, func() { ProcessIcon(icons, func() string { return key }, 32, palette) })
+		})
+	}, 100, 100)
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	for y := range 32 {
+		for x := range 32 {
+			img.SetRGBA(x, y, color.RGBA{R: 255, A: 255})
+		}
+	}
+	red := ui.NewBitmap(img)
+	check := func(want bool) {
+		t.Helper()
+		tt.Frame()
+		if got := tt.Image().RGBAAt(16, 16); (got.R == 255 && got.G == 0) != want {
+			t.Fatalf("pixel %v want red %v", got, want)
+		}
+	}
+	icons.Delete(key)
+	loads[0](red, true)
+	check(false)
+	loads[1](red, true)
+	check(true)
+	icons.Clear()
+	check(false)
+	loads[2](nil, false)
+	now = now.Add(iconRetryDelay)
+	tt.Advance(iconRetryDelay)
+	if len(loads) != 4 {
+		t.Fatalf("retries %d", len(loads))
+	}
+	loads[3](red, true)
+	check(true)
+	visible.Set(false)
+	tt.Frame()
+	if len(icons.viewers) != 0 {
+		t.Fatal("unmounted row retained its subscription")
+	}
+}
+
+func TestTableHiddenColumnsPreserveLayoutAndIdentity(t *testing.T) {
+	visible := ui.NewSignal(true)
+	layout := ui.NewSignalFunc(ui.TableLayout{Order: []string{"extra", "value"}, Widths: map[string]float32{"extra": 113}}, ui.TableLayout.Equal)
+	selected := ui.NewSet("record")
+	active := ui.NewSignal("record")
+	tt := rendertest.New(t, func() {
+		palette := nui.App(nui.DefaultApp())
+		ui.DynamicOn(visible.Get, func(show bool) {
+			var columns []nui.TableColumn[string]
+			if show {
+				columns = []nui.TableColumn[string]{
+					{ID: "value", Title: "Value", Value: func(k string) string { return k }},
+					{ID: "extra", Title: "Extra", Width: 90, Value: func(string) string { return "details" }},
+				}
+			}
+			Table(palette, []string{"record"}, func(k string) string { return k }, columns, func() nui.TableOptions {
+				return nui.TableOptions{Label: "List", Columns: layout, Selected: selected, Active: active}
+			})
+		})
+	}, 500, 300)
+	for _, show := range []bool{true, false, true} {
+		visible.Set(show)
+		tt.Frame()
+		header, found := tt.AccessByRole(ui.RoleColumnHeader, "Extra")
+		if found != show || show && header.Bounds.W != 113 || active.Peek() != "record" || !selected.PeekHas("record") {
+			t.Fatalf("show %v, header %v found %v layout %v", show, header.Bounds, found, layout.Peek())
 		}
 	}
 }

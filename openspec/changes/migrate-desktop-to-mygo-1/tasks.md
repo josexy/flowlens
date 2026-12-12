@@ -29,14 +29,14 @@ Work from the repository root in the migration branch. Use Go 1.27.4 and `CGO_EN
 
 ## 4. Shared widgets
 
-- [ ] 4.1 Convert primitive styles, focus rings, title-bar readers, icon buttons, spinners, panes and tabs to retained controls. Verify title-bar drag zones, platform controls and disabled progress state at both font extremes.
-- [ ] 4.2 Replace per-frame Select, Listbox and numeric state with stable bindings and immutable options. Test initially empty, disabled, invalid and cleared choices, localized updates, silent assignments and a changed option set during editing.
-- [ ] 4.3 Port editable and read-only grids, request lines, cell focus and file drops. Extend grid tests for duplicate names, single-click activation, selection, blur, Enter, Shift+Enter, Tab, Escape, IME confirmation, removed rows and rejected files.
-- [ ] 4.4 Port `CodeView` to explicit version observation and option refresh. Test silent initial load, editing, undo/redo, completion, same-text refresh, word wrap, read-only replacement, streamed append and large-text fallback in `widgets/code_view_test.go`.
-- [ ] 4.5 Replace menu state and frame sweeps with current descriptors and live anchors. Migrate confirmation, detail dialogs, notifications and tooltips. Test Shift+F10, stale anchors, disabled actions, nested focus, modal return focus, one-shot notifications, specified durations and save interlocks.
-- [ ] 4.6 Port horizontal wheel routing, scroll state, reorder lists and row activation to event handlers. Test Ctrl+wheel exclusion, non-overflow propagation, edge scroll, canceled and stale drops, key activation and a second click on the same row.
-- [ ] 4.7 Rework `widgets.Table` to expose the native table and bind keys, selection, active cursor, manual sorting, layout, row height, slots and context actions. Test high numeric IDs, empty rows, hidden columns, same-key changes and disappearing choices.
-- [ ] 4.8 Make process icon completion, deletion, clear and recovery observable to mounted consumers. Verify late generations are ignored with `go test -count=1 ./internal/pkg/process_attribution ./internal/services/proxy_service ./internal/services/history_service ./internal/services/setting_service ./internal/desktop/widgets`. Run the widget renders in both themes.
+- [x] 4.1 Convert primitive styles, focus rings, title-bar readers, icon buttons, spinners, panes and tabs to retained controls. Verify title-bar drag zones, platform controls and disabled progress state at both font extremes.
+- [x] 4.2 Replace per-frame Select, Listbox and numeric state with stable bindings and immutable options. Test initially empty, disabled, invalid and cleared choices, localized updates, silent assignments and a changed option set during editing.
+- [x] 4.3 Port editable and read-only grids, request lines, cell focus and file drops. Extend grid tests for duplicate names, single-click activation, selection, blur, Enter, Shift+Enter, Tab, Escape, IME confirmation, removed rows and rejected files.
+- [x] 4.4 Port `CodeView` to explicit version observation and option refresh. Test silent initial load, editing, undo/redo, completion, same-text refresh, word wrap, read-only replacement, streamed append and large-text fallback in `widgets/code_view_test.go`.
+- [x] 4.5 Replace menu state and frame sweeps with current descriptors and live anchors. Migrate confirmation, detail dialogs, notifications and tooltips. Test Shift+F10, stale anchors, disabled actions, nested focus, modal return focus, one-shot notifications, specified durations and save interlocks.
+- [x] 4.6 Port horizontal wheel routing, scroll state, reorder lists and row activation to event handlers. Test Ctrl+wheel exclusion, non-overflow propagation, edge scroll, canceled and stale drops, key activation and a second click on the same row.
+- [x] 4.7 Rework `widgets.Table` to expose the native table and bind keys, selection, active cursor, manual sorting, layout, row height, slots and context actions. Test high numeric IDs, empty rows, hidden columns, same-key changes and disappearing choices.
+- [x] 4.8 Make process icon completion, deletion, clear and recovery observable to mounted consumers. Verify late generations are ignored with `go test -count=1 ./internal/pkg/process_attribution ./internal/services/proxy_service ./internal/services/history_service ./internal/services/setting_service ./internal/desktop/widgets`. Run the widget renders in both themes.
 
 ## 5. Shell and inspector dependencies
 

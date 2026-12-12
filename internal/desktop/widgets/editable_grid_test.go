@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/keytest"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
@@ -19,38 +20,42 @@ type gridRow struct {
 }
 
 type editProbe struct {
-	rows   []gridRow
-	tester *ui.Tester
-	built  int
-	hidden bool
+	rows    []gridRow
+	tester  *ui.Tester
+	built   int
+	hidden  *ui.Signal[bool]
+	changed *ui.Signal[int]
 }
 
 func newEditProbe(t *testing.T, rows []gridRow) *editProbe {
 	t.Helper()
-	p := &editProbe{rows: rows}
+	p := &editProbe{rows: rows, hidden: ui.NewSignal(false), changed: ui.NewSignal(0)}
 	config := nui.DefaultApp()
-	p.tester = ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, config)
-		ui.Column(c).Fill().Padding(10).Children(func() {
-			if !p.hidden {
-				EditableGrid(c, theme, EditableGridOptions{
-					Label: "rows", Rows: len(p.rows), Resizable: true,
-					Enabled:          func(i int) *bool { return &p.rows[i].enabled },
-					Key:              func(i int) *string { return &p.rows[i].key },
-					Value:            func(i int) *string { return &p.rows[i].value },
-					KeyLabel:         func(i int) string { p.built++; return "Key " + strconv.Itoa(i+1) },
-					ValueLabel:       func(i int) string { return "Value " + strconv.Itoa(i+1) },
-					EnabledLabel:     func(i int) string { return "Enabled " + strconv.Itoa(i+1) },
-					KeyPlaceholder:   "Header name",
-					ValuePlaceholder: "Header value",
-					KeyTrailing: func(i int) {
-						if strings.Contains(p.rows[i].key, " ") {
-							ui.Text(c, "invalid-mark")
-						}
-					},
+	p.tester = rendertest.New(t, func() {
+		theme := nui.App(config)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10)).Children(func() {
+			ui.Show(func() bool { return !p.hidden.Get() }, func() {
+				EditableGrid(theme, func() EditableGridOptions {
+					p.changed.Get()
+					return EditableGridOptions{
+						Label: "rows", Rows: len(p.rows), Resizable: true,
+						Enabled:          func(i int) *bool { return &p.rows[i].enabled },
+						Key:              func(i int) *string { return &p.rows[i].key },
+						Value:            func(i int) *string { return &p.rows[i].value },
+						KeyLabel:         func(i int) string { p.built++; return "Key " + strconv.Itoa(i+1) },
+						ValueLabel:       func(i int) string { return "Value " + strconv.Itoa(i+1) },
+						EnabledLabel:     func(i int) string { return "Enabled " + strconv.Itoa(i+1) },
+						KeyPlaceholder:   "Header name",
+						ValuePlaceholder: "Header value",
+						KeyTrailing: func(i int) {
+							if strings.Contains(p.rows[i].key, " ") {
+								ui.Text("invalid-mark")
+							}
+						},
+					}
 				})
-			}
-			ui.ButtonBase(c.Key("outside")).Label("outside").Height(24).Children(func() { ui.Text(c, "outside") })
+			})
+			ui.ButtonBase().Key("outside").Label("outside").Style(s.Height(24)).Children(func() { ui.Text("outside") })
 		})
 	}, 800, 500)
 	p.tester.Frame()
@@ -106,6 +111,7 @@ func TestEditableGridRemovedRowAndHiddenGridDoNotEditNeighbor(t *testing.T) {
 	p.tester.Type("draft")
 	// The remaining row occupies index zero, but has a different identity.
 	p.rows = p.rows[1:]
+	p.changed.Notify()
 	p.tester.Frame()
 	p.tester.Frame()
 	p.tester.Type("unexpected")
@@ -115,11 +121,11 @@ func TestEditableGridRemovedRowAndHiddenGridDoNotEditNeighbor(t *testing.T) {
 		t.Fatal("removed row's editor wrote into its neighbor")
 	}
 	p.open(t, "Value 1")
-	p.hidden = true
+	p.hidden.Set(true)
 	p.tester.Frame()
 	p.tester.Frame()
 	p.tester.Type("hidden")
-	p.hidden = false
+	p.hidden.Set(false)
 	p.tester.Frame()
 	p.tester.Frame()
 	if p.editorOpen() || p.rows[0].value != "two" {
@@ -155,7 +161,7 @@ func (p *editProbe) open(t *testing.T, label string) {
 }
 
 func (p *editProbe) editorOpen() bool {
-	_, ok := p.tester.Access("cell-editor")
+	_, ok := p.tester.AccessNamed("cell-editor")
 	return ok
 }
 
@@ -228,7 +234,7 @@ func TestEditableGridEditorGrowsForLongText(t *testing.T) {
 	p := newEditProbe(t, []gridRow{{enabled: true, key: "Cookie", value: long}, {enabled: true, key: "next", value: "1"}})
 	next, _ := p.tester.Find("Key 2")
 	p.open(t, "Value 1")
-	editor, ok := p.tester.Access("cell-editor")
+	editor, ok := p.tester.AccessNamed("cell-editor")
 	if !ok || editor.Bounds.H <= EditableGridRowHeight {
 		t.Fatalf("editor %v", editor.Bounds)
 	}
@@ -244,12 +250,12 @@ func TestEditableGridEditorAlignsWithCellBorder(t *testing.T) {
 	})
 	for _, label := range []string{"Key 1", "Value 1", "Key 2", "Value 2"} {
 		t.Run(label, func(t *testing.T) {
-			cell, ok := p.tester.Access(label)
+			cell, ok := p.tester.AccessNamed(label)
 			if !ok {
 				t.Fatalf("missing cell %q", label)
 			}
 			p.open(t, label)
-			editor, ok := p.tester.Access("cell-editor")
+			editor, ok := p.tester.AccessNamed("cell-editor")
 			if !ok {
 				t.Fatal("no cell editor")
 			}
@@ -274,13 +280,13 @@ func TestEditableGridResizeBounds(t *testing.T) {
 	drag := func(dx float32) ui.Rect {
 		handle, _ := p.tester.Find("resize-key-column")
 		x, y := handle.X+handle.W/2, handle.Y+handle.H/2
-		p.tester.Press(x, y)
+		p.tester.Press(ui.Point{X: x, Y: y}, 0)
 		p.tester.Frame()
 		for step := float32(1); step <= 5; step++ {
-			p.tester.Move(x+dx*step/5, y)
+			p.tester.MoveTo(ui.Point{X: x + dx*step/5, Y: y})
 			p.tester.Frame()
 		}
-		p.tester.Release(x+dx, y)
+		p.tester.Release(ui.Point{X: x + dx, Y: y})
 		p.tester.Frame()
 		p.tester.Frame()
 		key, _ := p.tester.Find("Key 1")
@@ -297,9 +303,9 @@ func TestEditableGridResizeBounds(t *testing.T) {
 func TestEditableGridBuildsOnlyVisibleRows(t *testing.T) {
 	rows := make([]gridRow, 1000)
 	p := newEditProbe(t, rows)
-	p.built = 0
+	before := p.built
 	p.tester.Frame()
-	if p.built == 0 || p.built > 40 {
+	if p.built != before || before == 0 || before > 40 {
 		t.Fatalf("built %d of 1000 rows", p.built)
 	}
 }
@@ -336,26 +342,28 @@ func TestGridEditorStaysInsideViewport(t *testing.T) {
 					fields[i] = KeyValue{Key: row.key, Value: row.value}
 				}
 				config := nui.DefaultApp()
-				tester := ui.NewTester(func(c *ui.Context) {
-					theme := nui.App(c, config)
-					ui.Column(c).Fill().Padding(20).Background(theme.Background).Children(func() {
-						ui.Box(c).Height(60).Shrink(0)
-						ui.Column(c).Height(240).Shrink(0).Children(func() {
+				tester := rendertest.New(t, func() {
+					theme := nui.App(config)
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+						ui.Box().Style(s.Height(60), s.NoShrink(true))
+						ui.Column().Style(s.Height(240), s.NoShrink(true)).Children(func() {
 							var grid ui.Element
 							if editable {
-								grid = EditableGrid(c, theme, EditableGridOptions{
-									Label: "rows", Rows: len(rows),
-									Enabled:    func(i int) *bool { return &rows[i].enabled },
-									Key:        func(i int) *string { return &rows[i].key },
-									Value:      func(i int) *string { return &rows[i].value },
-									ValueLabel: func(i int) string { return fmt.Sprintf("Value %d", i) },
+								grid = EditableGrid(theme, func() EditableGridOptions {
+									return EditableGridOptions{
+										Label: "rows", Rows: len(rows),
+										Enabled:    func(i int) *bool { return &rows[i].enabled },
+										Key:        func(i int) *string { return &rows[i].key },
+										Value:      func(i int) *string { return &rows[i].value },
+										ValueLabel: func(i int) string { return fmt.Sprintf("Value %d", i) },
+									}
 								})
 							} else {
-								grid = FieldGrid(c, theme, fields, FieldGridOptions{Label: "rows"})
+								grid = FieldGrid(theme, func() []KeyValue { return fields }, FieldGridOptions{Label: "rows"})
 							}
 							grid.Label("grid-viewport")
 						})
-						ui.Text(c, "Outside the table").TextColor(theme.Text)
+						ui.Text("Outside the table").Style(s.TextColor(func() s.Color { return theme.Get().Text }))
 					})
 				}, 700, 500)
 				tester.SetDark(dark)
@@ -371,7 +379,7 @@ func TestGridEditorStaysInsideViewport(t *testing.T) {
 					t.Fatal(err)
 				}
 				tester.Frame()
-				editor, ok := tester.Access("cell-editor")
+				editor, ok := tester.AccessNamed("cell-editor")
 				if !ok || !tester.Focused("cell-editor") || editor.Bounds.H <= 20 {
 					t.Fatalf("expected a focused multiline editor: %+v", editor)
 				}
@@ -388,8 +396,8 @@ func TestGridEditorStaysInsideViewport(t *testing.T) {
 				}
 				// The long value can scroll within its input without moving the
 				// table, and copying still includes the nonvisible text.
-				tester.Scroll(editor.Bounds.X+20, editor.Bounds.Y+10, 0, 60)
-				inside, ok := tester.Access("cell-editor")
+				tester.Scroll(ui.Point{X: editor.Bounds.X + 20, Y: editor.Bounds.Y + 10}, 0, 60)
+				inside, ok := tester.AccessNamed("cell-editor")
 				if !ok || inside.Bounds != editor.Bounds {
 					t.Fatalf("scrolling the textarea moved its cell: %v -> %v", editor.Bounds, inside.Bounds)
 				}
@@ -400,8 +408,8 @@ func TestGridEditorStaysInsideViewport(t *testing.T) {
 				rendertest.Shoot(t, tester, fmt.Sprintf("grid-editor-editable-%t-dark-%t", editable, dark))
 				// Scroll over the other column so the list, not the textarea,
 				// consumes it. Position must follow in the same settled event.
-				tester.Scroll(viewport.X+12, viewport.Y+100, 0, 60)
-				moved, ok := tester.Access("cell-editor")
+				tester.Scroll(ui.Point{X: viewport.X + 12, Y: viewport.Y + 100}, 0, 60)
+				moved, ok := tester.AccessNamed("cell-editor")
 				if !ok || moved.Bounds.Y != editor.Bounds.Y-60 {
 					t.Fatalf("editor did not follow scrolling: before=%v after=%v", editor.Bounds, moved.Bounds)
 				}
@@ -409,12 +417,12 @@ func TestGridEditorStaysInsideViewport(t *testing.T) {
 				if editable {
 					tester.Type("edited value")
 				}
-				tester.Scroll(viewport.X+12, viewport.Y+100, 0, 240)
-				if _, ok := tester.Access("cell-editor"); ok {
+				tester.Scroll(ui.Point{X: viewport.X + 12, Y: viewport.Y + 100}, 0, 240)
+				if _, ok := tester.AccessNamed("cell-editor"); ok {
 					t.Fatal("editor survived after its row left the viewport")
 				}
-				tester.Scroll(viewport.X+12, viewport.Y+100, 0, -300)
-				if _, ok := tester.Access("cell-editor"); ok {
+				tester.Scroll(ui.Point{X: viewport.X + 12, Y: viewport.Y + 100}, 0, -300)
+				if _, ok := tester.AccessNamed("cell-editor"); ok {
 					t.Fatal("scrolling back reopened the old editor")
 				}
 				if editable && rows[index].value != "edited value" {

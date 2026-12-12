@@ -4,17 +4,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
-func dialogView(dialog *ConfirmDialog, notifier *Notifier) func(*ui.Context) {
+func dialogView(dialog *ConfirmDialog, notifier *Notifier) func() {
 	config := nui.DefaultApp()
-	return func(c *ui.Context) {
-		theme := nui.App(c, config)
-		notifier.Show(c, theme)
-		nui.ToastViewport(c, theme, nui.ToastViewportOptions{})
-		dialog.Build(c, theme)
+	return func() {
+		theme := nui.App(config)
+		notifier.Show(theme)
+		dialog.Build(theme)
 	}
 }
 
@@ -30,7 +33,7 @@ func deleteRequest(result *string) ConfirmRequest {
 
 func TestConfirmRunsConfirmAction(t *testing.T) {
 	dialog, result := &ConfirmDialog{}, ""
-	tester := ui.NewTester(dialogView(dialog, &Notifier{}), 800, 600)
+	tester := rendertest.New(t, dialogView(dialog, &Notifier{}), 800, 600)
 	dialog.Ask(deleteRequest(&result))
 	tester.Frame()
 	if !tester.HasText("Delete this?") {
@@ -47,7 +50,7 @@ func TestConfirmRunsConfirmAction(t *testing.T) {
 
 func TestCancelRunsCancelAction(t *testing.T) {
 	dialog, result := &ConfirmDialog{}, ""
-	tester := ui.NewTester(dialogView(dialog, &Notifier{}), 800, 600)
+	tester := rendertest.New(t, dialogView(dialog, &Notifier{}), 800, 600)
 	dialog.Ask(deleteRequest(&result))
 	tester.Frame()
 	if err := tester.Click("No"); err != nil {
@@ -61,7 +64,7 @@ func TestCancelRunsCancelAction(t *testing.T) {
 
 func TestDismissingCountsAsCancel(t *testing.T) {
 	dialog, result := &ConfirmDialog{}, ""
-	tester := ui.NewTester(dialogView(dialog, &Notifier{}), 800, 600)
+	tester := rendertest.New(t, dialogView(dialog, &Notifier{}), 800, 600)
 	dialog.Ask(deleteRequest(&result))
 	tester.Frame()
 	tester.Key(0, ui.KeyEscape)
@@ -73,7 +76,7 @@ func TestDismissingCountsAsCancel(t *testing.T) {
 
 func TestSecondaryAction(t *testing.T) {
 	dialog, result := &ConfirmDialog{}, ""
-	tester := ui.NewTester(dialogView(dialog, &Notifier{}), 800, 600)
+	tester := rendertest.New(t, dialogView(dialog, &Notifier{}), 800, 600)
 	request := deleteRequest(&result)
 	request.Secondary = &ConfirmAction{Label: "Discard", Run: func() { result = "discard" }}
 	dialog.Ask(request)
@@ -99,7 +102,7 @@ func TestReplacingAnOpenDialogCancelsIt(t *testing.T) {
 
 func TestNotificationsAreShownOnce(t *testing.T) {
 	notifier := &Notifier{}
-	tester := ui.NewTester(dialogView(&ConfirmDialog{}, notifier), 800, 600)
+	tester := rendertest.New(t, dialogView(&ConfirmDialog{}, notifier), 800, 600)
 	notifier.Success("Saved")
 	notifier.Titled(SeverityError, "Failed", "Could not save")
 	tester.Frame()
@@ -119,16 +122,11 @@ func TestNotificationTimeoutsFollowSeverity(t *testing.T) {
 	}
 }
 
-func notifyView(notifier *Notifier, raw *nui.ToastOptions) func(*ui.Context) {
+func notifyView(notifier *Notifier) func() {
 	config := nui.DefaultApp()
-	return func(c *ui.Context) {
-		theme := nui.App(c, config)
-		if raw != nil {
-			nui.Toast(c, theme, *raw)
-			raw = nil
-		}
-		notifier.Show(c, theme)
-		ToastViewport(c, theme)
+	return func() {
+		theme := nui.App(config)
+		notifier.Show(theme)
 	}
 }
 
@@ -148,7 +146,7 @@ func RequireTopCenterToast(t testing.TB, tester *ui.Tester, text string, width f
 
 func TestToastsAreTopCenterWithoutProgress(t *testing.T) {
 	notifier := &Notifier{}
-	tester := ui.NewTester(notifyView(notifier, nil), 1000, 700)
+	tester := rendertest.New(t, notifyView(notifier), 1000, 700)
 	notifier.Success("Saved")
 	tester.Frame()
 	tester.Frame()
@@ -158,19 +156,17 @@ func TestToastsAreTopCenterWithoutProgress(t *testing.T) {
 	}
 }
 
-func TestProgressProbeSeesDefaultToastProgress(t *testing.T) {
-	// The probe above must be able to see a progress bar at all.
-	tester := ui.NewTester(notifyView(&Notifier{}, &nui.ToastOptions{Title: "Raw", Timeout: time.Second}), 1000, 700)
-	tester.Frame()
-	tester.Frame()
-	if _, ok := tester.AccessByRole(ui.RoleProgress, ""); !ok {
-		t.Skip("progress bars are not exposed to accessibility; the no-progress check is vacuous")
+func TestProgressProbeSeesNativeProgress(t *testing.T) {
+	// Check the same accessibility probe against a real progress indicator.
+	tt := rendertest.New(t, func() { ui.ProgressBar(float64(0.5)) }, 300, 150)
+	if _, ok := tt.AccessByRole(ui.RoleProgress, ""); !ok {
+		t.Fatal("progress indicator missing from accessibility tree")
 	}
 }
 
 func TestDefaultTimeouts(t *testing.T) {
 	notifier := &Notifier{}
-	tester := ui.NewTester(notifyView(notifier, nil), 1000, 700)
+	tester := rendertest.New(t, notifyView(notifier), 1000, 700)
 	notifier.Success("Short")
 	tester.Frame()
 	tester.Advance(1500 * time.Millisecond)
@@ -185,7 +181,7 @@ func TestDefaultTimeouts(t *testing.T) {
 
 func TestWithTimeoutKeepsToastLonger(t *testing.T) {
 	notifier := &Notifier{}
-	tester := ui.NewTester(notifyView(notifier, nil), 1000, 700)
+	tester := rendertest.New(t, notifyView(notifier), 1000, 700)
 	notifier.WithTimeout(8*time.Second).Titled(SeverityWarning, "Import failed", "1 of 2 files failed")
 	tester.Frame()
 	tester.Advance(7 * time.Second)
@@ -200,16 +196,14 @@ func TestWithTimeoutKeepsToastLonger(t *testing.T) {
 
 func TestAutoFocusFocusesRevealedInput(t *testing.T) {
 	config := nui.DefaultApp()
-	shown, value := false, ""
-	tester := ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, config)
-		ui.Column(c).Fill().Children(func() {
-			if nui.Button(c, theme, "Reveal", nui.ButtonOptions{}).Clicked() {
-				shown = true
-			}
-			if shown {
-				nui.Input(c, theme, &value, nui.InputOptions{Placeholder: "Name", Style: AutoFocus()})
-			}
+	shown, value := ui.NewSignal(false), ui.NewSignal("")
+	tester := rendertest.New(t, func() {
+		theme := nui.App(config)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			nui.Button(theme, "Reveal", nui.ButtonOptions{}).OnClick(func() { shown.Set(true) })
+			ui.Show(shown, func() {
+				nui.Input(theme, value, nui.InputOptions{Placeholder: "Name"}).AutoFocus()
+			})
 		})
 	}, 400, 200)
 	tester.Frame()
@@ -223,7 +217,84 @@ func TestAutoFocusFocusesRevealedInput(t *testing.T) {
 	}
 	tester.Type("abc")
 	tester.Frame()
-	if value != "abc" {
-		t.Fatalf("value = %q", value)
+	if value.Peek() != "abc" {
+		t.Fatalf("value = %q", value.Peek())
+	}
+}
+
+func TestNotificationsQueuedBeforeMountExpireOnce(t *testing.T) {
+	for _, tc := range []struct {
+		kind              Severity
+		timeout, expected time.Duration
+	}{
+		{SeverityInfo, 0, 1800 * time.Millisecond}, {SeverityWarning, 0, 3 * time.Second},
+		{SeverityError, 0, 4 * time.Second}, {SeveritySuccess, 5 * time.Second, 5 * time.Second},
+		{SeverityWarning, 8 * time.Second, 8 * time.Second},
+	} {
+		t.Run(tc.expected.String(), func(t *testing.T) {
+			n := &Notifier{}
+			n.WithTimeout(tc.timeout).Titled(tc.kind, "Result", "Detail")
+			tt := rendertest.New(t, notifyView(n), 600, 400)
+			tt.Advance(tc.expected - 250*time.Millisecond)
+			if !tt.HasText("Result") || countLabel(tt, "Detail") != 1 || n.Pending() != 0 {
+				t.Fatalf("queue %d texts %v", n.Pending(), tt.Texts())
+			}
+			tt.Advance(time.Second)
+			tt.Advance(time.Second)
+			if tt.HasText("Result") {
+				t.Fatal("toast repeated or failed to expire")
+			}
+		})
+	}
+}
+
+func countLabel(tt *ui.Tester, label string) int {
+	count := 0
+	for _, text := range tt.Texts() {
+		if text == label {
+			count++
+		}
+	}
+	return count
+}
+
+func TestFilteredMenuReturnsFocusWithinDialog(t *testing.T) {
+	open, menu, query := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal("")
+	behind := 0
+	tt := rendertest.New(t, func() {
+		palette := nui.App(nui.DefaultApp())
+		ui.Button("Launch").AutoFocus().OnClick(func() { open.Set(true) })
+		ui.Shortcut(0, ui.KeyX, func() { behind++ })
+		nui.Modal(palette, open, nui.ModalOptions{Title: "Picker"}, func(t nui.Theme) {
+			anchor := nui.Button(t, "Choices", nui.ButtonOptions{}).AutoFocus()
+			DropdownMenu(t, anchor, menu, func() []nui.MenuItem {
+				return []nui.MenuItem{{ID: "one", Label: "example"}}
+			}, func() nui.MenuOptions { return nui.MenuOptions{Filter: true, SearchTerm: query} })
+		})
+	}, 720, 620)
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(time.Second)
+	if err := tt.Click("Choices"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	tt.Key(0, ui.KeyX)
+	tt.Type("x")
+	if query.Peek() != "x" || behind != 0 {
+		t.Fatalf("query %q background %d", query.Peek(), behind)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if query.Peek() != "" || !menu.Peek() || !open.Peek() {
+		t.Fatal("first Escape must clear only the filter")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	if menutest.Shown(tt) || !open.Peek() || !tt.Focused("Choices") {
+		t.Fatalf("dialog focus lost %v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	if open.Peek() || !tt.Focused("Launch") {
+		t.Fatal("launch button did not regain focus")
 	}
 }

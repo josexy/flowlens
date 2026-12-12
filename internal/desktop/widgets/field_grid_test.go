@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
@@ -14,25 +16,26 @@ import (
 
 type gridProbe struct {
 	rows    []KeyValue
-	trailed []int
+	trailed *ui.Signal[bool]
+	changed *ui.Signal[int]
 	tester  *ui.Tester
 }
 
 func newGridProbe(t *testing.T, rows []KeyValue, width int) *gridProbe {
 	t.Helper()
-	p := &gridProbe{rows: rows}
+	p := &gridProbe{rows: rows, trailed: ui.NewSignal(false), changed: ui.NewSignal(0)}
 	config := nui.DefaultApp()
-	p.tester = ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, config)
-		ui.Column(c).Fill().Padding(10).Children(func() {
-			FieldGrid(c, theme, p.rows, FieldGridOptions{Label: "fields", ValueTrailing: func(row int) {
-				if p.trailed != nil {
-					nui.Button(c.Key("more"), theme, "more", nui.ButtonOptions{Size: nui.XS})
-				}
+	p.tester = rendertest.New(t, func() {
+		theme := nui.App(config)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10)).Children(func() {
+			FieldGrid(theme, func() []KeyValue { p.changed.Get(); return p.rows }, FieldGridOptions{Label: "fields", ValueTrailing: func(row int) {
+				ui.Show(p.trailed, func() {
+					nui.Button(theme, "more", nui.ButtonOptions{Size: nui.XS})
+				})
 			}})
-			ui.Text(c, "outside")
+			ui.Text("outside")
 		})
-	}, width, 500)
+	}, float32(width), 500)
 	p.tester.Frame()
 	p.tester.Frame()
 	return p
@@ -50,7 +53,7 @@ func (p *gridProbe) rect(t *testing.T, text string) ui.Rect {
 func (p *gridProbe) click(t *testing.T, text string) {
 	t.Helper()
 	rect := p.rect(t, text)
-	p.tester.ClickAt(rect.X+4, rect.Y+rect.H/2)
+	p.tester.ClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	p.tester.Frame()
 	p.tester.Frame()
 }
@@ -65,8 +68,13 @@ func TestFieldGridKeepsOrderDuplicatesCaseAndEmpty(t *testing.T) {
 			keys = append(keys, text)
 		}
 	}
-	// Each name is the cell's label and its text.
-	want := []string{"Set-Cookie", "Set-Cookie", "set-cookie", "set-cookie", "X-Empty", "X-Empty", "Set-Cookie", "Set-Cookie"}
+	// Tester.Texts reports matching labels and their visible text once.
+	want := []string{"Set-Cookie", "set-cookie", "X-Empty", "Set-Cookie"}
+	for _, name := range want {
+		if _, ok := p.tester.AccessNamed(name); !ok {
+			t.Fatalf("missing accessible name %q", name)
+		}
+	}
 	if strings.Join(keys, ",") != strings.Join(want, ",") {
 		t.Fatalf("names %v, want %v", keys, want)
 	}
@@ -92,7 +100,7 @@ func TestFieldGridClickOpensReadOnlyEditor(t *testing.T) {
 	before := p.rect(t, "host")
 	p.click(t, "user-agent")
 	p.click(t, long)
-	editor, ok := p.tester.Access("cell-editor")
+	editor, ok := p.tester.AccessNamed("cell-editor")
 	if !ok {
 		t.Fatal("no cell editor")
 	}
@@ -119,14 +127,14 @@ func TestFieldGridClickOpensReadOnlyEditor(t *testing.T) {
 	}
 	// Clicking elsewhere closes it.
 	p.click(t, "outside")
-	if _, ok := p.tester.Access("cell-editor"); ok {
+	if _, ok := p.tester.AccessNamed("cell-editor"); ok {
 		t.Fatal("editor stays open after losing the focus")
 	}
 }
 
 func TestFieldGridEditorAlignsWithCellBorder(t *testing.T) {
 	p := newGridProbe(t, []KeyValue{{":method", "GET"}, {":authority", "www.example.com"}}, 700)
-	list, ok := p.tester.Access("fields")
+	list, ok := p.tester.AccessNamed("fields")
 	if !ok {
 		t.Fatal("missing grid list")
 	}
@@ -142,12 +150,12 @@ func TestFieldGridEditorAlignsWithCellBorder(t *testing.T) {
 		{name: "row1-value", rowName: ":authority", clickText: "www.example.com", value: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			nameCell, ok := p.tester.Access(tc.rowName)
+			nameCell, ok := p.tester.AccessNamed(tc.rowName)
 			if !ok {
 				t.Fatalf("missing name cell %q", tc.rowName)
 			}
 			p.click(t, tc.clickText)
-			editor, ok := p.tester.Access("cell-editor")
+			editor, ok := p.tester.AccessNamed("cell-editor")
 			if !ok {
 				t.Fatal("no cell editor")
 			}
@@ -168,13 +176,14 @@ func TestFieldGridEditorAlignsWithCellBorder(t *testing.T) {
 func TestFieldGridEditorClosesWhenRowChanges(t *testing.T) {
 	p := newGridProbe(t, []KeyValue{{"accept", "*/*"}}, 700)
 	p.click(t, "*/*")
-	if _, ok := p.tester.Access("cell-editor"); !ok {
+	if _, ok := p.tester.AccessNamed("cell-editor"); !ok {
 		t.Fatal("no editor")
 	}
 	p.rows = []KeyValue{{"accept", "text/html"}}
+	p.changed.Notify()
 	p.tester.Frame()
 	p.tester.Frame()
-	if _, ok := p.tester.Access("cell-editor"); ok {
+	if _, ok := p.tester.AccessNamed("cell-editor"); ok {
 		t.Fatal("editor outlived its row's data")
 	}
 }
@@ -185,13 +194,13 @@ func TestFieldGridResizeStaysWithinLimits(t *testing.T) {
 	value := p.rect(t, "*/*")
 	drag := func(dx float32) {
 		x, y := handle.X+handle.W/2, handle.Y+handle.H/2
-		p.tester.Press(x, y)
+		p.tester.Press(ui.Point{X: x, Y: y}, 0)
 		p.tester.Frame()
 		for step := float32(1); step <= 5; step++ {
-			p.tester.Move(x+dx*step/5, y)
+			p.tester.MoveTo(ui.Point{X: x + dx*step/5, Y: y})
 			p.tester.Frame()
 		}
-		p.tester.Release(x+dx, y)
+		p.tester.Release(ui.Point{X: x + dx, Y: y})
 		p.tester.Frame()
 		p.tester.Frame()
 		handle = p.rect(t, "resize-name-column")
@@ -218,10 +227,10 @@ func TestFieldGridResizeStaysWithinLimits(t *testing.T) {
 
 func TestFieldGridTrailingDoesNotOpenEditor(t *testing.T) {
 	p := newGridProbe(t, []KeyValue{{"set-cookie", "a=1"}}, 700)
-	p.trailed = []int{}
+	p.trailed.Set(true)
 	p.tester.Frame()
 	p.click(t, "more")
-	if _, ok := p.tester.Access("cell-editor"); ok {
+	if _, ok := p.tester.AccessNamed("cell-editor"); ok {
 		t.Fatal("trailing control opened the editor")
 	}
 }
@@ -249,16 +258,16 @@ func TestFieldGridBuildsOnlyVisibleRows(t *testing.T) {
 func TestFieldGridColumnsFollowTheWidthAtOnce(t *testing.T) {
 	config := nui.DefaultApp()
 	rows := []KeyValue{{"content-type", "text/html"}, {"accept", "*/*"}}
-	tester := ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, config)
-		ui.Column(c).Fill().Padding(10).Children(func() {
-			FieldGrid(c, theme, rows, FieldGridOptions{Label: "fields"})
+	tester := rendertest.New(t, func() {
+		theme := nui.App(config)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10)).Children(func() {
+			FieldGrid(theme, func() []KeyValue { return rows }, FieldGridOptions{Label: "fields"})
 		})
 	}, 700, 400)
 	tester.Frame()
 	nameColumn := func() (name, value ui.Rect) {
 		t.Helper()
-		n, ok := tester.Access("content-type")
+		n, ok := tester.AccessNamed("content-type")
 		v, found := tester.Find("text/html")
 		if !ok || !found {
 			t.Fatalf("no row in %v", tester.Texts())
@@ -270,13 +279,13 @@ func TestFieldGridColumnsFollowTheWidthAtOnce(t *testing.T) {
 	if name.W < 330 || name.W > 348 || value.X < name.X+name.W {
 		t.Fatalf("first frame: name %v, value %v", name, value)
 	}
-	tester.SetSize(1100, 400)
+	tester.Resize(1100, 400)
 	tester.Frame()
 	if name, _ = nameColumn(); name.W < 530 || name.W > 548 {
 		t.Fatalf("after widening: name %v", name)
 	}
 	// Narrow: the name keeps its minimum and the value its own.
-	tester.SetSize(340, 400)
+	tester.Resize(340, 400)
 	tester.Frame()
 	if name, value = nameColumn(); name.W < FieldGridNameMinWidth-1 || name.W > 340-20-2-FieldGridValueMinWidth+1 || value.X < name.X+name.W {
 		t.Fatalf("narrow: name %v, value %v", name, value)
@@ -287,17 +296,19 @@ func TestFieldGridsLeaveRoomForLargeText(t *testing.T) {
 	for _, editable := range []bool{false, true} {
 		rows := []KeyValue{{"Accept", "first value"}, {"Host", "second value"}}
 		enabled := []bool{true, true}
-		tester := ui.NewTester(func(c *ui.Context) {
-			palette := apptheme.Begin(c, apptheme.Resolve(apptheme.Appearance{AppFontSize: 24}).Config)
+		tester := rendertest.New(t, func() {
+			palette := apptheme.Begin(func() nui.AppConfig { return apptheme.Resolve(apptheme.Appearance{AppFontSize: 24}).Config })
 			if editable {
-				EditableGrid(c, palette, EditableGridOptions{
-					Rows:    len(rows),
-					Enabled: func(i int) *bool { return &enabled[i] },
-					Key:     func(i int) *string { return &rows[i].Key },
-					Value:   func(i int) *string { return &rows[i].Value },
+				EditableGrid(palette, func() EditableGridOptions {
+					return EditableGridOptions{
+						Rows:    len(rows),
+						Enabled: func(i int) *bool { return &enabled[i] },
+						Key:     func(i int) *string { return &rows[i].Key },
+						Value:   func(i int) *string { return &rows[i].Value },
+					}
 				})
 			} else {
-				FieldGrid(c, palette, rows, FieldGridOptions{})
+				FieldGrid(palette, func() []KeyValue { return rows }, FieldGridOptions{})
 			}
 		}, 900, 500)
 		for range 3 {
@@ -315,10 +326,10 @@ func TestFieldGridValueOpenRunsInsteadOfEditor(t *testing.T) {
 	rows := []KeyValue{{"avatar", "me.png · image/png · 24 KB"}, {"title", "Hello"}}
 	opened := 0
 	config := nui.DefaultApp()
-	tester := ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, config)
-		ui.Column(c).Fill().Padding(10).Children(func() {
-			FieldGrid(c, theme, rows, FieldGridOptions{Label: "fields", ValueOpen: func(row int) *FieldGridOpen {
+	tester := rendertest.New(t, func() {
+		theme := nui.App(config)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10)).Children(func() {
+			FieldGrid(theme, func() []KeyValue { return rows }, FieldGridOptions{Label: "fields", ValueOpen: func(row int) *FieldGridOpen {
 				if row != 0 {
 					return nil
 				}
@@ -328,44 +339,44 @@ func TestFieldGridValueOpenRunsInsteadOfEditor(t *testing.T) {
 	}, 700, 400)
 	tester.Frame()
 	tester.Frame()
-	cell, ok := tester.Access("Open avatar")
+	cell, ok := tester.AccessNamed("Open avatar")
 	if !ok {
 		t.Fatal("the openable value has no accessible label")
 	}
 	x, y := cell.Bounds.X+cell.Bounds.W/2, cell.Bounds.Y+cell.Bounds.H/2
-	tester.Move(x, y)
+	tester.MoveTo(ui.Point{X: x, Y: y})
 	tester.Frame()
-	if tester.Cursor() != ui.CursorPointer {
+	if tester.Cursor() != s.CursorPointer {
 		t.Fatalf("cursor %v over an openable value", tester.Cursor())
 	}
-	tester.ClickAt(x, y)
+	tester.ClickAt(ui.Point{X: x, Y: y})
 	tester.Frame()
 	tester.Frame()
 	if opened != 1 {
 		t.Fatalf("opened %d times", opened)
 	}
-	if _, ok := tester.Access("cell-editor"); ok {
+	if _, ok := tester.AccessNamed("cell-editor"); ok {
 		t.Fatal("an openable value opened the editor")
 	}
 	// The name of the same row still opens the editor.
 	name, _ := tester.Find("avatar")
-	tester.ClickAt(name.X+4, name.Y+name.H/2)
+	tester.ClickAt(ui.Point{X: name.X + 4, Y: name.Y + name.H/2})
 	tester.Frame()
 	tester.Frame()
-	if _, ok := tester.Access("cell-editor"); !ok {
+	if _, ok := tester.AccessNamed("cell-editor"); !ok {
 		t.Fatal("the name of an openable row did not open the editor")
 	}
 	// A row without an action keeps its editor and text cursor.
 	hello, _ := tester.Find("Hello")
-	tester.Move(hello.X+4, hello.Y+hello.H/2)
+	tester.MoveTo(ui.Point{X: hello.X + 4, Y: hello.Y + hello.H/2})
 	tester.Frame()
-	if tester.Cursor() != ui.CursorText {
+	if tester.Cursor() != s.CursorText {
 		t.Fatalf("cursor %v over a plain value", tester.Cursor())
 	}
-	tester.ClickAt(hello.X+4, hello.Y+hello.H/2)
+	tester.ClickAt(ui.Point{X: hello.X + 4, Y: hello.Y + hello.H/2})
 	tester.Frame()
 	tester.Frame()
-	if _, ok := tester.Access("cell-editor"); !ok || opened != 1 {
+	if _, ok := tester.AccessNamed("cell-editor"); !ok || opened != 1 {
 		t.Fatal("a plain value did not open the editor")
 	}
 }
@@ -383,7 +394,7 @@ func TestFieldGridBoundsLabelsButNotTheEditor(t *testing.T) {
 		t.Fatalf("cell label of %d bytes", len(shaped))
 	}
 	rect := p.rect(t, shaped)
-	p.tester.ClickAt(rect.X+4, rect.Y+rect.H/2)
+	p.tester.ClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	p.tester.Frame()
 	p.tester.Frame()
 	p.tester.Key(ui.Cmd, ui.KeyC)
@@ -402,11 +413,11 @@ func TestFieldGridEditorOpensLongSingleLine(t *testing.T) {
 	p := newGridProbe(t, []KeyValue{{"token", long}, {"next", "x"}}, 900)
 	rect := p.rect(t, logic.PreviewPrefix(long, fieldGridLabelBytes))
 	start := time.Now()
-	p.tester.ClickAt(rect.X+4, rect.Y+rect.H/2)
+	p.tester.ClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	p.tester.Frame()
 	p.tester.Frame()
 	opened := time.Since(start)
-	if _, ok := p.tester.Access("cell-editor"); !ok {
+	if _, ok := p.tester.AccessNamed("cell-editor"); !ok {
 		t.Fatal("no editor")
 	}
 	start = time.Now()

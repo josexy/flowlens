@@ -3,6 +3,7 @@ package widgets
 import (
 	"runtime"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
@@ -21,7 +22,7 @@ type WindowFrame struct {
 	Custom bool
 	// MacOS keeps the native window controls.
 	MacOS          bool
-	Title          string
+	Title          func() string
 	Minimize       func()
 	ToggleMaximize func()
 	IsMaximized    func() bool
@@ -29,73 +30,93 @@ type WindowFrame struct {
 }
 
 // Build draws the title bar, or nothing in system title bar mode.
-func (f WindowFrame) Build(c *ui.Context, theme nui.Theme) {
+func (f WindowFrame) Build(theme nui.Theme) {
+	c := ui.Current()
 	if !f.Custom {
 		return
 	}
 	bar := c.TitleBar()
-	row := ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Stretch).Height(max(bar.Height, titleBarHeight)).Padding(0, bar.Right, 0, bar.Left).DragWindow()
-	row.Background(theme.Background).Draw(func(p *ui.Painter, bounds ui.Rect) {
-		// Paint a single device pixel under the controls so their hover fills reach the edge.
+	row := ui.Row().DragWindow().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Stretch), s.Dynamic(func() s.Attr {
+		metrics := bar.Get()
+		return s.Of(s.Height(max(metrics.Height, titleBarHeight)), s.Padding(0, metrics.Right, 0, metrics.Left))
+	}), theme.Style(func(t nui.Tokens) s.Attr { return s.Background(t.Background) }))
+	row.Draw(func(p *ui.Painter, bounds ui.Rect) {
+		// One device pixel leaves the hover targets flush with the lower edge.
 		pixel := 1 / p.Scale()
-		p.Fill(ui.Rect{X: bounds.X, Y: bounds.Y + bounds.H - pixel, W: bounds.W, H: pixel}, theme.Border, 0)
+		p.Fill(ui.Rect{X: bounds.X, Y: bounds.Y + bounds.H - pixel, W: bounds.W, H: pixel}, theme.Peek().Border, 0)
 	})
 	row.Children(func() {
-		title := ui.Row(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(10)
+		title := ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(10))
 		if f.MacOS {
-			title.Justify(ui.Center).PaddingX(88)
+			title.Style(s.Justify(s.Center), s.Padding(0, 88))
 		} else {
-			title.Padding(0, 0, 0, 12)
+			title.Style(s.Padding(0, 0, 0, 12))
 		}
 		title.Children(func() {
 			if icon := AppIcon(); icon != nil {
-				ui.Image(c, icon).Size(titleBarIconSize, titleBarIconSize).Fit(ui.Contain).Shrink(0)
+				ui.Image(icon).Fit(ui.Contain).Style(s.Width(titleBarIconSize), s.Height(titleBarIconSize), s.NoShrink(true))
 			}
 			weight := 600
 			if f.MacOS {
 				weight = 500
 			}
-			ui.Text(c, f.Title).SingleLine().Shrink(1).FontSize(apptheme.TextSize(c, 14)).FontWeight(weight).TextColor(theme.Text)
+			if f.Title != nil {
+				ui.Text(f.Title).Style(s.SingleLine(true), s.Shrink(1), apptheme.FontSize(14), s.FontWeight(s.Weight(weight)), s.TextColor(func() s.Color { return theme.Get().Text }))
+			}
 		})
 		if !f.MacOS {
-			f.controls(c, theme)
+			f.controls(theme)
 		}
 	})
 }
 
 // closeHoverColor is the platform's color for a hovered close button.
-func closeHoverColor() ui.Color {
+func closeHoverColor() s.Color {
 	if runtime.GOOS == "windows" {
-		return ui.Hex("#e81123")
+		return s.Hex("#e81123")
 	}
-	return ui.Hex("#cc0000")
+	return s.Hex("#cc0000")
 }
 
-func (f WindowFrame) controls(c *ui.Context, theme nui.Theme) {
-	maximize, maximizeLabel := lucide.Square(), "Maximize"
-	if f.IsMaximized != nil && f.IsMaximized() {
-		maximize, maximizeLabel = lucide.Copy(), "Restore"
-	}
-	control := func(key, label string, icon *ui.SVG, danger bool, run func()) ui.Element {
-		button := ui.ButtonBase(c.Key(key)).Width(windowControlWidth).FillHeight().Center().Shrink(0).Label(label)
-		color := theme.Text.Alpha(0.9)
-		switch {
-		case (button.Hovered() || button.Pressed()) && danger:
-			button.Background(closeHoverColor())
-			color = ui.Hex("#ffffff")
-		case button.Hovered() || button.Pressed():
-			button.Background(ui.RGBA(128, 128, 128, 0.15))
-			color = theme.Text
+func (f WindowFrame) controls(theme nui.Theme) {
+	size := ui.Current().Size()
+	maximized := ui.NewMemo(func() bool {
+		// Native maximize and restore both change the content size.
+		size.Get()
+		return f.IsMaximized != nil && f.IsMaximized()
+	})
+	control := func(label func() string, icon func() *ui.SVG, danger bool, run func()) ui.Element {
+		hover := s.RGBA(128, 128, 128, 0.15)
+		if danger {
+			hover = closeHoverColor()
 		}
+		bg := s.Background(hover)
+		button := ui.ButtonBase().Label(label).Style(s.Width(windowControlWidth), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), theme.Style(func(t nui.Tokens) s.Attr {
+			ink := t.Text
+			if danger {
+				ink = s.RGB(255, 255, 255)
+			}
+			return s.Of(s.TextColor(t.Text.Alpha(0.9)), s.Hover(bg, s.TextColor(ink)), s.Pressed(bg, s.TextColor(ink)))
+		}))
 		button.Children(func() {
-			ui.Icon(c, icon).Size(windowControlIcon, windowControlIcon).TextColor(color)
+			ui.Icon(icon).Style(s.Width(windowControlIcon), s.Height(windowControlIcon))
 		})
 		if run != nil {
 			button.OnClick(run)
 		}
 		return button
 	}
-	control("minimize", "Minimize", lucide.Minus(), false, f.Minimize)
-	control("maximize", maximizeLabel, maximize, false, f.ToggleMaximize).MaximizeButton()
-	control("close", "Close", lucide.X(), true, f.Close)
+	control(func() string { return "Minimize" }, lucide.Minus, false, f.Minimize)
+	control(func() string {
+		if maximized.Get() {
+			return "Restore"
+		}
+		return "Maximize"
+	}, func() *ui.SVG {
+		if maximized.Get() {
+			return lucide.Copy()
+		}
+		return lucide.Square()
+	}, false, f.ToggleMaximize).MaximizeButton()
+	control(func() string { return "Close" }, lucide.X, true, f.Close)
 }

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
@@ -38,6 +37,7 @@ type notification struct {
 // on the main thread, and the window's view shows them.
 type Notifier struct {
 	pending []notification
+	ready   *ui.Signal[uint64]
 }
 
 // Success reports a finished operation.
@@ -61,6 +61,9 @@ func (n *Notifier) add(severity Severity, detail, title string) {
 
 func (n *Notifier) addTimed(severity Severity, detail, title string, timeout time.Duration) {
 	n.pending = append(n.pending, notification{severity: severity, title: title, detail: detail, timeout: timeout})
+	if n.ready != nil {
+		n.ready.Set(n.ready.Peek() + 1)
+	}
 }
 
 // WithTimeout returns a notifier whose notifications stay for d instead of
@@ -101,34 +104,34 @@ func (n TimedNotifier) Titled(severity Severity, title, detail string) {
 // Pending returns how many notifications wait to be shown.
 func (n *Notifier) Pending() int { return len(n.pending) }
 
-// ToastViewport places a window's notifications top-center, as FlowLens
-// 1.0.5 did in every window. Build it once per frame, after Notifier.Show.
-func ToastViewport(c *ui.Context, theme nui.Theme) ui.Element {
-	return nui.ToastViewport(c, theme, nui.ToastViewportOptions{Limit: 3, Position: nui.ToastTopCenter})
-}
-
-// Show displays the queued notifications. Build it once per frame, before the
-// window's ToastViewport.
-func (n *Notifier) Show(c *ui.Context, theme nui.Theme) {
-	pending := n.pending
-	n.pending = nil
-	for _, item := range pending {
-		timeout := item.timeout
-		if timeout <= 0 {
-			timeout = severityTimeout(item.severity)
+// Show installs one top-center viewport on the notifying window. Use a
+// window-owned watch so shared jobs completing on the main window deliver
+// to the right viewport even when the notification predates its mount.
+func (n *Notifier) Show(theme nui.Theme) {
+	c := ui.Current()
+	nui.ToastViewport(theme, nui.ToastViewportOptions{Position: nui.ToastTopCenter})
+	revision := ui.NewSignal(uint64(0))
+	n.ready = revision
+	ui.OnCleanup(func() {
+		if n.ready == revision {
+			n.ready = nil
 		}
-		options := nui.ToastOptions{
-			Title:    item.detail,
-			Color:    severityColor(item.severity),
-			Icon:     severityIcon(item.severity),
-			Timeout:  timeout,
-			Progress: nui.Set(false),
+	})
+	ui.Watch(revision.Get, func(_, _ uint64) {
+		pending := n.pending
+		n.pending = nil
+		for _, item := range pending {
+			timeout := item.timeout
+			if timeout <= 0 {
+				timeout = severityTimeout(item.severity)
+			}
+			options := nui.ToastOptions{Title: item.detail, Color: severityColor(item.severity), Timeout: timeout}
+			if item.title != "" {
+				options.Title, options.Description = item.title, item.detail
+			}
+			nui.Toast(c, theme, options)
 		}
-		if item.title != "" {
-			options.Title, options.Description = item.title, item.detail
-		}
-		nui.Toast(c, theme, options)
-	}
+	})
 }
 
 func severityColor(severity Severity) nui.Color {
@@ -141,19 +144,6 @@ func severityColor(severity Severity) nui.Color {
 		return nui.Error
 	default:
 		return nui.Success
-	}
-}
-
-func severityIcon(severity Severity) *ui.SVG {
-	switch severity {
-	case SeverityInfo:
-		return lucide.Info()
-	case SeverityWarning:
-		return lucide.TriangleAlert()
-	case SeverityError:
-		return lucide.CircleX()
-	default:
-		return lucide.CircleCheck()
 	}
 }
 

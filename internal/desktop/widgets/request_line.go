@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
@@ -17,22 +18,21 @@ import (
 const RequestLineHeight float32 = 30
 
 // RequestLineBox is a bordered group of a request line.
-func RequestLineBox(c *ui.Context, theme nui.Theme, key string) ui.Element {
-	// Paint the outline over full-height children: rounding a layout border
-	// and its content separately can leave a pixel gap at fractional scales.
-	return ui.Row(c.Key(key)).Height(max(RequestLineHeight, apptheme.TextSize(c, 14)*1.5+8)).Shrink(0).AlignItems(ui.Center).Radius(4).Background(theme.Background).Clip().DrawOver(func(p *ui.Painter, r ui.Rect) {
-		p.Stroke(r, theme.Border, 4, 1)
-	})
+func RequestLineBox(theme nui.Theme) ui.Element {
+	c := ui.Current()
+	return ui.Row().Style(s.Height(func() float32 { return max(RequestLineHeight, apptheme.TextSize(c, 14)*1.5+8) }),
+		s.NoShrink(true), s.Align(s.Center), s.Radius(4), s.Background(func() s.Color { return theme.Get().Background }), s.Overflow(s.Clip)).
+		DrawOver(func(p *ui.Painter, r ui.Rect) { p.Border(r, theme.Peek().Border, 1, 4) })
 }
 
 // URLTextRanges colors the scheme, host, path, query and hash of a URL as it
 // is edited.
-func URLTextRanges(raw string, theme nui.Theme) []ui.TextRange {
+func URLTextRanges(raw string, theme nui.Tokens) []ui.TextRange {
 	colors := apptheme.URLPalette(theme.Dark)
 	parsed := logic.ParseHighlightedURL(raw)
 	offset := utf8.RuneCountInString(raw) - utf8.RuneCountInString(strings.TrimLeft(raw, " \t\r\n\v\f"))
 	var ranges []ui.TextRange
-	add := func(text string, color ui.Color) {
+	add := func(text string, color s.Color) {
 		length := utf8.RuneCountInString(text)
 		if length > 0 {
 			ranges = append(ranges, ui.TextRange{Start: offset, End: offset + length, Color: color})
@@ -61,7 +61,7 @@ func URLTextRanges(raw string, theme nui.Theme) []ui.TextRange {
 
 // TargetTextRanges colors a path-and-query target shown after a fixed origin,
 // such as "https://example.com", as URLTextRanges colors the whole URL.
-func TargetTextRanges(origin, target string, theme nui.Theme) []ui.TextRange {
+func TargetTextRanges(origin, target string, theme nui.Tokens) []ui.TextRange {
 	shift := utf8.RuneCountInString(origin)
 	var ranges []ui.TextRange
 	for _, r := range URLTextRanges(origin+target, theme) {
@@ -73,34 +73,37 @@ func TargetTextRanges(origin, target string, theme nui.Theme) []ui.TextRange {
 	return ranges
 }
 
-// MethodSelect is the method chooser at the start of a URL group, tinted with
-// the method's color. A method outside methods is offered after them.
-func MethodSelect(c *ui.Context, theme nui.Theme, method *string, state *SelectState[string], methods []string, disabled bool) {
-	color := apptheme.MethodColor(*method)
-	box := ui.Row(c.Key("method")).Width(112).FillHeight().Shrink(0).AlignItems(ui.Center).Background(color.Alpha(0.05).Over(theme.Background))
-	box.BorderWidth(0, 1, 0, 0).BorderColor(color.Alpha(0.22).Over(theme.Border))
-	box.Children(func() {
-		extra := ""
-		if !slices.Contains(methods, *method) {
-			extra = *method
-		}
-		choices := state.Prepare(strings.Join(methods, " ")+"|"+extra, func() []nui.Option[string] {
-			options := make([]nui.Option[string], 0, len(methods)+1)
-			for _, value := range methods {
-				options = append(options, nui.Option[string]{Value: value, Label: value})
+// MethodSelect also offers custom verbs imported from a saved request.
+func MethodSelect(theme nui.Theme, method *ui.Signal[string], methods []string, disabled func() bool) {
+	color := func() s.Color { return apptheme.MethodColor(method.Get()) }
+	ui.Row().Style(s.Width(112), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(0, 1, 0, 0),
+		theme.Style(func(t nui.Tokens) s.Attr {
+			return s.Of(s.Background(color().Alpha(.05).Over(t.Background)), s.BorderColor(color().Alpha(.22).Over(t.Border)))
+		})).Children(func() {
+		extra := ui.NewMemo(func() string {
+			value := method.Get()
+			if !slices.Contains(methods, value) {
+				return value
 			}
-			if extra != "" {
-				options = append(options, nui.Option[string]{Value: extra, Label: extra})
-			}
-			return options
+			return ""
 		})
-		nui.Select(c, theme, method, choices, nui.SelectOptions{
-			Label: "Method", Size: nui.MD, Variant: nui.None, Disabled: disabled,
-			UI: nui.Styles{
-				nui.Root:     {Foreground: nui.Set(color), Weight: nui.Set(700), PaddingX: nui.Set[float32](12)},
-				nui.Trailing: {Foreground: nui.Set(color)},
-			},
-		}).FillWidth()
+		choices := func() []nui.Option[string] {
+			items := make([]nui.Option[string], 0, len(methods)+1)
+			for _, verb := range methods {
+				items = append(items, nui.Option[string]{Value: verb, Label: verb})
+			}
+			if verb := extra.Get(); verb != "" {
+				items = append(items, nui.Option[string]{Value: verb, Label: verb})
+			}
+			return items
+		}
+		slots := nui.Slots{
+			nui.Root:     s.Of(s.TextColor(color), s.FontWeight(700), s.Padding(0, 12)),
+			nui.Trailing: s.TextColor(color),
+		}
+		nui.Select(theme, method, choices, func() nui.SelectOptions {
+			return nui.SelectOptions{Label: "Method", Size: nui.MD, Variant: nui.None, Disabled: disabled != nil && disabled(), Decoration: nui.Decoration{Slots: slots}}
+		}).Style(s.Width(s.Fill))
 	})
 }
 
@@ -121,43 +124,58 @@ type FileDropOptions struct {
 
 // FileDropArea chooses one file by picking or dropping, and shows the chosen
 // file's name, path, and size.
-func FileDropArea(c *ui.Context, theme nui.Theme, key string, options FileDropOptions) {
-	area := ui.Column(c.Key(key)).Fill().Center().Gap(10).Padding(16)
-	if area.FileDragOver() {
-		area.Background(theme.Accented).Border(2, theme.Primary).Radius(theme.Radius)
-	}
-	if dropped := area.DroppedFiles(); len(dropped) > 0 && options.OnDrop != nil {
-		options.OnDrop(dropped)
-	}
-	choose := func() {
-		button := nui.Button(c.Key("choose"), theme, locales.WorkspaceHttpRequestFileChoose(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Size: nui.SM})
-		if options.OnChoose != nil {
-			button.OnClick(options.OnChoose)
-		}
-		nui.Tooltip(c, theme, button, locales.WorkspaceHttpRequestFileChoose(), nui.TooltipOptions{})
-	}
-	area.Children(func() {
-		chosen := options.File
-		if chosen == nil {
-			if options.Summary != nil {
-				options.Summary()
-			} else {
-				ui.Icon(c, lucide.FileText()).Size(28, 28).TextColor(theme.Muted)
-				ui.Text(c, locales.WorkspaceHttpRequestFileDropHint()).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
+func FileDropArea(theme nui.Theme, options func() FileDropOptions) ui.Element {
+	over := ui.NewSignal(false)
+	model := ui.NewMemoFunc(options, nil)
+	area := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(16),
+		theme.Style(func(t nui.Tokens) s.Attr {
+			if !over.Get() {
+				return s.Attr{}
 			}
-			choose()
-			return
+			return s.Of(s.Background(t.Accented), s.BorderWidth(2), s.BorderColor(t.Primary), s.Radius(t.Radius))
+		}))
+	area.OnFileDragOver(over.Set).OnFileDrop(func(paths []string) {
+		over.Set(false)
+		if drop := model.Peek().OnDrop; drop != nil {
+			drop(slices.Clone(paths))
 		}
-		ui.Icon(c, lucide.FileText()).Size(28, 28).TextColor(theme.Primary)
-		ui.Text(c, chosen.Name).FontSize(apptheme.TextSize(c, 14)).Bold().TextColor(theme.Text).Selectable()
-		ui.Text(c, locales.WorkspaceHttpRequestFilePath()+": "+chosen.Path).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted).Selectable()
-		ui.Text(c, locales.WorkspaceHttpRequestFileSize()+": "+logic.FormatFileSize(chosen.Size)).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
-		ui.Row(c).Gap(8).Children(func() {
-			choose()
-			clearButton := nui.Button(c.Key("clear"), theme, locales.WorkspaceHttpRequestFileClear(), nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM})
-			if options.OnClear != nil {
-				clearButton.OnClick(options.OnClear)
+	})
+	choose := func() {
+		button := nui.Button(theme, locales.WorkspaceHttpRequestFileChoose, nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Size: nui.SM})
+		button.OnClick(func() {
+			if fn := model.Peek().OnChoose; fn != nil {
+				fn()
 			}
 		})
+		nui.Tooltip(theme, button, locales.WorkspaceHttpRequestFileChoose, nui.TooltipOptions{})
+	}
+	muted := s.TextColor(func() s.Color { return theme.Get().Muted })
+	area.Children(func() {
+		ui.DynamicOn(func() *logic.RequestFileValue { return model.Get().File }, func(file *logic.RequestFileValue) {
+			if file == nil {
+				if summary := model.Peek().Summary; summary != nil {
+					summary()
+				} else {
+					ui.Icon(lucide.FileText()).Style(s.Width(28), s.Height(28), muted)
+					ui.Text(locales.WorkspaceHttpRequestFileDropHint).Style(apptheme.FontSize(14), muted)
+				}
+				choose()
+				return
+			}
+			ui.Icon(lucide.FileText()).Style(s.Width(28), s.Height(28), s.TextColor(func() s.Color { return theme.Get().Primary }))
+			ui.Text(file.Name).Style(apptheme.FontSize(14), s.FontWeight(700), s.TextColor(func() s.Color { return theme.Get().Text })).Selectable()
+			ui.Text(func() string { return locales.WorkspaceHttpRequestFilePath() + ": " + file.Path }).Style(apptheme.FontSize(12), muted).Selectable()
+			ui.Text(func() string { return locales.WorkspaceHttpRequestFileSize() + ": " + logic.FormatFileSize(file.Size) }).Style(apptheme.FontSize(12), muted)
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				choose()
+				nui.Button(theme, locales.WorkspaceHttpRequestFileClear, nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.SM}).
+					OnClick(func() {
+						if fn := model.Peek().OnClear; fn != nil {
+							fn()
+						}
+					})
+			})
+		})
 	})
+	return area
 }

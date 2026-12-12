@@ -147,7 +147,7 @@ func (d *Dispatcher) Install(root ui.Element) {
 // Printable input belongs to the focused editor, including Option on macOS.
 func (d *Dispatcher) types(k ui.KeyEvent) bool {
 	mods := k.Mods &^ ui.Shift
-	if mods != 0 && !(d.macOS && mods == ui.Alt) {
+	if mods != 0 && (!d.macOS || mods != ui.Alt) {
 		return false
 	}
 	return k.Key == ui.KeySpace || k.Key >= ui.KeyMinus && k.Key <= ui.KeyBackquote ||
