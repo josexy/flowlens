@@ -200,7 +200,12 @@ func (v *CodeView) BuildUnframed(font func() ui.Font) ui.Element {
 	// editor.View reads the locale once for its internal commands. Keep that
 	// read local so changing the language never rebuilds the surrounding form.
 	element := ui.Untrack(func() ui.Element { return editor.View(&v.state) })
-	ui.Watch(v.state.Version, func(version, _ uint64) {
+	finishComposition := v.protectComposition(element)
+	ui.Watch(v.state.Version, func(_, _ uint64) {
+		// The code editor writes preedit text directly to the buffer. Repair
+		// a canceled replacement before publishing its final version.
+		finishComposition()
+		version := v.state.Buffer.Version()
 		if version == v.version {
 			return
 		}

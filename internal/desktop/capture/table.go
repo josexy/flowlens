@@ -493,6 +493,9 @@ func (t *Table) buildTable(theme nui.Theme, set columnSet) {
 			t.focusRequested = true
 		}
 		if t.list == list {
+			if live := t.source.Live(); live != nil && t.hovered && t.wasAtEdge {
+				live.ReleaseLiveHover()
+			}
 			t.hovered = false
 			t.list = nil
 		}

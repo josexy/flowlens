@@ -57,6 +57,7 @@ func newHTTPPane(e *Editor, tab *logic.WorkspaceTab) *httpPane {
 	p.initQuery(&state.URL, &state.Params)
 	p.seenURL = state.URL
 	p.body = widgets.NewCodeView(bodyLanguage(state.RequestBodyType), false)
+	p.body.State().OnInput = e.Dispatcher.EditorInput
 	p.body.SetText(state.RequestBodyText)
 	p.bodyText = state.RequestBodyText
 	p.body.OnChange = func(text string) {
@@ -64,6 +65,7 @@ func newHTTPPane(e *Editor, tab *logic.WorkspaceTab) *httpPane {
 		p.commit()
 	}
 	p.script = widgets.NewCodeView("python", false)
+	p.script.State().OnInput = e.Dispatcher.EditorInput
 	p.script.SetText(state.InlineScriptSource)
 	p.scriptText = state.InlineScriptSource
 	p.script.OnChange = func(text string) {

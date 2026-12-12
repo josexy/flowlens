@@ -329,7 +329,7 @@ func TestEditableGridCompositionStaysInEditor(t *testing.T) {
 
 func TestGridCompositionOverSelectionCanBeUndoneOrReverted(t *testing.T) {
 	const original = "原值🙂"
-	for _, end := range []string{"confirm", "cancel", "revert"} {
+	for _, end := range []string{"confirm", "cancel", "revert", "clear then confirm", "delayed confirm"} {
 		t.Run(end, func(t *testing.T) {
 			p := newEditProbe(t, []gridRow{{enabled: true, value: original}, {value: "neighbor"}})
 			p.open(t, "Value 1")
@@ -339,13 +339,23 @@ func TestGridCompositionOverSelectionCanBeUndoneOrReverted(t *testing.T) {
 			}
 			client.SetMarkedText(nil, "ni", ui.TextInputRange{Start: 2, End: 2})
 			p.tester.Frame()
-			if end == "confirm" {
-				p.tester.Key(0, ui.KeyEnter)
+			if end == "delayed confirm" || end == "clear then confirm" {
+				client.SetMarkedText(nil, "", ui.TextInputRange{})
+				client.UnmarkText()
+				if end == "delayed confirm" {
+					p.tester.Frame()
+				}
+			}
+			if end != "cancel" && end != "revert" {
+				if end == "confirm" {
+					p.tester.Key(0, ui.KeyEnter)
+				}
 				client.ReplaceText(nil, "你")
 				p.tester.Frame()
 				if p.rows[0].value != "你" || !p.editorOpen() {
 					t.Fatal("confirming the composition should replace the selection and keep editing")
 				}
+				p.tester.Key(ui.Cmd, ui.KeyZ)
 			} else {
 				// Match the client's cancel sequence, including the end of the mark.
 				client.SetMarkedText(nil, "", ui.TextInputRange{})
@@ -354,9 +364,6 @@ func TestGridCompositionOverSelectionCanBeUndoneOrReverted(t *testing.T) {
 			}
 			if end == "revert" {
 				p.tester.Key(0, ui.KeyEscape)
-			} else if p.rows[0].value != original {
-				// beta.11 can leave the selected range deleted after cancellation.
-				p.tester.Key(ui.Cmd, ui.KeyZ)
 			}
 			p.tester.Frame()
 			if p.rows[0].value != original || p.rows[1].value != "neighbor" || p.editorOpen() != (end != "revert") {

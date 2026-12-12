@@ -97,6 +97,25 @@ func (w *Workspace) openHistory(key string) {
 	}
 }
 
+// A failed replacement must not relabel the old rows or activate a tab
+// that the user left while the read was in flight.
+func (w *Workspace) historyLoadFailed(key, previous string) {
+	if w.historyCursor.Peek() == key {
+		w.historyCursor.Set(previous)
+	}
+	if ws := w.Data.Workspace; ws != nil {
+		ws.RestoreHistoryTab(key, previous, w.historyTitle(previous))
+	}
+	if w.Data.Workbench.CaptureSelection == historyItemPrefix+key {
+		item := store.CaptureItemLive
+		if previous != "" {
+			item = historyItemPrefix + previous
+		}
+		w.lastSelection = item
+		w.Data.Workbench.SetCaptureSelection(item)
+	}
+}
+
 func historyLabel(metadata *proxyservice.HistoryMetadata) string {
 	if metadata.Alias != "" {
 		return metadata.Alias
@@ -179,36 +198,22 @@ func (w *Workspace) historySidebar(theme nui.Theme) {
 func (w *Workspace) buildHistoryList(theme nui.Theme, items *ui.Memo[[]*proxyservice.HistoryMetadata]) {
 	history := w.Data.History
 	var pressed *proxyservice.HistoryMetadata
-	var pointer bool
 	list := ui.List(items, func(m *proxyservice.HistoryMetadata) string { return m.Key }, func(m *proxyservice.HistoryMetadata, r ui.ListRow) {
 		r.Element().OnMenuPress(func(ui.Point) { pressed = m })
-		ui.Box().Style(s.Width(s.Fill), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Background(func() s.Color { return theme.Get().Background })).OnClick(func() {
+			if w.historyList == nil || !w.historyList.Valid() || history.MetadataFor(m.Key) != m {
+				return
+			}
+			w.historyList.Focus()
+			w.historyCursor.Set(m.Key)
+			w.openHistory(m.Key)
+		}).Children(func() {
 			w.historyRow(theme, m)
 		})
 	}).Select(w.historyCursor).RowLabel(historyLabel).Label(locales.HistoryTitle).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 6))
 	w.historyList = list
 	list.TrackScroll(w.historyScroll)
-	list.ObserveInput(func(ev ui.InputEvent) {
-		switch ev.Kind {
-		case ui.InputPointerDown:
-			pointer = ev.Button == 0
-		case ui.InputKeyDown:
-			pointer = false
-		case ui.InputPointerUp:
-			clicked := pointer && ev.Button == 0 && !ev.Canceled
-			pointer = false
-			if clicked {
-				if key := w.historyCursor.Peek(); history.MetadataFor(key) != nil {
-					w.openHistory(key)
-				}
-			}
-		}
-	})
-	list.OnActivate(func(m *proxyservice.HistoryMetadata) {
-		if !pointer {
-			w.openHistory(m.Key)
-		}
-	})
+	list.OnActivate(func(m *proxyservice.HistoryMetadata) { w.openHistory(m.Key) })
 	list.OnMenuPress(func(ui.Point) {
 		if pressed == nil {
 			pressed = &proxyservice.HistoryMetadata{}

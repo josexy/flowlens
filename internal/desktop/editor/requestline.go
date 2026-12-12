@@ -39,6 +39,7 @@ func (f urlField) build(theme nui.Theme) {
 					return nui.InputOptions{Label: f.label(), Placeholder: f.label(), Variant: nui.None, Size: nui.MD, OnSubmit: f.submit,
 						Decoration: nui.Decoration{Slots: nui.Slots{nui.Root: s.Padding(0, 12), nui.Editor: font}}}
 				})
+				widgets.ProtectInputSelection(input, f.url)
 				input.TextRanges(func() []ui.TextRange { return widgets.URLTextRanges(f.url.Get(), theme.Get()) }).Style(s.Width(s.Fill))
 			})
 			mitmButton(theme, f.mitm, f.toggleMITM)

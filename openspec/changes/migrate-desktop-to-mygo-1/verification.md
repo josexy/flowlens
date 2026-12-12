@@ -172,9 +172,9 @@ The four Linux desktop sessions ran the packaged FlowLens executable with GTK li
 
 ### Input composition follow-up for 12.2
 
-A Windows amd64 tester probe reproduced beta.11's behavior with an existing selection. Starting a composition removes the selected range. Canceling the composition can leave that deletion in place. The code editor also exposes the composition text in its buffer during input. This is recoverable, but leaving the field before recovery risks committing the deletion. The [user guide](../../../docs/user-guide.md#headers-keyvalue-grids-and-websocket-controls) explains how to undo it. Automatic restoration based only on an empty composition event would also affect candidate confirmation, since the native client signals the end of composition before delivering its replacement text.
+A Windows amd64 tester probe reproduced beta.11 removing the selected range on composition cancellation. FlowLens now checks the text after composition ends and restores the selection only when the edit removed exactly that range. The native client can end the mark before delivering the candidate. The [user guide](../../../docs/user-guide.md#headers-keyvalue-grids-and-websocket-controls) describes cancellation and confirmation.
 
-- `TestGridCompositionOverSelectionCanBeUndoneOrReverted` exercised the MyGo text client with a UTF-16 selection, confirming a candidate, canceling with undo, and reverting with Escape. The adjacent row stayed unchanged.
+- `TestGridCompositionOverSelectionCanBeUndoneOrReverted` and `TestCodeViewCompositionReplacesOnlyTheOriginalSelection` cover cancellation without manual undo, confirmation, clearing the mark before a candidate arrives, delayed delivery and undo after confirmation. The grid also covers Escape and checks that the adjacent row stays unchanged.
 - `TestSendAfterCanceledCompositionUsesRecoveredDraft` exercised a URL containing duplicate keys and a percent escape plus a Unicode request body. After cancellation and recovery the fake transport received the original values on one explicit send.
 - `go test -count=1 ./internal/desktop/widgets ./internal/desktop/editor`, lint on both packages, `task vet:ui` and link and whitespace checks passed. These are simulated input paths. The physical Windows IME and multi-display portions of 12.2 and the native macOS verification in 12.4 stay open.
 

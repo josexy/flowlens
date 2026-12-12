@@ -194,6 +194,9 @@ func gridEditor(theme nui.Theme, cell, area ui.Element, scroll *ui.ScrollState, 
 				return s.Of(s.Width(max(size.Width+o.extraW, 80)), s.Translate(-1, geometry.H-size.Height))
 			}))
 			editor := ui.TextAreaBase(o.text).Lines(1, 1000).ReadOnly(o.readOnly)
+			if !o.readOnly {
+				protectTextSelection(editor.Element, o.text, editor.TextSelection, func(a, b int) { editor.SetTextSelection(a, b) })
+			}
 			editor.Style(s.Width(s.Fill), s.BorderWidth(1), s.Radius(0), s.LineHeight(1.45), s.Cursor(s.CursorText),
 				theme.Style(func(t nui.Tokens) s.Attr {
 					bounds := cell.Bounds()

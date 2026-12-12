@@ -71,6 +71,7 @@ func newSocketPane(e *Editor, tab *logic.WorkspaceTab) *socketPane {
 	p.initQuery(&state.URL, &state.Params)
 	p.seenURL = state.URL
 	p.draft = widgets.NewCodeView(draftLanguage(state.DraftType), false)
+	p.draft.State().OnInput = e.Dispatcher.EditorInput
 	p.draft.SetText(state.DraftText)
 	p.draftText = state.DraftText
 	p.draft.OnChange = func(text string) { p.draftText, state.DraftText = text, text; p.commit() }
@@ -157,7 +158,7 @@ func (p *socketPane) toggleConnection() {
 	}
 	if name, invalid := logic.FindInvalidRequestHeaderName(state.Headers, logic.ProtocolAuto); invalid {
 		state.ActiveLeftTab = socketTabHeaders
-		p.commit()
+		workspace.TabChanged(p.key)
 		p.editor.Notifier.Error(locales.WorkspaceHttpRequestHeaderInvalidName(name))
 		return
 	}
@@ -172,8 +173,12 @@ func (p *socketPane) declareShortcuts() {
 	workspace := p.editor.Data.Workspace
 	p.editor.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.RequestEditorSend,
-		When:      func() bool { return workspace.ActiveKey == p.key && p.canSend() && !p.state.IsSendingMessage },
-		Run:       p.send,
+		When: func() bool {
+			p.activity()
+			p.observe()
+			return workspace.ActiveKey == p.key && p.canSend() && !p.state.IsSendingMessage
+		},
+		Run: p.send,
 	})
 }
 
@@ -373,7 +378,7 @@ func (p *socketPane) rightPanel(theme nui.Theme) {
 						return socketTabResponseHeaders
 					}
 					return visible
-				}, func(id string) { state.ActiveRightTab = id })
+				}, func(id string) { state.ActiveRightTab = id; p.doc.TabChanged(p.key) })
 				p.rightTabs(theme, selected, failed, hasCookies, fields)
 				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
 					ui.Dynamic(func() {

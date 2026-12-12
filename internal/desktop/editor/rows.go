@@ -18,6 +18,7 @@ import (
 type rowsOptions struct {
 	key, value func() string
 	protocol   func() logic.RequestProtocol
+	commit     func()
 }
 
 // editableRows uses the shared cell commit, undo and cancel paths.
@@ -25,13 +26,17 @@ func (r *requestRows) editableRows(theme nui.Theme, rows *[]logic.EditableRow, o
 	if len(*rows) == 0 {
 		*rows = []logic.EditableRow{{Enabled: true}}
 	}
+	commit := options.commit
+	if commit == nil {
+		commit = r.commit
+	}
 	widgets.EditableRows(theme, func() widgets.EditableRowsOptions {
 		r.observe()
 		o := widgets.EditableRowsOptions{
 			Rows: len(*rows), Enabled: func(i int) *bool { return &(*rows)[i].Enabled },
 			Key: func(i int) *string { return &(*rows)[i].Key }, Value: func(i int) *string { return &(*rows)[i].Value },
-			Remove:  func(i int) { *rows = removeEditableRow(*rows, i); r.commit() },
-			Changed: func(int) { r.commit() },
+			Remove:  func(i int) { *rows = removeEditableRow(*rows, i); commit() },
+			Changed: func(int) { commit() },
 		}
 		if options.protocol != nil {
 			protocol := options.protocol()
@@ -101,7 +106,6 @@ type requestRows struct {
 	lastURL, lastParams string
 	cookieRows          []logic.EditableRow
 	cookieSignature     string
-	cookieRowsSeen      string
 }
 
 func (r *requestRows) observe() uint64  { return r.doc.ObserveDraft(r.tabKey) }
@@ -124,7 +128,10 @@ func bindField[T comparable](r *requestRows, value *T, after ...func()) *ui.Sign
 }
 
 func (r *requestRows) activePane(value *string) *ui.Signal[string] {
-	return widgets.EditValue(func() string { r.observe(); r.activity(); return *value }, func(next string) { *value = next })
+	return widgets.EditValue(func() string { r.observe(); r.activity(); return *value }, func(next string) {
+		*value = next
+		r.doc.TabChanged(r.tabKey)
+	})
 }
 
 func hasURLQuery(raw string) bool {
@@ -159,21 +166,16 @@ func (r *requestRows) syncQuery(url *string, params *[]logic.EditableRow) {
 	}
 }
 
-// syncCookies keeps the cookie rows and the Cookie headers equal.
+// syncCookies imports external header changes without replacing in-progress rows.
 func (r *requestRows) syncCookies(headers *[]logic.EditableRow) {
-	signature := serializeRows(logic.RequestCookieRows(*headers))
+	rows := logic.RequestCookieRows(*headers)
+	signature := serializeRows(rows)
 	if signature != r.cookieSignature || r.cookieRows == nil {
-		r.cookieRows = logic.RequestCookieRows(*headers)
+		r.cookieRows = rows
 		if len(r.cookieRows) == 0 {
 			r.cookieRows = []logic.EditableRow{{Enabled: true}}
 		}
-		r.cookieSignature, r.cookieRowsSeen = signature, serializeRows(r.cookieRows)
-		return
-	}
-	if seen := serializeRows(r.cookieRows); seen != r.cookieRowsSeen {
-		r.cookieRowsSeen = seen
-		*headers = logic.ReplaceRequestCookieHeaders(*headers, r.cookieRows)
-		r.cookieSignature = serializeRows(logic.RequestCookieRows(*headers))
+		r.cookieSignature = signature
 	}
 }
 
@@ -221,6 +223,12 @@ func (e *Editor) queryPane(theme nui.Theme, shared *requestRows, params *[]logic
 }
 
 func (e *Editor) cookiesPane(theme nui.Theme, shared *requestRows, headers *[]logic.EditableRow) {
+	// Publish the actual headers and the edited rows in the same draft revision.
+	commit := func() {
+		*headers = logic.ReplaceRequestCookieHeaders(*headers, shared.cookieRows)
+		shared.cookieSignature = serializeRows(logic.RequestCookieRows(*headers))
+		shared.commit()
+	}
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
 		widgets.PaneTitle(theme, locales.DetailCookieList, func() {
 			iconAction(theme, "copy", lucide.Copy(), locales.DetailCopyCookieHeader, nil, func() {
@@ -228,7 +236,7 @@ func (e *Editor) cookiesPane(theme nui.Theme, shared *requestRows, headers *[]lo
 			})
 			iconAction(theme, "clear", lucide.Trash(), locales.WorkspaceHttpRequestClearCookies, nil, func() {
 				shared.cookieRows = []logic.EditableRow{{Enabled: true}}
-				shared.commit()
+				commit()
 				e.Notifier.Success(locales.WorkspaceHttpRequestCookiesCleared())
 			})
 			iconAction(theme, "add", lucide.Plus(), locales.WorkspaceHttpRequestAddCookie, nil, func() {
@@ -236,7 +244,7 @@ func (e *Editor) cookiesPane(theme nui.Theme, shared *requestRows, headers *[]lo
 				shared.commit()
 			})
 		})
-		shared.editableRows(theme, &shared.cookieRows, rowsOptions{key: locales.WorkspaceHttpRequestCookieNamePlaceholder, value: locales.WorkspaceHttpRequestCookieValuePlaceholder})
+		shared.editableRows(theme, &shared.cookieRows, rowsOptions{key: locales.WorkspaceHttpRequestCookieNamePlaceholder, value: locales.WorkspaceHttpRequestCookieValuePlaceholder, commit: commit})
 	})
 }
 

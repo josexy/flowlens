@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 )
 
@@ -26,6 +27,7 @@ type Dispatcher struct {
 	handlers          []*Handler
 	modals, recorders int
 	scopes            *ui.Signal[struct{}]
+	key               func(ui.KeyEvent) bool
 }
 
 // NewDispatcher reads the effective saved bindings inside a tracked scope.
@@ -110,7 +112,7 @@ func (d *Dispatcher) Install(root ui.Element) {
 	c := ui.Current()
 	active := c.WindowActive()
 	groups := ui.NewMemoFunc(d.bindings, nil)
-	root.OnKey(func(event ui.KeyEvent) bool {
+	d.key = func(event ui.KeyEvent) bool {
 		if !active.Get() || d.recorders != 0 {
 			return false
 		}
@@ -123,7 +125,9 @@ func (d *Dispatcher) Install(root ui.Element) {
 			return false
 		}
 		return d.run(ids, editable)
-	})
+	}
+	root.OnKey(d.key)
+	ui.OnCleanup(func() { d.key = nil })
 	ui.Dynamic(func() {
 		if !active.Get() || root.FocusWithin() {
 			return
@@ -142,6 +146,13 @@ func (d *Dispatcher) Install(root ui.Element) {
 			}
 		}
 	})
+}
+
+// EditorInput gives commands allowed in editable fields first refusal before
+// the code editor consumes a binding such as Ctrl+Enter for NewlineBelow.
+func (d *Dispatcher) EditorInput(event editor.InputEvent) bool {
+	return event.Kind == editor.InputKeyDown && d.key != nil &&
+		d.key(ui.KeyEvent{Key: event.Key, Mods: event.Mods, Repeat: event.Repeat})
 }
 
 // Printable input belongs to the focused editor, including Option on macOS.

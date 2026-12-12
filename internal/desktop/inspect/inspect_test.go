@@ -238,14 +238,34 @@ func TestErrorTab(t *testing.T) {
 func TestActiveTabSurvivesLiveUpdates(t *testing.T) {
 	f := newFixture(t, httpEntry(), &proxyservice.TrafficBodyView{})
 	f.click("Query(1)")
+	f.click("a=1; Path=/")
+	if !f.tester.Focused("cell-editor") {
+		t.Fatal("response header cell did not take focus")
+	}
 	updated := *f.data.entry
-	updated.Revision = 2
+	updated.Revision++
+	updated.StatusCode = 201
+	response := *updated.Response
+	response.HeaderFields = slices.Clone(response.HeaderFields)
+	updated.Response = &response
 	f.data.entry = &updated
 	f.data.publish()
 	f.settle()
+	f.has("201")
+	if !f.tester.Focused("cell-editor") {
+		t.Fatal("metadata patch retired an unchanged header cell")
+	}
 	if f.panel.requestTab != tabRequestQuery {
 		t.Fatal(f.panel.requestTab)
 	}
+	next := updated
+	next.Revision++
+	next.Response = &proxyservice.HTTPMessage{HeaderFields: []logic.HeaderField{{Name: "X-New", Value: "replaced"}}}
+	f.data.entry = &next
+	f.data.publish()
+	f.settle()
+	f.has("replaced")
+	f.lacks("a=1; Path=/")
 }
 
 func TestTabFallsBackWhenItDisappears(t *testing.T) {

@@ -175,6 +175,50 @@ func requireHistoryLoadingMask(t *testing.T, f *historyFixture) ui.Rect {
 	return mask.Bounds
 }
 
+func TestHistoryBlankSpaceDoesNotActivatePreviousRow(t *testing.T) {
+	f := newHistoryFixture(t)
+	f.click("session one")
+	f.click("Capture")
+	list := f.workspace.historyList.Bounds()
+	f.tester.ClickAt(ui.Point{X: list.X + list.W/2, Y: list.Y + list.H - 10})
+	f.settle()
+	if f.data.Workspace.ActiveKey != logic.CaptureTabKey {
+		t.Fatal("blank space reopened the last session")
+	}
+	f.click("session one")
+	f.requireText("saved.test")
+}
+
+func TestFailedHistoryReplacementRestoresTabAndSidebar(t *testing.T) {
+	for _, leave := range []bool{false, true} {
+		t.Run(fmt.Sprintf("leave=%t", leave), func(t *testing.T) {
+			f := newHistoryFixture(t)
+			f.history.entries["k2"] = []*logic.TrafficEntry{entry(8, "a"), entry(8, "b")}
+			f.click("session one")
+			ws := f.data.Workspace
+			f.workspace.openHistory("k2")
+			if leave {
+				ws.ActivateCapture()
+			}
+			f.settle()
+			tab := ws.FindTab(logic.HistoryTabKey)
+			if tab == nil || tab.HistoryKey != "k1" || tab.Title != "session one" || f.data.History.Traffic.Key != "k1" {
+				t.Fatalf("previous session and title disagree: %+v", tab)
+			}
+			if leave {
+				if ws.ActiveKey != logic.CaptureTabKey || f.data.Workbench.CaptureSelection != store.CaptureItemLive {
+					t.Fatal("failed load stole focus from live capture")
+				}
+			} else {
+				if ws.ActiveKey != tab.Key || f.data.Workbench.CaptureSelection != "history:k1" {
+					t.Fatal("sidebar and active tab no longer agree")
+				}
+				f.requireText("saved.test")
+			}
+		})
+	}
+}
+
 func TestHistoryOpensAtTop(t *testing.T) {
 	for _, descending := range []bool{false, true} {
 		t.Run(fmt.Sprintf("descending=%v", descending), func(t *testing.T) {

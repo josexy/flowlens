@@ -100,8 +100,17 @@ func (v *View) prune() {
 	rewrite := v.Data.Rewrite
 	live := map[string]bool{}
 	for _, row := range rewrite.Rows() {
-		if draft := rewrite.Draft(row.Key); draft != nil {
-			live[draft.EditorKey] = true
+		draft := rewrite.Draft(row.Key)
+		if draft == nil {
+			continue
+		}
+		live[draft.EditorKey] = true
+		// Revert can reuse the key but remove the replacement altogether.
+		// Drop the buffer including its version log, even for a hidden rule.
+		mode := draft.Rule.Action.Body.Mode
+		form := v.forms[draft.EditorKey]
+		if form != nil && (mode == "" || mode == "none") && form.replacement.State().Buffer.Version() != 0 {
+			form.replacement = widgets.NewCodeView("plaintext", false)
 		}
 	}
 	for key, form := range v.forms {

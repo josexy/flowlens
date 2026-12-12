@@ -9,6 +9,7 @@ import (
 // LiveControl holds a live table's window while it is being read.
 type LiveControl interface {
 	PauseLiveEviction()
+	ReleaseLiveHover()
 	ResumeLiveEviction()
 	PendingLiveEntryCount() int
 }

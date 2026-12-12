@@ -139,7 +139,8 @@ func (s *WorkspaceStore) DraftChanged(key string) {
 	}
 }
 
-func (s *WorkspaceStore) activityChanged(key string) {
+// TabChanged publishes changes to pane selection, request activity or response data.
+func (s *WorkspaceStore) TabChanged(key string) {
 	if b := s.bindings[key]; b != nil {
 		b.activity.publish()
 	}
@@ -214,6 +215,20 @@ func (s *WorkspaceStore) OpenHistoryTab(key, title string) {
 	}
 	tab.Title, tab.HistoryKey = title, key
 	s.ActiveKey = logic.HistoryTabKey
+	s.publish()
+}
+
+// RestoreHistoryTab rolls back a failed open without taking focus from another tab.
+func (s *WorkspaceStore) RestoreHistoryTab(failed, previous, title string) {
+	tab := s.FindTab(logic.HistoryTabKey)
+	if tab == nil || tab.HistoryKey != failed {
+		return
+	}
+	if previous == "" {
+		s.CloseTab(tab.Key)
+		return
+	}
+	tab.HistoryKey, tab.Title = previous, title
 	s.publish()
 }
 
@@ -554,6 +569,7 @@ func (s *WorkspaceStore) persistTab(key, parentID, name string, update bool, don
 	// Even edits ignored for dirty marking (such as temporarily disabled
 	// rows) must survive an in-flight save.
 	submitted := s.ObserveDraft(key)
+	files := logic.RequestFilesOf(tab)
 	backend := s.saved
 	runtime.Run(s.rt.Jobs, "workspace:save:"+key, func(context.Context) (*apicollectionservice.APICollectionRequest, error) {
 		switch {
@@ -597,6 +613,9 @@ func (s *WorkspaceStore) persistTab(key, parentID, name string, update bool, don
 			}
 			if target.WebSocket != nil && request.WebSocket != nil {
 				logic.ApplySavedWebSocketRequest(target.WebSocket, request.WebSocket, request.Name)
+			}
+			if target != tab {
+				files.MergeSaved(tab, target)
 			}
 			logic.ApplySavedMetadata(target, request)
 			tab.Title, tab.APIID, tab.APIUpdatedAt, tab.SavedSnapshot = request.Name, target.APIID, target.APIUpdatedAt, target.SavedSnapshot
@@ -668,7 +687,7 @@ func (s *WorkspaceStore) scheduleStreamFlush(stream *httpStreamRuntime) {
 	stream.stopFlush = s.clock.After(streamFlushInterval, func() {
 		stream.stopFlush = nil
 		s.flushStream(stream)
-		s.activityChanged(stream.key)
+		s.TabChanged(stream.key)
 	})
 }
 
@@ -797,7 +816,7 @@ func (s *WorkspaceStore) DisconnectHTTPTab(key string) {
 		s.endHTTPOperation(operation)
 	}
 	state.IsStreaming, state.StreamSessionID = false, ""
-	defer s.activityChanged(key)
+	defer s.TabChanged(key)
 	if state.Response != nil && state.Response.Kind == "success" {
 		state.Response.StreamState = logic.StreamStateStopped
 		state.Response.ElapsedMicros = time.Since(state.SentAt).Microseconds()
@@ -819,7 +838,7 @@ func (s *WorkspaceStore) SendTab(key string, pythonEnabled bool) string {
 		return ""
 	}
 	state := tab.HTTP
-	defer s.activityChanged(key)
+	defer s.TabChanged(key)
 	if problem := logic.ValidateRequestURL(state.URL); problem != "" {
 		return problem
 	}
@@ -883,7 +902,7 @@ func (s *WorkspaceStore) finishSend(stream *httpStreamRuntime, response proxyser
 		if s.OnResponseChanged != nil {
 			s.OnResponseChanged(stream.key)
 		}
-		s.activityChanged(stream.key)
+		s.TabChanged(stream.key)
 	}()
 	state := stream.state
 	elapsed := time.Since(state.SentAt).Microseconds()
@@ -943,7 +962,7 @@ func (s *WorkspaceStore) ClearScriptConsole(key string) {
 			s.logs.DiscardWhere(func(entry logic.PluginLogEntry) bool { return entry.ExecutionID == execution })
 		}
 		tab.HTTP.ScriptConsoleEntries = nil
-		s.activityChanged(key)
+		s.TabChanged(key)
 	}
 }
 
@@ -999,7 +1018,7 @@ func (s *WorkspaceStore) applyPluginLogs(batch []logic.PluginLogEntry) {
 		}
 		if matching := logic.FilterPythonLogBatch(batch, tab.HTTP.ScriptExecutionID); len(matching) > 0 {
 			tab.HTTP.ScriptConsoleEntries = logic.AppendPythonLogBatch(tab.HTTP.ScriptConsoleEntries, matching, logic.MaxRequestConsoleEntries)
-			s.activityChanged(tab.Key)
+			s.TabChanged(tab.Key)
 		}
 	}
 }
@@ -1031,7 +1050,7 @@ func (s *WorkspaceStore) receiveWebSocket(operation *webSocketRuntime, event pro
 		return
 	}
 	s.applyWebSocketEvent(operation, event)
-	s.activityChanged(operation.key)
+	s.TabChanged(operation.key)
 }
 
 func isTerminalWebSocket(state *logic.WebSocketClientState) bool {
@@ -1079,7 +1098,7 @@ func (s *WorkspaceStore) endWebSocketSession(key, session string, state *logic.W
 func (s *WorkspaceStore) ClearWebSocketMessages(key string) {
 	if tab := s.FindTab(key); tab != nil && tab.WebSocket != nil {
 		tab.WebSocket.Messages = nil
-		s.activityChanged(key)
+		s.TabChanged(key)
 	}
 }
 
@@ -1100,7 +1119,7 @@ func (s *WorkspaceStore) ConnectWebSocket(key string, done func(error)) {
 		s.endWebSocketOperation(previous)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer s.activityChanged(key)
+	defer s.TabChanged(key)
 	operation := &webSocketRuntime{key: key, state: state, active: true, connecting: cancel}
 	s.sockets[key] = operation
 	sink := func(event proxyservice.WebSocketSessionEvent) { s.receiveWebSocket(operation, event) }
@@ -1117,7 +1136,7 @@ func (s *WorkspaceStore) ConnectWebSocket(key string, done func(error)) {
 			}
 			return
 		}
-		defer s.activityChanged(key)
+		defer s.TabChanged(key)
 		switch {
 		case errors.Is(err, context.Canceled):
 			s.endWebSocketOperation(operation)
@@ -1174,7 +1193,7 @@ func (s *WorkspaceStore) SendWebSocketMessage(key string, done func(error)) {
 		return
 	}
 	state.IsSendingMessage = true
-	s.activityChanged(key)
+	s.TabChanged(key)
 	request := proxyservice.WebSocketSendRequest{SessionID: state.SessionID, MsgType: "text", Text: state.DraftText}
 	if state.DraftType == "binary-file" {
 		request.MsgType, request.Text = "binary", ""
@@ -1190,7 +1209,7 @@ func (s *WorkspaceStore) SendWebSocketMessage(key string, done func(error)) {
 			return
 		}
 		state.IsSendingMessage = false
-		defer s.activityChanged(key)
+		defer s.TabChanged(key)
 		if err != nil && strings.Contains(err.Error(), webSocketSessionGone) {
 			s.endWebSocketSession(key, session, state)
 		}
@@ -1210,7 +1229,7 @@ func (s *WorkspaceStore) DisconnectWebSocket(key string, done func(error)) {
 	session := strings.TrimSpace(state.SessionID)
 	if session == "" {
 		state.ConnectionStatus, state.ResponseError = logic.WebSocketClosed, ""
-		s.activityChanged(key)
+		s.TabChanged(key)
 		return
 	}
 	runtime.Run(s.rt.Jobs, "workspace:ws-close:"+key, func(context.Context) (struct{}, error) {
@@ -1219,7 +1238,7 @@ func (s *WorkspaceStore) DisconnectWebSocket(key string, done func(error)) {
 		if s.FindTab(key) != tab || state.SessionID != session {
 			return
 		}
-		defer s.activityChanged(key)
+		defer s.TabChanged(key)
 		if err == nil {
 			s.endWebSocketSession(key, session, state)
 		}

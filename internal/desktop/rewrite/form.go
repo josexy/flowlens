@@ -284,6 +284,8 @@ func (f *ruleForm) body(theme nui.Theme, rule *store.RewriteRule, disabled bool)
 					rules.DraftChanged(rule)
 				}
 			}
+			replacement := f.replacement
+			ui.OnCleanup(func() { replacement.OnChange = nil })
 			ui.Box().Style(s.Width(s.Fill), s.Height(224)).Children(func() { f.replacement.Build(theme, f.view.Data.Settings.CodeFont) })
 		})
 	})

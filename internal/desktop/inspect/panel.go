@@ -2,6 +2,7 @@
 package inspect
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -235,10 +236,16 @@ type bodyRevision struct {
 	loading, ready bool
 }
 
+type detailRevision struct {
+	entry    *logic.TrafficEntry
+	revision uint64
+}
+
 type detailKey struct {
-	entry, pending       *logic.TrafficEntry
-	revision, generation uint64
-	loading, closable    bool
+	record                 *ui.Signal[detailRevision]
+	pending                *logic.TrafficEntry
+	id, generation         uint64
+	raw, loading, closable bool
 }
 
 // Build mounts the two metadata panes. A stream chunk updates the body
@@ -250,7 +257,7 @@ func (p *Panel) Build(theme nui.Theme) {
 		p.prepareTransition()
 		data := p.displayData()
 		entry := data.SelectedEntry()
-		next := detailKey{entry: entry, generation: p.generation, closable: p.OnClose != nil}
+		next := detailKey{generation: p.generation, closable: p.OnClose != nil}
 		if entry == nil {
 			if deferred, ok := p.data.(deferredData); ok {
 				next.pending = deferred.PendingEntry()
@@ -260,7 +267,16 @@ func (p *Panel) Build(theme nui.Theme) {
 				p.pendingID, p.entryID = 0, 0
 			}
 		} else {
-			next.revision = entry.Revision
+			next.id, next.raw = entry.ID, logic.IsRawTCP(entry)
+			// Patches replace the entry pointer. Only a change of logical
+			// record or presentation should retire the mounted panes.
+			revision := detailRevision{entry, entry.Revision}
+			if old := key.Peek(); old.record != nil && old.id == next.id && old.generation == next.generation && old.raw == next.raw {
+				next.record = old.record
+				next.record.Set(revision)
+			} else {
+				next.record = ui.NewSignal(revision)
+			}
 			if p.retained == nil {
 				p.pendingID, p.detailWait = 0, loadingDelay{}
 			}
@@ -281,8 +297,7 @@ func (p *Panel) Build(theme nui.Theme) {
 	})
 	ui.Dynamic(func() {
 		current := key.Get()
-		entry := current.entry
-		if entry == nil {
+		if current.record == nil {
 			if current.pending != nil {
 				p.pendingDetail(theme, current.pending)
 				return
@@ -300,11 +315,12 @@ func (p *Panel) Build(theme nui.Theme) {
 			})
 			return
 		}
-		if logic.IsRawTCP(entry) {
-			p.rawTCP(theme, entry)
+		read := func() *logic.TrafficEntry { return current.record.Get().entry }
+		if current.raw {
+			ui.Dynamic(func() { p.rawTCP(theme, read()) })
 			return
 		}
-		p.splitPanes(theme, func() { p.requestPane(theme, entry) }, func() { p.responsePane(theme, entry) })
+		p.splitPanes(theme, func() { p.requestPane(theme, read) }, func() { p.responsePane(theme, read) })
 	})
 }
 
@@ -329,7 +345,7 @@ func (p *Panel) splitPanes(theme nui.Theme, request, response func()) {
 
 func countLabel(label string, count int) string { return label + "(" + strconv.Itoa(count) + ")" }
 
-func (p *Panel) tabBar(theme nui.Theme, key string, value *ui.Signal[string], items []nui.TabItem, trailing func()) {
+func (p *Panel) tabBar(theme nui.Theme, key string, value *ui.Signal[string], items func() []nui.TabItem, trailing func()) {
 	ui.Box().Key(key).Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
 		widgets.TabStrip(theme, value, items, widgets.TabStripOptions{Label: func() string { return key }, PaddingX: 10, Trailing: trailing, Disabled: p.retaining.Get,
 			OnChange: func(id string) {
@@ -351,7 +367,7 @@ func (p *Panel) tabBar(theme nui.Theme, key string, value *ui.Signal[string], it
 	})
 }
 
-func (p *Panel) requestPane(theme nui.Theme, entry *logic.TrafficEntry) {
+func requestItems(entry *logic.TrafficEntry) []nui.TabItem {
 	headers := []logic.HeaderField{}
 	if entry.Request != nil {
 		headers = entry.Request.HeaderFields
@@ -368,29 +384,48 @@ func (p *Panel) requestPane(theme nui.Theme, entry *logic.TrafficEntry) {
 	if hasRequestCookies(entry) {
 		items = append(items, nui.TabItem{ID: tabRequestCookies, Label: countLabel(locales.DetailCookies(), len(logic.HeadersRecordToFields(logic.RequestCookiesRecord(headers))))})
 	}
-	items = append(items, nui.TabItem{ID: tabRequestBody, Label: locales.DetailRequestBody()})
-	p.requestTabIDs = rememberTabIDs(p.requestTabIDs, items)
+	return append(items, nui.TabItem{ID: tabRequestBody, Label: locales.DetailRequestBody()})
+}
+
+// Keep an unchanged field grid and its focused cell mounted across patches.
+func headerFields(message func() *proxyservice.HTTPMessage, trailers bool) *ui.Memo[[]logic.HeaderField] {
+	return ui.NewMemoFunc(func() []logic.HeaderField {
+		m := message()
+		if m == nil {
+			return nil
+		}
+		if trailers {
+			return m.TrailerFields
+		}
+		return m.HeaderFields
+	}, slices.Equal[[]logic.HeaderField])
+}
+
+func (p *Panel) requestPane(theme nui.Theme, read func() *logic.TrafficEntry) {
+	headers := headerFields(func() *proxyservice.HTTPMessage { return read().Request }, false)
+	items := ui.NewMemoFunc(func() []nui.TabItem { return requestItems(read()) }, nil)
+	ui.WatchFunc(items.Get, func(next, _ []nui.TabItem) { p.requestTabIDs = rememberTabIDs(p.requestTabIDs, next) }, nil)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
-		p.tabBar(theme, "request-tabs", p.requestChoice, items, nil)
+		p.tabBar(theme, "request-tabs", p.requestChoice, items.Get, nil)
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Disabled(p.retaining).DimDisabled(false).Busy(p.retaining).Children(func() {
 			ui.Dynamic(func() {
 				switch p.requestChoice.Get() {
 				case tabRequestRaw:
-					p.requestRawPane(theme, entry)
+					p.requestRawPane(theme, read())
 				case tabRequestHeaders:
 					p.headersPane(theme, headersPaneOptions{
-						title: locales.WorkspaceHttpRequestRequestHeaderList(), fields: headers, sort: &p.requestSort,
+						title: locales.WorkspaceHttpRequestRequestHeaderList(), fields: headers.Get(), sort: &p.requestSort,
 						jsonLabel: locales.DetailCopyRequestHeadersJson(), sortLabel: locales.DetailSortRequestHeaders(), textLabel: locales.DetailCopyRequestHeadersText(),
 						jsonCopied: locales.DetailRequestHeadersCopiedJson(), textCopied: locales.DetailRequestHeadersCopiedText(), sorted: locales.DetailRequestHeadersSortedState,
 					})
 				case tabRequestQuery:
-					p.queryPane(theme, query)
+					p.queryPane(theme, logic.ParseURLQuery(read().URL))
 				case tabRequestCookies:
-					p.requestCookiesPane(theme, headers)
+					p.requestCookiesPane(theme, headers.Get())
 				case tabRequestBody:
-					p.bodyPane(theme, p.requestBody, entry, false)
+					p.bodyPane(theme, p.requestBody, read, false)
 				default:
-					p.overviewPane(theme, entry)
+					p.overviewPane(theme, read())
 				}
 			})
 		})
@@ -465,42 +500,40 @@ func (p *Panel) responseChips(theme nui.Theme, entry *logic.TrafficEntry) {
 	})
 }
 
-func (p *Panel) responsePane(theme nui.Theme, entry *logic.TrafficEntry) {
-	headers := []logic.HeaderField{}
-	var trailers []logic.HeaderField
-	if entry.Response != nil {
-		headers, trailers = entry.Response.HeaderFields, entry.Response.TrailerFields
-	}
-	items := p.responseItems(entry)
-	p.responseTabIDs = rememberTabIDs(p.responseTabIDs, items)
+func (p *Panel) responsePane(theme nui.Theme, read func() *logic.TrafficEntry) {
+	message := func() *proxyservice.HTTPMessage { return read().Response }
+	headers, trailers := headerFields(message, false), headerFields(message, true)
+	warning := ui.NewMemo(func() string { return truncatedTrailers(message()) })
+	items := ui.NewMemoFunc(func() []nui.TabItem { return p.responseItems(read()) }, nil)
+	ui.WatchFunc(items.Get, func(next, _ []nui.TabItem) { p.responseTabIDs = rememberTabIDs(p.responseTabIDs, next) }, nil)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
-		p.tabBar(theme, "response-tabs", p.responseChoice, items, func() {
-			ui.Dynamic(func() { p.responseChips(theme, entry) })
+		p.tabBar(theme, "response-tabs", p.responseChoice, items.Get, func() {
+			ui.Dynamic(func() { p.responseChips(theme, read()) })
 			p.closeButton(theme)
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Disabled(p.retaining).DimDisabled(false).Busy(p.retaining).Children(func() {
 			ui.Dynamic(func() {
 				switch p.responseChoice.Get() {
 				case tabResponseError:
-					p.errorPane(theme, entry)
+					p.errorPane(theme, read())
 				case tabWebSocket:
 					p.webSocketPane(theme)
 				case tabResponseRaw:
-					p.responseRawPane(theme, entry)
+					p.responseRawPane(theme, read())
 				case tabResponseCookies:
-					p.responseCookiesPane(theme, headers)
+					p.responseCookiesPane(theme, headers.Get())
 				case tabResponseTrailer:
 					p.headersPane(theme, headersPaneOptions{
-						title: locales.DetailResponseTrailerList(), fields: trailers, sort: &p.trailerSort,
-						warning:   truncatedTrailers(entry.Response),
+						title: locales.DetailResponseTrailerList(), fields: trailers.Get(), sort: &p.trailerSort,
+						warning:   warning.Get(),
 						jsonLabel: locales.DetailCopyResponseTrailersJson(), sortLabel: locales.DetailSortResponseTrailers(), textLabel: locales.DetailCopyResponseTrailersText(),
 						jsonCopied: locales.DetailResponseTrailersCopiedJson(), textCopied: locales.DetailResponseTrailersCopiedText(), sorted: locales.DetailResponseTrailersSortedState,
 					})
 				case tabResponseBody:
-					p.bodyPane(theme, p.responseBody, entry, true)
+					p.bodyPane(theme, p.responseBody, read, true)
 				default:
 					p.headersPane(theme, headersPaneOptions{
-						title: locales.WorkspaceHttpRequestResponseHeaderList(), fields: headers, sort: &p.responseSort,
+						title: locales.WorkspaceHttpRequestResponseHeaderList(), fields: headers.Get(), sort: &p.responseSort,
 						jsonLabel: locales.DetailCopyResponseHeadersJson(), sortLabel: locales.DetailSortResponseHeaders(), textLabel: locales.DetailCopyResponseHeadersText(),
 						jsonCopied: locales.DetailResponseHeadersCopiedJson(), textCopied: locales.DetailResponseHeadersCopiedText(), sorted: locales.DetailResponseHeadersSortedState,
 					})

@@ -143,7 +143,6 @@ type bodyPreview struct {
 
 func newBodyPreview(v *View) *bodyPreview {
 	p := &bodyPreview{view: v, wrap: true, sampleView: widgets.NewCodeView("plaintext", false), outputView: widgets.NewCodeView("plaintext", true), changed: ui.NewSignal(struct{}{})}
-	p.sampleView.OnChange = func(text string) { p.sample = text; p.changed.Notify() }
 	return p
 }
 
@@ -219,7 +218,12 @@ func (p *bodyPreview) run(body *rewriteservice.BodyAction) {
 }
 
 func (p *bodyPreview) syncInputs(c *ui.Context, body *rewriteservice.BodyAction) {
-	ui.OnCleanup(p.editSample)
+	p.sampleView.OnChange = func(text string) { p.sample = text; p.changed.Notify() }
+	ui.OnCleanup(func() {
+		p.editSample()
+		p.sample = ""
+		p.sampleView = widgets.NewCodeView("plaintext", false)
+	})
 	ui.Watch(func() [3]string {
 		p.view.Data.Rewrite.Observe()
 		p.changed.Get()

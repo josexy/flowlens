@@ -166,8 +166,12 @@ func (e *Editor) declareShortcuts() {
 	workspace := e.Data.Workspace
 	e.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.AppSave,
-		When:      func() bool { return e.Host.SaveTab != nil && workspace.IsDirty(workspace.ActiveKey) },
-		Run:       func() { e.Host.SaveTab(workspace.ActiveKey) },
+		When: func() bool {
+			key := workspace.ActiveTab().Key
+			workspace.ObserveDraft(key)
+			return e.Host.SaveTab != nil && workspace.IsDirty(key)
+		},
+		Run: func() { e.Host.SaveTab(workspace.ActiveKey) },
 	})
 	e.Dispatcher.Handle(shortcuts.Handler{CommandID: shortcuts.WorkspaceNewHTTPRequest, Run: func() { workspace.CreateHTTPRequestTab(logic.DraftNew, nil) }})
 	e.Dispatcher.Handle(shortcuts.Handler{CommandID: shortcuts.WorkspaceNewWebSocket, Run: func() { workspace.CreateWebSocketClientTab(logic.DraftNew, nil) }})

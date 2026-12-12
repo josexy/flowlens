@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"weak"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
@@ -1347,11 +1349,17 @@ func TestKeyboardRuleNavigationPreservesDraft(t *testing.T) {
 func TestLeavingARegexDraftCancelsPreviewAndRestoresReplacement(t *testing.T) {
 	f, rule := regexFixture(t)
 	form := f.form()
+	form.preview.sample = "sample"
+	form.preview.changed.Notify()
+	f.pump()
 	f.click(locales.RewriteRulesRegexTestPreview())
 	job := f.preview(0)
 	f.data.Rewrite.Select("b")
 	f.await("cancel on switch", job.wasCanceled)
 	job.respond(4, "stale")
+	if form.preview.sample != "" || form.preview.sampleView.State().Buffer.Len() != 0 {
+		t.Fatal("unmounted preview retained its sample")
+	}
 	f.data.Rewrite.Select("a")
 	f.pump()
 	if form != f.form() || form.preview.previewing || form.preview.result != nil || form.replacement.Text() != rule.Action.Body.Replacement {
@@ -1362,6 +1370,38 @@ func TestLeavingARegexDraftCancelsPreviewAndRestoresReplacement(t *testing.T) {
 	if f.has(locales.RewriteRulesRegexTest()) {
 		t.Fatal("revert left the old regex editor mounted")
 	}
+}
+
+func TestRevertReleasesDiscardedBodyEditors(t *testing.T) {
+	f := newFixture(t)
+	rules := f.data.Rewrite
+	var old []weak.Pointer[store.RewriteRule]
+	for _, id := range []string{"a", "b"} {
+		rules.Select(id)
+		f.settle()
+		rule := rules.SelectedRule()
+		rule.Action.Body.Mode = "replace"
+		rule.Action.Body.Text = strings.Repeat("discard "+id+"\n", 65536)
+		rules.DraftChanged(rule)
+		f.settle()
+		if f.form().replacement.State().Buffer.Len() == 0 {
+			t.Fatal("missing replacement")
+		}
+		old = append(old, weak.Make(rule))
+		rules.Revert(id)
+		f.settle()
+	}
+	f.tester.Advance(time.Second)
+	f.settle()
+	runtime.GC()
+	runtime.GC()
+	for i, id := range []string{"a", "b"} {
+		view := f.view.forms[id].replacement
+		if old[i].Value() != nil || view.State().Buffer.Len() != 0 || view.OnChange != nil {
+			t.Fatalf("discarded body or callback retained for %s", id)
+		}
+	}
+	runtime.KeepAlive(f)
 }
 
 func TestEditingWhileSavingRetainsTheLaterName(t *testing.T) {

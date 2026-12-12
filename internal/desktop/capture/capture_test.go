@@ -262,7 +262,7 @@ func newFixtureSized(t testing.TB, entries []*logic.TrafficEntry, width, height 
 	}
 	notifier := &widgets.Notifier{}
 	confirm := &widgets.ConfirmDialog{}
-	dispatch := shortcuts.NewDispatcher(func() *settingservice.ShortcutConfig { return nil })
+	dispatch := shortcuts.NewDispatcher(data.Settings.Shortcuts)
 	f := &fixture{t: t, backend: backend, data: data, window: window, notifier: notifier, confirm: confirm, dispatch: dispatch, service: service}
 	workspace := New(data, Host{
 		Resend: func(ctx context.Context, id uint64, config proxyservice.ResendConfig) (proxyservice.ResendResult, error) {
@@ -1094,6 +1094,38 @@ func TestNewRowsAppearAtTheLatestEdge(t *testing.T) {
 	f.requireText("b.test")
 }
 
+func TestLeavingHoveredLiveTableReleasesOnlyAnEmptyHold(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending=%t", pending), func(t *testing.T) {
+			f := newHistoryFixture(t, manyEntries(store.TrafficEntryCap)...)
+			f.click("session one")
+			f.click("Capture")
+			f.tester.MoveTo(ui.Point{X: 500, Y: 400})
+			f.settle()
+			live := f.data.Traffic
+			if !live.LiveEvictionPaused() || !f.workspace.Table.wasAtEdge {
+				t.Fatal("hover did not hold the newest row")
+			}
+			if pending {
+				f.deliver(entry(store.TrafficEntryCap+1, "queued.test"))
+			}
+			f.data.Workspace.ActivateNext()
+			f.settle()
+			f.tester.MoveTo(ui.Point{X: 100, Y: 400})
+			f.data.Workspace.ActivatePrevious()
+			f.settle()
+			f.deliver(entry(store.TrafficEntryCap+2, "newest.test"))
+			if pending {
+				if !live.LiveEvictionPaused() || live.PendingLiveEntryCount() != 2 {
+					t.Fatal("leaving the tab discarded an existing reading hold")
+				}
+			} else if live.LiveEvictionPaused() || live.PendingLiveEntryCount() != 0 {
+				t.Fatal("an obsolete hover kept the live table paused")
+			}
+		})
+	}
+}
+
 func TestHoldWhileReadingAndShowNew(t *testing.T) {
 	entries := make([]*logic.TrafficEntry, 5000)
 	for index := range entries {
@@ -1447,6 +1479,38 @@ func TestClearTraffic(t *testing.T) {
 		t.Fatal("not cleared")
 	}
 	f.requireText("Traffic cleared")
+}
+
+func TestClearShortcutFollowsLiveTableAndActiveTab(t *testing.T) {
+	f := newHistoryFixture(t)
+	config := &settingservice.ShortcutConfig{Overrides: map[string]settingservice.ShortcutOverride{
+		shortcuts.CaptureClearTraffic: {
+			Scope:   settingservice.ShortcutScopeApplication,
+			Binding: &shortcuts.Binding{Key: "k", Modifiers: []settingservice.ShortcutModifier{settingservice.ShortcutModifierPrimary}},
+		},
+	}}
+	if err := f.service.SaveShortcutConfig(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.data.Settings.Load(); err != nil {
+		t.Fatal(err)
+	}
+	f.settle()
+	check := func(want int) {
+		t.Helper()
+		f.tester.Key(ui.Cmd, ui.KeyK)
+		f.settle()
+		if f.backend.cleared != want {
+			t.Fatalf("clear calls = %d, want %d", f.backend.cleared, want)
+		}
+	}
+	check(0)
+	f.deliver(entry(1, "live.test"))
+	check(1)
+	f.click("session one")
+	check(1)
+	f.click("Capture")
+	check(2)
 }
 
 func TestClearDisabledWhenEmpty(t *testing.T) {

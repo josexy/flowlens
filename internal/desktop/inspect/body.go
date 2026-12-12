@@ -180,10 +180,11 @@ func tabLabel(tab logic.BodyTab) string {
 	}
 }
 
-func (p *Panel) bodyPane(theme nui.Theme, viewer *BodyViewer, entry *logic.TrafficEntry, response bool) {
+func (p *Panel) bodyPane(theme nui.Theme, viewer *BodyViewer, read func() *logic.TrafficEntry, response bool) {
 	ui.Show(func() bool { return p.payload.Get().ready }, func() {
 		viewer.Build(theme, func() BodyContent {
 			p.payload.Get()
+			entry := read()
 			content := BodyContent{Identity: entry.ID, SourcePath: entry.Path}
 			body := p.loadedBody(entry)
 			if body == nil {

@@ -81,7 +81,7 @@ func (r *responseView) build(theme nui.Theme) {
 	selected := widgets.EditValue(func() string {
 		r.observe()
 		return logic.VisibleResponseTab(state, hasCookies.Get())
-	}, func(id string) { state.ActiveResponseTab = id })
+	}, func(id string) { state.ActiveResponseTab = id; r.editor.Data.Workspace.TabChanged(r.key) })
 	type panelState struct{ sending, empty, cancelled bool }
 	ui.Column().Key("response-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
 		ui.DynamicOn(func() panelState {

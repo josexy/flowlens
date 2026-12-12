@@ -346,9 +346,11 @@ type HistoryStore struct {
 	Loading           bool
 	LoadingHistory    bool
 	LoadingHistoryKey string
-	Importing         bool
-	CurrentFile       int
-	TotalFiles        int
+	// OnLoadFailed restores the workspace's single history tab after a failed read.
+	OnLoadFailed func(key, previous string)
+	Importing    bool
+	CurrentFile  int
+	TotalFiles   int
 
 	Traffic *HistoryTraffic
 	Filter  *FilterStore
@@ -420,10 +422,6 @@ func (s *HistoryStore) Select(key string) {
 	if s.SelectedKey == key && (s.Traffic.Key == key || s.LoadingHistoryKey == key) {
 		return
 	}
-	previous := s.Traffic.Key
-	if previous == "" {
-		previous = s.SelectedKey
-	}
 	s.SelectedKey, s.LoadingHistory, s.LoadingHistoryKey = key, true, key
 	s.publish()
 	runtime.Run(s.rt.Jobs, jobHistoryLoad, func(ctx context.Context) ([]*logic.TrafficEntry, error) {
@@ -449,9 +447,12 @@ func (s *HistoryStore) Select(key string) {
 		defer s.publish()
 		if err != nil {
 			logger.G().Errorf("Failed to get history: %v", err)
-			s.SelectedKey = previous
-			if previous == "" {
+			s.SelectedKey = s.Traffic.Key
+			if s.SelectedKey == "" {
 				s.Traffic.Reset()
+			}
+			if s.OnLoadFailed != nil {
+				s.OnLoadFailed(key, s.SelectedKey)
 			}
 			return
 		}

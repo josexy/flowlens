@@ -124,6 +124,11 @@ func (w *Workspace) toggleSystemProxy() {
 	})
 }
 
+func (w *Workspace) canClearTraffic() bool {
+	w.Data.Traffic.ObserveEntries()
+	return w.captureTabActive() && len(w.Data.Traffic.Entries) > 0
+}
+
 func (w *Workspace) clearTraffic() {
 	w.Data.Traffic.ClearAll(func(err error) {
 		if err != nil {
@@ -376,8 +381,7 @@ func (w *Workspace) startStopButtons(theme nui.Theme) {
 			return []nui.FieldGroupItem{main}
 		}).Style(s.Width(width.Get), s.NoShrink(true))
 		toolbarButton(theme, func() toolButton {
-			w.Data.Traffic.ObserveEntries()
-			return toolButton{key: "clear", icon: lucide.Trash(), tooltip: locales.ToolbarClear(), color: nui.Error, disabled: !w.captureTabActive() || len(w.Data.Traffic.Entries) == 0, kbds: w.kbds(shortcuts.CaptureClearTraffic), run: w.clearTraffic}
+			return toolButton{key: "clear", icon: lucide.Trash(), tooltip: locales.ToolbarClear(), color: nui.Error, disabled: !w.canClearTraffic(), kbds: w.kbds(shortcuts.CaptureClearTraffic), run: w.clearTraffic}
 		})
 	})
 }

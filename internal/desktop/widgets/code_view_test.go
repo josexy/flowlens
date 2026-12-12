@@ -50,6 +50,42 @@ func codeViewTester(t testing.TB, view *CodeView) *ui.Tester {
 	}, 400, 300)
 }
 
+func TestCodeViewCompositionReplacesOnlyTheOriginalSelection(t *testing.T) {
+	for _, end := range []string{"cancel", "commit", "clear then commit", "delayed commit"} {
+		t.Run(end, func(t *testing.T) {
+			const original = "a原值🙂z"
+			view := NewCodeView("plaintext", false)
+			view.SetText(original)
+			tt := codeViewTester(t, view)
+			tt.Frame()
+			view.State().Select(1, len(original)-1)
+			client := tt.TextInputState().Client
+			client.SetMarkedText(nil, "n", ui.TextInputRange{Start: 1, End: 1})
+			client.SetMarkedText(nil, "ni", ui.TextInputRange{Start: 2, End: 2})
+			tt.Frame()
+			if end != "commit" {
+				client.SetMarkedText(nil, "", ui.TextInputRange{})
+				client.UnmarkText()
+			}
+			if end == "delayed commit" {
+				tt.Frame()
+			}
+			if end != "cancel" {
+				client.ReplaceText(nil, "你")
+				tt.Frame()
+				if got := view.Text(); got != "a你z" {
+					t.Fatalf("committed %q", got)
+				}
+				tt.Key(ui.Cmd, ui.KeyZ)
+			}
+			tt.Frame()
+			if got := view.Text(); got != original {
+				t.Fatalf("restored %q", got)
+			}
+		})
+	}
+}
+
 func TestCodeViewFrameSurroundsTheNativeEditor(t *testing.T) {
 	for _, theme := range []nui.Tokens{nui.Light(), nui.Dark()} {
 		for _, readOnly := range []bool{false, true} {

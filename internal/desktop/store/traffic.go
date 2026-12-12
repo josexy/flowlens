@@ -1161,6 +1161,14 @@ func (s *TrafficStore) queuePaused(entry *logic.TrafficEntry) {
 // PauseLiveEviction holds the current window while it is being read.
 func (s *TrafficStore) PauseLiveEviction() { s.paused = true }
 
+// ReleaseLiveHover ends a pointer hold without flushing work during unmount.
+// Queued rows still need an explicit request to show them.
+func (s *TrafficStore) ReleaseLiveHover() {
+	if s.pausedEntries.Len() == 0 {
+		s.paused = false
+	}
+}
+
 // ResumeLiveEviction releases the window and applies the queued requests.
 func (s *TrafficStore) ResumeLiveEviction() {
 	s.paused = false

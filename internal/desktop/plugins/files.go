@@ -187,10 +187,11 @@ func (v *View) detailPane(theme nui.Theme, id string, read func() *store.Plugin)
 			})
 		})
 		rules := newRulesPane()
+		params := widgets.NewCodeView("json", false)
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
 			ui.DynamicOn(v.detailTab.Get, func(tab string) {
 				if tab == "params" {
-					v.paramsPane(theme, id)
+					v.paramsPane(theme, id, params)
 					return
 				}
 				rules.build(theme, v, id, read)
@@ -199,7 +200,7 @@ func (v *View) detailPane(theme nui.Theme, id string, read func() *store.Plugin)
 	})
 }
 
-func (v *View) paramsPane(theme nui.Theme, id string) {
+func (v *View) paramsPane(theme nui.Theme, id string, code *widgets.CodeView) {
 	plugins := v.Data.Plugins
 	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(6, 10), s.Gap(8)).Children(func() {
 		ui.Text(locales.PythonPluginsParamsHint).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Grow(1), s.Basis(0), s.MinWidth(0))
@@ -211,7 +212,6 @@ func (v *View) paramsPane(theme nui.Theme, id string) {
 		})
 	})
 	message(theme, func() string { plugins.ObserveDraft(); return plugins.ParamsError })
-	code := widgets.NewCodeView("json", false)
 	code.OnChange = func(text string) { plugins.EditParams(id, text, "") }
 	ui.Watch(func() string { plugins.ObserveDraft(); return plugins.ParamsDraft }, func(text, _ string) {
 		if plugins.SelectedPluginID == id {

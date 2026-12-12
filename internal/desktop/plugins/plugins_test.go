@@ -506,6 +506,40 @@ func TestMetadataAndDeletePlugin(t *testing.T) {
 	}
 }
 
+func TestParamUndoSurvivesVisitingRules(t *testing.T) {
+	f := newFixture(t)
+	f.create("Parameters", "")
+	plugins := f.data.Plugins
+	before := plugins.ParamsDraft
+	focus := func() {
+		t.Helper()
+		f.click(locales.PythonPluginsParams())
+		_, top := f.center(locales.PythonPluginsSaveParams())
+		for _, field := range f.tester.AccessAll() {
+			if field.Name == "Code editor" && field.Bounds.Y > top {
+				r := field.Bounds
+				f.tester.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+				return
+			}
+		}
+		t.Fatal("missing parameters editor")
+	}
+	focus()
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type(`{"key":1}`)
+	f.settle()
+	if !plugins.ParamsDirty() {
+		t.Fatal("parameters were not edited")
+	}
+	f.click(locales.PythonPluginsRules())
+	focus()
+	f.tester.Key(ui.Cmd, ui.KeyZ)
+	f.settle()
+	if plugins.ParamsDraft != before || plugins.ParamsDirty() {
+		t.Fatalf("undo left %q", plugins.ParamsDraft)
+	}
+}
+
 func TestParamsRejectNonObjects(t *testing.T) {
 	f := newFixture(t)
 	plugin := f.create("Settings holder", "")

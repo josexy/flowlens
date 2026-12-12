@@ -115,6 +115,7 @@ func New(data *store.Store, host Host, dispatcher *shortcuts.Dispatcher, notifie
 		}
 	}
 	if data.History != nil {
+		data.History.OnLoadFailed = w.historyLoadFailed
 		w.HistoryTable = NewTable(HistorySource{History: data.History}, deps)
 		data.History.Traffic.OnDetailReset = func() {
 			if w.ReleaseHistoryDetail != nil {
@@ -431,13 +432,17 @@ func (w *Workspace) declareShortcuts() {
 	})
 	w.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.CaptureToggleProxy,
-		When:      func() bool { return !w.Data.Proxy.Toggling && !w.toolbar.applying.Peek() },
-		Run:       w.toggleProxy,
+		When: func() bool {
+			w.Data.Proxy.Observe()
+			return !w.Data.Proxy.Toggling && !w.toolbar.applying.Get()
+		},
+		Run: w.toggleProxy,
 	})
 	w.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.CaptureToggleRecording,
 		When: func() bool {
-			return w.Data.Proxy.Status.Running && !w.Data.Proxy.Toggling && !w.toolbar.applying.Peek()
+			w.Data.Proxy.Observe()
+			return w.Data.Proxy.Status.Running && !w.Data.Proxy.Toggling && !w.toolbar.applying.Get()
 		},
 		Run: w.toggleRecording,
 	})
@@ -445,13 +450,14 @@ func (w *Workspace) declareShortcuts() {
 		CommandID: shortcuts.CaptureToggleSystemProxy,
 		When: func() bool {
 			proxy := w.Data.Proxy
+			proxy.Observe()
 			return proxy.SystemProxy.Supported && !proxy.SystemProxyApplying && (proxy.SystemProxy.ModeSupported || proxy.SystemProxy.Active)
 		},
 		Run: w.toggleSystemProxy,
 	})
 	w.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.CaptureClearTraffic,
-		When:      func() bool { return len(w.Data.Traffic.Entries) > 0 },
+		When:      w.canClearTraffic,
 		Run:       w.clearTraffic,
 	})
 }

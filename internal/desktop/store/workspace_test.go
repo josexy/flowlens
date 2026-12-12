@@ -906,6 +906,49 @@ type pausedSave struct {
 	started, release chan struct{}
 }
 
+func (p pausedSave) UpdateHTTPRequest(id string, request *apicollectionservice.SavedHTTPRequest) (*apicollectionservice.APICollectionRequest, error) {
+	close(p.started)
+	<-p.release
+	request.BodyFile.Path = "/managed/body.bin"
+	return &apicollectionservice.APICollectionRequest{ID: id, Name: "saved", HTTP: request}, nil
+}
+
+func TestSaveWhileEditingKeepsManagedBodyAfterCacheCleanup(t *testing.T) {
+	h := newWorkspaceHarness(t)
+	save := pausedSave{started: make(chan struct{}), release: make(chan struct{})}
+	h.store.saved = save
+	key := h.store.CreateHTTPRequestTab(logic.DraftNew, nil)
+	tab := h.store.FindTab(key)
+	tab.APIID = "linked"
+	state := tab.HTTP
+	state.URL = "https://example.test/original"
+	state.Headers = logic.SynchronizeRequestRouteHeaders(nil, logic.ProtocolAuto, state.URL)
+	state.RequestBodyType = logic.BodyTypeFile
+	state.RequestBodyFile = &logic.RequestFileValue{Path: testDraftCacheRoot + "/body.bin", Name: "body.bin"}
+	h.store.SaveExistingTab(key, func(_ *apicollectionservice.APICollectionRequest, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	<-save.started
+	state.URL = "https://example.test/changed"
+	h.store.DraftChanged(key)
+	close(save.release)
+	h.settle()
+	if state.URL != "https://example.test/changed" || !h.store.IsDirty(key) {
+		t.Fatal("the in-flight save lost the subsequent URL edit")
+	}
+	if logic.ClearRequestDraftCacheFileReferences(h.store.Tabs, testDraftCacheRoot) != 0 ||
+		state.RequestBodyFile == nil || state.RequestBodyFile.Path != "/managed/body.bin" {
+		t.Fatalf("managed body missing after clearing drafts: %+v", state.RequestBodyFile)
+	}
+	state.URL = "https://example.test/original"
+	h.store.DraftChanged(key)
+	if h.store.IsDirty(key) {
+		t.Fatal("restoring the submitted URL should leave a clean tab")
+	}
+}
+
 func (p pausedSave) SaveHTTPRequest(_, name string, request *apicollectionservice.SavedHTTPRequest) (*apicollectionservice.APICollectionRequest, error) {
 	close(p.started)
 	<-p.release

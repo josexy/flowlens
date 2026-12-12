@@ -506,7 +506,7 @@ func TestInvalidInputIsNotSent(t *testing.T) {
 		{"method", func() { state.URL, state.Method = "http://example.com", " " }, locales.WorkspaceHttpRequestInvalidMethod(), ""},
 		{"header", func() {
 			state.Method = "GET"
-			state.ActiveRequestTab = logic.RequestTabBody
+			state.ActiveRequestTab = logic.RequestTabHeaders
 			state.Headers = []logic.EditableRow{{Key: "bad name", Value: "1", Enabled: true}}
 		}, locales.WorkspaceHttpRequestHeaderInvalidName("bad name"), logic.RequestTabHeaders},
 		{"file", func() {
@@ -522,12 +522,18 @@ func TestInvalidInputIsNotSent(t *testing.T) {
 		testCase.prepare()
 		f.publish()
 		f.settle()
+		if testCase.tab == logic.RequestTabHeaders {
+			f.clickTab(locales.DetailRequestBody())
+		}
 		f.click(locales.WorkspaceHttpRequestSend())
 		if !f.hasError(testCase.message) {
 			t.Fatalf("%s: no %q in %v", testCase.name, testCase.message, f.tester.Texts())
 		}
 		if testCase.tab != "" && state.ActiveRequestTab != testCase.tab {
 			t.Fatalf("%s: tab %s", testCase.name, state.ActiveRequestTab)
+		}
+		if testCase.tab == logic.RequestTabHeaders && !f.tester.HasText(locales.WorkspaceHttpRequestRequestHeaderList()) {
+			t.Fatal("validation changed the model but left the body pane visible")
 		}
 		if f.requests.sentCount() != 0 {
 			t.Fatalf("%s sent", testCase.name)
@@ -555,6 +561,71 @@ func TestCookiesRewriteHeaders(t *testing.T) {
 	f.settle()
 	if len(f.editor.https[tab.Key].cookieRows) == 0 || f.editor.https[tab.Key].cookieRows[0].Key != "c" {
 		t.Fatalf("%+v", f.editor.https[tab.Key].cookieRows)
+	}
+}
+
+func TestCookieEditsPublishHeadersBeforeDirtyMarker(t *testing.T) {
+	f := newFake(t)
+	tab := f.newHTTP()
+	tab.HTTP.URL = "https://example.test/"
+	tab.HTTP.Headers = []logic.EditableRow{{Key: "Cookie", Value: "a=1", Enabled: true}}
+	f.publish()
+	f.settle()
+	ws := f.data.Workspace
+	ws.SaveTabAsAPI(tab.Key, "", "saved", func(_ *apicollectionservice.APICollectionRequest, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	f.settle()
+	f.clickTab(locales.DetailCookies() + "(1)")
+	f.click(locales.WorkspaceHttpRequestCookieValuePlaceholder() + " 1")
+	check := func(dirty bool) {
+		t.Helper()
+		f.settle()
+		_, marked := f.tester.Find(locales.WorkspaceTabBarUnsavedChanges())
+		if ws.IsDirty(tab.Key) != dirty || marked != dirty {
+			t.Fatalf("headers %+v, dirty %v, marker %v", tab.HTTP.Headers, ws.IsDirty(tab.Key), marked)
+		}
+	}
+	check(false)
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type("7")
+	check(true)
+	f.tester.Key(ui.Cmd, ui.KeyZ)
+	check(false)
+	f.tester.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	check(true)
+}
+
+func TestSendShortcutFromFocusedCodeEditors(t *testing.T) {
+	f := newFake(t)
+	tab := f.newHTTP()
+	tab.HTTP.URL, tab.HTTP.Method = "https://example.test/", "POST"
+	tab.HTTP.ActiveRequestTab, tab.HTTP.RequestBodyType = logic.RequestTabBody, logic.BodyTypeText
+	f.publish()
+	f.settle()
+	f.click("Code editor")
+	f.tester.Type("alpha")
+	f.tester.Key(ui.Cmd, ui.KeyEnter)
+	f.settle()
+	if f.requests.sentCount() != 1 || f.requests.last().body.Text != "alpha" || tab.HTTP.RequestBodyText != "alpha" {
+		t.Fatalf("sent %d, body %q", f.requests.sentCount(), tab.HTTP.RequestBodyText)
+	}
+
+	ws := f.data.Workspace
+	key := ws.CreateWebSocketClientTab(logic.DraftNew, nil)
+	state := ws.FindTab(key).WebSocket
+	state.URL = "ws://example.test/"
+	f.publish()
+	f.settle()
+	f.click(locales.WorkspaceWebsocketClientConnect())
+	f.click("Code editor")
+	f.tester.Type("beta")
+	f.tester.Key(ui.Cmd, ui.KeyEnter)
+	f.settle()
+	if len(f.requests.wsSent) != 1 || f.requests.wsSent[0].Text != "beta" || state.DraftText != "beta" || f.requests.sentCount() != 1 {
+		t.Fatalf("messages %+v, draft %q", f.requests.wsSent, state.DraftText)
 	}
 }
 
@@ -1117,10 +1188,6 @@ func TestSendAfterCanceledCompositionUsesRecoveredDraft(t *testing.T) {
 		f.tester.Key(ui.Cmd, ui.KeyA)
 		f.tester.Compose("ni", 2)
 		f.tester.Compose("", 0)
-		// Some input methods leave the selected range deleted on cancel.
-		if *value != original {
-			f.tester.Key(ui.Cmd, ui.KeyZ)
-		}
 		if *value != original || f.requests.sentCount() != 0 {
 			t.Fatalf("after recovering %s, value %q and %d sends", label, *value, f.requests.sentCount())
 		}

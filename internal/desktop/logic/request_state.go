@@ -391,6 +391,60 @@ func fileFromSaved(file *apicollectionservice.SavedFile) *RequestFileValue {
 	return &RequestFileValue{Path: file.Path, Name: file.Name, Size: file.Size}
 }
 
+// RequestFiles identifies the files submitted for a save. The backend may
+// replace paths on its own request object while materializing cached bodies.
+type RequestFiles struct {
+	body *RequestFileValue
+	form map[string]RequestFileValue
+}
+
+// RequestFilesOf snapshots the current file references before dispatch.
+func RequestFilesOf(tab *WorkspaceTab) RequestFiles {
+	if tab.WebSocket != nil {
+		return RequestFiles{body: copyFile(tab.WebSocket.DraftFile)}
+	}
+	files := RequestFiles{body: copyFile(tab.HTTP.RequestBodyFile)}
+	for _, row := range tab.HTTP.RequestBodyFormData {
+		if row.File != nil && row.ID != "" {
+			if files.form == nil {
+				files.form = make(map[string]RequestFileValue)
+			}
+			files.form[row.ID] = *row.File
+		}
+	}
+	return files
+}
+
+// MergeSaved adopts managed copies only for files the user has not changed.
+// Multipart rows may have moved or been removed since submission.
+func (files RequestFiles) MergeSaved(current, saved *WorkspaceTab) {
+	if state := current.WebSocket; state != nil {
+		if file := saved.WebSocket.DraftFile; file != nil && files.body != nil && sameFile(files.body, state.DraftFile) {
+			state.DraftFile = copyFile(file)
+		}
+		return
+	}
+	state := current.HTTP
+	if file := saved.HTTP.RequestBodyFile; file != nil && files.body != nil && sameFile(files.body, state.RequestBodyFile) {
+		state.RequestBodyFile = copyFile(file)
+	}
+	if len(files.form) == 0 {
+		return
+	}
+	managed := make(map[string]*RequestFileValue, len(files.form))
+	for _, row := range saved.HTTP.RequestBodyFormData {
+		if row.File != nil {
+			managed[row.ID] = row.File
+		}
+	}
+	for i := range state.RequestBodyFormData {
+		row := &state.RequestBodyFormData[i]
+		if old, ok := files.form[row.ID]; ok && sameFile(&old, row.File) && managed[row.ID] != nil {
+			row.File = copyFile(managed[row.ID])
+		}
+	}
+}
+
 func savedFormData(items []FormDataItem) []*apicollectionservice.SavedFormDataItem {
 	var saved []*apicollectionservice.SavedFormDataItem
 	for _, item := range items {
