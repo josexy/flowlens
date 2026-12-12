@@ -124,7 +124,10 @@ func (v *View) shortcutsPage(theme nui.Theme, draft *settingservice.Settings) {
 		})
 	})
 	ui.Watch(state.search.Get, func(_, _ string) { state.stop() })
-	ui.DynamicOn(func() string { return strings.ToLower(strings.TrimSpace(state.search.Get())) }, func(query string) {
+	// Both the search and the translated command names determine the results.
+	// Keep the search editor mounted while this list changes.
+	ui.Dynamic(func() {
+		query := strings.ToLower(strings.TrimSpace(state.search.Get()))
 		type group struct {
 			label    string
 			commands []shortcuts.Command

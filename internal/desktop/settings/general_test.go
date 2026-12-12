@@ -59,7 +59,7 @@ func TestGeneralUpdatePreferences(t *testing.T) {
 		if err != nil || !got.AutoCheckEnabled || got.CheckInterval != settingservice.UpdateCheckIntervalWeekly || f.view.Dirty() {
 			t.Fatalf("saved=%+v err=%v", got, err)
 		}
-		f.view.finish()
+		f.view.End()
 		f.view.Begin()
 		f.settle()
 		keytest.TabTo(t, f.tester, label)
@@ -169,7 +169,7 @@ func TestAnimationsPreviewSaveDiscardAndReset(t *testing.T) {
 	if err != nil || !stored.CommonConfig.DisableAnimations {
 		t.Fatalf("animation preference was not saved: %v", err)
 	}
-	f.view.finish()
+	f.view.End()
 	f.view.Begin()
 	f.settle()
 	if control, ok := f.tester.AccessByRole(ui.RoleSwitch, label); !ok || control.Checked {
@@ -181,7 +181,7 @@ func TestAnimationsPreviewSaveDiscardAndReset(t *testing.T) {
 	if f.draft().CommonConfig.DisableAnimations || f.data.Settings.Theme().Config.DisableAnimations {
 		t.Fatal("keyboard toggle did not re-enable animations")
 	}
-	f.view.finish()
+	f.view.End()
 	if !f.data.Settings.Theme().Config.DisableAnimations {
 		t.Fatal("discard did not restore the saved animation preference")
 	}
@@ -191,7 +191,7 @@ func TestAnimationsPreviewSaveDiscardAndReset(t *testing.T) {
 	if f.draft().CommonConfig.DisableAnimations || f.data.Settings.Theme().Config.DisableAnimations {
 		t.Fatal("restoring defaults did not enable animations")
 	}
-	f.view.finish()
+	f.view.End()
 	if !f.data.Settings.Theme().Config.DisableAnimations {
 		t.Fatal("discarding restored defaults lost the saved animation preference")
 	}
@@ -218,7 +218,7 @@ func TestFontSelectionPreviewsPersistsAndReturnsToDefault(t *testing.T) {
 	if err != nil || stored.CommonConfig.AppFontFamily != "Inter" || stored.CommonConfig.CodeFontFamily != "Fira Code" {
 		t.Fatalf("fonts were not saved: %v %+v", err, stored.CommonConfig)
 	}
-	f.view.finish()
+	f.view.End()
 	f.view.Begin()
 	f.settle()
 	if f.draft().CommonConfig.AppFontFamily != "Inter" || f.draft().CommonConfig.CodeFontFamily != "Fira Code" {
@@ -229,7 +229,7 @@ func TestFontSelectionPreviewsPersistsAndReturnsToDefault(t *testing.T) {
 	if f.draft().CommonConfig.AppFontFamily != "" || f.data.Settings.Theme().AppFont != theme.DefaultFontFamily {
 		t.Fatal("default font selection did not preview")
 	}
-	f.view.finish()
+	f.view.End()
 	if !strings.HasPrefix(f.data.Settings.Theme().AppFont, "Inter,") {
 		t.Fatal("discard did not restore saved font")
 	}

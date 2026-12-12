@@ -12,6 +12,7 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/desktop/theme"
+	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/internal/pkg/logger"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	"github.com/josexy/flowlens/locales"
@@ -66,6 +67,25 @@ func setRenderTheme(t *testing.T, data *store.Store, dark bool) {
 	if err := data.Settings.SetThemeMode(mode); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestRenderLogsAfterViewRemount(t *testing.T) {
+	f := newFixture(t, widgets.WindowFrame{Custom: true, Title: locales.MenuSettings})
+	f.view.selectTab(tabLogs)
+	f.tester.Frame()
+	// Leave the log status queued for the main thread. Recreate the view
+	// without closing the Settings window or starting a new edit session.
+	f.data.Runtime.Jobs.Wait()
+	f.tester.Close()
+	f.tester = rendertest.New(t, f.view.Build, 900, 680)
+	f.setLanguage("zh")
+	if f.view.Dirty() || !f.has(locales.SettingsLogLevelInfo()) || !f.has(locales.SettingsLogClearLogs()) {
+		t.Fatalf("remount lost the pending log status: %v", f.tester.Texts())
+	}
+	rendertest.ShootThemes(t, f.tester, "settings-logs-zh-Hans", func(dark bool) {
+		setRenderTheme(t, f.data, dark)
+		f.settle()
+	})
 }
 
 func TestRenderRootCAAddMenu(t *testing.T) {

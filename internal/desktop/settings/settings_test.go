@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/keytest"
+	"github.com/josexy/flowlens/internal/desktop/locale"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
@@ -215,6 +216,7 @@ func newFixture(t *testing.T, frames ...widgets.WindowFrame) *fixture {
 	}
 	f.view.MacOS = false
 	f.view.Begin()
+	t.Cleanup(f.view.End)
 	f.tester = rendertest.New(t, f.view.Build, 1300, 1400)
 	f.tester.SetLocale("en")
 	f.settle()
@@ -331,6 +333,76 @@ func TestSixSectionsAndDraftsSurviveNavigation(t *testing.T) {
 	}
 	if !f.has(locales.SettingsSavedNotice()) && !f.has(locales.SettingsSavedAppliedNotice()) {
 		t.Fatalf("%v", f.tester.Texts())
+	}
+}
+
+func (f *fixture) setLanguage(language string) {
+	f.t.Helper()
+	if err := f.data.Settings.SetLanguage(language); err != nil {
+		f.t.Fatal(err)
+	}
+	f.tester.SetLocale(locale.Tag(language))
+	f.settle()
+}
+
+func TestLanguageChangesKeepSettingsDraftAndLogs(t *testing.T) {
+	f := newFixture(t, widgets.WindowFrame{Custom: true, Title: locales.MenuSettings})
+	draft := f.draft()
+	size := draft.CommonConfig.AppFontSize + 1
+	draft.CommonConfig.AppFontSize = size
+	f.view.syncDirty()
+	f.open(locales.SettingsTabShortcuts())
+	f.open(locales.SettingsTabLogs())
+	for _, language := range []string{"zh", "en", "zh", "en"} {
+		f.setLanguage(language)
+		if f.draft() != draft || !f.view.Dirty() || !f.has(locales.SettingsLogLevelLabel()) || !f.has(locales.SettingsLogOpenDir()) {
+			t.Fatalf("language %s: same draft=%v, visible=%v", language, f.draft() == draft, f.tester.Texts())
+		}
+	}
+	f.click(locales.SettingsSave())
+	if f.view.Dirty() || f.data.Settings.Current.CommonConfig.AppFontSize != size {
+		t.Fatal("language change lost the pending edit")
+	}
+}
+
+func TestLanguageChangeKeepsShortcutSearch(t *testing.T) {
+	f := newFixture(t)
+	f.open(locales.SettingsTabShortcuts())
+	f.click(locales.ShortcutsSearchPlaceholder())
+	f.tester.Type(locales.ShortcutsCommandsAppOpenSettings())
+	f.settle()
+	f.setLanguage("zh")
+	if !f.has(locales.ShortcutsEmptySearch()) || !f.tester.Focused(locales.ShortcutsSearchPlaceholder()) {
+		t.Fatal("shortcut search lost focus or still matched the previous translation")
+	}
+	f.tester.Key(ui.Cmd, ui.KeyZ)
+	f.settle()
+	if f.view.shortcuts.search.Peek() != "" || !f.has(locales.ShortcutsCommandsAppOpenSettings()) {
+		t.Fatal("undo did not restore the translated shortcut list")
+	}
+}
+
+func TestLanguageChangeKeepsCertificatePathEditor(t *testing.T) {
+	f := newFixture(t)
+	f.open(locales.SettingsTabProxy())
+	f.clickControl(locales.SettingsCaUseBuiltin())
+	f.clickControl(locales.ToolbarCaCertPath())
+	proxy := f.draft().ProxyConfig
+	before := proxy.CACertPath
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type("draft.crt")
+	f.setLanguage("zh")
+	if f.draft() == nil || proxy.CACertPath != "draft.crt" || !f.tester.Focused(locales.ToolbarCaCertPath()) {
+		t.Fatal("certificate path lost its draft or focus")
+	}
+	f.tester.Key(ui.Cmd, ui.KeyZ)
+	f.settle()
+	if proxy.CACertPath != before {
+		t.Fatal("undo lost the original certificate path")
+	}
+	f.click(locales.SettingsSelectCaCertFile())
+	if got := f.lastPicker(); got.Title != locales.SettingsSelectCaCertFile() || got.Message != locales.SettingsSelectCaCertFileMessage() {
+		t.Fatalf("picker used the previous language: %+v", got)
 	}
 }
 

@@ -280,23 +280,24 @@ func keyPicker(title, message string) FilePicker {
 	return FilePicker{Title: title, Message: message, FilterName: locales.SettingsPrivateKeyFileFilter(), Patterns: keyPatterns}
 }
 
-// fileInput is a path field with a browse button. buttonTitle names the
-// button; "" uses the generic Select File, as 1.0.5 did for root CA and
-// client certificate paths. picker describes the file dialog.
-func (v *View) fileInput(theme nui.Theme, key, label, placeholder, buttonTitle string, picker FilePicker, target *string) {
-	if buttonTitle == "" {
-		buttonTitle = locales.SettingsSelectFile()
+// fileInput keeps the path editor mounted while its labels and the next
+// file dialog follow the window's language.
+func (v *View) fileInput(theme nui.Theme, key string, target *string, input func() nui.InputOptions, buttonTitle func() string, picker func() FilePicker) {
+	if buttonTitle == nil {
+		buttonTitle = locales.SettingsSelectFile
 	}
 	mounted := true
 	ui.OnCleanup(func() { mounted = false })
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 		ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
-			nui.Input(theme, bind(v, target), nui.InputOptions{Label: label, Placeholder: placeholder}).Style(s.Width(s.Fill))
+			nui.Input(theme, bind(v, target), input).Style(s.Width(s.Fill))
 		})
-		browse := nui.Button(theme, "", nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Square: true, Leading: lucide.FolderOpen(), AccessibleLabel: picker.Title})
+		browse := nui.Button(theme, "", func() nui.ButtonOptions {
+			return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Square: true, Leading: lucide.FolderOpen(), AccessibleLabel: picker().Title}
+		})
 		browse.OnClick(func() {
 			prior := *target
-			v.pickPath(key, picker, func(path string) {
+			v.pickPath(key, picker(), func(path string) {
 				if mounted && *target == prior && !v.committing {
 					*target = path
 					v.syncDirty()
@@ -502,10 +503,18 @@ func (v *View) certificateSection(theme nui.Theme, proxy *settingservice.ProxyCo
 		})
 		ui.Show(func() bool { v.observe(); return !proxy.UseBuiltinCA }, func() {
 			row(theme, locales.ToolbarCaCertPath, nil, func() {
-				v.fileInput(theme, "ca-cert-file", locales.ToolbarCaCertPath(), "", locales.SettingsSelectCaCertFile(), certificatePicker(locales.SettingsSelectCaCertFile(), locales.SettingsSelectCaCertFileMessage()), &proxy.CACertPath)
+				v.fileInput(theme, "ca-cert-file", &proxy.CACertPath, func() nui.InputOptions {
+					return nui.InputOptions{Label: locales.ToolbarCaCertPath()}
+				}, locales.SettingsSelectCaCertFile, func() FilePicker {
+					return certificatePicker(locales.SettingsSelectCaCertFile(), locales.SettingsSelectCaCertFileMessage())
+				})
 			})
 			row(theme, locales.ToolbarCaKeyPath, nil, func() {
-				v.fileInput(theme, "ca-key-file", locales.ToolbarCaKeyPath(), "", locales.SettingsSelectCaKeyFile(), keyPicker(locales.SettingsSelectCaKeyFile(), locales.SettingsSelectCaKeyFileMessage()), &proxy.CAKeyPath)
+				v.fileInput(theme, "ca-key-file", &proxy.CAKeyPath, func() nui.InputOptions {
+					return nui.InputOptions{Label: locales.ToolbarCaKeyPath()}
+				}, locales.SettingsSelectCaKeyFile, func() FilePicker {
+					return keyPicker(locales.SettingsSelectCaKeyFile(), locales.SettingsSelectCaKeyFileMessage())
+				})
 			})
 		})
 		ui.DynamicOn(info, func(i *settingservice.CACertificateInfo) { v.certificateDetails(theme, i) })
@@ -561,7 +570,12 @@ func (v *View) rootCAs(theme nui.Theme, proxy *settingservice.ProxyConfig) {
 				number := strconv.Itoa(i + 1)
 				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
-						v.fileInput(theme, "root-"+number, locales.SettingsRootCaPathPlaceholder()+" "+number, locales.SettingsRootCaPathPlaceholder(), "", certificatePicker(locales.SettingsSelectRootCaFile(), locales.SettingsSelectRootCaFileMessage()), &proxy.RootCAPaths[i])
+						v.fileInput(theme, "root-"+number, &proxy.RootCAPaths[i], func() nui.InputOptions {
+							label := locales.SettingsRootCaPathPlaceholder()
+							return nui.InputOptions{Label: label + " " + number, Placeholder: label}
+						}, nil, func() FilePicker {
+							return certificatePicker(locales.SettingsSelectRootCaFile(), locales.SettingsSelectRootCaFileMessage())
+						})
 					})
 					removeButton(theme, locales.SettingsRemoveRootCa, number, func() {
 						proxy.RootCAPaths = slices.Delete(slices.Clone(proxy.RootCAPaths), i, i+1)
@@ -711,10 +725,18 @@ func (v *View) clientCert(theme nui.Theme, proxy *settingservice.ProxyConfig, i 
 			}).Style(s.Width(s.Fill))
 		})
 		nui.FormField(theme, func() nui.FormFieldOptions { return nui.FormFieldOptions{Label: locales.SettingsClientCertFile()} }, func(field nui.Theme) {
-			v.fileInput(field, "client-cert-"+number, locales.SettingsClientCertFile()+" "+number, locales.SettingsClientCertPathPlaceholder(), "", certificatePicker(locales.SettingsSelectClientCertFile(), locales.SettingsSelectClientCertFileMessage()), &cert.CertPath)
+			v.fileInput(field, "client-cert-"+number, &cert.CertPath, func() nui.InputOptions {
+				return nui.InputOptions{Label: locales.SettingsClientCertFile() + " " + number, Placeholder: locales.SettingsClientCertPathPlaceholder()}
+			}, nil, func() FilePicker {
+				return certificatePicker(locales.SettingsSelectClientCertFile(), locales.SettingsSelectClientCertFileMessage())
+			})
 		})
 		nui.FormField(theme, func() nui.FormFieldOptions { return nui.FormFieldOptions{Label: locales.SettingsClientKeyFile()} }, func(field nui.Theme) {
-			v.fileInput(field, "client-key-"+number, locales.SettingsClientKeyFile()+" "+number, locales.SettingsClientKeyPathPlaceholder(), "", keyPicker(locales.SettingsSelectClientKeyFile(), locales.SettingsSelectClientKeyFileMessage()), &cert.KeyPath)
+			v.fileInput(field, "client-key-"+number, &cert.KeyPath, func() nui.InputOptions {
+				return nui.InputOptions{Label: locales.SettingsClientKeyFile() + " " + number, Placeholder: locales.SettingsClientKeyPathPlaceholder()}
+			}, nil, func() FilePicker {
+				return keyPicker(locales.SettingsSelectClientKeyFile(), locales.SettingsSelectClientKeyFileMessage())
+			})
 		})
 		warning := ui.NewMemo(func() string { v.observe(); return certificateWarning(cert) })
 		ui.Show(func() bool { return warning.Get() != "" }, func() {

@@ -130,6 +130,9 @@ func (s *settingsWindowController) open() {
 	window := mygo.NewWindow(options)
 	s.window = window
 	registerSecondary(s.data, settingsWindowName, window, host.Frame)
+	// MyGo can remount the view on a language change. The draft belongs
+	// to the native window and must survive those remounts.
+	window.OnClosed(s.view.End)
 	window.OnClose(func(event *mygo.CloseEvent) {
 		if !s.canClose() && !s.view.CloseRequested() {
 			event.PreventDefault()

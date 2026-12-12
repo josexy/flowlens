@@ -249,13 +249,13 @@ func (v *View) reset() {
 // changes would be lost.
 func (v *View) CloseRequested() bool {
 	if !v.Dirty() {
-		v.finish()
+		v.End()
 		return true
 	}
 	v.Confirm.Ask(widgets.ConfirmRequest{
 		Title: locales.SettingsQuitDirtyTitle(), Message: locales.SettingsQuitDirtyMessage(), CancelLabel: locales.SettingsQuitDirtyCancel(),
 		Confirm: widgets.ConfirmAction{Label: locales.SettingsQuitDirtyConfirm(), Color: nui.Warning, Run: func() {
-			v.finish()
+			v.End()
 			if v.Host.Close != nil {
 				v.Host.Close()
 			}
@@ -264,7 +264,9 @@ func (v *View) CloseRequested() bool {
 	return false
 }
 
-func (v *View) finish() {
+// End discards the window's draft and cancels its pending work. The close
+// guard may already have ended the session before the native window closes.
+func (v *View) End() {
 	if !v.started {
 		return
 	}
@@ -287,7 +289,7 @@ func (v *View) AskDiscardBeforeQuit(update bool, proceed, cancel func()) {
 	v.Confirm.Ask(widgets.ConfirmRequest{
 		Title: title, Message: text, CancelLabel: locales.SettingsQuitDirtyCancel(), OnCancel: cancel,
 		Confirm: widgets.ConfirmAction{Label: confirm, Color: nui.Warning, Run: func() {
-			v.finish()
+			v.End()
 			if v.Host.Close != nil {
 				v.Host.Close()
 			}
@@ -365,11 +367,9 @@ func bind[T comparable](v *View, target *T) *ui.Signal[T] {
 
 // Build mounts the window and the controls of the active section.
 func (v *View) Build() {
-	c := ui.Current()
 	settings := v.Data.Settings
 	theme := apptheme.Begin(func() nui.AppConfig { return settings.Theme().Config })
 	v.declareShortcuts()
-	ui.OnCleanup(v.finish)
 	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return theme.Get().MutedBackground }))
 	root.Children(func() {
 		v.Host.Frame.Build(theme)
@@ -377,13 +377,13 @@ func (v *View) Build() {
 			v.nav(theme)
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 				type page struct {
-					tab, lang string
-					draft     *settingservice.Settings
-					proxy     *settingservice.ProxyConfig
+					tab   string
+					draft *settingservice.Settings
+					proxy *settingservice.ProxyConfig
 				}
 				ui.DynamicOn(func() page {
 					v.observe()
-					p := page{tab: v.tab.Get(), draft: settings.Draft, lang: c.Locale()}
+					p := page{tab: v.tab.Get(), draft: settings.Draft}
 					if p.tab == tabProxy && p.draft != nil {
 						p.proxy = p.draft.ProxyConfig
 					}
