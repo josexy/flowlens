@@ -79,7 +79,9 @@ jobs:
           | Linux x64 | \`*_amd64.deb\` for Debian and Ubuntu, \`*.x86_64.rpm\` for RPM distributions, or \`flowlens-*-linux-amd64.tar.gz\` plus the separate \`install.sh\` |
           | Linux ARM64 | \`*_arm64.deb\` for Debian and Ubuntu, \`*.aarch64.rpm\` for RPM distributions, or \`flowlens-*-linux-arm64.tar.gz\` plus the separate \`install.sh\` |
 
-          Linux packages use GTK 3 and do not require WebKitGTK.
+          **Linux requires GTK 4.14 or later.** Check before installing with \`dpkg-query -W libgtk-4-1\` on Debian or Ubuntu, \`rpm -q gtk4\` on RPM systems, or \`pacman -Q gtk4\` on Arch Linux. WebKitGTK is unnecessary.
+
+          Older in-app updaters can install a signed archive without running the GTK check. If GTK 4.14 is missing or uncertain, keep your current build. If the new version cannot start, quit FlowLens, keep the data directory and reinstall your previous compatible version from [Releases](https://github.com/josexy/flowlens/releases) using the same installation method. Older clients cannot automatically roll back this upgrade after a failed launch.
 
           Every platform also has a \`flowlens-<version>-<target>.tar.gz\` archive and an \`update-<target>.json\` manifest for signed in-app updates, including Windows and macOS.
 
@@ -184,6 +186,13 @@ jobs:
       # GitHub requires write access to read draft releases and their assets.
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: Confirm every artifact reached the draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -193,7 +202,7 @@ jobs:
           set -euo pipefail
           gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > names.txt
           cat names.txt
-          gh release download "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS
+          gh release download "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --pattern install.sh
           awk '{print $2}' SHA256SUMS > checksum-names.txt
           for name in \
             "flowlens-setup-${VERSION}-amd64.exe" \
@@ -246,3 +255,10 @@ jobs:
               exit 1
             fi
           done
+          # Linux and macOS both upload the same script. Finalize it once all
+          # uploads have finished. Never replace a published release asset.
+          grep -F '  install.sh' SHA256SUMS | sha256sum --check -
+          go run ./internal/cmd/package -draft
+          grep -F '  install.sh' SHA256SUMS | sha256sum --check -
+          test "$(gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --clobber install.sh SHA256SUMS

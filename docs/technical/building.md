@@ -61,7 +61,7 @@ task package -- -platform windows/amd64,linux/amd64,linux/arm64 -skip-installer
 ### Packaging Metadata and Formats
 
 - **Linux formats:** `linux.formats` is left unset in `mygo.json` to keep MyGo's defaults (`deb`, `rpm`, and `pkgbuild`), and the tar archive is always produced. RPM architectures use `x86_64` and `aarch64`. `mygo build -upload` publishes `.deb`, `.rpm`, `.tar.gz`, and `install.sh` (keep `install.sh` beside its matching archive and run `sh install.sh` to install locally). The `PKGBUILD` and icon sources stay in the local build directory for `makepkg -si` on compatible Arch Linux systems.
-- **Linux dependencies:** `linux.webview` is `false`, so Linux packages depend on GTK 3 without WebKitGTK, and neither `install.sh` nor `mygo doctor` requires WebKitGTK. The Linux maintainer, short description, and `Development`/`Network` desktop categories are configured in `mygo.json`.
+- **Linux dependencies:** The native UI needs GTK 4.14 or later. With `linux.webview` set to `false`, packages and the archive installer have no WebKitGTK prerequisite. Debian requires `libgtk-4-1 (>= 4.14)`, RPM requires `libgtk-4.so.1` and either `gtk4 >= 4.14` or `libgtk-4-1 >= 4.14`, and Arch requires `gtk4>=1:4.14` including the epoch. The Linux maintainer, short description, and `Development`/`Network` desktop categories are configured in `mygo.json`.
 - **Package identity and licenses:** Publisher, copyright, and license identifier (`MIT`) come from `mygo.json`. The root `LICENSE` is bundled via `resources` (beside the executable on Windows/Linux, or in `Contents/Resources` on macOS). The font license at `fonts/OFL.txt` is retained, while embedded fonts and PNG images are excluded from duplicate resource copies.
 - **Signed update artifacts:** When `MYGO_UPDATER_PRIVATE_KEY` is set, every target also produces a signed update archive (`flowlens-<version>-<target>.tar.gz`) and manifest (`update-<target>.json`), where targets are `windows-amd64`, `windows-arm64`, `darwin-arm64`, `darwin-universal`, `linux-amd64`, and `linux-arm64`. Linux reuses its standard tar archive for updates. `mygo build -upload` uploads these alongside installers and DMGs. Without the signing key, Windows and macOS builds omit update archives and manifests.
 
@@ -79,6 +79,20 @@ After editing either SVG source, run `task icons:generate` (or `go run ./assets/
 
 The macOS menu-bar icon is a 72-pixel template image displayed at 18 points with `IconIsTemplate`, allowing AppKit to tint it for the menu bar's appearance and selection state. Verify the packaged `.icns` on macOS via `task run` or `task package`: inspect Finder and Dock at small sizes, and verify the tray icon in light, dark, and selected states on both 1x and Retina displays.
 
+## Linux runtime transition
+
+The published 2.0.4 build uses GTK 3. Check the installed runtime before moving to a GTK 4 build. Use `dpkg-query -W libgtk-4-1`, `rpm -q gtk4` or `pacman -Q gtk4` for the local distribution. With development files installed, `pkg-config --modversion gtk4` also reports the version. If the runtime is missing, cannot be verified or is older than 4.14, defer installation until a supported runtime is available.
+
+Package managers enforce dependencies when resolving packages. The archive installer checks the library cache before replacement. A valid cache without GTK 4 blocks installation. On systems with no usable `ldconfig` cache, check GTK manually.
+
+Use `task package` for distributable builds. After the pinned CLI builds the packages, [the packaging command](../../internal/cmd/package/main.go) removes beta.11’s exception for headless servers without GTK and updates the script checksum. Both Linux and macOS generate `install.sh`. The release workflow finalizes the draft script and its checksum once all platform uploads finish. The signed archives and manifests stay untouched. Review the generated check when changing the CLI pin.
+
+Install a CJK font such as WenQuanYi Zen Hei or Noto Sans CJK to display Chinese labels on minimal Linux desktops. The two bundled fonts cover Latin text and code.
+
+Build Linux packages on a Linux filesystem, as the release workflow does. A Windows cross-build can omit executable bits from the Debian payload and the archive. In WSL, use a checkout under the Linux home directory.
+
+Older writable installations can install signed archives directly, bypassing `install.sh`. Keep the last compatible installer and a backup of the data directory. If the replacement cannot start, quit FlowLens, check the previous package against that release's `SHA256SUMS` and reinstall it using its original installation method. Use the matching older `install.sh` with its local archive for a per-user install. Keep the data directory. Clients built on MyGo 0.11.1 cannot restore the previous version after a failed first launch.
+
 ## Updates
 
 `mygo.json` configures the update source (`updates.github`) and verification public key (`updates.publicKey`). FlowLens installs only updates signed with the matching private key.
@@ -87,7 +101,7 @@ The macOS menu-bar icon is a 72-pixel template image displayed at 18 points with
 - **Manual fallback:** Development builds and installations without write access (including package-managed installs) direct users to the release page instead of running in-app installation.
 - **Progress reporting:** FlowLens drives MyGo's `Updater.Check` and `Update.Install` from its native update window. Installation is a single operation: download bytes are reported as progress, while signature verification and file replacement have no separate progress callbacks, so the window transitions from byte progress to an indeterminate finishing state. A delta fallback resets byte progress and re-enables download cancellation.
 - **Restart lifecycle:** **Restart automatically when finished** defaults to on for the current session and is captured when installation starts. On success, FlowLens requests a single restart through its standard unsaved-work guards and normal shutdown sequence, even if the update window was closed. Cancellation, failure, or application shutdown suppresses automatic restart. If installation finishes concurrently with cancellation, the installed update remains ready for a later restart; declining a quit guard keeps it ready without re-prompting, and a failed restart can be retried without re-downloading.
-- **File replacement:** On Windows and Linux, MyGo replaces program files during installation; on macOS, it stages an application bundle and swaps it after the running process exits. **Restart later** defers launching the new version, not installing it. Closing or hiding the update window never cancels an active installation. Explicit cancellation applies during checks and incomplete downloads, and quitting FlowLens requests cancellation and waits for the framework call to finish. MyGo's file-replacement recovery is not a post-launch health-check rollback.
+- **File replacement:** On Windows and Linux, MyGo replaces program files during installation; on macOS, it stages an application bundle and swaps it after the running process exits. **Restart later** defers launching the new version, not installing it. Closing or hiding the update window never cancels an active installation. Explicit cancellation applies during checks and incomplete downloads, and quitting FlowLens requests cancellation and waits for the framework call to finish. For updates installed by the new MyGo runtime, a retained previous version can be restored on the next launch if the first attempt exits before showing a window. The first window or a normal quit confirms startup. Even the startup failure window can confirm it, so keep a manual recovery path.
 
 ## Releasing
 
@@ -95,7 +109,7 @@ The macOS menu-bar icon is a 72-pixel template image displayed at 18 points with
 
 To cut a release:
 
-1. Add a `## <version>` section to `CHANGELOG.md` (its content becomes the in-app release notes).
+1. For the first GTK 4 release, rename `## Unreleased` in `CHANGELOG.md` to `## <version>` and keep the Linux warning first. For subsequent releases add a matching version section. Inspect the generated manifest’s `notes` and the draft release body separately. Existing clients read the former for self-update and the latter for manual installation.
 2. Update `version` in `mygo.json` to the matching version (for example, `1.2.3`) and commit.
 3. Push the matching tag (for example, `v1.2.3`).
 

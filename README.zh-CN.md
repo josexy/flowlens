@@ -47,7 +47,9 @@ FlowLens 支持捕获代理流量，以及查看、编辑、重放和整理请�
 | macOS | Apple Silicon DMG 或通用（Universal）DMG |
 | Linux x64 / ARM64 | Debian 安装包（`.deb`）、RPM 安装包（`.rpm`），或 `.tar.gz` 压缩包配合 `install.sh` |
 
-Linux 安装包使用 GTK 3 渲染原生界面，无需依赖 WebKitGTK。
+本分支的 Linux 构建需要 **GTK 4.14 或更高版本**。2.0.4 发布版使用 GTK 3。两者均无需 WebKitGTK。
+
+升级前请检查已安装的 GTK 4 版本。Debian 或 Ubuntu 可运行 `dpkg-query -W libgtk-4-1`，RPM 系统可运行 `rpm -q gtk4`，Arch Linux 可运行 `pacman -Q gtk4`。旧客户端的应用内更新可能跳过安装脚本检查。如果系统无法提供 GTK 4.14，请保留当前可用版本。如升级后无法启动，请退出 FlowLens，保留应用数据并重新安装[之前兼容的版本](https://github.com/josexy/flowlens/releases)。
 
 请使用 `SHA256SUMS` 校验下载文件。Windows 安装包未签名，macOS 安装包仅使用 ad-hoc 签名（未公证），首次启动时出现操作系统安全提示属于正常现象。
 

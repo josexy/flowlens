@@ -2,6 +2,14 @@
 
 Each `## <version>` section becomes the release notes that the Software Update window shows for that version.
 
+## Unreleased
+
+**Linux users, check for GTK 4.14 or later before installing.** An older FlowLens updater can replace the application directly from a signed archive and skip the installer check.
+
+- Check the installed version with `dpkg-query -W libgtk-4-1` on Debian or Ubuntu, `rpm -q gtk4` on RPM systems, or `pacman -Q gtk4` on Arch Linux.
+- If GTK 4 is missing, older than 4.14 or unconfirmed, defer the update and keep your current build. WebKitGTK is unnecessary.
+- If the new app cannot start, quit FlowLens and reinstall your previous compatible version from [Releases](https://github.com/josexy/flowlens/releases) using the same installation method. Keep the data directory intact. Older clients cannot automatically roll back this upgrade after a failed launch.
+
 ## 2.0.4
 
 - Inspect URL-encoded form and `multipart/form-data` bodies with new Form and Multipart body views in capture, saved history, and Request Editor responses. File parts open a detail dialog with Text, image, or Hex previews and a Save part action; large bodies parse in the background.

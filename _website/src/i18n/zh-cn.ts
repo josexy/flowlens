@@ -128,7 +128,7 @@ export const zhCn: Dictionary = {
       title: '安装须知',
       warning: 'Windows 安装程序未进行代码签名，Mac 应用也未经 Apple 公证，因此首次打开 FlowLens 时，系统可能会要求你确认。',
       updates: '可通过状态栏的更新按钮检查新版本。从 1.0.x 升级？请从本页手动安装一次最新版本，原有数据会保留。',
-      linux: 'Linux 版需要 GTK 3。使用包管理器安装 .deb 或 .rpm 时会自动安装。',
+      linux: 'Linux 版 2.0.4 使用 GTK 3，后续版本需要 GTK 4.14 或更高版本。两者均无需 WebKitGTK。升级前请检查已安装的 GTK 版本。如果发行版无法提供所需版本，请保留当前可用版本。',
       checksums: { before: '想校验下载的文件？请对照 ', link: 'SHA-256 校验值', after: '。' },
     },
   },

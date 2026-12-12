@@ -383,6 +383,8 @@ Open **Memory** from the sidebar (`Primary+6`). Opening it for the first time in
 
 ## Update FlowLens
 
+On Linux, [check the GTK 4.14 requirement](technical/building.md#linux-runtime-transition) before moving from the GTK 3 release to a newer build. Older clients can skip the installer check. If your system lacks a compatible runtime, keep your current version.
+
 Open **Software Update** from the status bar and click **Check for updates**. Review the new version and release notes, then click **Install and restart**.
 
 - **Automatic checks** (**Settings > General > Software Updates**): Off by default. Enable **Check for updates automatically** and choose every 6 hours, every 12 hours, daily (default), or weekly; saving takes effect immediately. Available releases add a notification dot to the status-bar update icon; hover for the version or click to open **Software Update**. Background checks fail silently and never download or install automatically.

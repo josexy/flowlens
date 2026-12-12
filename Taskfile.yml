@@ -31,6 +31,7 @@ tasks:
     desc: Packages a production build for the current platform
     cmds:
       - go tool mygo build {{.CLI_ARGS}}
+      - go run ./internal/cmd/package {{.CLI_ARGS}}
 
   icons:generate:
     desc: Exports application and tray icons from their SVG sources

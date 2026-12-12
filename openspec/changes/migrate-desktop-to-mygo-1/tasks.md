@@ -94,10 +94,10 @@ Work from the repository root in the migration branch. Use Go 1.27.4 and `CGO_EN
 
 ## 11. Distribution compatibility and guidance
 
-- [ ] 11.1 Update Linux GTK 4.14 guidance in both READMEs, `docs/technical/building.md` and `.github/workflows/release.yml`. Prepare the old-client warning and recovery steps for the first affected changelog section without choosing a version or editing historical entries. Review the release-note input and draft text independently.
-- [ ] 11.2 Update `_website/src/i18n/en.ts` and `zh-cn.ts`, add or adapt a guidance check and inspect both locales without scripts. Use Node.js 24, run `task website:install` as needed, then `task website:check website:build`. Verify checksum links, previous warnings, 1.0.x guidance and existing asset resolution.
-- [ ] 11.3 Run `task package -- -platform linux/amd64,linux/arm64` locally. Inspect actual deb and RPM requirements, PKGBUILD, archive, desktop metadata, license, GTK guard and checksums. Confirm there is no required WebKitGTK path and compare names with the release job and website tests.
-- [ ] 11.4 Exercise an older writable client and the manual/package-managed path in disposable installations with local test fixtures. Verify the transition notes appear before installation, characterize the archive path that bypasses the script, and rehearse recovery to a known compatible build with data preserved. Verify invalid signatures still fail. Do not publish or use a production user's installation.
+- [x] 11.1 Update Linux GTK 4.14 guidance in both READMEs, `docs/technical/building.md` and `.github/workflows/release.yml`. Prepare the old-client warning and recovery steps for the first affected changelog section without choosing a version or editing historical entries. Review the release-note input and draft text independently.
+- [x] 11.2 Update `_website/src/i18n/en.ts` and `zh-cn.ts`, add or adapt a guidance check and inspect both locales without scripts. Use Node.js 24, run `task website:install` as needed, then `task website:check website:build`. Verify checksum links, previous warnings, 1.0.x guidance and existing asset resolution.
+- [x] 11.3 Run `task package -- -platform linux/amd64,linux/arm64` locally. Inspect actual deb and RPM requirements, PKGBUILD, archive, desktop metadata, license, GTK guard and checksums. Confirm there is no required WebKitGTK path and compare names with the release job and website tests.
+- [x] 11.4 Exercise an older writable client and the manual/package-managed path in disposable installations with local test fixtures. Verify the transition notes appear before installation, characterize the archive path that bypasses the script, and rehearse recovery to a known compatible build with data preserved. Verify invalid signatures still fail. Do not publish or use a production user's installation.
 
 ## 12. Native and rendering acceptance
 
