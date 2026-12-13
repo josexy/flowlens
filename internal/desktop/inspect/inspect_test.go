@@ -1088,6 +1088,30 @@ func TestSSEMessagesOpenByKeyboard(t *testing.T) {
 	}
 }
 
+func TestSSEClickOutsideFocusedMessage(t *testing.T) {
+	f := sseFixture(t, "data: first\n\ndata: second\n\n")
+	f.openMessage(locales.DetailSseOpenMessage("1"))
+	view := f.panel.responseBody.sse
+	editor := view.detailView.State()
+	f.click("Code editor")
+	if !editor.Focused() {
+		t.Fatal("message editor did not get focus")
+	}
+	f.tester.ClickAt(ui.Point{X: 10, Y: 10})
+	f.tester.Advance(time.Second)
+	f.settle()
+	if editor.Focused() || view.open.Peek() || view.selected != nil || view.detailView.Text() != "" {
+		t.Fatal("outside click did not release the message")
+	}
+	f.tester.Key(0, ui.KeyDown)
+	f.tester.Key(0, ui.KeyEnter)
+	f.tester.Advance(time.Second)
+	f.settle()
+	if !view.open.Peek() || view.selected == nil || view.selected.Sequence != 2 {
+		t.Fatal("closing the message did not return focus to the SSE table")
+	}
+}
+
 func TestSSEIncompleteNotice(t *testing.T) {
 	f := sseFixture(t, "data: done\n\ndata: tail")
 	f.has(locales.DetailSseIncomplete())
@@ -1344,6 +1368,7 @@ func TestRetainedHistoryClosesMessageActions(t *testing.T) {
 func TestWebSocketKeyboardReopensCurrentMessage(t *testing.T) {
 	f := wsFixture(t, &proxyservice.WebSocketMessage{Direction: "receive", MsgType: "text", Data: "payload", DataSize: 7})
 	f.openMessage("payload")
+	f.click("Code editor")
 	f.tester.Key(0, ui.KeyEscape)
 	f.tester.Advance(time.Second)
 	f.lacks(locales.WorkspaceWebsocketClientMessageDetailReceive())

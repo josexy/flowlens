@@ -206,6 +206,14 @@ func (v *CodeView) BuildUnframed(font func() ui.Font) ui.Element {
 	// editor.View reads the locale once for its internal commands. Keep that
 	// read local so changing the language never rebuilds the surrounding form.
 	element := ui.Untrack(func() ui.Element { return editor.View(&v.state) })
+	// MyGo beta.12 detaches the editor before a dialog's exit animation
+	// blurs it. Run blur while its context is still live. Cleanups run in
+	// reverse order, so this must be registered after editor.View.
+	ui.OnCleanup(func() {
+		if element.Valid() && element.Focused() {
+			element.IgnoreInput(true)
+		}
+	})
 	finishComposition := v.protectComposition(element)
 	ui.Watch(v.state.Version, func(_, _ uint64) {
 		// The code editor writes preedit text directly to the buffer. Repair
