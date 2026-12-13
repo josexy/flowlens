@@ -98,7 +98,8 @@ func MethodSelect(theme nui.Theme, method *ui.Signal[string], methods []string, 
 			return items
 		}
 		slots := nui.Slots{
-			nui.Root:     s.Of(s.TextColor(color), s.FontWeight(700), s.Padding(0, 12)),
+			nui.Root:     s.Padding(0, 12),
+			nui.Label:    s.Of(s.TextColor(color), s.FontWeight(700)),
 			nui.Trailing: s.TextColor(color),
 		}
 		nui.Select(theme, method, choices, func() nui.SelectOptions {

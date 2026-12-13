@@ -8,8 +8,42 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
+	"github.com/josexy/flowlens/internal/desktop/theme"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
+
+func TestMethodSelectLabelFollowsMethodColor(t *testing.T) {
+	methods := []string{"GET", "POST"}
+	method := ui.NewSignal(methods[0])
+	tt := rendertest.New(t, func() {
+		MethodSelect(nui.App(nui.DefaultApp()), method, methods, nil)
+	}, 112, RequestLineHeight)
+	for _, dark := range []bool{false, true} {
+		tt.SetDark(dark)
+		for _, verb := range methods {
+			method.Set(verb)
+			rendertest.SettleTheme(tt)
+			label, ok := tt.Find(verb)
+			if !ok {
+				t.Fatalf("missing method label %q", verb)
+			}
+			frame, want := tt.Image(), theme.MethodColor(verb)
+			// The trailing chevron overlaps the right half of the label.
+			found := false
+			for x := label.X; x < label.X+label.W/2 && !found; x++ {
+				for y := label.Y; y < label.Y+label.H; y++ {
+					if sameColor(frame.RGBAAt(int(x), int(y)), want) {
+						found = true
+						break
+					}
+				}
+			}
+			if !found {
+				t.Errorf("%s label missing method color %v (dark=%t)", verb, want, dark)
+			}
+		}
+	}
+}
 
 func TestTargetTextRangesMatchFullURLColors(t *testing.T) {
 	theme := nui.Light()
