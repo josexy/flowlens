@@ -2,9 +2,13 @@ package capture
 
 import (
 	"slices"
+	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 )
+
+const keyboardDetailDelay = 120 * time.Millisecond
 
 func (t *Table) rowIndex(id uint64) int {
 	if id == 0 {
@@ -19,10 +23,12 @@ func (t *Table) rowIndex(id uint64) int {
 }
 
 func (t *Table) replaceSelection(index int) {
+	t.cancelDetailDelay()
 	id := t.rows[index].ID
 	t.selection.Replace(id)
 	t.active.Set(id)
 	t.syncChoice(true)
+	t.resumeDetail()
 }
 
 // The native set retains missing keys. Rebuild it only when identities
@@ -82,6 +88,11 @@ func (t *Table) syncChoice(changed bool) {
 			return
 		}
 	}
+	// MyGo can publish a shrinking range before moving its cursor. Do not
+	// inspect a fallback row between those two notifications.
+	if t.arrowMove {
+		return
+	}
 	if old := t.source.SelectedEntry(); old != nil && t.selection.PeekHas(old.ID) {
 		if i := t.rowIndex(old.ID); i >= 0 {
 			t.focusEntry(t.rows[i])
@@ -102,8 +113,66 @@ func (t *Table) focusEntry(entry *logic.TrafficEntry) {
 		id = entry.ID
 	}
 	t.inspected.Set(id)
-	if t.source.SelectedEntry() != entry {
-		t.source.SelectEntry(entry)
+	current, detail := t.source.SelectedEntry(), t.source.Details()
+	if entry == nil {
+		t.cancelDetailDelay()
+	}
+	if current == entry {
+		return
+	}
+	if current != nil && current.ID == id && detail.DetailDeferred() {
+		// A patch replaces the pending record without extending the delay.
+		detail.DeferDetail(entry)
+		return
+	}
+	if t.arrowMove && current != nil && current.ID != id && t.source.ShowDetail() {
+		t.deferDetail(entry)
+		return
+	}
+	t.cancelDetailDelay()
+	detail.Select(entry)
+}
+
+func (t *Table) deferDetail(entry *logic.TrafficEntry) {
+	t.cancelDetailDelay()
+	t.source.Details().DeferDetail(entry)
+	generation := t.source.Generation()
+	t.stopDetailDelay = ui.Current().After(keyboardDetailDelay, func() {
+		t.stopDetailDelay = nil
+		if t.source.Generation() == generation {
+			// Reconcile filters, eviction and any patches before committing.
+			t.refreshRows()
+			t.resumeDetail()
+		}
+	})
+}
+
+// Only an explicit resume may commit an unchanged selection. In particular
+// filtering a disabled table during a history replacement must not do so.
+func (t *Table) resumeDetail() {
+	t.cancelDetailDelay()
+	detail := t.source.Details()
+	if !detail.DetailDeferred() || !t.source.ShowDetail() {
+		return
+	}
+	if entry := t.source.SelectedEntry(); entry != nil && t.selection.PeekHas(entry.ID) {
+		detail.Select(entry)
+	}
+}
+
+func (t *Table) cancelDetailDelay() {
+	t.arrowMove = false
+	if t.stopDetailDelay != nil {
+		t.stopDetailDelay()
+		t.stopDetailDelay = nil
+	}
+}
+
+// Drop borrowed content on unmount. Resume when the table is visible again.
+func (t *Table) suspendDetail() {
+	t.cancelDetailDelay()
+	if detail := t.source.Details(); detail.DetailDeferred() {
+		detail.ReleaseRetainedDetail()
 	}
 }
 
@@ -115,13 +184,15 @@ func (t *Table) showDetails(entry *logic.TrafficEntry) {
 	if index < 0 {
 		return
 	}
+	t.cancelDetailDelay()
 	t.focusEntry(t.rows[index])
-	t.source.SetShowDetail(true)
+	t.source.Details().SetShowDetailPanel(true)
 	t.focusList()
 }
 
 func (t *Table) CloseDetails() {
-	t.source.SetShowDetail(false)
+	t.cancelDetailDelay()
+	t.source.Details().SetShowDetailPanel(false)
 	t.focusList()
 }
 

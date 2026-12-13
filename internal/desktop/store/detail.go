@@ -1,0 +1,57 @@
+package store
+
+import (
+	"github.com/josexy/flowlens/internal/desktop/logic"
+	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
+)
+
+// detailTransition keeps a single inactive view separate from the selected
+// row. Keyboard navigation can postpone loading in either traffic table.
+// Only history may keep the view while reading the replacement.
+type detailTransition struct {
+	detailChanges changes
+	deferred      bool
+	retained      *DetailSnapshot
+	stopRetention func()
+	// OnDetailReset releases the previous viewers and their background jobs.
+	OnDetailReset func()
+}
+
+// DetailDeferred is true until the table commits or abandons a keyboard choice.
+func (t *detailTransition) DetailDeferred() bool { return t.deferred }
+
+func (t *detailTransition) stopRetaining() {
+	if t.stopRetention != nil {
+		t.stopRetention()
+		t.stopRetention = nil
+	}
+	t.retained = nil
+}
+
+// ReleaseRetainedDetail drops the previous view without starting a read.
+func (t *detailTransition) ReleaseRetainedDetail() {
+	if t.retained == nil {
+		return
+	}
+	t.stopRetaining()
+	if t.OnDetailReset != nil {
+		t.OnDetailReset()
+	}
+}
+
+// RetainedDetail supplies the disabled previous view during a row change.
+func (t *detailTransition) RetainedDetail() *DetailSnapshot { return t.retained }
+
+// DetailSnapshot borrows the previous record and body for display only.
+type DetailSnapshot struct {
+	Entry   *logic.TrafficEntry
+	Body    *proxyservice.TrafficBodyView
+	Version uint64
+	// Loading keeps an unfinished body from appearing empty after cancellation.
+	Loading bool
+}
+
+func (d *DetailSnapshot) SelectedEntry() *logic.TrafficEntry      { return d.Entry }
+func (d *DetailSnapshot) BodyView() *proxyservice.TrafficBodyView { return d.Body }
+func (d *DetailSnapshot) BodyVersion() uint64                     { return d.Version }
+func (d *DetailSnapshot) BodyLoading() bool                       { return d.Loading }

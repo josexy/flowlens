@@ -538,6 +538,28 @@ The panel SHALL show the focused entry with applicable request tabs Overview, Ra
 - **WHEN** details were hidden by double-click and the user double-clicks a traffic row again without modifiers
 - **THEN** details open and load the selected row normally
 
+### Requirement: Keyboard navigation with details open
+In live capture and history, Up and Down movement, including Shift range changes, SHALL update selection, count, scrolling and row action targets immediately. An open detail panel SHALL wait 120 ms after the last change of inspection target before loading it. A closed panel SHALL stay closed.
+
+#### Scenario: Browsing several rows
+- **WHEN** successive Up or Down movements change the target less than 120 ms apart
+- **THEN** intermediate rows start no inspection reads or live subscriptions and the panel skips their contents
+- **AND** the final row uses its latest data, with history bodies still loaded on demand
+
+#### Scenario: Previous content is visible
+- **WHEN** keyboard navigation postpones inspection
+- **THEN** the previous content and tabs are disabled without dimming, and close remains available
+- **AND** the 180 ms history retention deadline still runs from the first row change
+
+#### Scenario: Explicit interaction during the delay
+- **WHEN** the user clicks a row, presses Enter or chooses View before the delay expires
+- **THEN** the chosen row is inspected immediately and the earlier delayed change cannot replace it
+- **AND** unmodified double-click still toggles the panel
+
+#### Scenario: Invalidated target
+- **WHEN** details close, the target leaves the selection, the source changes or the table unmounts during the delay
+- **THEN** the obsolete timer cannot load that row or reopen the panel, even when a new source reuses its ID
+
 ### Requirement: Byte-exact body viewing
 The body viewer SHALL show, copy, and save a captured or historical body as its exact stored bytes. As before, a body SHALL be treated as binary when it has a binary or multipart content type, an unsupported content encoding, or invalid UTF-8: its body Raw and Formatted views are unavailable, and its Hex view and saved file hold its bytes.
 
@@ -611,7 +633,7 @@ Base64 SHALL appear only where the user asks for an output format that needs it.
 - **THEN** the command passes the body with `--data-raw` and contains no Base64
 
 ### Requirement: Inspection cache release
-Capture and history inspection SHALL release obsolete payloads and derived viewer caches when their selection changes, is removed, or details close. History row changes MAY retain one disabled previous view for at most the 180 ms transition window. Clearing or restarting capture SHALL also release hidden derived lists. Late results SHALL NOT restore discarded caches. Reopening details SHALL load the selected record normally and preserve viewing preferences.
+Inspection SHALL release obsolete payloads and viewer caches on replacement, removal or close. Live capture MAY keep one disabled view during keyboard navigation until inspection resumes or the table unmounts. History MAY keep one disabled view for up to 180 ms. Clearing or restarting capture SHALL also release hidden derived lists. Late results SHALL NOT restore discarded caches. Reopening details SHALL load the selected record normally and preserve viewing preferences.
 
 #### Scenario: Clearing after inspecting a large response
 - **WHEN** the user clears or restarts a capture after inspecting a large response
@@ -619,7 +641,7 @@ Capture and history inspection SHALL release obsolete payloads and derived viewe
 
 #### Scenario: Closing or changing details
 - **WHEN** the user closes details, selects another entry, or deletes the selected entry in capture or history
-- **THEN** caches of the previous detail are released, except for the bounded history transition; closing keeps row selection, and reopening shows the selected record
+- **THEN** caches of the previous detail are released, except during keyboard navigation or the bounded history transition. Closing keeps row selection, and reopening shows the selected record
 - **AND** closing, deselecting, deleting the selected entry, or replacing the history releases any retained transition immediately, without requiring another frame
 
 #### Scenario: Obsolete background result

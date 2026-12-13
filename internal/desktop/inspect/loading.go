@@ -15,8 +15,11 @@ import (
 const loadingIndicatorDelay = store.HistoryDetailTransitionDelay
 
 type transitionData interface {
+	RetainedDetail() *store.DetailSnapshot
+}
+
+type historyTransition interface {
 	deferredData
-	RetainedDetail() *store.HistoryDetailSnapshot
 	ReleaseRetainedDetail()
 }
 
@@ -33,13 +36,18 @@ func (p *Panel) prepareTransition() {
 	if !ok || data.RetainedDetail() == nil {
 		return
 	}
-	entry := p.data.SelectedEntry()
-	if entry != nil && p.needsBody(entry) {
-		data.RequestBody()
-	}
-	if data.PendingEntry() == nil && !p.data.BodyLoading() {
-		data.ReleaseRetainedDetail()
-		return
+	// Live data releases its snapshot when the keyboard delay ends. History
+	// can keep it until the incoming panes are ready or the deadline passes.
+	if history, ok := p.data.(historyTransition); ok {
+		if entry := p.data.SelectedEntry(); entry != nil && p.needsBody(entry) {
+			history.RequestBody()
+		}
+		if history.PendingEntry() == nil && !p.data.BodyLoading() {
+			history.ReleaseRetainedDetail()
+			return
+		}
+		p.detailWait.start()
+		p.bodyWait.start()
 	}
 	p.retained = data.RetainedDetail()
 	// Menus and dialogs are hosted outside the disabled pane. Retire their
@@ -47,6 +55,8 @@ func (p *Panel) prepareTransition() {
 	if !p.retaining.Peek() {
 		p.messages.closeDetail()
 		for _, viewer := range []*BodyViewer{p.requestBody, p.responseBody} {
+			// Keep rendered data, but stop parsing or decoding the old body.
+			viewer.release()
 			viewer.sse.closeDetail()
 			viewer.form.detail.release()
 			viewer.hex.menu.Set(false)
@@ -55,12 +65,6 @@ func (p *Panel) prepareTransition() {
 			}
 		}
 	}
-	if pending := data.PendingEntry(); pending != nil {
-		// Keep the original deadline across rapid selections of pending rows.
-		p.pendingID = pending.ID
-	}
-	p.detailWait.start()
-	p.bodyWait.start()
 }
 
 func (p *Panel) needsBody(entry *logic.TrafficEntry) bool {

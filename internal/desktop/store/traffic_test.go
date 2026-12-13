@@ -705,6 +705,40 @@ func TestRawTCPDoesNotSubscribeOrLoad(t *testing.T) {
 	}
 }
 
+func TestDeferredLiveDetailIgnoresOldReadsAndRefreshes(t *testing.T) {
+	entries := entryRange(1, 3)
+	entries[1].Response = &proxyservice.HTTPMessage{Metrics: &proxyservice.HTTPMessageMetrics{State: proxyservice.HTTPMessageStatePending}}
+	h := newTrafficHarness(t, entries)
+	s := h.store
+	s.Select(entries[0])
+	s.SetShowDetailPanel(true)
+	h.rt.Jobs.Wait() // The old body result is still queued on the main thread.
+	s.DeferDetail(entries[1])
+	previous := s.RetainedDetail()
+	h.settle()
+	if previous == nil || previous.Entry != entries[0] || !previous.Loading || s.BodyView != nil || s.BodyViewLoading {
+		t.Fatal("a late result replaced the disabled snapshot")
+	}
+	h.emit(proxyservice.TrafficPatchEvent{Patch: logic.TrafficPatch{TrafficID: 2, Revision: 2, Metrics: &proxyservice.TrafficMetricsPatch{Response: &proxyservice.HTTPMessageMetrics{State: proxyservice.HTTPMessageStateCompleted}}}})
+	h.tick()
+	h.drop(proxyservice.LiveTrafficLiveUpdate)
+	s.reconcileSelected()
+	if s.Selected.ID != 2 || s.Selected.Revision != 2 || !s.DetailDeferred() {
+		t.Fatal("a patch or recovery lost the pending selection")
+	}
+	s.DeferDetail(entries[2])
+	s.DeferDetail(entries[0])
+	h.settle()
+	if s.RetainedDetail() != previous || h.backend.bodyCalls != 1 || !slices.Equal(h.backend.live, []uint64{1, 0}) {
+		t.Fatalf("intermediate work: reads %d, subscriptions %v", h.backend.bodyCalls, h.backend.live)
+	}
+	s.Select(s.Selected)
+	h.settle()
+	if s.DetailDeferred() || s.RetainedDetail() != nil || s.BodyView == nil || h.backend.bodyCalls != 2 || !slices.Equal(h.backend.live, []uint64{1, 0, 1}) {
+		t.Fatalf("return to starting row: reads %d, subscriptions %v", h.backend.bodyCalls, h.backend.live)
+	}
+}
+
 func TestTerminalPatchRefreshesBody(t *testing.T) {
 	entry := trafficEntry(1)
 	entry.Response = &proxyservice.HTTPMessage{Metrics: &proxyservice.HTTPMessageMetrics{State: proxyservice.HTTPMessageStatePending}}

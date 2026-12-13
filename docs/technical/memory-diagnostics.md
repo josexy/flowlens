@@ -66,7 +66,7 @@ Little allocation can delay GC, pools and cleanups can survive additional cycles
 | --- | --- |
 | Live capture | Newest 5,000 settled entries plus in-progress exchanges. Bodies above the configured threshold (10 KiB by default) spill to disk. Clear or restart releases the live window. |
 | Open history | Table/filter metadata for all rows. Closing or replacing the history releases it; switching workbench pages keeps it open. |
-| Selected body and editor response | Viewer data for the current response. Replacement or closure releases it; a history row switch may keep one disabled previous detail for up to 180 ms. Formatted text is unavailable at or above 512 KiB. |
+| Selected body and editor response | Replacement or closure releases the current viewers. During arrow navigation, live capture keeps one disabled view until the 120 ms pause or table unmount. History keeps one disabled view for up to 180 ms from the first row change. Formatted text is unavailable at or above 512 KiB. |
 | History indexes | Up to four recent histories, evicted least-recently-used first. |
 | Codec pools | Reusable zstd/Brotli buffers. zstd uses a 1 MiB encoder window and rejects decoder windows above 8 MiB. |
 | MyGo resources | Text layouts, element states, frame arenas, atlases, and drawing buffers. Native memory is separate from Go heap measurements. |

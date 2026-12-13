@@ -89,6 +89,8 @@ type Table struct {
 
 	hovered, wasAtEdge, focusRequested bool
 	revealing                          bool
+	arrowMove                          bool
+	stopDetailDelay                    func()
 
 	menu, headerOpen         *ui.Signal[bool]
 	menuTarget               tableMenuTarget
@@ -111,6 +113,7 @@ func NewTable(source Source, deps TableDependencies) *Table {
 // Reset releases a discarded source immediately, including hidden views.
 // A new native list also discards the previous Shift anchor and drag.
 func (t *Table) Reset() {
+	t.cancelDetailDelay()
 	t.rows, t.rowsComputed, t.rowsVersion, t.rowsSort = nil, false, 0, logic.TrafficSort{}
 	t.sorter = logic.NewTrafficTableSorter(t.source.Filter().ProcessingPolicy())
 	t.hovered, t.wasAtEdge, t.focusRequested, t.revealing = false, true, false, false
@@ -334,6 +337,7 @@ type columnSet struct {
 
 func (t *Table) Build(theme nui.Theme) {
 	c := ui.Current()
+	ui.OnCleanup(t.suspendDetail)
 	ui.Watch(t.clipboard.Get, func(text, _ *string) {
 		if text != nil {
 			c.WriteClipboard(*text)
@@ -386,7 +390,14 @@ func (t *Table) Build(theme nui.Theme) {
 		}
 		t.refresh()
 	})
-	ui.WatchFunc(func() int { t.active.Get(); return t.selection.Len() }, func(_, _ int) { t.syncChoice(true) }, nil)
+	ui.WatchFunc(func() int { t.active.Get(); return t.selection.Len() }, func(_, _ int) {
+		t.syncChoice(true)
+		// On return to live capture the previous mount's timer is gone.
+		// A history table resumes separately once its session is ready.
+		if t.stopDetailDelay == nil && t.source.Live() != nil && t.source.Details().DetailDeferred() {
+			t.resumeDetail()
+		}
+	}, nil)
 	ui.Column().Key("traffic-table-pane").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
 		ui.DynamicOn(func() columnSet {
 			layout := t.layout.Get()
@@ -504,14 +515,22 @@ func (t *Table) buildTable(theme nui.Theme, set columnSet) {
 	list.ObserveInput(func(ev ui.InputEvent) {
 		switch ev.Kind {
 		case ui.InputPointerDown:
+			t.arrowMove = false
 			keyboard.Set(false)
 			pointer, mods = true, ev.Mods
 		case ui.InputKeyDown:
+			// The native list still owns movement, ranges and scrolling.
+			t.arrowMove = ev.Key == ui.KeyUp || ev.Key == ui.KeyDown
 			keyboard.Set(true)
 			pointer, mods = false, ev.Mods
+		case ui.InputKeyUp:
+			t.arrowMove = false
 		case ui.InputPointerUp:
 			if ev.Canceled {
 				pointer = false
+			} else if t.stopDetailDelay != nil {
+				// Clicking the pending row may leave native selection unchanged.
+				t.resumeDetail()
 			}
 			t.holdWhileReading(t.hovered)
 		}

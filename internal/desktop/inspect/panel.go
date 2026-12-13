@@ -47,6 +47,9 @@ type LiveData struct{ Traffic *store.TrafficStore }
 // ObserveDetail isolates the active record from other table changes.
 func (d LiveData) ObserveDetail() uint64 { return d.Traffic.ObserveDetail() }
 
+// RetainedDetail keeps the current panes stable during keyboard navigation.
+func (d LiveData) RetainedDetail() *store.DetailSnapshot { return d.Traffic.RetainedDetail() }
+
 // SelectedEntry implements Data.
 func (d LiveData) SelectedEntry() *logic.TrafficEntry { return d.Traffic.Selected }
 
@@ -125,7 +128,7 @@ type Panel struct {
 	pendingID                     uint64
 	detailWait                    loadingDelay
 	bodyWait                      loadingDelay
-	retained                      *store.HistoryDetailSnapshot
+	retained                      *store.DetailSnapshot
 }
 
 // NewPanel returns a panel of data.
@@ -156,8 +159,12 @@ func (p *Panel) Release() {
 	next.requestTabIDs, next.responseTabIDs = p.requestTabIDs, p.responseTabIDs
 	// Expiring a retained view must not start a second loading delay.
 	if p.retained != nil {
-		if deferred, ok := p.data.(deferredData); ok && deferred.PendingEntry() != nil {
-			next.pendingID, next.detailWait = p.pendingID, p.detailWait
+		if deferred, ok := p.data.(deferredData); ok {
+			// More arrow movements can change the target without rebuilding
+			// the retained view. Carry its deadline to the latest row.
+			if pending := deferred.PendingEntry(); pending != nil {
+				next.pendingID, next.detailWait = pending.ID, p.detailWait
+			}
 		}
 		if p.data.BodyLoading() {
 			next.bodyWait = p.bodyWait

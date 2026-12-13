@@ -48,9 +48,9 @@ type HistoryBackend interface {
 // HistoryTraffic holds the entries of the opened history.
 type HistoryTraffic struct {
 	trafficChanges
-	detailChanges changes
-	rt            Runtime
-	backend       HistoryBackend
+	detailTransition
+	rt      Runtime
+	backend HistoryBackend
 
 	Key             string
 	Entries         []*logic.TrafficEntry
@@ -67,16 +67,12 @@ type HistoryTraffic struct {
 	PendingFocusID  uint64
 	// OnReset releases views of the previous history without waiting for a frame.
 	OnReset func()
-	// OnDetailReset releases caches when the detail body or selection is invalidated.
-	OnDetailReset func()
 
 	bodyToken     uint64
 	bodySequence  uint64
 	bodyRequested bool
 	bodyAttempted bool
 	clock         Clock
-	retained      *HistoryDetailSnapshot
-	stopRetention func()
 }
 
 func (t *HistoryTraffic) setBodyView(view *proxyservice.TrafficBodyView) {
@@ -85,6 +81,7 @@ func (t *HistoryTraffic) setBodyView(view *proxyservice.TrafficBodyView) {
 }
 
 func (t *HistoryTraffic) clearBody() {
+	t.deferred = false
 	t.stopRetaining()
 	t.resetBody()
 }
@@ -107,39 +104,34 @@ func (t *HistoryTraffic) resetBody() {
 	}
 }
 
-func (t *HistoryTraffic) stopRetaining() {
-	if t.stopRetention != nil {
-		t.stopRetention()
-		t.stopRetention = nil
-	}
-	t.retained = nil
-}
-
-func (t *HistoryTraffic) releaseRetained() {
-	if t.retained == nil {
-		return
-	}
-	t.stopRetaining()
-	if t.OnDetailReset != nil {
-		t.OnDetailReset()
-	}
-}
-
 func (t *HistoryTraffic) retainDetail() {
 	if t.retained != nil || t.DetailEntry == nil || !t.ShowDetailPanel {
 		return
 	}
-	t.retained = &HistoryDetailSnapshot{Entry: t.DetailEntry, Body: t.BodyView, Version: t.BodyViewVersion, Loading: t.BodyViewLoading}
+	t.retained = &DetailSnapshot{Entry: t.DetailEntry, Body: t.BodyView, Version: t.BodyViewVersion, Loading: t.BodyViewLoading}
 	if t.clock == nil {
 		t.clock = dispatcherClock{dispatcher: t.rt.Dispatcher}
 	}
 	retained := t.retained
 	t.stopRetention = t.clock.After(HistoryDetailTransitionDelay, func() {
 		if t.retained == retained {
-			t.releaseRetained()
+			t.ReleaseRetainedDetail()
 			t.detailChanges.publish()
 		}
 	})
+}
+
+// DeferDetail moves the selection immediately. Further arrows share the
+// original transition deadline and never read an intermediate record.
+func (t *HistoryTraffic) DeferDetail(entry *logic.TrafficEntry) {
+	t.Selected = entry
+	if t.deferred {
+		return
+	}
+	t.deferred = true
+	t.retainDetail()
+	t.resetBody()
+	t.detailChanges.publish()
 }
 
 // Select makes entry the selected one; nil closes the detail panel.
@@ -174,6 +166,7 @@ func (t *HistoryTraffic) SetShowDetailPanel(show bool) {
 }
 
 func (t *HistoryTraffic) loadDetail() {
+	t.deferred = false
 	entry := t.Selected
 	if entry == nil || !t.ShowDetailPanel || t.Key == "" {
 		return
@@ -197,7 +190,7 @@ func (t *HistoryTraffic) loadDetail() {
 		}
 		if err != nil {
 			logger.G().Errorf("Failed to get history traffic entry: %v", err)
-			t.releaseRetained()
+			t.ReleaseRetainedDetail()
 			return
 		}
 		t.DetailEntry = detail
@@ -233,7 +226,7 @@ func (t *HistoryTraffic) RequestBody() {
 		}
 		if err != nil {
 			logger.G().Errorf("Failed to get history traffic body view: %v", err)
-			t.releaseRetained()
+			t.ReleaseRetainedDetail()
 			return
 		}
 		t.setBodyView(body)
@@ -589,35 +582,13 @@ func (s *HistoryStore) ImportHAR(paths []string, windows bool, done func(HARImpo
 // HistoryDetailData shows the selection of the opened history in a detail panel.
 type HistoryDetailData struct{ History *HistoryStore }
 
-// HistoryDetailSnapshot is the previous complete view, never a current selection
-// or an action input. Its lifetime is bounded by the owning HistoryTraffic.
-type HistoryDetailSnapshot struct {
-	Entry   *logic.TrafficEntry
-	Body    *proxyservice.TrafficBodyView
-	Version uint64
-	// Loading records that Body was still being read when the view was
-	// retained, so the view keeps showing loading rather than an empty body.
-	Loading bool
+// RetainedDetail supplies the disabled previous view during a brief row change.
+func (d HistoryDetailData) RetainedDetail() *DetailSnapshot {
+	return d.History.Traffic.RetainedDetail()
 }
 
-// SelectedEntry returns the retained record.
-func (d *HistoryDetailSnapshot) SelectedEntry() *logic.TrafficEntry { return d.Entry }
-
-// BodyView returns the retained record's body, if it had been loaded.
-func (d *HistoryDetailSnapshot) BodyView() *proxyservice.TrafficBodyView { return d.Body }
-
-// BodyVersion identifies the retained body snapshot.
-func (d *HistoryDetailSnapshot) BodyVersion() uint64 { return d.Version }
-
-// BodyLoading reports whether the retained body was still loading. The read
-// itself was canceled: a retained view never starts or accepts reads.
-func (d *HistoryDetailSnapshot) BodyLoading() bool { return d.Loading }
-
-// RetainedDetail supplies the disabled previous view during a brief row change.
-func (d HistoryDetailData) RetainedDetail() *HistoryDetailSnapshot { return d.History.Traffic.retained }
-
 // ReleaseRetainedDetail commits a ready replacement and drops the previous view.
-func (d HistoryDetailData) ReleaseRetainedDetail() { d.History.Traffic.releaseRetained() }
+func (d HistoryDetailData) ReleaseRetainedDetail() { d.History.Traffic.ReleaseRetainedDetail() }
 
 // SelectedEntry returns the selected entry.
 func (d HistoryDetailData) SelectedEntry() *logic.TrafficEntry { return d.History.Traffic.DetailEntry }
@@ -625,7 +596,7 @@ func (d HistoryDetailData) SelectedEntry() *logic.TrafficEntry { return d.Histor
 // PendingEntry identifies the selection for pending layout only, never for
 // rendering its summary headers as complete details.
 func (d HistoryDetailData) PendingEntry() *logic.TrafficEntry {
-	if d.History.Traffic.DetailLoading {
+	if d.History.Traffic.deferred || d.History.Traffic.DetailLoading {
 		return d.History.Traffic.Selected
 	}
 	return nil

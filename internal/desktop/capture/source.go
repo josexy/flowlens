@@ -14,6 +14,15 @@ type LiveControl interface {
 	PendingLiveEntryCount() int
 }
 
+// DetailControl separates native row selection from loading the open panel.
+type DetailControl interface {
+	Select(entry *logic.TrafficEntry)
+	DeferDetail(entry *logic.TrafficEntry)
+	DetailDeferred() bool
+	ReleaseRetainedDetail()
+	SetShowDetailPanel(show bool)
+}
+
 // Source is the traffic a table shows, live or saved.
 type Source interface {
 	ObserveEntries() uint64
@@ -22,9 +31,8 @@ type Source interface {
 	Generation() uint64
 	Filter() *store.FilterStore
 	SelectedEntry() *logic.TrafficEntry
-	SelectEntry(entry *logic.TrafficEntry)
+	Details() DetailControl
 	ShowDetail() bool
-	SetShowDetail(show bool)
 	Highlight(id uint64) string
 	SetHighlight(id uint64, color string)
 	Delete(ids []uint64)
@@ -53,14 +61,11 @@ func (s LiveSource) Filter() *store.FilterStore { return s.Filters }
 // SelectedEntry implements Source.
 func (s LiveSource) SelectedEntry() *logic.TrafficEntry { return s.Traffic.Selected }
 
-// SelectEntry implements Source.
-func (s LiveSource) SelectEntry(entry *logic.TrafficEntry) { s.Traffic.Select(entry) }
+// Details implements Source.
+func (s LiveSource) Details() DetailControl { return s.Traffic }
 
 // ShowDetail implements Source.
 func (s LiveSource) ShowDetail() bool { return s.Traffic.ShowDetailPanel }
-
-// SetShowDetail implements Source.
-func (s LiveSource) SetShowDetail(show bool) { s.Traffic.SetShowDetailPanel(show) }
 
 // Highlight implements Source.
 func (s LiveSource) Highlight(id uint64) string { return s.Traffic.Highlights[id] }

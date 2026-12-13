@@ -45,7 +45,7 @@ type fakeData struct {
 	loading  bool
 	pending  *logic.TrafficEntry
 	request  func()
-	retained *store.HistoryDetailSnapshot
+	retained *store.DetailSnapshot
 	release  func()
 }
 
@@ -53,12 +53,12 @@ func (d *fakeData) ObserveDetail() uint64 { return d.changed.Get() }
 
 func (d *fakeData) publish() { d.version++; d.changed.Set(d.changed.Peek() + 1) }
 
-func (d *fakeData) SelectedEntry() *logic.TrafficEntry           { return d.entry }
-func (d *fakeData) BodyView() *proxyservice.TrafficBodyView      { return d.body }
-func (d *fakeData) BodyVersion() uint64                          { return d.version }
-func (d *fakeData) BodyLoading() bool                            { return d.loading }
-func (d *fakeData) PendingEntry() *logic.TrafficEntry            { return d.pending }
-func (d *fakeData) RetainedDetail() *store.HistoryDetailSnapshot { return d.retained }
+func (d *fakeData) SelectedEntry() *logic.TrafficEntry      { return d.entry }
+func (d *fakeData) BodyView() *proxyservice.TrafficBodyView { return d.body }
+func (d *fakeData) BodyVersion() uint64                     { return d.version }
+func (d *fakeData) BodyLoading() bool                       { return d.loading }
+func (d *fakeData) PendingEntry() *logic.TrafficEntry       { return d.pending }
+func (d *fakeData) RetainedDetail() *store.DetailSnapshot   { return d.retained }
 func (d *fakeData) ReleaseRetainedDetail() {
 	d.retained = nil
 	if d.release != nil {

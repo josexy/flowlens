@@ -23,7 +23,7 @@ import (
 // beginRetainedSwitch mirrors HistoryTraffic.Select: it retains the shown
 // view, including whether its body was loading, and cancels that read.
 func beginRetainedSwitch(f *fixture, next *logic.TrafficEntry) {
-	f.data.retained = &store.HistoryDetailSnapshot{Entry: f.data.entry, Body: f.data.body, Version: f.data.version, Loading: f.data.loading}
+	f.data.retained = &store.DetailSnapshot{Entry: f.data.entry, Body: f.data.body, Version: f.data.version, Loading: f.data.loading}
 	f.data.release = f.panel.Release
 	f.data.entry, f.data.body, f.data.pending, f.data.loading = nil, nil, next, false
 	f.data.publish()
@@ -168,6 +168,11 @@ func TestHistoryTransitionTimeoutKeepsLoadingDeadline(t *testing.T) {
 			}
 			f.data.publish()
 			f.tester.Frame()
+			if !bodyPending {
+				// A later arrow can move the target without publishing a new
+				// view while the original deadline continues to run.
+				f.data.pending = &logic.TrafficEntry{ID: 202, Type: "https"}
+			}
 			f.tester.Advance(loadingIndicatorDelay - 100*time.Millisecond)
 			// Store tests verify the deadline fires even without a panel frame.
 			f.data.ReleaseRetainedDetail()

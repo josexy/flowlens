@@ -58,6 +58,33 @@ func TestHistoryTransitionRetainsOneViewUntilOriginalDeadline(t *testing.T) {
 	}
 }
 
+func TestDeferredHistoryDetailKeepsOriginalDeadline(t *testing.T) {
+	s, backend, clock, settle := historyTransitionHarness(t)
+	target := s.Traffic
+	data := HistoryDetailData{History: s}
+	read := make(chan uint64, 3)
+	backend.entry = func(_ context.Context, _ string, id uint64) (*proxyservice.TrafficEntry, error) {
+		read <- id
+		return trafficEntry(id), nil
+	}
+	target.DeferDetail(target.Entries[1])
+	clock.tick(100 * time.Millisecond)
+	target.DeferDetail(target.Entries[2])
+	settle()
+	if data.PendingEntry().ID != 3 || data.RetainedDetail().Entry.ID != 1 || target.DetailEntry != nil || len(read) != 0 {
+		t.Fatal("keyboard navigation started a read or discarded the displayed view")
+	}
+	clock.tick(HistoryDetailTransitionDelay - 100*time.Millisecond)
+	if data.RetainedDetail() != nil || data.PendingEntry().ID != 3 {
+		t.Fatal("a later key extended retention or lost the pending selection")
+	}
+	target.Select(target.Selected)
+	settle()
+	if len(read) != 1 || <-read != 3 || data.PendingEntry() != nil || target.DetailEntry.ID != 3 || target.BodyView != nil {
+		t.Fatal("the final selection should read only its metadata")
+	}
+}
+
 func TestHistoryTransitionTerminalCleanup(t *testing.T) {
 	for _, action := range []string{"close", "deselect", "delete", "reset", "replace", "metadata-failure", "body-failure", "commit"} {
 		t.Run(action, func(t *testing.T) {

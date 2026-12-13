@@ -99,8 +99,8 @@ func (d *utf8StreamDecoder) decode(chunk []byte) string {
 // revision, and a lost event leads to recovery from a backend snapshot.
 type TrafficStore struct {
 	trafficChanges
+	detailTransition
 	pendingChanges, statisticsChanges changes
-	detailChanges                     changes
 	rt                                Runtime
 	backend                           TrafficBackend
 	clock                             Clock
@@ -126,8 +126,6 @@ type TrafficStore struct {
 	PendingFocusID uint64
 	// OnReset releases views derived from a discarded capture, even when hidden.
 	OnReset func()
-	// OnDetailReset releases viewer caches when their selection becomes invalid.
-	OnDetailReset func()
 
 	index          map[uint64]int
 	surfaceActive  bool
@@ -236,10 +234,16 @@ func (s *TrafficStore) syncDetail() {
 	id := s.selectedID()
 	first := !s.watched
 	previousSurface := s.watchSurface
-	if !first && id == s.watchEntry && s.ShowDetailPanel == s.watchPanel && s.surfaceActive == s.watchSurface {
+	// Returning to the starting row still needs a fresh live subscription
+	// and snapshot because the stream was detached during navigation.
+	resuming := s.deferred
+	if !first && !resuming && id == s.watchEntry && s.ShowDetailPanel == s.watchPanel && s.surfaceActive == s.watchSurface {
 		return
 	}
-	if (id != s.watchEntry || !s.ShowDetailPanel) && s.OnDetailReset != nil {
+	s.deferred = false
+	if resuming {
+		s.ReleaseRetainedDetail()
+	} else if (id != s.watchEntry || !s.ShowDetailPanel) && s.OnDetailReset != nil {
 		s.OnDetailReset()
 	}
 	defer s.detailChanges.publish()
@@ -257,13 +261,7 @@ func (s *TrafficStore) syncDetail() {
 	}
 	if !canShowLive || !s.ShowDetailPanel {
 		s.terminalRefresh.Cancel()
-		s.bodyToken++
-		if s.BodyView != nil {
-			s.setBodyView(nil)
-		}
-		s.BodyViewLoading = false
-		s.loadedBodyEntry = 0
-		s.resetLiveReconciliation()
+		s.resetBody()
 		return
 	}
 	if !s.surfaceActive {
@@ -289,6 +287,30 @@ func (s *TrafficStore) SetShowDetailPanel(show bool) {
 	s.syncDetail()
 }
 
+func (s *TrafficStore) resetBody() {
+	s.bodyToken++
+	if s.BodyView != nil {
+		s.setBodyView(nil)
+	}
+	s.BodyViewLoading = false
+	s.loadedBodyEntry = 0
+	s.resetLiveReconciliation()
+}
+
+// DeferDetail follows keyboard selection without subscribing to each row.
+// Keep the original view inert and invalidate any outstanding body read.
+func (s *TrafficStore) DeferDetail(entry *logic.TrafficEntry) {
+	if !s.deferred {
+		s.deferred = true
+		s.retained = &DetailSnapshot{Entry: s.Selected, Body: s.BodyView, Version: s.BodyViewVersion, Loading: s.BodyViewLoading}
+		s.setDesiredLive(0)
+		s.terminalRefresh.Cancel()
+		s.resetBody()
+		defer s.detailChanges.publish()
+	}
+	s.Selected = entry
+}
+
 // Select makes entry the selected one; nil clears the selection and closes the
 // detail panel.
 func (s *TrafficStore) Select(entry *logic.TrafficEntry) {
@@ -299,28 +321,17 @@ func (s *TrafficStore) Select(entry *logic.TrafficEntry) {
 	s.Selected = entry
 	if entry == nil {
 		s.terminalRefresh.Cancel()
-		s.bodyToken++
-		if s.BodyView != nil {
-			s.setBodyView(nil)
-		}
-		s.BodyViewLoading = false
-		s.loadedBodyEntry = 0
+		s.resetBody()
 		s.ShowDetailPanel = false
-		s.resetLiveReconciliation()
-		s.syncDetail()
-		return
-	}
-	if previous != entry.ID {
+	} else if previous != entry.ID {
 		s.terminalRefresh.Activate(entry.ID)
-		s.bodyToken++
-		if s.BodyView != nil {
-			s.setBodyView(nil)
-		}
-		s.BodyViewLoading = false
-		s.loadedBodyEntry = 0
-		s.resetLiveReconciliation()
+		s.resetBody()
 	}
 	s.syncDetail()
+}
+
+func (s *TrafficStore) inspecting() bool {
+	return s.ShowDetailPanel && s.surfaceActive && !s.deferred
 }
 
 func (s *TrafficStore) ensureBodyLoaded(force bool, finished func()) {
@@ -328,7 +339,7 @@ func (s *TrafficStore) ensureBodyLoaded(force bool, finished func()) {
 		finished = func() {}
 	}
 	entry := s.Selected
-	if entry == nil || !s.ShowDetailPanel || !s.surfaceActive || !logic.CapabilitiesOf(entry).CanLoadBody {
+	if entry == nil || !s.inspecting() || !logic.CapabilitiesOf(entry).CanLoadBody {
 		finished()
 		return
 	}
@@ -370,7 +381,7 @@ func (s *TrafficStore) finishBodyLoad(entryID, token uint64, force bool, view *p
 			}
 			logger.G().Errorf("Failed to get traffic entry with body: %v", err)
 		}
-	case current && s.ShowDetailPanel && s.surfaceActive && selected:
+	case current && s.inspecting() && selected:
 		s.setBodyView(view)
 		s.loadedBodyEntry = entryID
 		s.initLiveCursors(entryID, view)
@@ -383,14 +394,14 @@ func (s *TrafficStore) finishBodyLoad(entryID, token uint64, force bool, view *p
 	if len(s.pendingLive) > 0 {
 		s.scheduleLiveFlush(0)
 	}
-	if s.terminalRefresh.CompleteLoad(entryID) && selected && s.ShowDetailPanel && s.surfaceActive {
+	if s.terminalRefresh.CompleteLoad(entryID) && selected && s.inspecting() {
 		s.ensureBodyLoaded(true, nil)
 	}
 }
 
 func (s *TrafficStore) refreshBodyForTerminalMessages(previous, next *logic.TrafficEntry) {
 	sides := logic.NewTerminalMessageSides(previous, next)
-	if len(sides) == 0 || s.selectedID() != next.ID || !s.ShowDetailPanel || !s.surfaceActive || !logic.CapabilitiesOf(next).CanLoadBody {
+	if len(sides) == 0 || s.selectedID() != next.ID || !s.inspecting() || !logic.CapabilitiesOf(next).CanLoadBody {
 		return
 	}
 	s.terminalRefresh.Activate(next.ID)
@@ -501,7 +512,7 @@ func (s *TrafficStore) recoverBodyView() {
 
 func (s *TrafficStore) flushLive() {
 	entryID := s.selectedID()
-	if entryID == 0 || !s.ShowDetailPanel || !s.surfaceActive || len(s.pendingLive) == 0 {
+	if entryID == 0 || !s.inspecting() || len(s.pendingLive) == 0 {
 		return
 	}
 	view := s.BodyView
@@ -593,7 +604,7 @@ func (s *TrafficStore) applyLive(view *proxyservice.TrafficBodyView, sse, ws []p
 
 func (s *TrafficStore) handleLiveUpdate(update proxyservice.TrafficLiveUpdate) {
 	entryID := s.selectedID()
-	if entryID == 0 || !s.ShowDetailPanel || !s.surfaceActive || update.TrafficID != entryID {
+	if entryID == 0 || !s.inspecting() || update.TrafficID != entryID {
 		return
 	}
 	s.pendingLive = append(s.pendingLive, update)
@@ -687,6 +698,10 @@ func (s *TrafficStore) reconcileSelected() {
 		return
 	}
 	if position, ok := s.index[id]; ok {
+		if s.deferred {
+			s.Selected = s.Entries[position]
+			return
+		}
 		s.Select(s.Entries[position])
 		return
 	}
@@ -921,7 +936,7 @@ func (s *TrafficStore) recoverNext() {
 }
 
 func (s *TrafficStore) recoverDroppedLiveUpdates() {
-	if !s.surfaceActive {
+	if !s.surfaceActive || s.deferred {
 		return
 	}
 	s.resetLiveReconciliation()
@@ -1071,7 +1086,7 @@ func (s *TrafficStore) applyBatch(batch []*logic.TrafficEntry) {
 	if changed {
 		s.entriesChanged()
 	}
-	if previousSelection != s.Selected {
+	if previousSelection != s.Selected && !s.deferred {
 		s.detailChanges.publish()
 	}
 	s.scheduleStatistics()
@@ -1208,17 +1223,7 @@ func (s *TrafficStore) Delete(ids []uint64) {
 	s.rebuildIndex()
 
 	if s.Selected != nil && idSet[s.Selected.ID] {
-		s.terminalRefresh.Cancel()
-		s.bodyToken++
-		s.Selected = nil
-		if s.BodyView != nil {
-			s.setBodyView(nil)
-		}
-		s.BodyViewLoading = false
-		s.loadedBodyEntry = 0
-		s.ShowDetailPanel = false
-		s.resetLiveReconciliation()
-		s.syncDetail()
+		s.Select(nil)
 	}
 	s.deleteSequence++
 	runtime.Run(s.rt.Jobs, fmt.Sprintf("traffic:delete:%d", s.deleteSequence), func(context.Context) (struct{}, error) {
@@ -1403,7 +1408,7 @@ func (s *TrafficStore) finishInitialSnapshot(generation uint64, buffer *initialT
 		return
 	}
 	s.liveReady = true
-	if s.Selected != nil && s.ShowDetailPanel && logic.CapabilitiesOf(s.Selected).CanSubscribeLiveDetail {
+	if !s.deferred && s.Selected != nil && s.ShowDetailPanel && logic.CapabilitiesOf(s.Selected).CanSubscribeLiveDetail {
 		s.setDesiredLive(s.Selected.ID)
 	} else {
 		s.setDesiredLive(0)
@@ -1416,6 +1421,8 @@ func (s *TrafficStore) finishInitialSnapshot(generation uint64, buffer *initialT
 // Cleanup stops listening and abandons work in progress.
 func (s *TrafficStore) Cleanup() {
 	s.generation++
+	s.deferred = false
+	s.ReleaseRetainedDetail()
 	s.rt.Jobs.Cancel(jobTrafficStatistics)
 	s.bodyToken++
 	s.terminalRefresh.Cancel()

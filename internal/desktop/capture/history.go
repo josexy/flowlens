@@ -42,14 +42,11 @@ func (s HistorySource) Filter() *store.FilterStore { return s.History.Filter }
 // SelectedEntry implements Source.
 func (s HistorySource) SelectedEntry() *logic.TrafficEntry { return s.History.Traffic.Selected }
 
-// SelectEntry implements Source.
-func (s HistorySource) SelectEntry(entry *logic.TrafficEntry) { s.History.Traffic.Select(entry) }
+// Details implements Source.
+func (s HistorySource) Details() DetailControl { return s.History.Traffic }
 
 // ShowDetail implements Source.
 func (s HistorySource) ShowDetail() bool { return s.History.Traffic.ShowDetailPanel }
-
-// SetShowDetail implements Source.
-func (s HistorySource) SetShowDetail(show bool) { s.History.Traffic.SetShowDetailPanel(show) }
 
 // Highlight implements Source.
 func (s HistorySource) Highlight(id uint64) string { return s.History.Traffic.Highlights[id] }
@@ -477,6 +474,10 @@ func (w *Workspace) historyTable(theme nui.Theme) {
 		ui.Watch(loading, func(on, _ bool) {
 			if on {
 				w.HistoryTable.menu.Set(false)
+				w.HistoryTable.cancelDetailDelay()
+			} else {
+				// Resume on remount or after a failed session replacement.
+				w.HistoryTable.resumeDetail()
 			}
 		})
 		ui.Show(loading, func() {
