@@ -423,16 +423,25 @@ func TestFilesCreateSaveRenameDeleteAndEscape(t *testing.T) {
 func TestDraftsSurviveSwitchingPlugins(t *testing.T) {
 	f := newFixture(t)
 	first := f.create("First", "")
-	f.data.Plugins.EditFile(f.data.Plugins.SelectedPluginID, f.data.Plugins.SelectedFilePath, "first draft")
+	plugins := f.data.Plugins
+	plugins.EditFile(first.ID, "main.py", "first draft")
 	f.settle()
 	second := f.create("Second", "")
-	if f.data.Plugins.SelectedPluginID != second.ID || f.data.Plugins.EditorContent == "first draft" {
+	if plugins.SelectedPluginID != second.ID || plugins.EditorContent == "first draft" {
 		t.Fatal("second shown")
 	}
-	f.view.selectPlugin(first.ID)
+	plugins.EditFile(second.ID, "main.py", "second draft")
 	f.settle()
-	if f.data.Plugins.EditorContent != "first draft" || !f.data.Plugins.EditorDirty() {
-		t.Fatal(f.data.Plugins.EditorContent)
+	code := f.view.python
+	oldChange := code.OnChange
+	f.click("First")
+	oldChange("late edit")
+	if plugins.SelectedPluginID != first.ID || plugins.EditorContent != "first draft" || !plugins.EditorDirty() || f.view.python != code || code.Text() != "first draft" {
+		t.Fatal("the target document was lost or overwritten by the previous plugin")
+	}
+	f.click("Second")
+	if f.view.python.Text() != "second draft" {
+		t.Fatal("the previous plugin lost its draft")
 	}
 }
 

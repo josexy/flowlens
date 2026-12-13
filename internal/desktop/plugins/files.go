@@ -144,7 +144,7 @@ func (v *View) fileRow(theme nui.Theme, row fileRow) {
 	})
 }
 
-func (v *View) editorPane(theme nui.Theme, id string) {
+func (v *View) editorPane(theme nui.Theme) {
 	plugins := v.Data.Plugins
 	ui.Column().Style(s.Width(s.Fill), s.Grow(3), s.Basis(0), s.MinHeight(0)).Children(func() {
 		ui.DynamicOn(func() string { plugins.Observe(); return plugins.SelectedFilePath }, func(path string) {
@@ -165,10 +165,22 @@ func (v *View) editorPane(theme nui.Theme, id string) {
 					}
 				})
 			}
-			editor.OnChange = func(text string) { plugins.EditFile(id, path, text) }
-			ui.Watch(func() string { plugins.ObserveDraft(); return plugins.EditorContent }, func(text, _ string) {
-				if plugins.SelectedPluginID == id && plugins.SelectedFilePath == path {
-					editor.SetText(text)
+			// Plugins commonly open the same path (main.py). Swap its document
+			// and edit owner together, without unmounting the native editor.
+			type document struct{ id, text string }
+			ui.Watch(func() document {
+				plugins.ObserveDraft()
+				return document{plugins.SelectedPluginID, plugins.EditorContent}
+			}, func(next, prev document) {
+				if plugins.SelectedFilePath != path {
+					return
+				}
+				if next.id != prev.id {
+					id := next.id
+					editor.OnChange = func(text string) { plugins.EditFile(id, path, text) }
+					editor.ReplaceDocument(next.text)
+				} else {
+					editor.SetText(next.text)
 				}
 			})
 			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Padding(8, 10)).Children(func() { editor.Build(theme, v.Data.Settings.CodeFont) })
@@ -177,7 +189,7 @@ func (v *View) editorPane(theme nui.Theme, id string) {
 	})
 }
 
-func (v *View) detailPane(theme nui.Theme, id string, read func() *store.Plugin) {
+func (v *View) detailPane(theme nui.Theme, read func() *store.Plugin) {
 	ui.Column().Style(s.Width(s.Fill), s.Grow(2), s.Basis(0), s.MinHeight(0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
 		ui.Box().Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(0, 8)).Children(func() {
 			nui.Tabs(theme, v.detailTab, func() []nui.TabItem {
@@ -186,15 +198,17 @@ func (v *View) detailPane(theme nui.Theme, id string, read func() *store.Plugin)
 				return nui.TabsOptions{Label: locales.PythonPluginsRules(), Size: nui.SM, Content: nui.Set(false), Underline: true}
 			})
 		})
-		rules := newRulesPane()
-		params := widgets.NewCodeView("json", false)
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
-			ui.DynamicOn(v.detailTab.Get, func(tab string) {
-				if tab == "params" {
-					v.paramsPane(theme, id, params)
-					return
-				}
-				rules.build(theme, v, id, read)
+			ui.DynamicOn(func() string { return read().ID }, func(id string) {
+				rules := newRulesPane()
+				params := widgets.NewCodeView("json", false)
+				ui.DynamicOn(v.detailTab.Get, func(tab string) {
+					if tab == "params" {
+						v.paramsPane(theme, id, params)
+						return
+					}
+					rules.build(theme, v, id, read)
+				})
 			})
 		})
 	})

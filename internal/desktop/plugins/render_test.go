@@ -52,6 +52,52 @@ func TestRenderPluginDrag(t *testing.T) {
 	f.tester.CancelPress()
 }
 
+func TestRenderPluginSwitchKeepsEditorVisible(t *testing.T) {
+	f := newFixture(t)
+	first := f.create("First", "")
+	second := f.create("Second", "")
+	code := f.view.python
+	for _, dark := range []bool{false, true} {
+		setRenderTheme(t, f.data, dark)
+		f.settle()
+		f.tester.Advance(time.Second)
+		// Both plugins start with the same template. The text should not
+		// blink, but each main.py must still have an independent buffer.
+		old := code.State().Buffer
+		var bounds ui.Rect
+		for _, node := range f.tester.AccessAll() {
+			if node.Role == ui.RoleTextField && node.Value == code.Text() {
+				bounds = node.Bounds
+			}
+		}
+		if bounds.W == 0 {
+			t.Fatal("no editor")
+		}
+		before := f.tester.Image()
+		pane := ui.Rect{X: 320, W: float32(before.Bounds().Dx()) - 320, H: float32(before.Bounds().Dy())}
+		target := first
+		if dark {
+			target = second
+		}
+		if err := f.tester.Click(target.Name); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			f.tester.Advance(50 * time.Millisecond)
+			if f.view.python != code || !f.has("main.py") || f.has(locales.PythonPluginsNoFileSelected()) {
+				t.Fatal("the editor or files disappeared before the window delivered the reads")
+			}
+			rendertest.RequireSamePixels(t, before, f.tester.Image(), pane, "pending plugin")
+		}
+		f.settle()
+		if f.data.Plugins.SelectedPluginID != target.ID || f.view.python != code || code.State().Buffer == old {
+			t.Fatal("expected the same editor with the other plugin's document")
+		}
+		rendertest.RequireSamePixels(t, before, f.tester.Image(), bounds, "switched editor")
+		rendertest.Shoot(t, f.tester, "plugin-switch-"+f.data.Settings.Theme().Mode)
+	}
+}
+
 func TestPluginSwitchKeepsRequestedValueUntilSaveCompletes(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		f := newFixture(t)

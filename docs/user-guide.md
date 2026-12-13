@@ -302,6 +302,7 @@ In the **Python Plugins** workbench, the file toolbar creates, renames, and dele
 - New files never overwrite existing ones; renaming keeps unsaved edits; deleting discards them after confirmation.
 - `main.py` and `manifest.json` can be edited but cannot be renamed or deleted.
 - File dialogs close on success and stay open on failure so you can retry.
+- Select a plugin to return to its last open file and unsaved drafts. While the next plugin loads, the previous workspace stays visible with editing disabled.
 - Drag plugins to reorder them (as with rewrite rules), and use the sidebar toolbar to open the managed plugins directory.
 
 ## Keyboard Shortcuts

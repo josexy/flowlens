@@ -94,6 +94,9 @@ type PluginsStore struct {
 	editorDrafts   map[string]pluginDraft
 	paramsDrafts   map[string]pluginDraft
 
+	pendingPluginID   string
+	workspaceSequence uint64
+
 	listSequence, pluginSequence, filesSequence, fileSequence, statusSequence int
 	readSequence                                                              uint64
 	refreshing                                                                bool
@@ -111,6 +114,16 @@ func NewPluginsStore(rt Runtime, backend PluginBackend, connect PluginEvents) *P
 
 // SelectedPlugin returns the plugin on show.
 func (s *PluginsStore) SelectedPlugin() *Plugin { s.Observe(); return s.plugin(s.SelectedPluginID) }
+
+// HighlightedPluginID follows navigation while the current workspace still
+// owns its files and drafts.
+func (s *PluginsStore) HighlightedPluginID() string {
+	s.Observe()
+	if s.pendingPluginID != "" {
+		return s.pendingPluginID
+	}
+	return s.SelectedPluginID
+}
 
 // ObserveDraft follows editor content independently from registry ordering.
 func (s *PluginsStore) ObserveDraft() { s.Observe(); s.drafts.Observe() }
@@ -233,16 +246,22 @@ func (s *PluginsStore) stashParams(id string) {
 }
 
 func (s *PluginsStore) restoreParams(plugin *Plugin) {
-	if draft, ok := s.paramsDrafts[plugin.ID]; ok {
+	if draft, ok := s.paramsDrafts[plugin.ID]; ok && draft.content != draft.saved {
 		s.ParamsDraft, s.SavedParams, s.ParamsError = draft.content, draft.saved, draft.err
 		return
 	}
+	delete(s.paramsDrafts, plugin.ID)
 	value := PrettyPluginParams(plugin.ParamsJSON)
 	s.ParamsDraft, s.SavedParams, s.ParamsError = value, value, ""
 }
 
 func (s *PluginsStore) clearEditor() {
-	s.SelectedFilePath, s.editorPluginID, s.EditorContent, s.SavedEditor, s.EditorError = "", "", "", "", ""
+	s.displayFile("", "", pluginDraft{})
+}
+
+func (s *PluginsStore) displayFile(id, path string, draft pluginDraft) {
+	s.editorPluginID, s.SelectedFilePath = id, path
+	s.EditorContent, s.SavedEditor, s.EditorError = draft.content, draft.saved, draft.err
 }
 
 func runPlugin[T any](s *PluginsStore, job string, work func() (T, error), done func(T, error)) {
@@ -373,19 +392,15 @@ func (s *PluginsStore) loadFile(id, path string, force bool, done func(error)) {
 	key := pluginDraftKey(id, path)
 	if draft, ok := s.editorDrafts[key]; ok && !force {
 		if s.SelectedPluginID == id {
-			s.editorPluginID, s.SelectedFilePath = id, path
-			s.EditorContent, s.SavedEditor, s.EditorError = draft.content, draft.saved, draft.err
+			s.displayFile(id, path, draft)
 		}
 		done(nil)
 		return
 	}
-	runPlugin(s, "file", func() (*PluginFile, error) { return s.backend.ReadPluginFile(id, path) }, func(value *PluginFile, err error) {
+	runPlugin(s, "file", func() (*PluginFile, error) { return readPluginFile(s.backend, id, path) }, func(value *PluginFile, err error) {
 		if sequence != s.fileSequence || s.SelectedPluginID != id || s.selectedFiles[id] != path {
 			done(nil)
 			return
-		}
-		if err == nil && value == nil {
-			err = errors.New("read plugin file returned no content")
 		}
 		if err != nil {
 			done(err)
@@ -403,10 +418,35 @@ func (s *PluginsStore) loadFile(id, path string, force bool, done func(error)) {
 			s.stashEditor()
 		}
 		delete(s.editorDrafts, key)
-		s.editorPluginID, s.SelectedFilePath = id, value.Path
-		s.EditorContent, s.SavedEditor, s.EditorError = value.Content, value.Content, ""
+		s.displayFile(id, value.Path, pluginDraft{content: value.Content, saved: value.Content})
 		done(nil)
 	})
+}
+
+func readPluginFile(backend PluginBackend, id, path string) (*PluginFile, error) {
+	file, err := backend.ReadPluginFile(id, path)
+	if err != nil {
+		return nil, err
+	}
+	if file == nil {
+		return nil, errors.New("read plugin file returned no content")
+	}
+	return file, nil
+}
+
+func pluginFiles(values []string, preferred string) ([]string, string) {
+	files := slices.Clone(values)
+	slices.Sort(files)
+	switch {
+	case slices.Contains(files, preferred):
+		return files, preferred
+	case slices.Contains(files, "main.py"):
+		return files, "main.py"
+	case len(files) > 0:
+		return files, files[0]
+	default:
+		return files, ""
+	}
 }
 
 func (s *PluginsStore) loadFiles(id string, reloadClean bool, done func(error)) {
@@ -431,20 +471,9 @@ func (s *PluginsStore) loadFiles(id string, reloadClean bool, done func(error)) 
 			done(err)
 			return
 		}
-		files := slices.Clone(values)
-		slices.Sort(files)
+		files, path := pluginFiles(values, s.selectedFiles[id])
 		s.Files = files
-		path := s.selectedFiles[id]
-		if !slices.Contains(files, path) {
-			path = ""
-			switch {
-			case slices.Contains(files, "main.py"):
-				path = "main.py"
-			case len(files) > 0:
-				path = files[0]
-			}
-			s.selectedFiles[id] = path
-		}
+		s.selectedFiles[id] = path
 		if path == "" {
 			s.clearEditor()
 			done(nil)
@@ -458,40 +487,88 @@ func (s *PluginsStore) loadFiles(id string, reloadClean bool, done func(error)) 
 	})
 }
 
+// Read the workspace in one job so switching plugins never publishes an
+// empty editor between the previous document and the new one.
 func (s *PluginsStore) loadWorkspace(id string, done func(error)) {
-	if id == "" {
-		done(nil)
-		return
+	type workspace struct {
+		plugin *Plugin
+		files  []string
+		path   string
+		file   *PluginFile
 	}
-	s.LoadingWorkspace = true
-	var firstErr error
-	s.loadPlugin(id, func(err error) {
-		firstErr = err
-		s.loadFiles(id, false, func(err error) {
-			if s.SelectedPluginID == id {
-				s.LoadingWorkspace = false
-			}
-			if firstErr == nil {
-				firstErr = err
-			}
-			done(firstErr)
-		})
+	s.workspaceSequence++
+	sequence, prior := s.workspaceSequence, s.plugin(id)
+	s.pendingPluginID, s.LoadingWorkspace = id, true
+	backend, preferred := s.backend, s.selectedFiles[id]
+	_, drafted := s.editorDrafts[pluginDraftKey(id, preferred)]
+	runPlugin(s, "workspace", func() (workspace, error) {
+		plugin, err := backend.GetPlugin(id)
+		if err != nil {
+			return workspace{}, err
+		}
+		values, err := backend.ListPluginFiles(id)
+		if err != nil {
+			return workspace{}, err
+		}
+		files, path := pluginFiles(values, preferred)
+		result := workspace{plugin: plugin, files: files, path: path}
+		if path != "" && (path != preferred || !drafted) {
+			result.file, err = readPluginFile(backend, id, path)
+		}
+		return result, err
+	}, func(next workspace, err error) {
+		if sequence != s.workspaceSequence {
+			done(nil)
+			return
+		}
+		s.pendingPluginID, s.LoadingWorkspace = "", false
+		plugin := s.plugin(id)
+		if plugin == nil || next.plugin == nil {
+			done(err)
+			return
+		}
+		// Keep a newer registry or mutation result that arrived during I/O.
+		if plugin == prior {
+			plugin = s.upsert(next.plugin)
+		}
+		s.stashEditor()
+		if id != s.SelectedPluginID {
+			s.stashParams(s.SelectedPluginID)
+			s.pluginSequence++
+			s.filesSequence++
+			s.fileSequence++
+			s.SelectedPluginID = id
+			s.restoreParams(plugin)
+		} else if !s.ParamsDirty() {
+			s.restoreParams(plugin)
+		}
+		s.Files, s.selectedFiles[id] = next.files, next.path
+		// A save can finish during navigation. Take the latest draft on the
+		// main thread, including its updated saved text and any error.
+		if draft, ok := s.editorDrafts[pluginDraftKey(id, next.path)]; ok {
+			s.displayFile(id, next.path, draft)
+		} else if next.file != nil {
+			s.displayFile(id, next.file.Path, pluginDraft{content: next.file.Content, saved: next.file.Content})
+		} else {
+			s.clearEditor()
+		}
+		done(err)
 	})
 }
 
 // SelectPlugin shows a plugin, keeping the drafts of the last one.
 func (s *PluginsStore) SelectPlugin(id string, done func(error)) {
-	if id == "" || id == s.SelectedPluginID {
+	if id == "" || id == s.HighlightedPluginID() {
 		done(nil)
 		return
 	}
-	s.stashEditor()
-	s.stashParams(s.SelectedPluginID)
-	s.SelectedPluginID = id
-	s.Files = nil
-	s.clearEditor()
-	if plugin := s.plugin(id); plugin != nil {
-		s.restoreParams(plugin)
+	if id == s.SelectedPluginID && s.SelectedFilePath != "" {
+		// Returning to the visible plugin cancels an unfinished switch.
+		s.workspaceSequence++
+		s.pendingPluginID, s.LoadingWorkspace = "", false
+		s.publish()
+		done(nil)
+		return
 	}
 	s.loadWorkspace(id, done)
 }

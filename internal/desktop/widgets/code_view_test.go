@@ -305,6 +305,28 @@ func TestCodeViewFollowsUndoRedoAndAppearanceWithoutReloadingText(t *testing.T) 
 	}
 }
 
+func TestReplaceDocumentSeparatesIdenticalEditableBuffers(t *testing.T) {
+	view := NewCodeView("python", false)
+	tt := codeViewTester(t, view)
+	tt.Type("draft")
+	view.State().Select(0, 3)
+	if !view.State().Buffer.CanUndo() {
+		t.Fatal("the first document has no edit to undo")
+	}
+	var edits []string
+	view.OnChange = func(text string) { edits = append(edits, text) }
+	view.ReplaceDocument("draft")
+	tt.Frame()
+	if view.State().Buffer.CanUndo() || view.State().SelectedText() != "" || view.State().Buffer.Language() == nil {
+		t.Fatal("the new document inherited editor history or lost its language")
+	}
+	tt.Type("x")
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if strings.Join(edits, ",") != "xdraft,draft" {
+		t.Fatalf("unexpected edits on the new document: %q", edits)
+	}
+}
+
 func TestCodeViewCompletionAndStream(t *testing.T) {
 	v := NewCodeView("python", false)
 	tt := codeViewTester(t, v)

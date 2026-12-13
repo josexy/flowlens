@@ -199,7 +199,7 @@ func (v *View) pluginRow(theme nui.Theme, id string) {
 		}
 		return &store.Plugin{}
 	})
-	selected := func() bool { plugins.Observe(); return plugins.SelectedPluginID == id }
+	selected := func() bool { return plugins.HighlightedPluginID() == id }
 	name := func() string { return plugin.Get().Name }
 	row := ui.ButtonBase().Role(ui.RoleGroup).Style(s.Width(s.Fill), s.MinHeight(pluginRowHeight), s.Justify(s.Start), s.Align(s.Center), s.Gap(6), s.Padding(5, 6, 5, 4), s.BorderWidth(0, 0, 0, 3), s.Dynamic(func() s.Attr {
 		t := theme.Get()
@@ -295,7 +295,9 @@ func (v *View) declareShortcut() {
 	plugins := v.Data.Plugins
 	v.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.AppSave,
-		When:      func() bool { return (v.detailTab.Peek() == "params" && plugins.ParamsDirty()) || plugins.EditorDirty() },
+		When: func() bool {
+			return !plugins.LoadingWorkspace && ((v.detailTab.Peek() == "params" && plugins.ParamsDirty()) || plugins.EditorDirty())
+		},
 		Run: func() {
 			if v.detailTab.Peek() == "params" && plugins.ParamsDirty() {
 				v.saveParams()
@@ -356,46 +358,39 @@ func (v *View) Content(theme nui.Theme) {
 	plugins := v.Data.Plugins
 	ui.Watch(plugins.Observe, func(_, _ uint64) { plugins.Initialize() })
 	v.declareShortcut()
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
-		ui.DynamicOn(func() string {
-			if p := plugins.SelectedPlugin(); p != nil {
-				return p.ID
-			}
-			return ""
-		}, func(id string) {
-			if id == "" {
-				widgets.EmptyState(theme, func() nui.EmptyOptions {
-					return nui.EmptyOptions{Icon: lucide.FileCode(), Title: locales.PythonPluginsEmpty(), Description: locales.PythonPluginsEmptyHint()}
-				})
-				return
-			}
+	loading := func() bool { plugins.Observe(); return plugins.LoadingWorkspace }
+	ui.Column().Disabled(loading).DimDisabled(false).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+		ui.Show(func() bool { return plugins.SelectedPlugin() != nil }, func() {
 			read := func() *store.Plugin {
-				if p := plugins.SelectedPlugin(); p != nil && p.ID == id {
+				if p := plugins.SelectedPlugin(); p != nil {
 					return p
 				}
-				return &store.Plugin{ID: id}
+				return &store.Plugin{}
 			}
-			v.header(theme, id, read)
+			v.header(theme, read)
 			ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
 				v.filesPane(theme)
 				ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-					v.editorPane(theme, id)
-					v.detailPane(theme, id, read)
+					v.editorPane(theme)
+					v.detailPane(theme, read)
 				})
 			})
 			v.statusBar(theme, read)
+		}, func() {
+			widgets.EmptyState(theme, func() nui.EmptyOptions {
+				return nui.EmptyOptions{Icon: lucide.FileCode(), Title: locales.PythonPluginsEmpty(), Description: locales.PythonPluginsEmptyHint()}
+			})
 		})
 	})
 	v.dialogs(theme)
 }
 
-func (v *View) header(theme nui.Theme, id string, read func() *store.Plugin) {
+func (v *View) header(theme nui.Theme, read func() *store.Plugin) {
 	plugins := v.Data.Plugins
 	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(6), s.Padding(5, 8), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
 		pluginTitle(theme, read, plugins.EditorDirty)
 		save := nui.Button(theme, locales.CommonSave, func() nui.ButtonOptions {
-			plugins.Observe()
-			saving := plugins.IsMutating("file:save:" + id + ":" + plugins.SelectedFilePath)
+			saving := plugins.IsMutating("file:save:" + read().ID + ":" + plugins.SelectedFilePath)
 			return nui.ButtonOptions{Size: nui.SM, Leading: lucide.Save(), Disabled: !plugins.EditorDirty(), Loading: saving}
 		}).DimDisabled(false).Style(s.Opacity(func() float32 {
 			if plugins.EditorDirty() {
@@ -411,15 +406,15 @@ func (v *View) header(theme nui.Theme, id string, read func() *store.Plugin) {
 			return nui.TooltipOptions{Kbds: kbds}
 		})
 		validate := nui.Button(theme, locales.PythonPluginsValidate, func() nui.ButtonOptions {
-			return nui.ButtonOptions{Size: nui.SM, Variant: nui.Outline, Color: nui.Neutral, Leading: lucide.CircleCheckBig(), Loading: plugins.IsMutating("plugin:validate:" + id)}
+			return nui.ButtonOptions{Size: nui.SM, Variant: nui.Outline, Color: nui.Neutral, Leading: lucide.CircleCheckBig(), Loading: plugins.IsMutating("plugin:validate:" + read().ID)}
 		}).OnClick(v.validate)
 		nui.Tooltip(theme, validate, locales.PythonPluginsValidateHint, nui.TooltipOptions{})
 		reload := nui.Button(theme, "", func() nui.ButtonOptions {
-			return nui.ButtonOptions{Size: nui.SM, Variant: nui.Ghost, Color: nui.Neutral, Square: true, Leading: lucide.RefreshCw(), AccessibleLabel: locales.PythonPluginsReload(), Loading: plugins.IsMutating("plugin:reload:" + id)}
+			return nui.ButtonOptions{Size: nui.SM, Variant: nui.Ghost, Color: nui.Neutral, Square: true, Leading: lucide.RefreshCw(), AccessibleLabel: locales.PythonPluginsReload(), Loading: plugins.IsMutating("plugin:reload:" + read().ID)}
 		}).OnClick(v.reload)
 		nui.Tooltip(theme, reload, locales.PythonPluginsReloadHint, nui.TooltipOptions{})
 		action(theme, lucide.Pencil(), locales.PythonPluginsRenamePlugin, nui.Neutral, nui.Ghost, nil, func() { p := read(); v.metadata.show(p.ID, p.Name, p.Description) })
-		action(theme, lucide.Trash(), locales.PythonPluginsDeletePlugin, nui.Error, nui.Ghost, nil, func() { v.deleting.plugin.show(id, read().Name) })
+		action(theme, lucide.Trash(), locales.PythonPluginsDeletePlugin, nui.Error, nui.Ghost, nil, func() { p := read(); v.deleting.plugin.show(p.ID, p.Name) })
 	})
 }
 

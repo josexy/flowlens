@@ -95,24 +95,31 @@ func (v *CodeView) applyLanguage() {
 
 // SetText replaces the text, without an undo step and without OnChange.
 func (v *CodeView) SetText(text string) {
+	if v.state.ReadOnly {
+		// Reset keeps the buffer's version log, including old complete texts.
+		// A read-only replacement has no edits to preserve.
+		v.ReplaceDocument(text)
+		return
+	}
 	// An echoed edit must not discard selection or undo history.
-	if !v.state.ReadOnly && v.state.Buffer.Len() == len(text) && v.Text() == text {
+	if v.state.Buffer.Len() == len(text) && v.Text() == text {
 		return
 	}
 	v.large = RequiresPlainText(text)
-	if v.state.ReadOnly {
-		// Reset keeps the buffer's version log, including old complete texts.
-		// A read-only replacement has no edits to preserve. Synchronize State
-		// now as well, so a hidden editor releases its previous buffer/layout.
-		v.state.Buffer = editor.NewBuffer(text)
-	} else {
-		v.state.Buffer.Reset(text)
-	}
+	v.state.Buffer.Reset(text)
 	v.version = v.state.Buffer.Version()
 	v.applyLanguage()
-	if v.state.ReadOnly {
-		v.state.Select(0, 0)
-	}
+	v.state.Refresh()
+}
+
+// ReplaceDocument keeps the editor mounted but starts a new buffer, even
+// when two documents have identical text. Selection and undo belong to it.
+func (v *CodeView) ReplaceDocument(text string) {
+	v.large = RequiresPlainText(text)
+	v.state.Buffer = editor.NewBuffer(text)
+	v.version = v.state.Buffer.Version()
+	v.applyLanguage()
+	v.state.Select(0, 0)
 	v.state.Refresh()
 }
 
