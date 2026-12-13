@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	stdruntime "runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/josexy/flowlens/internal/desktop/runtime"
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
@@ -18,6 +20,28 @@ func setup() (*runtime.Dispatcher, *runtime.Jobs, *runtimetest.Window) {
 	window := &runtimetest.Window{}
 	dispatcher.SetMain(window)
 	return dispatcher, runtime.NewJobs(dispatcher), window
+}
+
+func TestCancelReleasesPostedResultBeforeDispatch(t *testing.T) {
+	_, jobs, window := setup()
+	defer jobs.Close()
+	type payload [1 << 20]byte
+	var ref weak.Pointer[payload]
+	runtime.Run(jobs, "body", func(context.Context) (*payload, error) {
+		data := new(payload)
+		ref = weak.Make(data)
+		return data, nil
+	}, func(data *payload, err error) {
+		t.Fatalf("delivered canceled result %p, %v", data, err)
+	})
+	jobs.Wait()
+	jobs.Cancel("body")
+	stdruntime.GC()
+	stdruntime.GC()
+	if ref.Value() != nil {
+		t.Fatal("dispatcher retained the canceled result")
+	}
+	window.Drain()
 }
 
 func TestPostRunsInOrderOnTheMainWindow(t *testing.T) {

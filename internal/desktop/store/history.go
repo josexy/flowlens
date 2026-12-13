@@ -37,7 +37,7 @@ type HistoryBackend interface {
 	// published summary records are immutable.
 	ListHistoryEntries(ctx context.Context, key string) ([]*logic.TrafficEntry, error)
 	GetHistoryEntry(ctx context.Context, key string, id uint64) (*proxyservice.TrafficEntry, error)
-	GetHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error)
+	InspectHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error)
 	GetHistoryDetail(ctx context.Context, key string, id uint64) (historyservice.HistoryDetail, error)
 	DeleteHistory(key string) error
 	RenameHistory(ctx context.Context, key, alias string) (*proxyservice.HistoryMetadata, error)
@@ -159,6 +159,7 @@ func (t *HistoryTraffic) SetShowDetailPanel(show bool) {
 	defer t.detailChanges.publish()
 	t.ShowDetailPanel = show
 	if !show {
+		t.rt.releaseTrafficMemory(0, t.BodyView)
 		t.clearBody()
 		return
 	}
@@ -214,7 +215,7 @@ func (t *HistoryTraffic) RequestBody() {
 	defer t.detailChanges.publish()
 	token, key, id := t.bodyToken, t.Key, t.Selected.ID
 	runtime.Run(t.rt.Jobs, jobHistoryBody, func(ctx context.Context) (*proxyservice.TrafficBodyView, error) {
-		return t.backend.GetHistoryBody(ctx, key, id)
+		return t.backend.InspectHistoryBody(ctx, key, id)
 	}, func(body *proxyservice.TrafficBodyView, err error) {
 		if token != t.bodyToken {
 			return
@@ -264,6 +265,7 @@ func (t *HistoryTraffic) Load(key string, entries []*logic.TrafficEntry) {
 
 // Reset empties the store.
 func (t *HistoryTraffic) Reset() {
+	t.rt.releaseTrafficMemory(len(t.Entries), t.BodyView)
 	t.sourceEpoch++
 	defer t.counts.publish()
 	defer t.focus.publish()
@@ -425,7 +427,10 @@ func (s *HistoryStore) Select(key string) {
 		// Decoded identities can differ from the file's index keys. Validate
 		// once, before publication; never retain a second identity index.
 		seen := make(map[uint64]struct{}, len(entries))
-		for _, entry := range entries {
+		for i, entry := range entries {
+			if i%1024 == 0 && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			if entry == nil {
 				continue
 			}

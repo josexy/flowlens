@@ -907,6 +907,12 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 		}
 		resp, err := invoker.Invoke(req)
 		if err != nil {
+			// A canceled HTTP/1 ticket may return before a transport takes
+			// ownership. Close the capture wrapper even in that case. Its
+			// Close is idempotent if the transport also closes the upload.
+			if exchange != nil && req.Body != nil && req.Body != http.NoBody {
+				_ = req.Body.Close()
+			}
 			if resp == nil && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
 				err = fmt.Errorf("upstream connection closed before response headers were received: %w", err)
 			}
@@ -1216,6 +1222,9 @@ func (s *ProxyService) newCapturedWebSocketMessage(
 	}
 	if threshold := s.getCacheThreshold(); threshold > 0 && int64(len(payload)) > threshold {
 		if spooled, err := s.spoolWebSocketPayload(trafficID, wsMsgs, payload); err == nil {
+			if message.MsgType != "binary" {
+				spooled.preview = messagePreview(payload)
+			}
 			message.spooled = spooled
 			return message
 		} else if !errors.Is(err, errWebSocketSpoolUnavailable) {
@@ -1354,7 +1363,7 @@ func (s *ProxyService) appendCapturedWebSocketMessage(trafficID uint64, wsMsgs *
 		TrafficID:    trafficID,
 		Kind:         TrafficLiveUpdateWebSocketMessage,
 		MessageIndex: &messageIndex,
-		Message:      materializedWebSocketMessage(msg),
+		Message:      s.previewMessage(trafficID, s.captureGeneration, messageIndex, msg),
 	})
 }
 
@@ -1558,6 +1567,9 @@ func (s *ProxyService) emitTrafficPatch(entry *TrafficEntry, patch TrafficEntryP
 // copy.
 func (s *ProxyService) capturedSSEChunkPublisher(entry *TrafficEntry) func(offset int64, data []byte) {
 	return func(offset int64, data []byte) {
+		if s.liveTrafficDetailID.Load() != entry.ID {
+			return
+		}
 		chunkOffset := offset
 		s.emitCapturedTrafficLiveUpdate(entry, TrafficLiveUpdate{
 			TrafficID: entry.ID,
@@ -2087,9 +2099,21 @@ func (s *ProxyService) getTrafficBodyViewInner(id uint64) (trafficBodyViewInner,
 // GetTrafficBodyView returns the bodies and WebSocket messages of an entry of
 // the current capture, in memory or spilled.
 func (s *ProxyService) GetTrafficBodyView(id uint64) (*TrafficBodyView, error) {
+	return s.readTrafficBodyView(context.Background(), id, false)
+}
+
+// InspectTrafficBody reads a cancelable snapshot with deferred WebSocket data.
+func (s *ProxyService) InspectTrafficBody(ctx context.Context, id uint64) (*TrafficBodyView, error) {
+	return s.readTrafficBodyView(ctx, id, true)
+}
+
+func (s *ProxyService) readTrafficBodyView(ctx context.Context, id uint64, preview bool) (*TrafficBodyView, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ref, ok := s.resolveCaptureEntry(id)
 	if ok && ref.entry != nil {
-		view, err := s.memoryTrafficBodyView(id)
+		view, err := s.memoryTrafficBodyView(ctx, ref.entry, preview)
 		if !ref.movedToSpill() {
 			return view, err
 		}
@@ -2099,11 +2123,20 @@ func (s *ProxyService) GetTrafficBodyView(id uint64) (*TrafficBodyView, error) {
 	if !ok || ref.spill == nil {
 		return nil, fmt.Errorf("traffic entry %d not found", id)
 	}
+	if preview {
+		reader, err := ref.spill.BodyReader(id)
+		if err != nil {
+			return nil, err
+		}
+		return DecodeTrafficPreview(ctx, reader, hbinVersionCurrent, func(ctx context.Context, index int) (string, error) {
+			return ref.spill.message(ctx, id, index)
+		})
+	}
 	return ref.spill.Body(id)
 }
 
-func (s *ProxyService) memoryTrafficBodyView(id uint64) (*TrafficBodyView, error) {
-	bvi, err := s.getTrafficBodyViewInner(id)
+func (s *ProxyService) memoryTrafficBodyView(ctx context.Context, entry *TrafficEntry, preview bool) (*TrafficBodyView, error) {
+	bvi, err := s.getTrafficBodyViewInner(entry.ID)
 	defer func() {
 		bvi.closeReqBodyReaderSafely()
 		bvi.closeRspBodyReaderSafely()
@@ -2111,7 +2144,15 @@ func (s *ProxyService) memoryTrafficBodyView(id uint64) (*TrafficBodyView, error
 	if err != nil {
 		return nil, err
 	}
-	return convertToTrafficBodyView(&bvi)
+	if preview {
+		for i, msg := range bvi.WebSocketMessages {
+			bvi.WebSocketMessages[i] = s.previewMessage(entry.ID, entry.captureGeneration, i, msg)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return convertBodyView(ctx, &bvi)
 }
 
 // isBinaryContentType returns true for non-text content types that are shown as binary

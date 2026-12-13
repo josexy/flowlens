@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
+	"github.com/josexy/flowlens/internal/desktop/runtime"
 	desktoptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
@@ -55,19 +56,24 @@ func NewMessageStream(deps Dependencies) *MessageStream {
 func (m *MessageStream) SetMessages(messages []logic.WebSocketDisplayMessage) {
 	m.source = messages
 	m.applyFilter()
-	if m.active != nil && !slices.ContainsFunc(messages, func(message logic.WebSocketDisplayMessage) bool { return message == *m.active }) {
+	if m.active != nil && !slices.ContainsFunc(messages, func(message logic.WebSocketDisplayMessage) bool {
+		return message == *m.active || message.Payload != nil && message.ID == m.active.ID
+	}) {
 		m.closeDetail()
 	}
 }
 
 func (m *MessageStream) closeDetail() {
+	if m.deps.Runtime.Jobs != nil {
+		m.deps.Runtime.Jobs.Cancel(m.payloadJob())
+	}
 	if m.open.Peek() {
 		m.open.Set(false)
 	}
-	m.active = nil
-	if m.view.Text() != "" {
+	if m.active != nil && m.active.MsgType != "binary" {
 		m.view = widgets.NewCodeView("plaintext", true)
 	}
+	m.active = nil
 	if m.hex.source != nil {
 		m.hex = NewHexView(m.deps)
 		m.hex.SelectionFilename = "websocket-selection.bin"
@@ -114,6 +120,7 @@ func (m *MessageStream) filterButton(theme nui.Theme) {
 
 // Build shows the stream. truncated tells that older messages were dropped.
 func (m *MessageStream) Build(theme nui.Theme, truncated func() bool) {
+	ui.OnCleanup(m.closeDetail)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
 		widgets.PaneToolbar(nil, func() {
 			filter := ui.NewMemo(func() string { m.changed.Get(); return m.filter })
@@ -165,10 +172,35 @@ func directionIcon(direction string) *ui.SVG {
 	return lucide.ArrowUp()
 }
 
+func (m *MessageStream) payloadJob() string { return fmt.Sprintf("inspect:message:%p", m) }
+
 func (m *MessageStream) open_(message logic.WebSocketDisplayMessage) {
 	if m.open.Peek() {
 		return
 	}
+	if message.Payload != nil {
+		runtime.Run(m.deps.Runtime.Jobs, m.payloadJob(), message.Payload.Read, func(data string, err error) {
+			if err != nil {
+				m.deps.Notifier.Error(locales.DetailBodyUnavailable())
+				return
+			}
+			if !slices.ContainsFunc(m.source, func(row logic.WebSocketDisplayMessage) bool {
+				return row.ID == message.ID && row.Payload == message.Payload
+			}) {
+				return
+			}
+			message.Data = data
+			m.showMessage(message)
+		})
+		return
+	}
+	if m.deps.Runtime.Jobs != nil {
+		m.deps.Runtime.Jobs.Cancel(m.payloadJob())
+	}
+	m.showMessage(message)
+}
+
+func (m *MessageStream) showMessage(message logic.WebSocketDisplayMessage) {
 	active := message
 	m.active = &active
 	if active.MsgType != "binary" {

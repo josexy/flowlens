@@ -507,7 +507,8 @@ func addSettledEntries(t *testing.T, svc *ProxyService, count int) []uint64 {
 }
 
 func spillAll(svc *ProxyService) {
-	for svc.spillCaptureBatch() {
+	var pass spillPass
+	for svc.spillCaptureBatch(&pass) {
 	}
 }
 
@@ -673,6 +674,48 @@ func captureSpillCandidates(t *testing.T, svc *ProxyService) (httpID, wsID uint6
 		newTestCaptureFrame(mitmproxy.Receive, 2, []byte(strings.Repeat("\x01\x02", 16<<10))),
 	)
 	return httpID, wsID
+}
+
+func TestUnreadableWebSocketDoesNotBlockLaterSpillBatches(t *testing.T) {
+	svc := newSpillTestService(t)
+	_, id := captureSpillCandidates(t, svc)
+	view, err := svc.InspectTrafficBody(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := view.WebSocketMessages[1]
+	if msg.Payload == nil || len(msg.Data) != 0 {
+		t.Fatal("expected a deferred binary payload")
+	}
+	path := filepath.Join(svc.bodyCache.SessionDir(), fmt.Sprintf("%d_ws.body", id))
+	if err := os.Rename(path, path+".paused"); err != nil {
+		t.Fatal(err)
+	}
+	addSettledEntries(t, svc, captureMemoryWindow+2*captureSpillBatch)
+	spillAll(svc)
+	requireConsistentCapture(t, svc)
+	if !svc.trafficEntries.Contains(id) || svc.trafficEntries.Len() != captureMemoryWindow+1 {
+		t.Fatalf("live entries with one unreadable source = %d", svc.trafficEntries.Len())
+	}
+	if err := os.Rename(path+".paused", path); err != nil {
+		t.Fatal(err)
+	}
+	spillAll(svc)
+	requireConsistentCapture(t, svc)
+	if !svc.captureSpillStore().Has(id) || svc.trafficEntries.Len() != captureMemoryWindow {
+		t.Fatal("retry did not move the repaired source")
+	}
+	// A preview made before the spill still opens the correct message.
+	got, err := msg.Payload.Read(t.Context())
+	if err != nil || got != strings.Repeat("\x01\x02", 16<<10) {
+		t.Fatalf("read after spill returned %d bytes, %v", len(got), err)
+	}
+	if err := svc.ClearTraffic(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := msg.Payload.Read(t.Context()); err == nil {
+		t.Fatal("old payload remained readable after clearing capture")
+	}
 }
 
 type spillActionResults struct {

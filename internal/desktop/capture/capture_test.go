@@ -76,6 +76,9 @@ func (f *fakeBackend) DeleteTraffic(ids []uint64) {
 	f.deleted = append(f.deleted, ids...)
 }
 func (f *fakeBackend) SetLiveTrafficDetail(uint64) {}
+func (f *fakeBackend) InspectTrafficBody(ctx context.Context, id uint64) (*proxyservice.TrafficBodyView, error) {
+	return f.GetTrafficBodyView(id)
+}
 func (f *fakeBackend) GetTrafficBodyView(id uint64) (*proxyservice.TrafficBodyView, error) {
 	f.mu.Lock()
 	if read := f.readBody; read != nil {
@@ -1757,7 +1760,7 @@ func (b *fakeHistoryBackend) GetHistoryEntry(ctx context.Context, key string, id
 	detail, err := b.GetHistoryDetail(ctx, key, id)
 	return detail.Entry, err
 }
-func (b *fakeHistoryBackend) GetHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error) {
+func (b *fakeHistoryBackend) InspectHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error) {
 	detail, err := b.GetHistoryDetail(ctx, key, id)
 	return detail.Body, err
 }

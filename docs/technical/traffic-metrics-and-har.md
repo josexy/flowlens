@@ -109,7 +109,7 @@ For HBIN v1-v3 list reads, the shared decoder skips the encoded payloads of none
 
 ## Capture Memory
 
-A live capture session retains in memory only its newest `5,000` settled entries plus exchanges still in progress (HTTP exchanges until response completion/failure, captured bodies until fully read/closed, WebSocket entries until connection close, and process lookups until final). These entries back the live UI table.
+A live capture targets a window of the newest `5,000` entries. Older exchanges remain in memory while an HTTP exchange, body producer, WebSocket connection or process lookup is still active. If an upload fails before forwarding starts, the interceptor closes its capture reader so the decoder exits and the producer releases its hold.
 
 Older settled entries spill to disk in batches of up to `256`:
 
@@ -117,5 +117,6 @@ Older settled entries spill to disk in batches of up to `256`:
 - **Transparency:** Status-bar totals, saved histories, capture-wide exports, and per-entry actions (details, resend, edit, copy, export, delete) seamlessly include spilled entries.
 - **Location:** Spill segments are stored as `spill-NNNN.hbin` files inside the session body-cache directory (`cache/<session-uuid>/`), rolling to a new segment at `1 GiB`.
 - **Encoding:** Spilled entries use the HBIN v3 entry layout (header followed by a `zstd` body record containing both bodies and WebSocket messages) tracked by a ~`24`-byte in-memory index entry. Deleting a spilled entry zeroes its bytes on disk.
-- **Large WebSocket payloads:** Any captured WebSocket message exceeding the body-cache threshold writes immediately to `<id>_ws.body` in the session cache directory, keeping only metadata in memory.
+- A source read failure during encoding leaves that record in memory for retry in five seconds. Later readable entries can still spill. A destination write failure pauses the spiller with exponential backoff from one to 30 seconds. Both failures are logged.
+- WebSocket payloads above the body-cache threshold go to `<id>_ws.body` when the cache is available. The list keeps metadata and up to 256 bytes of text plus an ellipsis. Opening a message resolves its complete bytes even if the entry has since moved to a spill segment. HBIN writers and full action reads use the original data. No preview or reader is persisted.
 - **Lifetime:** Deleting an entry removes its cached data; clearing capture removes all session data. Failed cache-file removals remain tracked for subsequent cleanup attempts, including when an open handle prevents deletion on Windows. The entire session body-cache directory is deleted when restarting capture (after Save or Discard), after a clean shutdown save succeeds, and on the next launch following a crash or failed final save. If the body cache directory is unavailable, capture keeps all entries in memory.

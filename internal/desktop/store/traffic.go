@@ -25,6 +25,10 @@ const (
 	statisticsDebounceInterval = 300 * time.Millisecond
 	trafficPatchBufferPerEntry = 16
 
+	jobTrafficBody      = "traffic:inspection"
+	maxPendingLive      = 512
+	maxPendingLiveBytes = 4 << 20
+
 	jobTrafficInitial    = "traffic:initial"
 	jobTrafficRecover    = "traffic:recover"
 	jobTrafficStatistics = "traffic:statistics"
@@ -38,6 +42,7 @@ type TrafficBackend interface {
 	ClearTraffic() error
 	DeleteTraffic(ids []uint64)
 	SetLiveTrafficDetail(id uint64)
+	InspectTrafficBody(ctx context.Context, id uint64) (*proxyservice.TrafficBodyView, error)
 	GetTrafficBodyView(id uint64) (*proxyservice.TrafficBodyView, error)
 }
 
@@ -144,29 +149,30 @@ type TrafficStore struct {
 	resyncInFlight  bool
 
 	loadedBodyEntry uint64
-	bodyToken       uint64
+	bodyWanted      bool
+	bodyRead        chan struct{}
 	bodySequence    uint64
 	deleteSequence  uint64
 	terminalRefresh logic.TerminalBodyRefreshQueue
 	stopStats       func()
 
-	pendingLive     []proxyservice.TrafficLiveUpdate
-	stopLive        func()
-	liveCursorEntry uint64
-	liveSSEOffset   int64
-	liveSSEDecoder  *utf8StreamDecoder
-	liveSSEBody     *strings.Builder // the published live SSE body, appended per chunk
-	liveSSEReady    bool
-	liveWSCount     int
-	liveRecovering  bool
-	liveReady       bool
-	desiredLive     uint64
-	appliedLive     uint64
+	pendingLive      []proxyservice.TrafficLiveUpdate
+	stopLive         func()
+	liveCursorEntry  uint64
+	liveSSEOffset    int64
+	liveSSEDecoder   *utf8StreamDecoder
+	liveSSEBody      *strings.Builder // the published live SSE body, appended per chunk
+	liveSSEReady     bool
+	liveWSCount      int
+	pendingLiveBytes int
+	resnapshot       bool
+	liveReady        bool
+	desiredLive      uint64
+	appliedLive      uint64
 
-	watched      bool
-	watchEntry   uint64
-	watchPanel   bool
-	watchSurface bool
+	watched    bool
+	watchEntry uint64
+	watchPanel bool
 }
 
 // NewTrafficStore returns an empty store.
@@ -178,7 +184,7 @@ func NewTrafficStore(rt Runtime, backend TrafficBackend, router *EventRouter, cl
 		rt: rt, backend: backend, clock: clock, router: router,
 		Highlights: map[uint64]string{}, index: map[uint64]int{}, surfaceActive: true,
 		pausedEntries: newOrderedMap[*logic.TrafficEntry](), pending: newOrderedMap[*logic.TrafficEntry](),
-		liveSSEDecoder: &utf8StreamDecoder{},
+		liveSSEDecoder: &utf8StreamDecoder{}, bodyRead: make(chan struct{}, 1),
 	}
 	s.syncDetail()
 	return s
@@ -228,16 +234,14 @@ func (s *TrafficStore) SetSelectedCount(n int) {
 
 func (s *TrafficStore) entriesChanged() { s.EntriesVersion++; s.entries.publish() }
 
-// syncDetail reacts to a change of the selected entry, the detail panel, or
-// whether the capture is on screen.
+// syncDetail reacts to a change of the selected entry or the detail panel.
 func (s *TrafficStore) syncDetail() {
 	id := s.selectedID()
 	first := !s.watched
-	previousSurface := s.watchSurface
 	// Returning to the starting row still needs a fresh live subscription
 	// and snapshot because the stream was detached during navigation.
 	resuming := s.deferred
-	if !first && !resuming && id == s.watchEntry && s.ShowDetailPanel == s.watchPanel && s.surfaceActive == s.watchSurface {
+	if !first && !resuming && id == s.watchEntry && s.ShowDetailPanel == s.watchPanel {
 		return
 	}
 	s.deferred = false
@@ -247,29 +251,37 @@ func (s *TrafficStore) syncDetail() {
 		s.OnDetailReset()
 	}
 	defer s.detailChanges.publish()
-	s.watched, s.watchEntry, s.watchPanel, s.watchSurface = true, id, s.ShowDetailPanel, s.surfaceActive
-
-	canShowLive := logic.CapabilitiesOf(s.Selected).CanSubscribeLiveDetail
-	if id != 0 && s.ShowDetailPanel && s.surfaceActive && canShowLive {
-		s.setDesiredLive(id)
-	} else {
-		s.setDesiredLive(0)
-	}
-	if id == 0 {
-		s.terminalRefresh.Cancel()
+	opening := !s.watchPanel && s.ShowDetailPanel && id == s.watchEntry
+	s.watched, s.watchEntry, s.watchPanel = true, id, s.ShowDetailPanel
+	if opening {
 		return
 	}
-	if !canShowLive || !s.ShowDetailPanel {
+
+	// Reconcile the incoming tabs before requesting a new selection.
+	s.setDesiredLive(0)
+	s.terminalRefresh.Cancel()
+	s.resetBody()
+}
+
+// SetBodyDemand follows the active panes of a mounted live detail.
+func (s *TrafficStore) SetBodyDemand(want bool) {
+	want = want && s.inspecting() && logic.CapabilitiesOf(s.Selected).CanLoadBody
+	if s.bodyWanted == want {
+		return
+	}
+	defer s.detailChanges.publish()
+	if !want {
+		s.setDesiredLive(0)
 		s.terminalRefresh.Cancel()
 		s.resetBody()
+		if s.OnDetailReset != nil {
+			s.OnDetailReset()
+		}
 		return
 	}
-	if !s.surfaceActive {
-		s.terminalRefresh.Cancel()
-		return
-	}
-	s.terminalRefresh.Activate(id)
-	s.ensureBodyLoaded(!first && !previousSurface, nil)
+	s.bodyWanted = true
+	s.terminalRefresh.Activate(s.selectedID())
+	s.ensureBodyLoaded()
 }
 
 func (s *TrafficStore) setDesiredLive(id uint64) {
@@ -283,12 +295,18 @@ func (s *TrafficStore) setDesiredLive(id uint64) {
 
 // SetShowDetailPanel opens or closes the detail panel.
 func (s *TrafficStore) SetShowDetailPanel(show bool) {
+	if !show {
+		s.rt.releaseTrafficMemory(0, s.BodyView)
+	}
 	s.ShowDetailPanel = show
 	s.syncDetail()
 }
 
 func (s *TrafficStore) resetBody() {
-	s.bodyToken++
+	if s.rt.Jobs != nil {
+		s.rt.Jobs.Cancel(jobTrafficBody)
+	}
+	s.bodyWanted = false
 	if s.BodyView != nil {
 		s.setBodyView(nil)
 	}
@@ -320,12 +338,7 @@ func (s *TrafficStore) Select(entry *logic.TrafficEntry) {
 	}
 	s.Selected = entry
 	if entry == nil {
-		s.terminalRefresh.Cancel()
-		s.resetBody()
 		s.ShowDetailPanel = false
-	} else if previous != entry.ID {
-		s.terminalRefresh.Activate(entry.ID)
-		s.resetBody()
 	}
 	s.syncDetail()
 }
@@ -334,79 +347,67 @@ func (s *TrafficStore) inspecting() bool {
 	return s.ShowDetailPanel && s.surfaceActive && !s.deferred
 }
 
-func (s *TrafficStore) ensureBodyLoaded(force bool, finished func()) {
-	if finished == nil {
-		finished = func() {}
-	}
-	entry := s.Selected
-	if entry == nil || !s.inspecting() || !logic.CapabilitiesOf(entry).CanLoadBody {
-		finished()
+func (s *TrafficStore) ensureBodyLoaded() {
+	if !s.bodyWanted || !s.inspecting() || s.Selected == nil {
 		return
 	}
-	if !force && s.BodyView != nil && s.loadedBodyEntry == entry.ID {
-		finished()
+	if s.BodyViewLoading {
+		s.resnapshot = true
 		return
 	}
-	s.bodyToken++
-	token := s.bodyToken
 	s.BodyViewLoading = true
-	s.bodySequence++
-	key := fmt.Sprintf("traffic:body:%d", s.bodySequence)
-	entryID := entry.ID
-	runtime.Run(s.rt.Jobs, key, func(context.Context) (*proxyservice.TrafficBodyView, error) {
-		view, err := s.backend.GetTrafficBodyView(entryID)
-		if err == nil && view == nil {
-			err = fmt.Errorf("traffic body view %d was not returned", entryID)
+	s.resnapshot = false
+	id, backend, gate := s.selectedID(), s.backend, s.bodyRead
+	s.setDesiredLive(id)
+	runtime.Run(s.rt.Jobs, jobTrafficBody, func(ctx context.Context) (*proxyservice.TrafficBodyView, error) {
+		// A superseded disk read may still be unwinding. Only one worker
+		// can materialize a live selection at a time.
+		select {
+		case gate <- struct{}{}:
+			defer func() { <-gate }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		return view, err
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return backend.InspectTrafficBody(ctx, id)
 	}, func(view *proxyservice.TrafficBodyView, err error) {
-		defer finished()
-		s.finishBodyLoad(entryID, token, force, view, err)
-	})
-}
-
-func (s *TrafficStore) finishBodyLoad(entryID, token uint64, force bool, view *proxyservice.TrafficBodyView, err error) {
-	current := token == s.bodyToken
-	selected := s.selectedID() == entryID
-	switch {
-	case err != nil:
-		if current && selected {
-			if force && s.BodyView != nil && s.loadedBodyEntry == entryID {
-				s.initLiveCursors(entryID, s.BodyView)
-			} else {
-				if s.BodyView != nil {
-					s.setBodyView(nil)
-				}
-				s.loadedBodyEntry = 0
-			}
-			logger.G().Errorf("Failed to get traffic entry with body: %v", err)
+		if !s.inspecting() || !s.bodyWanted || s.selectedID() != id {
+			return
 		}
-	case current && s.inspecting() && selected:
-		s.setBodyView(view)
-		s.loadedBodyEntry = entryID
-		s.initLiveCursors(entryID, view)
-	}
-	if !current {
-		return
-	}
-	defer s.detailChanges.publish()
-	s.BodyViewLoading = false
-	if len(s.pendingLive) > 0 {
-		s.scheduleLiveFlush(0)
-	}
-	if s.terminalRefresh.CompleteLoad(entryID) && selected && s.inspecting() {
-		s.ensureBodyLoaded(true, nil)
-	}
+		defer s.detailChanges.publish()
+		s.BodyViewLoading = false
+		if err == nil && view == nil {
+			err = fmt.Errorf("traffic body view %d was not returned", id)
+		}
+		if err != nil {
+			// No valid offset is available after a failed read. Stop the
+			// subscription until explicit re-entry or a terminal patch.
+			s.setDesiredLive(0)
+			s.resetLiveReconciliation()
+			logger.G().Errorf("Failed to get traffic entry with body: %v", err)
+		} else {
+			s.setBodyView(view)
+			s.loadedBodyEntry = id
+			s.initLiveCursors(id, view)
+		}
+		if s.terminalRefresh.CompleteLoad(id) || s.resnapshot {
+			s.ensureBodyLoaded()
+		} else if len(s.pendingLive) > 0 {
+			s.scheduleLiveFlush(0)
+		}
+	})
 }
 
 func (s *TrafficStore) refreshBodyForTerminalMessages(previous, next *logic.TrafficEntry) {
 	sides := logic.NewTerminalMessageSides(previous, next)
-	if len(sides) == 0 || s.selectedID() != next.ID || !s.inspecting() || !logic.CapabilitiesOf(next).CanLoadBody {
+	if len(sides) == 0 || s.selectedID() != next.ID || !s.bodyWanted || !s.inspecting() || !logic.CapabilitiesOf(next).CanLoadBody {
 		return
 	}
 	s.terminalRefresh.Activate(next.ID)
 	if s.terminalRefresh.Request(next.ID, sides, s.BodyViewLoading) {
-		s.ensureBodyLoaded(true, nil)
+		s.ensureBodyLoaded()
 		s.detailChanges.publish()
 	}
 }
@@ -444,7 +445,8 @@ func (s *TrafficStore) resetLiveReconciliation() {
 	s.liveSSEBody = nil
 	s.liveSSEReady = false
 	s.liveWSCount = 0
-	s.liveRecovering = false
+	s.pendingLiveBytes = 0
+	s.resnapshot = false
 }
 
 func (s *TrafficStore) initLiveCursors(entryID uint64, view *proxyservice.TrafficBodyView) {
@@ -502,11 +504,12 @@ func (s *TrafficStore) scheduleLiveFlush(delay time.Duration) {
 }
 
 func (s *TrafficStore) recoverBodyView() {
-	if s.liveRecovering {
+	if !s.bodyWanted || s.desiredLive == 0 {
 		return
 	}
-	s.liveRecovering = true
-	s.ensureBodyLoaded(true, func() { s.liveRecovering = false })
+	s.pendingLive = nil
+	s.pendingLiveBytes = 0
+	s.ensureBodyLoaded()
 	s.detailChanges.publish()
 }
 
@@ -524,6 +527,7 @@ func (s *TrafficStore) flushLive() {
 	}
 	batch := s.pendingLive
 	s.pendingLive = nil
+	s.pendingLiveBytes = 0
 
 	var sseUpdates, wsUpdates []proxyservice.TrafficLiveUpdate
 	truncated := false
@@ -604,15 +608,28 @@ func (s *TrafficStore) applyLive(view *proxyservice.TrafficBodyView, sse, ws []p
 
 func (s *TrafficStore) handleLiveUpdate(update proxyservice.TrafficLiveUpdate) {
 	entryID := s.selectedID()
-	if entryID == 0 || !s.inspecting() || update.TrafficID != entryID {
+	if entryID == 0 || !s.inspecting() || s.desiredLive != entryID || s.resnapshot || update.TrafficID != entryID {
 		return
 	}
+	size := len(update.Chunk)
+	if m := update.Message; m != nil {
+		size += len(m.Data)
+		if m.Error != nil {
+			size += len(m.Error.Error)
+		}
+	}
+	if len(s.pendingLive) >= maxPendingLive || size > maxPendingLiveBytes-s.pendingLiveBytes {
+		s.recoverBodyView()
+		return
+	}
+	s.pendingLiveBytes += size
 	s.pendingLive = append(s.pendingLive, update)
 	s.scheduleLiveFlush(liveUpdateBatchInterval)
 }
 
 // ResetState empties the store, as when a new capture session starts.
 func (s *TrafficStore) ResetState() {
+	s.rt.releaseTrafficMemory(len(s.Entries)+s.pausedEntries.Len(), s.BodyView)
 	s.sourceEpoch++
 	defer s.statisticsChanges.publish()
 	defer s.pendingChanges.publish()
@@ -622,7 +639,7 @@ func (s *TrafficStore) ResetState() {
 	s.recoveryEpoch++
 	s.resyncRequested = false
 	s.invalidateInitialSnapshot()
-	s.bodyToken++
+	s.resetBody()
 	s.terminalRefresh.Cancel()
 	s.resetEntryBatch()
 	s.Entries = nil
@@ -631,17 +648,11 @@ func (s *TrafficStore) ResetState() {
 	s.evictedThrough = 0
 	s.Selected = nil
 	s.SelectedCount = 0
-	if s.BodyView != nil {
-		s.setBodyView(nil)
-	}
-	s.BodyViewLoading = false
-	s.loadedBodyEntry = 0
 	s.Statistics = proxyservice.TrafficStatistics{}
 	clear(s.Highlights)
 	s.ShowDetailPanel = false
 	s.PendingFocusID = 0
 	s.pausedEntries.Clear()
-	s.resetLiveReconciliation()
 	s.syncDetail()
 	if s.OnReset != nil {
 		s.OnReset()
@@ -939,7 +950,6 @@ func (s *TrafficStore) recoverDroppedLiveUpdates() {
 	if !s.surfaceActive || s.deferred {
 		return
 	}
-	s.resetLiveReconciliation()
 	s.recoverBodyView()
 }
 
@@ -951,16 +961,21 @@ func (s *TrafficStore) SetSurfaceActive(active bool) {
 	}
 	s.surfaceActive = active
 	if !active {
+		s.rt.releaseTrafficMemory(0, s.BodyView)
 		s.resyncRequested = true
+		// The old branch is being disposed. Do not publish into it.
+		// The next panel mount will resolve its tabs and issue fresh demand.
+		s.setDesiredLive(0)
 		s.terminalRefresh.Cancel()
-		s.bodyToken++
-		s.BodyViewLoading = false
-		s.resetLiveReconciliation()
-		s.syncDetail()
+		s.resetBody()
+		if s.retained != nil {
+			s.ReleaseRetainedDetail()
+		} else if s.ShowDetailPanel && s.OnDetailReset != nil {
+			s.OnDetailReset()
+		}
 		return
 	}
 	s.requestRecovery()
-	s.syncDetail()
 }
 
 func setBoundedEntry(target *orderedMap[*logic.TrafficEntry], entry *logic.TrafficEntry) *logic.TrafficEntry {
@@ -1288,6 +1303,9 @@ func (s *TrafficStore) Initialize(done func(error)) {
 			}
 			if !s.surfaceActive {
 				s.resyncRequested = true
+				if s.stopStats == nil {
+					s.scheduleStatistics()
+				}
 				return
 			}
 			if !buffer.active {
@@ -1388,6 +1406,8 @@ func (s *TrafficStore) finishInitialSnapshot(generation uint64, buffer *initialT
 		buffered = append(buffered, entry)
 	})
 	buffer.active = false
+	// The subscribed closures outlive initialization. Release references after replay.
+	defer buffer.clear()
 	if s.initial == buffer {
 		s.initial = nil
 	}
@@ -1408,11 +1428,7 @@ func (s *TrafficStore) finishInitialSnapshot(generation uint64, buffer *initialT
 		return
 	}
 	s.liveReady = true
-	if !s.deferred && s.Selected != nil && s.ShowDetailPanel && logic.CapabilitiesOf(s.Selected).CanSubscribeLiveDetail {
-		s.setDesiredLive(s.Selected.ID)
-	} else {
-		s.setDesiredLive(0)
-	}
+	s.setDesiredLive(s.desiredLive)
 	if s.resyncRequested {
 		s.recoverSnapshot()
 	}
@@ -1423,10 +1439,12 @@ func (s *TrafficStore) Cleanup() {
 	s.generation++
 	s.deferred = false
 	s.ReleaseRetainedDetail()
+	s.rt.Jobs.Cancel(jobTrafficInitial)
+	s.rt.Jobs.Cancel(jobTrafficRecover)
+	s.resyncInFlight = false
 	s.rt.Jobs.Cancel(jobTrafficStatistics)
-	s.bodyToken++
+	s.resetBody()
 	s.terminalRefresh.Cancel()
-	s.BodyViewLoading = false
 	s.initial = nil
 	s.resyncRequested = false
 	s.resetEntryBatch()
@@ -1438,7 +1456,6 @@ func (s *TrafficStore) Cleanup() {
 	s.pausedEntries.Clear()
 	s.setDesiredLive(0)
 	s.releaseListeners()
-	s.resetLiveReconciliation()
 }
 
 // ObserveDetail follows the selected record independently of unrelated traffic.

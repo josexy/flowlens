@@ -1,6 +1,8 @@
 package inspect
 
 import (
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -15,15 +17,37 @@ import (
 type rawPane struct {
 	view *widgets.CodeView
 	text string
+	// Keep the exact SSE body borrowed from the store. Only a clipboard
+	// operation needs a contiguous copy of the headers and stream.
+	stream string
 }
 
 func newRawPane() *rawPane { return &rawPane{view: widgets.NewCodeView("http", true)} }
 
 func (r *rawPane) set(text string) {
-	if text != r.text {
+	if text != r.text || r.stream != "" {
 		r.text = text
+		r.stream = ""
 		r.view.SetText(text)
 	}
+}
+
+func (r *rawPane) setResponse(entry *logic.TrafficEntry, body *proxyservice.TrafficBodyView) {
+	if body == nil || body.ResponseBodyBinary || entry.Response == nil {
+		r.set(responseRawText(entry, body))
+		return
+	}
+	ct, _ := logic.FirstHeaderValue(entry.Response.HeaderFields, "Content-Type")
+	if !logic.IsEventStream(ct) {
+		r.set(responseRawText(entry, body))
+		return
+	}
+	header := responseRawText(entry, nil)
+	if header != r.text || !strings.HasPrefix(body.ResponseBody, r.stream) {
+		r.set(header)
+	}
+	appendStreamText(r.view, r.stream, body.ResponseBody)
+	r.stream = body.ResponseBody
 }
 
 // loadedBody returns the panel's body view when it belongs to entry.
@@ -93,7 +117,7 @@ func (p *Panel) buildRaw(theme nui.Theme, entry *logic.TrafficEntry, pane *rawPa
 	ui.Watch(p.payload.Get, func(_, _ bodyRevision) {
 		body := p.loadedBody(entry)
 		if response {
-			pane.set(responseRawText(entry, body))
+			pane.setResponse(entry, body)
 			unavailable.Set(body != nil && body.ResponseBodyUnavailable)
 		} else {
 			pane.set(requestRawText(entry, body))
@@ -107,7 +131,7 @@ func (p *Panel) buildRaw(theme nui.Theme, entry *logic.TrafficEntry, pane *rawPa
 		}, func() {
 			wrapButton(theme, pane.view)
 			ui.Dynamic(func() {
-				iconButton(theme, "copy", lucide.Copy(), locales.DetailCopyRawHttp(), !canCopy.Get(), func() { p.copyText(pane.text, locales.DetailRawHttpCopied()) })
+				iconButton(theme, "copy", lucide.Copy(), locales.DetailCopyRawHttp(), !canCopy.Get(), func() { p.copyText(pane.text+pane.stream, locales.DetailRawHttpCopied()) })
 			})
 		})
 		widgets.PaneContent(func() { pane.view.Build(theme, p.deps.Settings.CodeFont) })

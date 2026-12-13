@@ -215,6 +215,16 @@ func TestLargeImageFitsThePane(t *testing.T) {
 	f.has(locales.DetailImageZoomHint())
 	f.has("PNG | 4000 x 3000")
 	f.lacks(locales.DetailImageZoomIn())
+	preview := &f.panel.responseBody.image
+	if w, h := preview.image.bitmap.Size(); max(w, h) > maxPreviewSide {
+		t.Fatalf("preview size = %d x %d", w, h)
+	}
+	f.panel.responseTab = tabResponseHeaders
+	f.data.publish()
+	f.settle()
+	if preview.image.bitmap != nil || preview.body != "" {
+		t.Fatal("hidden preview kept its decoded image")
+	}
 }
 
 func TestSmallImageIsNotUpscaled(t *testing.T) {

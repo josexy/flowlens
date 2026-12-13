@@ -2,12 +2,37 @@ package historyservice
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/josexy/flowlens/internal/pkg/fs"
 )
+
+func TestDenseHistoryIndexFallsBackForGapsDuplicatesAndWrappedIDs(t *testing.T) {
+	for _, first := range []uint64{0, 9001, math.MaxUint64 - 1} {
+		index := newOrderedIndexList()
+		index.Set(first, historyIndex{headerIndex: 1})
+		index.Set(first+1, historyIndex{headerIndex: 2})
+		if index.index != nil {
+			t.Fatal("contiguous IDs allocated a lookup map")
+		}
+		if _, found := index.Get(first + 3); found {
+			t.Fatal("found an ID outside the contiguous range")
+		}
+		index.Set(first+3, historyIndex{headerIndex: 3})
+		index.Set(first+1, historyIndex{headerIndex: 4})
+		if index.Len() != 3 || index.hidxs[1].headerIndex != 4 {
+			t.Fatal("replacement changed the insertion order")
+		}
+		for id, expected := range map[uint64]uint32{first: 1, first + 1: 4, first + 3: 3} {
+			if got, ok := index.Get(id); !ok || got.headerIndex != expected {
+				t.Fatalf("lookup %d = %v, %v", id, got, ok)
+			}
+		}
+	}
+}
 
 func knownHistories(keys ...string) map[string]struct{} {
 	histories := make(map[string]struct{}, len(keys))
@@ -77,6 +102,23 @@ func TestListingSkipsHistoryWithTruncatedIndex(t *testing.T) {
 	}
 	if len(listed) != 1 || listed[0].Key != keys[0] {
 		t.Fatalf("listed %+v, want only %s", listed, keys[0])
+	}
+}
+
+func TestHistoryIndexBudgetKeepsOneOversizedIndexUntilReplaced(t *testing.T) {
+	var cache historyIndexCache
+	small := &historyFileIndex{entries: newOrderedIndexList()}
+	small.entries.Set(1, historyIndex{})
+	large := &historyFileIndex{entries: newOrderedIndexList()}
+	large.entries.hidxs = make([]historyIndex, 1, historyIndexCacheBytes/8+1)
+	cache.put("first", small)
+	cache.put("large", large)
+	if len(cache.items) != 1 || !cache.has("large") {
+		t.Fatal("newest index should survive on its own")
+	}
+	cache.put("small", small)
+	if len(cache.items) != 1 || !cache.has("small") {
+		t.Fatal("older large index was retained over budget")
 	}
 }
 

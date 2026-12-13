@@ -113,6 +113,40 @@ func TestHTTPExchangeSettlesOnUpstreamFailure(t *testing.T) {
 	requireSettled(t, lifecycle)
 }
 
+func TestCanceledUploadBeforeFirstReadReleasesCapture(t *testing.T) {
+	for _, encoding := range []string{"identity", "gzip"} {
+		t.Run(encoding, func(t *testing.T) {
+			svc := newTestProxyService(t, nil)
+			req, err := http.NewRequest(http.MethodPost, "http://original.test/upload", strings.NewReader("unread"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Encoding", encoding)
+			var decoded <-chan struct{}
+			_, err = svc.httpInterceptor(nil)(newRawTCPMetadataContext(), req, mitmproxy.HTTPDelegatedInvokerFunc(func(req *http.Request) (*http.Response, error) {
+				// A queued request can be canceled before a writer owns its body.
+				if encoding == "gzip" {
+					body := req.Body.(*transferCountingBody).source.(*settlingBody)
+					decoded = body.ReadCloser.(*StreamBodyReader).decodedDone
+				}
+				return nil, context.Canceled
+			}))
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("interceptor error = %v", err)
+			}
+			_, lifecycle := newestLifecycle(t, svc)
+			requireSettled(t, lifecycle)
+			if encoding == "gzip" {
+				select {
+				case <-decoded:
+				default:
+					t.Fatal("decoder still waiting for upload input")
+				}
+			}
+		})
+	}
+}
+
 func TestHTTPExchangeSettlesWhenTheClientCancels(t *testing.T) {
 	svc := newTestProxyService(t, nil)
 	resp, err := interceptPost(t, svc, consumingInvoker(func(req *http.Request) (*http.Response, error) {

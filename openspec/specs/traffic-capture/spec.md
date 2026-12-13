@@ -571,3 +571,18 @@ Right-clicking or pressing the context-menu key (`Menu` or `Shift+F10`) on the R
 #### Scenario: Staying open during rule persistence
 - **WHEN** the user toggles a rule checkbox inside the toolbar context menu while the write completes asynchronously
 - **THEN** the menu remains open without dimming items or moving focus, ignores conflicting clicks while busy, and updates the checkbox to the authoritative persisted state on completion or failure
+
+### Requirement: Capture resources under cancellation and storage faults
+A failed or canceled upload SHALL release its capture producer and any decoder even if forwarding never reads the body. A per-record cache read fault SHALL allow later settled traffic to spill while keeping the failed record available for retry.
+
+#### Scenario: Cancellation before upload
+- **WHEN** proxy shutdown cancels a queued compressed upload
+- **THEN** its decoder exits and no body producer prevents the record settling
+
+#### Scenario: Missing message cache
+- **WHEN** one WebSocket payload cannot be read
+- **THEN** subsequent readable records can leave the memory window and recovery preserves ID order
+
+#### Scenario: Unavailable destination
+- **WHEN** the spill store cannot write another record
+- **THEN** unwritten entries stay available, the fault is logged and retries back off without delaying shutdown

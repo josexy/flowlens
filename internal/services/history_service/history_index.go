@@ -13,6 +13,10 @@ import (
 // index in memory: the open history plus a few recently exported ones.
 const historyIndexCacheCapacity = 4
 
+// Keep the most recent index even when it alone exceeds the budget. Loading
+// it again on every row click would multiply both I/O and allocations.
+const historyIndexCacheBytes = 16 << 20
+
 // historyIndexCache keeps the entry indexes of the most recently used saved
 // histories. It is not safe for concurrent use.
 type historyIndexCache struct {
@@ -44,6 +48,17 @@ func (c *historyIndexCache) put(key string, index *historyFileIndex) {
 		c.items = slices.Delete(c.items, 0, over)
 	}
 	c.items = append(c.items, cachedHistoryIndex{key: key, index: index})
+	var bytes int64
+	for i := len(c.items) - 1; i >= 0; i-- {
+		entries := c.items[i].index.entries
+		// The dense array uses two uint32 offsets. Charge a conservative
+		// additional 32 bytes per non-contiguous ID for its map slot.
+		bytes += 8*int64(cap(entries.hidxs)) + 32*int64(len(entries.index))
+		if bytes > historyIndexCacheBytes && i < len(c.items)-1 {
+			c.items = slices.Delete(c.items, 0, i+1)
+			break
+		}
+	}
 }
 
 func (c *historyIndexCache) evict(key string) {
@@ -71,18 +86,32 @@ type historyIndex struct {
 type orderedIndexList struct {
 	mu    sync.RWMutex
 	hidxs []historyIndex
+	first uint64
 	index map[uint64]int
 }
 
 func newOrderedIndexList() *orderedIndexList {
-	return &orderedIndexList{
-		index: map[uint64]int{},
-	}
+	return &orderedIndexList{}
 }
 
 func (l *orderedIndexList) Set(id uint64, hidx historyIndex) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.index == nil {
+		if len(l.hidxs) == 0 {
+			l.first = id
+		}
+		if id >= l.first && id-l.first == uint64(len(l.hidxs)) {
+			l.hidxs = append(l.hidxs, hidx)
+			return
+		}
+		// Deleted records and skipped imports can create gaps. Preserve
+		// insertion order and replacement semantics for arbitrary IDs.
+		l.index = make(map[uint64]int, len(l.hidxs)+1)
+		for pos := range l.hidxs {
+			l.index[l.first+uint64(pos)] = pos
+		}
+	}
 	if idx, exists := l.index[id]; exists {
 		l.hidxs[idx] = hidx
 	} else {
@@ -100,6 +129,12 @@ func (l *orderedIndexList) Len() int {
 func (l *orderedIndexList) Get(id uint64) (historyIndex, bool) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
+	if l.index == nil {
+		if id < l.first || id-l.first >= uint64(len(l.hidxs)) {
+			return historyIndex{}, false
+		}
+		return l.hidxs[id-l.first], true
+	}
 	if idx, exists := l.index[id]; !exists {
 		return historyIndex{}, false
 	} else {

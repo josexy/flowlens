@@ -24,9 +24,16 @@ import (
 )
 
 type decodedImage struct {
-	bitmap *ui.Bitmap
-	svg    *ui.SVG
+	bitmap        *ui.Bitmap
+	svg           *ui.SVG
+	width, height int
 }
+
+// A codec may need full-size scratch pixels even for a thumbnail. Do not
+// overlap decoders when users move quickly between image responses.
+var decodeSlot = make(chan struct{}, 1)
+
+const maxPreviewSide = 2048
 
 // imagePreview decodes a picture off the main thread and shows it zoomable.
 type imagePreview struct {
@@ -90,11 +97,28 @@ func decodeImage(body string, svg bool) (decodedImage, error) {
 			return decodedImage{}, err
 		}
 	}
-	bitmap, err := ui.DecodeBitmap(data)
+	cfg, _, _ := image.DecodeConfig(bytes.NewReader(data))
+	var bitmap *ui.Bitmap
+	var err error
+	scaled := max(cfg.Width, cfg.Height) > maxPreviewSide
+	if scaled {
+		bitmap, err = ui.DecodeBitmapScaled(data, maxPreviewSide)
+	} else {
+		bitmap, err = ui.DecodeBitmap(data)
+	}
 	if err != nil {
 		return decodedImage{}, err
 	}
-	return decodedImage{bitmap: bitmap}, nil
+	w, h := bitmap.Size()
+	if scaled {
+		// MyGo rotates JPEGs according to EXIF. Report the original
+		// dimensions in the displayed orientation.
+		if (w > h) != (cfg.Width > cfg.Height) {
+			cfg.Width, cfg.Height = cfg.Height, cfg.Width
+		}
+		w, h = cfg.Width, cfg.Height
+	}
+	return decodedImage{bitmap: bitmap, width: w, height: h}, nil
 }
 
 // jobKey is the key of a preview's decoding job. It is per preview, so
@@ -109,7 +133,16 @@ func (i *imagePreview) ensure(jobs *runtime.Jobs, source imageSource) {
 	i.reset()
 	i.identity, i.body, i.started, i.loading = source.identity, body, true, true
 	sequence := i.sequence
-	runtime.Run(jobs, i.jobKey(), func(context.Context) (decodedImage, error) {
+	runtime.Run(jobs, i.jobKey(), func(ctx context.Context) (decodedImage, error) {
+		select {
+		case <-ctx.Done():
+			return decodedImage{}, ctx.Err()
+		case decodeSlot <- struct{}{}:
+			defer func() { <-decodeSlot }()
+		}
+		if err := ctx.Err(); err != nil {
+			return decodedImage{}, err
+		}
 		return decodeImage(body, svg)
 	}, func(result decodedImage, err error) {
 		if sequence != i.sequence {
@@ -124,7 +157,7 @@ func (i *imagePreview) ensure(jobs *runtime.Jobs, source imageSource) {
 		}
 		i.image = result
 		if result.bitmap != nil {
-			i.width, i.height = result.bitmap.Size()
+			i.width, i.height = result.width, result.height
 		}
 	})
 }
@@ -192,6 +225,10 @@ func (i *imagePreview) build(theme nui.Theme, jobs *runtime.Jobs, source imageSo
 	ui.OnCleanup(func() {
 		if i.menu == menu {
 			i.menu = nil
+			if jobs != nil {
+				jobs.Cancel(i.jobKey())
+				i.reset()
+			}
 		}
 	})
 	ui.Show(func() bool { i.changed.Get(); return i.loading }, func() {

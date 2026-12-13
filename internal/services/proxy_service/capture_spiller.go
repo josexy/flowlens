@@ -2,7 +2,9 @@ package proxyservice
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/josexy/flowlens/internal/pkg/logger"
 )
@@ -58,29 +60,60 @@ func (s *ProxyService) wakeCaptureSpiller(limit int) {
 
 func (s *ProxyService) runCaptureSpiller(ctx context.Context, wake <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
+	var pass spillPass
+	var retry <-chan time.Time
+	backoff := time.Second
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-wake:
-			// Locks are released between batches, so traffic and user actions
-			// interleave with a long run.
-			for ctx.Err() == nil && s.spillCaptureBatch() {
+		case <-retry:
+			pass = spillPass{}
+			retry = nil
+		}
+		// Locks are released between batches. Keep skipping unreadable
+		// records across producer wakes until the retry deadline.
+		for ctx.Err() == nil && s.spillCaptureBatch(&pass) {
+		}
+		if pass.writeFailed {
+			// A failed destination affects every entry. Do not spin on wakes.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
 			}
+			backoff = min(30*time.Second, 2*backoff)
+			pass, retry = spillPass{}, nil
+			s.wakeSettledCaptureSpiller()
+			continue
+		}
+		backoff = time.Second
+		if len(pass.skip) != 0 && retry == nil {
+			retry = time.After(5 * time.Second)
 		}
 	}
 }
 
+type spillPass struct {
+	generation  uint64
+	skip        map[uint64]bool
+	writeFailed bool
+}
+
 // spillCaptureBatch moves up to one batch of settled entries beyond the
-// memory window to the spill store. It reports whether a full batch moved, so
+// memory window to the spill store. It reports whether a full batch was tried, so
 // more may be waiting.
-func (s *ProxyService) spillCaptureBatch() bool {
+func (s *ProxyService) spillCaptureBatch(pass *spillPass) bool {
 	s.clearDataMu.Lock()
 	defer s.clearDataMu.Unlock()
 	s.captureLifecycleMu.RLock()
 	defer s.captureLifecycleMu.RUnlock()
 
-	candidates := s.spillCandidatesLocked()
+	if pass.generation != s.captureGeneration {
+		*pass = spillPass{generation: s.captureGeneration}
+	}
+	candidates := s.spillCandidatesLocked(pass.skip)
 	if len(candidates) == 0 {
 		return false
 	}
@@ -103,7 +136,15 @@ func (s *ProxyService) spillCaptureBatch() bool {
 		bodyView.closeReqBodyReaderSafely()
 		bodyView.closeRspBodyReaderSafely()
 		if err != nil {
-			// Every new entry retries, so report a lasting failure once.
+			if errors.Is(err, errSpillSource) {
+				if pass.skip == nil {
+					pass.skip = make(map[uint64]bool)
+					logger.G().Warnf("Unreadable spill source for entry %d, retrying later: %v", entry.ID, err)
+				}
+				pass.skip[entry.ID] = true
+				continue
+			}
+			pass.writeFailed = true
 			if s.spillFailedWarned.CompareAndSwap(false, true) {
 				logger.G().Warnf("Spill entry %d failed, keeping entries in memory: %v", entry.ID, err)
 			}
@@ -116,12 +157,12 @@ func (s *ProxyService) spillCaptureBatch() bool {
 		s.spillBatchHook()
 	}
 	s.replaceSpilledEntriesLocked(store, written)
-	return len(written) == captureSpillBatch
+	return !pass.writeFailed && len(candidates) == captureSpillBatch
 }
 
 // spillCandidatesLocked returns the oldest settled entries that have at least
 // captureMemoryWindow newer entries, up to one batch.
-func (s *ProxyService) spillCandidatesLocked() []*TrafficEntry {
+func (s *ProxyService) spillCandidatesLocked(skip map[uint64]bool) []*TrafficEntry {
 	beyondWindow := s.trafficEntries.Len() - captureMemoryWindow
 	if beyondWindow <= 0 {
 		return nil
@@ -134,7 +175,7 @@ func (s *ProxyService) spillCandidatesLocked() []*TrafficEntry {
 			break
 		}
 		position++
-		if !s.isCurrentTrafficEntryLocked(entry) {
+		if skip[entry.ID] || !s.isCurrentTrafficEntryLocked(entry) {
 			continue
 		}
 		if !entry.lifecycle.settled() {

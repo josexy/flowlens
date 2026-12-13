@@ -304,12 +304,13 @@ func newChunkBodyReader(
 }
 
 func (r *chunkBodyReader) finishCapture() {
+	// Close may interrupt a concurrent upload Read. Keep the pointer
+	// immutable and let the body locks serialize finalization with writes.
 	r.doneOnce.Do(func() {
 		if r.onDone != nil {
 			r.onDone()
 		}
 	})
-	r.bodies = nil
 }
 
 func (r *chunkBodyReader) writeBodyChunk(data []byte) {
@@ -342,7 +343,6 @@ func (r *chunkBodyReader) Read(p []byte) (n int, err error) {
 		return n, err
 	}
 	if atomic.LoadInt32(&r.bodies.liveState) == 0 {
-		r.bodies = nil
 		return n, err
 	}
 

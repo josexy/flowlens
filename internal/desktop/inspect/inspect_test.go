@@ -2,6 +2,7 @@ package inspect
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"image"
@@ -331,6 +332,35 @@ func (f *fixture) openMessage(label string) {
 	f.settle()
 }
 
+func TestWebSocketMessageResolvesOnlyTheOpenedPreview(t *testing.T) {
+	payload := strings.Repeat("abc", 4096)
+	calls := 0
+	f := wsFixture(t, &proxyservice.WebSocketMessage{
+		Direction: "receive", MsgType: "text", Data: "preview", DataSize: len(payload),
+		Payload: &proxyservice.WebSocketPayload{Read: func(ctx context.Context) (string, error) {
+			calls++
+			return payload, ctx.Err()
+		}},
+	})
+	if calls != 0 {
+		t.Fatal("opening the list materialized a message")
+	}
+	f.openMessage("preview")
+	m := f.panel.messages
+	if calls != 1 || m.view.Text() != payload || m.source[0].Data != "preview" {
+		t.Fatal("message dialog did not separate full data from the preview")
+	}
+	f.click(locales.DetailCopyBody())
+	if f.tester.Clipboard() != payload {
+		t.Fatal("copy used preview data")
+	}
+	m.closeDetail()
+	f.settle()
+	if m.active != nil || m.view.Text() != "" {
+		t.Fatal("closed dialog retained message data")
+	}
+}
+
 func TestWebSocketMessageDetailContent(t *testing.T) {
 	f := wsFixture(t,
 		&proxyservice.WebSocketMessage{Direction: "receive", MsgType: "text", Data: "hello, world", DataSize: 12},
@@ -605,6 +635,30 @@ func TestQueryAndCookiePanes(t *testing.T) {
 	f.click(locales.DetailCopySetCookieHeader())
 	if got := f.tester.Clipboard(); !strings.Contains(got, "a=1; Path=/") {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestResponseRawAppendsStreamsAndCopiesOriginalLineEndings(t *testing.T) {
+	entry := httpEntry()
+	entry.Response.HeaderFields = []logic.HeaderField{{Name: "Content-Type", Value: "text/event-stream"}}
+	body := &proxyservice.TrafficBodyView{ResponseBody: "data: start\r"}
+	f := newFixture(t, entry, body)
+	f.panel.responseTab = tabResponseRaw
+	f.data.publish()
+	f.settle()
+	pane := f.panel.responseRaw
+	for _, text := range []string{"data: start\r\n\r\ndata: next\r\n", "data: replaced\n\n"} {
+		body.ResponseBody = text
+		f.data.publish()
+		f.settle()
+		want := responseRawText(entry, body)
+		if pane.stream != text || pane.view.Text() != strings.ReplaceAll(want, "\r\n", "\n") {
+			t.Fatalf("stream display = %q, raw = %q", pane.view.Text(), want)
+		}
+		f.click(locales.DetailCopyRawHttp())
+		if f.tester.Clipboard() != want {
+			t.Fatal("raw clipboard changed the original response")
+		}
 	}
 }
 
@@ -932,6 +986,30 @@ func TestHexResetsOnReplacement(t *testing.T) {
 	f.settle()
 	if _, _, selected := hex.SelectionRange(); selected {
 		t.Fatal("a replacement clears the selection")
+	}
+}
+
+type trackedHexSource struct {
+	logic.HexString
+	read bool
+}
+
+func (s *trackedHexSource) Range(start, end int64) iter.Seq[[]byte] {
+	s.read = true
+	return s.HexString.Range(start, end)
+}
+
+func TestCanceledHexExportNeverReadsTheSelection(t *testing.T) {
+	f := newFixture(t, httpEntry(), nil)
+	f.path = ""
+	h := NewHexView(f.panel.deps)
+	source := &trackedHexSource{HexString: "abcdef"}
+	h.setSource(source)
+	h.anchor, h.focus, h.hasChoice = 1, 4, true
+	h.exportSelection()
+	f.settle()
+	if source.read || len(f.pickedNames()) != 1 || len(f.saved) != 0 {
+		t.Fatal("canceled export read or saved the selection")
 	}
 }
 

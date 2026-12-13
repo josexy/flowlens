@@ -132,19 +132,22 @@ func (b *BodyViewer) set(content BodyContent) {
 	}
 	if b.rawReady {
 		if grew {
-			chunk := content.Body[len(previousBody):]
-			// The editor normalizes CR and CRLF to LF. When a chunk splits a
-			// CRLF, its CR already supplied the visible newline.
-			if strings.HasSuffix(previousBody, "\r") && strings.HasPrefix(chunk, "\n") {
-				chunk = chunk[1:]
-			}
-			b.raw.AppendText(chunk)
+			appendStreamText(b.raw, previousBody, content.Body)
 		} else {
 			b.raw.SetText("")
 			b.rawReady = false
 		}
 	}
 	b.prepareText()
+}
+
+func appendStreamText(view *widgets.CodeView, previous, current string) {
+	chunk := current[len(previous):]
+	// The editor normalized a preceding CR to LF already.
+	if strings.HasSuffix(previous, "\r") && strings.HasPrefix(chunk, "\n") {
+		chunk = chunk[1:]
+	}
+	view.AppendText(chunk)
 }
 
 // prepareText materializes only the requested mode, and never formats a
@@ -377,6 +380,10 @@ func (b *BodyViewer) saveCurrent() {
 // saveToFile asks for a path and writes request there, off the main thread. A
 // canceled dialog is not an error.
 func saveToFile(deps Dependencies, busy *ui.Signal[bool], filename string, request proxyservice.SaveBodyToFileRequest) {
+	savePreparedBody(deps, busy, filename, func() proxyservice.SaveBodyToFileRequest { return request })
+}
+
+func savePreparedBody(deps Dependencies, busy *ui.Signal[bool], filename string, prepare func() proxyservice.SaveBodyToFileRequest) {
 	if busy.Peek() || deps.PickSavePath == nil || deps.SaveBody == nil {
 		return
 	}
@@ -386,6 +393,7 @@ func saveToFile(deps Dependencies, busy *ui.Signal[bool], filename string, reque
 		if err != nil || strings.TrimSpace(path) == "" {
 			return struct{}{}, err
 		}
+		request := prepare()
 		request.Path = path
 		return struct{}{}, deps.SaveBody(request)
 	}, func(_ struct{}, err error) {

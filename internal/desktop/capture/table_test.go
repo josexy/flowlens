@@ -212,6 +212,7 @@ func TestLateDetailBodyCannotReplaceTheCurrentView(t *testing.T) {
 			}
 			f.clickRow(0, "a.test")
 			f.tester.Key(0, ui.KeyEnter)
+			f.data.Traffic.SetBodyDemand(true)
 			select {
 			case <-started:
 			case <-time.After(2 * time.Second):
@@ -223,6 +224,8 @@ func TestLateDetailBodyCannotReplaceTheCurrentView(t *testing.T) {
 			} else if err := f.tester.Click("b.test"); err != nil {
 				close(release)
 				t.Fatal(err)
+			} else {
+				f.data.Traffic.SetBodyDemand(true)
 			}
 			close(release)
 			f.settle()

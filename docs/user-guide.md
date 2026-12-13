@@ -115,9 +115,11 @@ Search text, filters, and expanded nodes are kept when you switch pages or colla
 
 ### Bodies
 
+Opening a live record on Overview and Headers leaves the body unloaded. Switch to Raw, Body or WebSocket to read it. Leaving live capture stops updates to the hidden panel. Returning to it loads the latest data for the visible tabs. Click a WebSocket message preview to read, copy or save the complete message.
+
 - **Text and Raw:** Show the full body with search, selection, copy, save, and optional wrapping. At 512 Ki characters total or 128 Ki characters on one line, syntax highlighting and bracket matching are disabled.
 - **Binary:** Raw and Fmt are hidden. Images open in Image and multipart forms in [Multipart](#forms); other binary content opens in Hex. Unavailable tabs switch automatically; text-based formats such as SVG retain Raw.
-- **Images:** Preview PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, and ICO. Animation shows a still frame; ICO previews one stored image up to 256×256 px. Undecodable images remain available in Hex (and Raw for text). Saving preserves original bytes.
+- **Images** support PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, and ICO. Large raster previews are scaled to 2,048 pixels on the longest side. The info bar shows the original dimensions and saving preserves the original bytes. Animation shows a still frame. ICO previews one stored image up to 256×256 px. Undecodable images remain available in Hex (and Raw for text).
 - **Hex:** Renders visible rows only, supporting large bodies without pagination.
 
 #### Forms
@@ -171,7 +173,7 @@ The live **Capture** sidebar item also offers **Rename**. Its name carries into 
 
 Right-click the **Capture** workspace tab and choose **Save** at the top of its menu to save the current session to History and immediately begin a new capture session. After **Save** or **Save and Restart** succeeds, the History list refreshes automatically while live capture stays selected. Save is unavailable when the session is empty or a capture restart is in progress.
 
-Only the open history stays in memory. Opening another history replaces it, and closing the history tab releases it and returns to live capture. If a history fails to load, the previous one stays open. Compact indexes of the four most recently opened histories are kept so reopening them is fast.
+Only the open history's rows stay in memory. Opening another history replaces it, and closing the history tab releases it and returns to live capture. If a history fails to load, the previous one stays open. FlowLens caches up to four recent indexes and evicts older ones sooner for large histories.
 
 Details show headers and metadata first; bodies load only when you open **Raw**, **Body**, or **WebSocket**. When you switch rows, the previous view stays for up to 180 ms, with its content actions disabled, so fast reads do not flash a spinner. Slower reads show a loading indicator.
 
@@ -386,7 +388,7 @@ Open **Memory** from the sidebar (`Primary+6`). Opening it for the first time in
 
 - **Memory** never includes Python Workers, which run as separate processes. If the OS metric cannot be read, it shows `-` as unavailable.
 - **Heap in use** tracks live Go objects (such as captured traffic and caches), rising between garbage collections and falling after each cycle.
-- Process memory can stay elevated after clearing traffic or closing a history because Go retains freed pages for reuse and returns them to the OS gradually. Expand **Go runtime details** to inspect total runtime memory, **Kept for reuse**, and **Returned to the OS**. Process memory also includes the native renderer, fonts, and system libraries outside Go's heap. For deep profiling, see [Memory Diagnostics](technical/memory-diagnostics.md).
+- FlowLens schedules a background memory check after clearing a large capture or closing a large history. Repeated checks are grouped together. Process memory can stay elevated while Go retains free pages for reuse. Expand **Go runtime details** to inspect total runtime memory, **Kept for reuse**, and **Returned to the OS**. Process memory also includes the native renderer, fonts, and system libraries outside Go's heap. For deep profiling, see [Memory Diagnostics](technical/memory-diagnostics.md).
 
 ## Update FlowLens
 

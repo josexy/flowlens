@@ -6,6 +6,7 @@ import (
 	stdruntime "runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/josexy/flowlens/internal/pkg/logger"
 )
@@ -15,21 +16,27 @@ import (
 type Jobs struct {
 	dispatcher *Dispatcher
 
-	mu      sync.Mutex
-	next    uint64
-	running map[string]*runningJob
-	closed  bool
-	wg      sync.WaitGroup
+	mu        sync.Mutex
+	next      uint64
+	running   map[string]*runningJob
+	closed    bool
+	workers   int
+	idle      *sync.Cond
+	heapTimer *time.Timer
+	lastTrim  time.Time
 }
 
 type runningJob struct {
-	id     uint64
-	cancel context.CancelFunc
+	id      uint64
+	cancel  context.CancelFunc
+	deliver func()
 }
 
 // NewJobs returns Jobs that deliver results through dispatcher.
 func NewJobs(dispatcher *Dispatcher) *Jobs {
-	return &Jobs{dispatcher: dispatcher, running: make(map[string]*runningJob)}
+	j := &Jobs{dispatcher: dispatcher, running: make(map[string]*runningJob)}
+	j.idle = sync.NewCond(&j.mu)
+	return j
 }
 
 // Run calls work on its own goroutine and then done on the main thread with
@@ -50,14 +57,14 @@ func Run[T any](jobs *Jobs, key string, work func(context.Context) (T, error), d
 	jobs.next++
 	id := jobs.next
 	jobs.running[key] = &runningJob{id: id, cancel: cancel}
-	jobs.wg.Add(1)
+	jobs.workers++
 	jobs.mu.Unlock()
 
 	go func() {
-		defer jobs.wg.Done()
+		defer jobs.workerDone()
 		value, err := runWork(ctx, work)
-		jobs.dispatcher.Post(func() {
-			if jobs.finish(key, id) && done != nil {
+		jobs.postResult(key, id, func() {
+			if done != nil {
 				done(value, err)
 			}
 		})
@@ -78,16 +85,34 @@ func runWork[T any](ctx context.Context, work func(context.Context) (T, error)) 
 	return work(ctx)
 }
 
-func (j *Jobs) finish(key string, id uint64) bool {
+// Queue only the identity. Cancel or supersede can then drop even a large
+// completed result immediately, while the main thread is still busy.
+func (j *Jobs) postResult(key string, id uint64, deliver func()) {
+	j.mu.Lock()
+	current := j.running[key]
+	if current == nil || current.id != id {
+		j.mu.Unlock()
+		return
+	}
+	current.deliver = deliver
+	j.mu.Unlock()
+	j.dispatcher.Post(func() {
+		if apply := j.finish(key, id); apply != nil {
+			apply()
+		}
+	})
+}
+
+func (j *Jobs) finish(key string, id uint64) func() {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	current := j.running[key]
 	if current == nil || current.id != id {
-		return false
+		return nil
 	}
 	current.cancel()
 	delete(j.running, key)
-	return true
+	return current.deliver
 }
 
 // Active reports whether the job for key has not finished.
@@ -121,18 +146,38 @@ func (j *Jobs) CancelPrefix(prefix string) {
 	}
 }
 
-// Wait blocks until every job's work has returned.
-func (j *Jobs) Wait() { j.wg.Wait() }
+func (j *Jobs) workerDone() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.workers--
+	if j.workers == 0 {
+		j.idle.Broadcast()
+	}
+}
+
+// Wait blocks until every worker has returned. A timer can start a new job
+// concurrently with Wait, including when there were no previous workers.
+func (j *Jobs) Wait() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for j.workers != 0 {
+		j.idle.Wait()
+	}
+}
 
 // Close abandons all jobs, refuses new ones, and waits for running work to
 // return.
 func (j *Jobs) Close() {
 	j.mu.Lock()
 	j.closed = true
+	if j.heapTimer != nil {
+		j.heapTimer.Stop()
+		j.heapTimer = nil
+	}
 	for key, current := range j.running {
 		current.cancel()
 		delete(j.running, key)
 	}
 	j.mu.Unlock()
-	j.wg.Wait()
+	j.Wait()
 }

@@ -1,7 +1,9 @@
 package proxyservice
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -171,6 +173,10 @@ func isSupportedHistoryFormatVersion(version uint16) bool {
 }
 
 func convertToTrafficBodyView(bvi *trafficBodyViewInner) (*TrafficBodyView, error) {
+	return convertBodyView(context.Background(), bvi)
+}
+
+func convertBodyView(ctx context.Context, bvi *trafficBodyViewInner) (*TrafficBodyView, error) {
 	bv := &TrafficBodyView{
 		RequestBodyUnavailable:  bvi.RequestBodyUnavailable,
 		ResponseBodyUnavailable: bvi.ResponseBodyUnavailable,
@@ -181,20 +187,30 @@ func convertToTrafficBodyView(bvi *trafficBodyViewInner) (*TrafficBodyView, erro
 	}
 
 	if bvi.RequestBodyReader != nil {
-		reqBodyBytes, err := readBodyOfSize(bvi.RequestBodyReader, bvi.RequestBodySize)
+		reqBodyBytes, err := readBodyContext(ctx, bvi.RequestBodyReader, bvi.RequestBodySize)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read request body: %w", err)
 		}
 		bv.RequestBody, bv.RequestBodyBinary = encodeTrafficBodyView(reqBodyBytes, bvi.RequestBodyBinary)
 	}
 	if bvi.ResponseBodyReader != nil {
-		rspBodyBytes, err := readBodyOfSize(bvi.ResponseBodyReader, bvi.ResponseBodySize)
+		rspBodyBytes, err := readBodyContext(ctx, bvi.ResponseBodyReader, bvi.ResponseBodySize)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read response body: %w", err)
 		}
 		bv.ResponseBody, bv.ResponseBodyBinary = encodeTrafficBodyView(rspBodyBytes, bvi.ResponseBodyBinary)
 	}
 	return bv, nil
+}
+
+func readBodyContext(ctx context.Context, r io.Reader, size int64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if ctx.Done() != nil {
+		r = interruptibleReader{ctx, r}
+	}
+	return readBodyOfSize(r, size)
 }
 
 // readBodyOfSize reads a body whose size is known in advance with a single
@@ -240,7 +256,11 @@ func encodeTrafficBodyView(bodyBytes []byte, flagged bool) (string, bool) {
 // formatVersion. Binary WebSocket payloads from files older than v3 are
 // restored to their original bytes.
 func DecodeTrafficBodyWithVersion(r io.Reader, formatVersion uint16) (*TrafficBodyView, error) {
-	bvi, err := hbinReadEntryBody(r, formatVersion)
+	return decodeTrafficBody(r, formatVersion, nil)
+}
+
+func decodeTrafficBody(r io.Reader, formatVersion uint16, selection *messageSelection) (*TrafficBodyView, error) {
+	bvi, err := hbinReadBody(r, formatVersion, selection)
 	defer func() {
 		bvi.closeReqBodyReaderSafely()
 		bvi.closeRspBodyReaderSafely()
@@ -759,6 +779,13 @@ func hbinWriteEntryBody(w io.Writer, bv *trafficBodyViewInner) error {
 }
 
 func hbinReadEntryBody(r io.Reader, formatVersion uint16) (bv *trafficBodyViewInner, err error) {
+	return hbinReadBody(r, formatVersion, nil)
+}
+
+func hbinReadBody(r io.Reader, formatVersion uint16, selection *messageSelection) (bv *trafficBodyViewInner, err error) {
+	if selection != nil {
+		r = interruptibleReader{selection.ctx, r}
+	}
 	if !isSupportedHistoryFormatVersion(formatVersion) {
 		return nil, fmt.Errorf("hbin: unsupported version %d", formatVersion)
 	}
@@ -767,13 +794,23 @@ func hbinReadEntryBody(r io.Reader, formatVersion uint16) (bv *trafficBodyViewIn
 		err = fmt.Errorf("hbin: read body size: %w", err)
 		return
 	}
-	dec, err := compresspool.AcquireZstdDecoder(io.LimitReader(r, int64(size)))
+	decoder, err := compresspool.AcquireZstdDecoder(io.LimitReader(r, int64(size)))
 	if err != nil {
 		return nil, fmt.Errorf("hbin: zstd decompress: %w", err)
 	}
-	defer func() {
-		compresspool.ReleaseZstdDecoder(dec)
-	}()
+	defer compresspool.ReleaseZstdDecoder(decoder)
+	var dec io.Reader = decoder
+	if selection != nil {
+		dec = interruptibleReader{selection.ctx, decoder}
+	}
+	single := selection != nil && selection.index >= 0
+	readSide := hbinReadBytesAsReader
+	if single {
+		readSide = func(r io.Reader) (io.ReadCloser, int64, error) {
+			_, err := hbinReadStringValue(r, false)
+			return nil, 0, err
+		}
+	}
 	bv = new(trafficBodyViewInner)
 	// decode request body
 	var reqEnc uint8
@@ -791,7 +828,7 @@ func hbinReadEntryBody(r io.Reader, formatVersion uint16) (bv *trafficBodyViewIn
 	case 2:
 		bv.RequestBodyUnavailable = true
 	}
-	reqBodyReader, reqBodySize, err := hbinReadBytesAsReader(dec)
+	reqBodyReader, reqBodySize, err := readSide(dec)
 	if err != nil {
 		err = fmt.Errorf("hbin: read request body: %w", err)
 		return
@@ -816,7 +853,7 @@ func hbinReadEntryBody(r io.Reader, formatVersion uint16) (bv *trafficBodyViewIn
 	case 2:
 		bv.ResponseBodyUnavailable = true
 	}
-	rspBodyReader, rspBodySize, err := hbinReadBytesAsReader(dec)
+	rspBodyReader, rspBodySize, err := readSide(dec)
 	if err != nil {
 		err = fmt.Errorf("hbin: read response body: %w", err)
 		return
@@ -832,14 +869,21 @@ func hbinReadEntryBody(r io.Reader, formatVersion uint16) (bv *trafficBodyViewIn
 		return
 	}
 	if wsMsgCount > 0 {
-		bv.WebSocketMessages = make([]*WebSocketMessage, 0, wsMsgCount)
+		if !single {
+			bv.WebSocketMessages = make([]*WebSocketMessage, 0, min(wsMsgCount, 1024))
+		}
 		for i := uint32(0); i < wsMsgCount; i++ {
-			msg, err := hbinReadWebSocketMessage(dec, formatVersion)
+			msg, err := hbinReadWebSocketMessage(dec, formatVersion, selection, int(i))
 			if err != nil {
 				err = fmt.Errorf("hbin: read WebSocket message #%d: %w", i+1, err)
 				return nil, err
 			}
-			bv.WebSocketMessages = append(bv.WebSocketMessages, msg)
+			if !single || selection.index == int(i) {
+				bv.WebSocketMessages = append(bv.WebSocketMessages, msg)
+				if single {
+					return bv, nil
+				}
+			}
 		}
 	}
 	var wsTruncated uint8
@@ -1163,7 +1207,7 @@ func hbinWriteWebSocketMessage(w io.Writer, msg *WebSocketMessage) error {
 	return hbinWriteOptTrafficError(w, msg.Error)
 }
 
-func hbinReadWebSocketMessage(r io.Reader, formatVersion uint16) (*WebSocketMessage, error) {
+func hbinReadWebSocketMessage(r io.Reader, formatVersion uint16, selection *messageSelection, index int) (*WebSocketMessage, error) {
 	var dir uint8
 	if err := binary.Read(r, binary.BigEndian, &dir); err != nil {
 		return nil, err
@@ -1172,8 +1216,23 @@ func hbinReadWebSocketMessage(r io.Reader, formatVersion uint16) (*WebSocketMess
 	if err := binary.Read(r, binary.BigEndian, &mt); err != nil {
 		return nil, err
 	}
-	dataBytes, err := hbinReadBytes(r)
-	if err != nil {
+	var size uint32
+	if err := binary.Read(r, binary.BigEndian, &size); err != nil {
+		return nil, err
+	}
+	take := size
+	if selection != nil && index != selection.index {
+		if selection.load == nil || mt&1 != 0 && size > messagePreviewBytes {
+			take = 0
+		} else if size > messagePreviewBytes {
+			take = messagePreviewBytes + 1
+		}
+	}
+	dataBytes := make([]byte, take)
+	if _, err := io.ReadFull(r, dataBytes); err != nil {
+		return nil, err
+	}
+	if err := hbinSkipBytes(r, size-take); err != nil {
 		return nil, err
 	}
 	var dataSize int32
@@ -1194,6 +1253,13 @@ func hbinReadWebSocketMessage(r io.Reader, formatVersion uint16) (*WebSocketMess
 		Data:     bytes2String(dataBytes),
 		DataSize: int(dataSize),
 		Error:    e,
+	}
+	if selection != nil && selection.load != nil && size > messagePreviewBytes {
+		msg.Data = messagePreview(dataBytes)
+		load := selection.load
+		msg.Payload = &WebSocketPayload{Read: func(ctx context.Context) (string, error) {
+			return load(ctx, index)
+		}}
 	}
 	if dir == 0 {
 		msg.Direction = "send"
@@ -1259,32 +1325,53 @@ func hbinReadStringValue(r io.Reader, retain bool) (string, error) {
 }
 
 // Consume the bytes rather than seeking: even discarded fields must detect
-// truncation and propagate reader errors/cancellation. io.Discard uses a bounded
-// reusable buffer, so the allocation does not grow with the field's length.
+// truncation and propagate reader errors/cancellation. A history scan can
+// discard directly from its existing buffer for every skipped header.
 func hbinSkipBytes(r io.Reader, length uint32) error {
 	if length == 0 {
 		return nil
 	}
-	n, err := io.CopyN(io.Discard, r, int64(length))
+	var n int64
+	var err error
+	if br, ok := r.(*bufio.Reader); ok && uint64(length) <= math.MaxInt {
+		var discarded int
+		discarded, err = br.Discard(int(length))
+		n = int64(discarded)
+	} else {
+		n, err = io.CopyN(io.Discard, r, int64(length))
+	}
 	if err == io.EOF && n > 0 {
 		return io.ErrUnexpectedEOF
 	}
 	return err
 }
 
-// hbinWriteBytes writes u32(len) + raw bytes.
+var errSpillSource = errors.New("unreadable capture payload")
+
+// Distinguish failures of one cached source from errors writing the shared
+// destination. Preserve the original error for callers of the HBIN writer.
+type hbinSource struct{ io.Reader }
+
+func (s hbinSource) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		err = fmt.Errorf("%w: %w", errSpillSource, err)
+	}
+	return n, err
+}
+
 // hbinWriteSpooledPayload writes a spooled WebSocket payload as hbinWriteBytes
 // would, streaming it from the cache file.
 func hbinWriteSpooledPayload(w io.Writer, payload *spooledWebSocketPayload, size int) error {
 	if err := binary.Write(w, binary.BigEndian, uint32(size)); err != nil {
 		return err
 	}
-	n, err := io.Copy(w, io.NewSectionReader(payload.file, payload.offset, int64(size)))
+	n, err := io.Copy(w, hbinSource{io.NewSectionReader(payload.file, payload.offset, int64(size))})
 	if err != nil {
 		return fmt.Errorf("hbin: read spooled WebSocket payload: %w", err)
 	}
 	if n != int64(size) {
-		return fmt.Errorf("hbin: spooled WebSocket payload has %d bytes, want %d", n, size)
+		return fmt.Errorf("%w: spooled WebSocket payload has %d bytes, want %d", errSpillSource, n, size)
 	}
 	return nil
 }
@@ -1310,7 +1397,16 @@ func hbinWriteFromReader(w io.Writer, r io.Reader, size int64) error {
 	if size == 0 {
 		return nil
 	}
-	_, err := io.Copy(w, r)
+	// In-memory snapshots have a direct WriteTo path. Masking it would
+	// force the zstd encoder to flush a block before every small body.
+	// File-backed snapshots use Read, where a source error is retryable.
+	if _, direct := r.(io.WriterTo); !direct {
+		r = hbinSource{r}
+	}
+	n, err := io.Copy(w, r)
+	if err == nil && n != size {
+		return fmt.Errorf("%w: body has %d bytes, want %d", errSpillSource, n, size)
+	}
 	return err
 }
 

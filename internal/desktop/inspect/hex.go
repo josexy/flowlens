@@ -409,15 +409,27 @@ func (h *HexView) exportSelection() {
 	if !ok || h.exportBusy().Get() {
 		return
 	}
-	var data strings.Builder
-	for piece := range h.source.Range(start, end) {
-		data.Write(piece)
-	}
+	source := h.source
 	name := h.SelectionFilename
 	if name == "" {
 		name = "hex-selection.bin"
 	}
-	saveToFile(h.deps, h.exportBusy(), name, proxyservice.SaveBodyToFileRequest{Body: data.String(), ContentType: "application/octet-stream"})
+	savePreparedBody(h.deps, h.exportBusy(), name, func() proxyservice.SaveBodyToFileRequest {
+		request := proxyservice.SaveBodyToFileRequest{ContentType: "application/octet-stream"}
+		// Every captured body and message is backed by an immutable string.
+		// The writer can use this slice directly without a selection buffer.
+		if value, ok := source.(logic.HexString); ok {
+			request.Body = string(value)[start:end]
+		} else {
+			var data strings.Builder
+			data.Grow(int(end - start))
+			for piece := range source.Range(start, end) {
+				data.Write(piece)
+			}
+			request.Body = data.String()
+		}
+		return request
+	})
 }
 
 // exportBusy returns the flag set while Export saves.

@@ -74,8 +74,12 @@ func (p *Panel) needsBody(entry *logic.TrafficEntry) bool {
 	// Resolve the incoming tabs without changing those of the retained view.
 	next := *p
 	next.reconcileTabs(entry, entry.ID != p.entryID)
-	return next.requestTab == tabRequestRaw || next.requestTab == tabRequestBody ||
-		next.responseTab == tabResponseRaw || next.responseTab == tabResponseBody || next.responseTab == tabWebSocket
+	return next.bodyTabActive()
+}
+
+func (p *Panel) bodyTabActive() bool {
+	return p.requestTab == tabRequestRaw || p.requestTab == tabRequestBody ||
+		p.responseTab == tabResponseRaw || p.responseTab == tabResponseBody || p.responseTab == tabWebSocket
 }
 
 type loadingDelay struct{ started time.Time }
@@ -182,11 +186,14 @@ func (p *Panel) pendingPane(theme nui.Theme, response bool) {
 	})
 }
 
-func (p *Panel) requestBodyIfNeeded() {
+func (p *Panel) syncBodyDemand(entry *logic.TrafficEntry) {
 	if p.retained != nil {
 		return
 	}
-	if deferred, ok := p.data.(deferredData); ok {
+	want := !logic.IsRawTCP(entry) && p.bodyTabActive()
+	if live, ok := p.data.(LiveData); ok {
+		live.Traffic.SetBodyDemand(want)
+	} else if deferred, ok := p.data.(deferredData); ok && want {
 		deferred.RequestBody()
 	}
 }

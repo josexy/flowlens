@@ -60,18 +60,24 @@ Heap profiles can lag by two GC cycles. Use runtime counters for recovery curves
 
 Little allocation can delay GC, pools and cleanups can survive additional cycles, and Go returns free pages gradually. Partly occupied spans and renderer caches may remain after payloads are released. Some UI caches need subsequent frames to trim.
 
+When discarding at least 4,096 rows or closing an inspection with at least 8 MiB of HTTP body data, the desktop schedules a background check after one second. If Go still holds at least 32 MiB of heap objects, free pages and unused span space combined, it calls `debug.FreeOSMemory`. The check runs at most once every 30 seconds and coalesces repeated releases. Ordinary row changes do not request it. A natural recovery run includes this application behavior.
+
 ## What FlowLens Keeps on Purpose
 
 | State | Retention and release |
 | --- | --- |
-| Live capture | Newest 5,000 settled entries plus in-progress exchanges. Bodies above the configured threshold (10 KiB by default) spill to disk. Clear or restart releases the live window. |
+| Live capture | Newest 5,000 entries plus older in-progress exchanges and records waiting for a spill retry. Bodies above the configured threshold (10 KiB by default) spill to disk. Clear or restart releases the live window. |
 | Open history | Table/filter metadata for all rows. Closing or replacing the history releases it; switching workbench pages keeps it open. |
 | Selected body and editor response | Replacement or closure releases the current viewers. During arrow navigation, live capture keeps one disabled view until the 120 ms pause or table unmount. History keeps one disabled view for up to 180 ms from the first row change. Formatted text is unavailable at or above 512 KiB. |
-| History indexes | Up to four recent histories, evicted least-recently-used first. |
+| History indexes | Up to four recent indexes with an estimated 16 MiB budget. The newest survives even if it alone exceeds the budget. Contiguous IDs share one starting ID and store just two offsets per row. |
 | Codec pools | Reusable zstd/Brotli buffers. zstd uses a 1 MiB encoder window and rejects decoder windows above 8 MiB. |
 | MyGo resources | Text layouts, element states, frame arenas, atlases, and drawing buffers. Native memory is separate from Go heap measurements. |
 
-History scans skip unused headers, trailers, certificates, and TLS fields. Details load metadata first and bodies only when needed. Closing or replacing a selection cancels reads and rejects late results. Export, resend, Copy as cURL, and Edit Request load full records when needed.
+History scans skip unused headers, trailers, certificates, and TLS fields. A scan shares repeated short strings and equal adjacent metadata among immutable summaries. The lookup table is discarded when the scan ends. Export, resend, Copy as cURL, and Edit Request load full records when needed.
+
+Live and history details request bodies when Raw, Body or WebSocket is visible. Leaving live capture detaches the subscription and releases the body. A live selection allows one active body read and at most 512 queued updates or 4 MiB of queued data. Overflow discards the batch and requests a fresh snapshot. A failed read detaches the stream. Cancellation drops completed results even while the UI thread is busy. A visible SSE body still grows with the stream, and Raw appends new bytes while the response headers and existing prefix match.
+
+The WebSocket list keeps previews of spooled messages and large HBIN messages. Opening a message reads its full payload on demand. HBIN can require sequential decompression up to that message. Raster previews use a single decoder slot and scale large images to a 2,048-pixel longest side. Some codecs still allocate temporary full-size pixels. Leaving the preview releases its bitmap. Hex selection export waits for a destination and passes the selected byte range of the original string to the background writer.
 
 ## Application-Owned UI Resources
 

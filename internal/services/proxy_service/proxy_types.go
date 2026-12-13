@@ -336,11 +336,15 @@ type WebSocketMessage struct {
 	// spooled, when set, locates a captured payload held in the entry's
 	// WebSocket cache file instead of Data. Its size is DataSize.
 	spooled *spooledWebSocketPayload
+	// Only an inspection preview can have deferred data. Complete action
+	// inputs, captures and persisted records never contain this reader.
+	Payload *WebSocketPayload `json:"-"`
 }
 
 type spooledWebSocketPayload struct {
-	file   *bodycache.AppendFile
-	offset int64
+	file    *bodycache.AppendFile
+	offset  int64
+	preview string
 }
 
 type TrafficLiveUpdateKind string

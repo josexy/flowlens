@@ -40,6 +40,38 @@ func (f *fixture) trackBodyReads() <-chan uint64 {
 	return reads
 }
 
+func TestLiveDetailReadsOnlyForVisibleBodyTabs(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dark=%t", dark), func(t *testing.T) {
+			f := newHistoryFixture(t, manyEntries(1)...)
+			f.setDark(dark)
+			f.attachDetailPanel(false)
+			reads := f.trackBodyReads()
+			f.openDetails("host1.test")
+			if len(reads) != 0 {
+				t.Fatal("default tabs loaded the body")
+			}
+			f.click(locales.DetailRequestBody())
+			if len(reads) != 1 || f.data.Traffic.BodyView == nil {
+				t.Fatal("visible body was not loaded")
+			}
+			f.click("session one")
+			f.requireText("saved.test")
+			if f.data.Traffic.BodyView != nil {
+				t.Fatal("hidden capture retained the live body")
+			}
+			f.click("Capture")
+			if len(reads) != 2 || f.data.Traffic.BodyView == nil {
+				t.Fatalf("body did not reload once on return, calls = %d", len(reads))
+			}
+			f.click(locales.DetailOverview())
+			if f.data.Traffic.BodyView != nil || len(reads) != 2 {
+				t.Fatal("leaving the body tab retained or reloaded the body")
+			}
+		})
+	}
+}
+
 func TestKeyboardDetailBurst(t *testing.T) {
 	for _, history := range []bool{false, true} {
 		for _, dark := range []bool{false, true} {
@@ -96,8 +128,14 @@ func TestKeyboardDetailBurst(t *testing.T) {
 					if f.data.History.Traffic.BodyView != nil || f.data.History.Traffic.DetailEntry.ID != 3 {
 						t.Fatal("expected only the last history row's metadata")
 					}
-				} else if body := f.data.Traffic.BodyView; len(reads) != 1 || <-reads != 3 || body == nil || body.ResponseBody != "3" {
-					t.Fatal("expected only the last live body")
+				} else {
+					if len(reads) != 0 || f.data.Traffic.BodyView != nil {
+						t.Fatal("live headers loaded a body")
+					}
+					f.click(locales.DetailRequestBody())
+					if body := f.data.Traffic.BodyView; len(reads) != 1 || <-reads != 3 || body == nil || body.ResponseBody != "3" {
+						t.Fatal("expected only the last live body on demand")
+					}
 				}
 			})
 		}
@@ -106,7 +144,10 @@ func TestKeyboardDetailBurst(t *testing.T) {
 
 func TestKeyboardDetailRangeAndPatch(t *testing.T) {
 	f := newFixture(t, manyEntries(6)...)
+	f.attachDetailPanel(false)
 	f.openDetails("host1.test")
+	f.click(locales.DetailRequestBody())
+	f.workspace.Table.focusList()
 	reads := f.trackBodyReads()
 	for _, key := range []ui.Key{ui.KeyDown, ui.KeyDown, ui.KeyDown, ui.KeyDown, ui.KeyUp, ui.KeyUp} {
 		f.tester.Key(ui.Shift, key)
@@ -171,6 +212,8 @@ func TestKeyboardDetailInterruption(t *testing.T) {
 			f := newHistoryFixture(t, manyEntries(4)...)
 			f.attachDetailPanel(false)
 			f.openDetails("host1.test")
+			f.click(locales.DetailRequestBody())
+			f.workspace.Table.focusList()
 			reads := f.trackBodyReads()
 			f.tester.Key(ui.Shift, ui.KeyDown)
 			f.requireSelection([]uint64{1, 2}, 2, true)

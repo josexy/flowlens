@@ -401,6 +401,8 @@ func (w *Workspace) detailVisible() bool {
 }
 
 func (w *Workspace) tableAndDetail(theme nui.Theme) {
+	w.Data.Traffic.SetSurfaceActive(true)
+	ui.OnCleanup(func() { w.Data.Traffic.SetSurfaceActive(false) })
 	w.buildSplit(theme, "tableDetail", func() bool {
 		w.Data.Traffic.ObserveDetail()
 		return !w.detailVisible()

@@ -146,6 +146,7 @@ func NewPanel(data DetailSource, deps Dependencies) *Panel {
 // replaced. Cancel decoding/parsing before replacing the viewers so a posted
 // background result cannot repopulate a hidden panel. Tab choices stay.
 func (p *Panel) Release() {
+	p.messages.closeDetail()
 	p.requestBody.release()
 	p.responseBody.release()
 	next := NewPanel(p.data, p.deps)
@@ -195,8 +196,7 @@ func (p *Panel) reconcileTabs(entry *logic.TrafficEntry, entryChanged bool) {
 	if entryChanged {
 		p.requestSort, p.responseSort, p.trailerSort = logic.HeaderSortDefault, logic.HeaderSortDefault, logic.HeaderSortDefault
 	}
-	hasQuery := len(logic.ParseURLQuery(entry.URL).Fields) > 0
-	if p.requestTab == tabRequestQuery && !hasQuery {
+	if p.requestTab == tabRequestQuery && len(logic.ParseURLQuery(entry.URL).Fields) == 0 {
 		p.requestTab = tabRequestHeaders
 	}
 	if p.requestTab == tabRequestCookies && !hasRequestCookies(entry) {
@@ -289,9 +289,7 @@ func (p *Panel) Build(theme nui.Theme) {
 			}
 			p.reconcileTabs(entry, p.entryID != entry.ID)
 			p.entryID = entry.ID
-			if p.retained == nil && p.needsBody(entry) {
-				p.requestBodyIfNeeded()
-			}
+			p.syncBodyDemand(entry)
 		}
 		if !data.BodyLoading() && p.retained == nil {
 			p.bodyWait = loadingDelay{}
@@ -366,8 +364,8 @@ func (p *Panel) tabBar(theme nui.Theme, key string, value *ui.Signal[string], it
 				default:
 					return
 				}
-				if id == tabRequestRaw || id == tabRequestBody || id == tabResponseRaw || id == tabResponseBody || id == tabWebSocket {
-					p.requestBodyIfNeeded()
+				if entry := p.data.SelectedEntry(); entry != nil {
+					p.syncBodyDemand(entry)
 				}
 			}})
 	})

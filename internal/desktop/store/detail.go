@@ -5,6 +5,17 @@ import (
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 )
 
+// Only explicit bulk releases qualify. Arrow navigation and individual
+// patches never trigger a collection.
+func (r Runtime) releaseTrafficMemory(rows int, body *proxyservice.TrafficBodyView) {
+	if r.Jobs == nil {
+		return
+	}
+	if rows >= 4096 || body != nil && len(body.RequestBody)+len(body.ResponseBody) >= 8<<20 {
+		r.Jobs.ReleaseHeapAfterIdle()
+	}
+}
+
 // detailTransition keeps a single inactive view separate from the selected
 // row. Keyboard navigation can postpone loading in either traffic table.
 // Only history may keep the view while reading the replacement.
