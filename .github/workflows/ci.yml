@@ -23,6 +23,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CGO_ENABLED: "0"
+      GOFLAGS: "-tags=mygo_nowebview"
     steps:
       - name: Check out repository
         uses: actions/checkout@v7

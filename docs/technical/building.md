@@ -6,6 +6,8 @@ Use the Go version in [go.mod](../../go.mod) or newer, the pinned MyGo CLI (`go 
 
 MyGo and Nuxt UI Go use the published versions pinned in `go.mod`; no sibling checkout or `replace` directive is required. UI ownership and cache lifetimes are described in [Memory Diagnostics](memory-diagnostics.md#application-owned-ui-resources).
 
+Task, CI and release builds use the `mygo_nowebview` build tag on all desktop platforms. Every window must supply native UI through `WindowOptions.Content`. The tag excludes MyGo's web engine loader. The separate `linux.webview: false` setting in `mygo.json` keeps WebKitGTK out of Linux package dependencies.
+
 ## Cgo and Platform Tools
 
 Task, CI, release verification, and packaging all run with `CGO_ENABLED=0` on Windows, Linux, and macOS. On macOS, process attribution and icons, system proxy discovery and control, and physical-footprint memory sampling call system frameworks through the pinned `purego` dependency—no helper dylib or generated cgo wrapper is built.
@@ -15,14 +17,15 @@ Task, CI, release verification, and packaging all run with `CGO_ENABLED=0` on Wi
 - **Race detector:** The optional `task test:race` task sets `CGO_ENABLED=1` on all desktop platforms and requires a supported C compiler. Pass package paths after `--` to narrow the run.
 - **Minimum macOS version:** `mygo.json` sets `macos.minimumSystemVersion` to `13.0`. Task and release packaging also pass `MYGO_LDFLAGS=-macos=13.0` to embed Mach-O deployment metadata. Set this variable when invoking `go tool mygo` directly, or pass `-ldflags=-macos=13.0` to a plain Darwin `go build`. Test both architectures on macOS 13.0; deployment metadata alone does not verify compatibility.
 
-Without Task, start development with these environment settings:
+When invoking MyGo directly, include `mygo_nowebview` in the comma-separated `-tags` list in `GOFLAGS`. With no other Go flags, start development as follows.
 
 ```sh
-CGO_ENABLED=0 MYGO_LDFLAGS=-macos=13.0 go tool mygo dev
+CGO_ENABLED=0 GOFLAGS=-tags=mygo_nowebview MYGO_LDFLAGS=-macos=13.0 go tool mygo dev
 ```
 
 ```powershell
 $env:CGO_ENABLED = "0"
+$env:GOFLAGS = "-tags=mygo_nowebview"
 $env:MYGO_LDFLAGS = "-macos=13.0"
 go tool mygo dev
 ```

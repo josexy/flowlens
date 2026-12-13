@@ -17,7 +17,7 @@ Use the Go version in [go.mod](go.mod) or newer and install [Task](https://taskf
 task dev
 ```
 
-The Taskfile sets `CGO_ENABLED=0` for ordinary builds and tests. Direct MyGo commands and macOS linker flags are documented in [Building and Packaging](docs/technical/building.md).
+The Taskfile sets `CGO_ENABLED=0` and includes the `mygo_nowebview` build tag for ordinary builds and tests. Direct MyGo commands and macOS linker flags are documented in [Building and Packaging](docs/technical/building.md).
 
 ### Common Commands
 

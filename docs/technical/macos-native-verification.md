@@ -5,7 +5,7 @@ Run these checks in a repository checkout on macOS. Record the macOS version, ha
 ## Ordinary Checks
 
 ```sh
-export CGO_ENABLED=0
+export CGO_ENABLED=0 GOFLAGS=-tags=mygo_nowebview
 go env GOOS GOARCH GOVERSION
 sw_vers
 FLOWLENS_APPKIT_TEST=1 task verify
@@ -38,7 +38,7 @@ Run these manual checks in a disposable macOS VM or disposable network configura
 ## Packages and Minimum OS
 
 ```sh
-export CGO_ENABLED=0 MYGO_LDFLAGS=-macos=13.0
+export CGO_ENABLED=0 GOFLAGS=-tags=mygo_nowebview MYGO_LDFLAGS=-macos=13.0
 go tool mygo build -platform darwin/arm64,darwin/universal
 lipo -archs build/darwin-universal/FlowLens.app/Contents/MacOS/FlowLens
 otool -arch all -l build/darwin-universal/FlowLens.app/Contents/MacOS/FlowLens
