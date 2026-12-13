@@ -23,7 +23,8 @@ func Table[T any, K nui.TableKey, I ui.ListValue[T]](theme nui.Theme, items I, k
 		o.RowHeight = TableRowHeight(palette.Get())
 		slots := make(nui.Slots, len(o.Slots)+3)
 		maps.Copy(slots, o.Slots)
-		slots[nui.Root] = s.Of(slots[nui.Root], s.Width(s.Fill), s.Height(s.Fill), s.BorderWidth(0), s.Radius(0))
+		// The pane owns the frame. Nuxt draws its own border as an inset shadow.
+		slots[nui.Root] = s.Of(slots[nui.Root], s.Width(s.Fill), s.Height(s.Fill), s.BorderWidth(0), s.Shadow(s.BoxShadow{}), s.Radius(0))
 		// Extend cell backgrounds through the table's horizontal padding.
 		x := max(native.Spacing, native.FontSize*4/14) * 2.5
 		slots[nui.Item] = s.Of(s.Grow(1), s.AlignSelf(s.Stretch), s.Margin(0, -x), s.Padding(0, x), slots[nui.Item])

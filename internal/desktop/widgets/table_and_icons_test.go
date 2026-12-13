@@ -245,6 +245,48 @@ func TestTableBindsKeysAndVisibleCellDataIndependently(t *testing.T) {
 	}
 }
 
+func TestRenderActionTableFrameAndHover(t *testing.T) {
+	var theme nui.Theme
+	tt := rendertest.New(t, func() {
+		theme = nui.App(nui.DefaultApp())
+		ActionTable(theme, []string{"alpha", "beta"}, func(row string) string { return row },
+			[]nui.TableColumn[string]{
+				{ID: "name", Title: "Name", Width: 120, Value: func(row string) string { return row }},
+				{ID: "detail", Title: "Detail", Value: func(row string) string { return "Details for " + row }},
+			}, func() nui.TableOptions { return nui.TableOptions{Label: "Rows"} }, func(string) {})
+	}, 400, 160)
+	for _, dark := range []bool{false, true} {
+		tt.SetDark(dark)
+		rendertest.SettleTheme(tt)
+		tk := theme.Peek()
+		for _, scale := range []float32{1, 1.25, 1.5, 2} {
+			tt.SetScale(scale)
+			first, ok := tt.Find("alpha")
+			if !ok {
+				t.Fatal("missing first row")
+			}
+			// The surrounding pane owns the border. Hover in the first column
+			// and sample the second to check that the whole row responds.
+			tt.MoveTo(ui.Point{X: 20, Y: first.Center().Y})
+			frame := tt.Image()
+			x, y := frame.Bounds().Dx()*3/4, int(first.Center().Y*scale)
+			if got := frame.RGBAAt(x, 0); !sameColor(got, tk.Background) {
+				t.Errorf("dark=%v scale=%v: extra table frame %v, want %v", dark, scale, got, tk.Background)
+			}
+			if got := frame.RGBAAt(x, y); !sameColor(got, tk.Elevated) {
+				t.Errorf("dark=%v scale=%v: hovered row %v, want %v", dark, scale, got, tk.Elevated)
+			}
+			if scale == 1.5 {
+				rendertest.Shoot(t, tt, fmt.Sprintf("action-table-hover-dark-%v", dark))
+			}
+			tt.MoveTo(ui.Point{})
+			if got := tt.Image().RGBAAt(x, y); !sameColor(got, tk.Background) {
+				t.Errorf("dark=%v scale=%v: row after pointer left %v, want %v", dark, scale, got, tk.Background)
+			}
+		}
+	}
+}
+
 func TestActionTableRepeatedActivationAndKeyboard(t *testing.T) {
 	var opened []string
 	tt := rendertest.New(t, func() {

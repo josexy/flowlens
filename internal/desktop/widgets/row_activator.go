@@ -23,7 +23,8 @@ func ActionTable[T any, I ui.ListValue[T]](theme nui.Theme, items I, key func(T)
 		return o
 	})
 	rows := table.Rows
-	rows.SelectionColor(s.Transparent)
+	// SelectionColor rebuilds the row styles from MyGo's defaults, so set hover last.
+	rows.SelectionColor(s.Transparent).RowStyle(s.Hover(s.Background(s.Palette.SurfaceHover)))
 	rows.ObserveInput(func(ev ui.InputEvent) {
 		switch ev.Kind {
 		case ui.InputKeyDown:
