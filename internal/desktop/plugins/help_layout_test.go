@@ -124,6 +124,33 @@ func TestHelpTemplateCopiesAndHeaderStaysVisibleWhenScrolling(t *testing.T) {
 	}
 }
 
+func TestRenderHelpDismissalKeepsLayoutDuringFade(t *testing.T) {
+	help, tester := helpLayoutTester(t, "zh-Hans", "", apptheme.ModeDark, 900, 820, 16)
+	messages := pythonapi.MessagesFor("zh-Hans")
+	check := func(scope, label string, dismiss func()) {
+		t.Helper()
+		help.Workbench.OpenPythonHelp(scope)
+		tester.Advance(time.Second)
+		if !tester.HasText(label) {
+			t.Fatalf("missing %s help", scope)
+		}
+		// A native dismissal must fade the laid-out page. Rebuilding it
+		// here paints the new text at zero width for the exit frames.
+		made := tester.Stats().Made
+		dismiss()
+		if help.Visible() {
+			t.Fatalf("%s help stayed open", scope)
+		}
+		if added := tester.Stats().Made - made; added != 0 {
+			t.Errorf("closing %s help rebuilt %d nodes", scope, added)
+		}
+		rendertest.Shoot(t, tester, "python-help-closing-"+scope)
+		tester.Advance(time.Second)
+	}
+	check(pythonapi.ScopeGlobal, messages.Global, func() { tester.ClickAt(ui.Point{X: 50, Y: 50}) })
+	check(pythonapi.ScopeInline, messages.Inline, func() { tester.Key(0, ui.KeyEscape) })
+}
+
 func TestHelpSearchSurvivesLanguageChange(t *testing.T) {
 	help, tester := helpLayoutTester(t, "en", pythonapi.ScopeInline, apptheme.ModeLight, 680, 900, 16)
 	messages := pythonapi.MessagesFor("en")

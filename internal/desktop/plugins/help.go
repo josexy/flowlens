@@ -48,6 +48,9 @@ func (h *Help) copy(c *ui.Context, text, success string) {
 // localized contents without closing the native panel.
 func (h *Help) Build(theme nui.Theme) {
 	c := ui.Current()
+	// Outside clicks and Escape clear the workbench scope before the
+	// slideover fades out. Keep the laid-out page for those exit frames.
+	shownScope := ui.NewSignal("")
 	type location struct{ scope, context string }
 	ui.Watch(func() location {
 		h.Workbench.Observe()
@@ -60,6 +63,7 @@ func (h *Help) Build(theme nui.Theme) {
 		if next.scope == "" {
 			return
 		}
+		shownScope.Set(next.scope)
 		if last.scope == "" {
 			h.tab.Set("quickstart")
 			h.query.Set("")
@@ -76,16 +80,15 @@ func (h *Help) Build(theme nui.Theme) {
 	})
 	type page struct{ scope, locale string }
 	current := func() page {
-		h.Workbench.Observe()
 		c.Locale()
-		return page{h.Workbench.PythonHelpScope, h.Locale()}
+		return page{shownScope.Get(), h.Locale()}
 	}
 	nui.Slideover(theme, open, func() nui.SlideoverOptions {
 		messages := pythonapi.MessagesFor(current().locale)
 		return nui.SlideoverOptions{Side: nui.SideRight, Extent: nui.Set(helpWidth), ModalOptions: nui.ModalOptions{
 			Title: messages.Title, Description: messages.Version, CloseLabel: messages.Close, CloseButton: nui.Set(false), OnClose: h.Workbench.ClosePythonHelp,
 			Header: func(palette nui.Theme) {
-				ui.DynamicOn(current, func(p page) { h.header(palette, pythonapi.MessagesFor(p.locale)) })
+				ui.DynamicOn(current, func(p page) { h.header(palette, p.scope, pythonapi.MessagesFor(p.locale)) })
 			},
 			Decoration: nui.Decoration{Slots: nui.Slots{nui.Header: s.Padding(12, 16), nui.Body: s.Of(s.Padding(16), s.Gap(16))}},
 		}}
@@ -105,9 +108,8 @@ func (h *Help) Build(theme nui.Theme) {
 
 // header shows the title, the scope with the prompt to copy, and the tabs,
 // which stay in place as the body scrolls.
-func (h *Help) header(theme nui.Theme, messages *pythonapi.Messages) {
+func (h *Help) header(theme nui.Theme, scope string, messages *pythonapi.Messages) {
 	c := ui.Current()
-	scope := h.Workbench.PythonHelpScope
 	scopeLabel := messages.Global
 	if scope == pythonapi.ScopeInline {
 		scopeLabel = messages.Inline
