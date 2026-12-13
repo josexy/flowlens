@@ -1039,14 +1039,14 @@ func TestShortcutRecordConflictClearRestore(t *testing.T) {
 		t.Fatal("no change")
 	}
 	f.click(locales.ShortcutsRecordFor(label))
-	holdKey(f, ui.Ctrl, ui.KeyK)
+	holdKey(f, ui.Cmd, ui.KeyK)
 	override := config.Overrides[shortcuts.AppSave]
 	if override.Binding == nil || override.Binding.Key != "k" || !slices.Contains(override.Binding.Modifiers, settingservice.ShortcutModifierPrimary) {
 		t.Fatalf("%+v", override)
 	}
 	newTab := locales.ShortcutsCommandsWorkspaceNewHttpRequest()
 	f.click(locales.ShortcutsRecordFor(newTab))
-	holdKey(f, ui.Ctrl, ui.KeyK)
+	holdKey(f, ui.Cmd, ui.KeyK)
 	if !f.confirm.Open() {
 		t.Fatal("asks about the conflict")
 	}

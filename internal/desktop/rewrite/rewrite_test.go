@@ -974,7 +974,7 @@ func TestBodyPreviewKeepsSampleAndCopiesActualOutput(t *testing.T) {
 	if f.tester.Clipboard() != "foo" || preview.previewing {
 		t.Fatal(f.tester.Clipboard())
 	}
-	for _, testCase := range []struct {
+	for i, testCase := range []struct {
 		count  int
 		output string
 	}{{2, "bar\nbaz"}, {1, "foo"}, {0, "foo"}, {1, ""}} {
@@ -982,7 +982,7 @@ func TestBodyPreviewKeepsSampleAndCopiesActualOutput(t *testing.T) {
 		if !preview.busy || preview.canCopy() {
 			t.Fatal("pending results cannot be copied")
 		}
-		call := f.preview(f.previewCount() - 1)
+		call := f.preview(i)
 		if call.action.Text != "" || call.action.Pattern != "(foo)" || call.input != "foo" {
 			t.Fatalf("%+v", call)
 		}
@@ -1179,13 +1179,13 @@ func TestLargeBodySkipsDiffAndWrapping(t *testing.T) {
 		{strings.Repeat("x", 128*1024), "small"},
 		{strings.Repeat(strings.Repeat("x", 1023)+"\n", 512), ""},
 	}
-	for _, testCase := range cases {
+	for i, testCase := range cases {
 		preview.editSample()
 		preview.sample = testCase[0]
 		preview.changed.Notify()
 		f.pump()
 		f.click(locales.RewriteRulesRegexTestPreview())
-		f.preview(f.previewCount()-1).respond(1, testCase[1])
+		f.preview(i).respond(1, testCase[1])
 		f.waitIdle()
 		if !preview.largeResult() || preview.showDiff() || preview.diff != nil || preview.effectiveWrap() {
 			t.Fatalf("%d: %v %v %v", len(testCase[0]), preview.largeResult(), preview.showDiff(), preview.effectiveWrap())
@@ -1204,7 +1204,7 @@ func TestLargeBodySkipsDiffAndWrapping(t *testing.T) {
 	preview.changed.Notify()
 	f.pump()
 	f.click(locales.RewriteRulesRegexTestPreview())
-	f.preview(f.previewCount()-1).respond(1, "foo")
+	f.preview(len(cases)).respond(1, "foo")
 	f.waitIdle()
 	if !preview.showDiff() || !preview.effectiveWrap() || preview.diff == nil {
 		t.Fatal("small text diffs")
