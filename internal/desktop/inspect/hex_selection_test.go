@@ -1,6 +1,7 @@
 package inspect
 
 import (
+	"bytes"
 	"fmt"
 	"runtime"
 	"strings"
@@ -15,6 +16,35 @@ import (
 	desktoptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
+
+func TestHexFirstPaintUsesMeasuredViewport(t *testing.T) {
+	for _, width := range []float32{410, 960} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			h := NewHexView(Dependencies{})
+			show := ui.NewSignal(false)
+			tt := rendertest.New(t, func() {
+				palette := nui.App(nui.DefaultApp())
+				ui.Show(show, func() { h.Build(palette, 1, strings.Repeat("A", 4096), true) })
+			}, width, 300)
+			tt.Frame()
+			show.Set(true)
+			tt.Frame()
+			first, built := tt.Image(), h.RowBuilds
+			row, ok := tt.Find("00000")
+			if !ok || row.Empty() {
+				t.Fatalf("first painted row missing or unplaced: %v", row)
+			}
+			perRow := logic.NewHexLayout(width, row.W/5, h.source.Len(), hexGutter).BytesPerRow
+			if row, ok := tt.Find(fmt.Sprintf("%05X", 12*perRow)); !ok || row.Empty() || row.Y >= 300 {
+				t.Fatalf("last fully visible row missing or unplaced: %v", row)
+			}
+			tt.Frame()
+			if h.width != width || built < 12 || h.RowBuilds != built || !bytes.Equal(first.Pix, tt.Image().Pix) {
+				t.Fatalf("viewport width %v, rows built %d then %d, first paint differs", h.width, built, h.RowBuilds)
+			}
+		})
+	}
+}
 
 func TestHexDragAcrossRows(t *testing.T) {
 	if err := desktoptheme.RegisterFonts(); err != nil {

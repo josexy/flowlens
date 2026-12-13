@@ -33,10 +33,40 @@ type decodedImage struct {
 // overlap decoders when users move quickly between image responses.
 var decodeSlot = make(chan struct{}, 1)
 
-const maxPreviewSide = 2048
+const (
+	maxPreviewSide = 2048
+	// SVGs do not have the raster size limit. Only retain small sources.
+	maxCachedSVGBytes = 256 << 10
+)
+
+// PreviewCache belongs to one HTTP workspace. Only completed previews can
+// enter it. Two slots let the outgoing tab suspend before the other resumes.
+type PreviewCache struct {
+	recent, older *imagePreview
+}
+
+func (c *PreviewCache) suspend(i *imagePreview) {
+	if c.older != nil {
+		c.older.reset()
+	}
+	c.older, c.recent = c.recent, i
+	i.cache = c
+}
+
+func (i *imagePreview) detach() {
+	if c := i.cache; c != nil {
+		if c.recent == i {
+			c.recent, c.older = c.older, nil
+		} else {
+			c.older = nil
+		}
+		i.cache = nil
+	}
+}
 
 // imagePreview decodes a picture off the main thread and shows it zoomable.
 type imagePreview struct {
+	cache       *PreviewCache
 	identity    uint64
 	body        string
 	started     bool
@@ -71,10 +101,12 @@ type imageSource struct {
 	saving func() bool
 	// framed borders the picture, as the body pane does; a detail dialog's
 	// content area has its own border.
-	framed bool
+	framed  bool
+	suspend func() *PreviewCache
 }
 
 func (i *imagePreview) reset() {
+	i.detach()
 	*i = imagePreview{scale: 1, sequence: i.sequence + 1, changed: i.changed}
 }
 
@@ -216,6 +248,7 @@ func (i *imagePreview) publish() {
 }
 
 func (i *imagePreview) build(theme nui.Theme, jobs *runtime.Jobs, source imageSource) {
+	i.detach()
 	if i.changed == nil {
 		i.changed = ui.NewSignal(uint64(0))
 	}
@@ -223,13 +256,22 @@ func (i *imagePreview) build(theme nui.Theme, jobs *runtime.Jobs, source imageSo
 	menu := ui.NewSignal(false)
 	i.menu = menu
 	ui.OnCleanup(func() {
-		if i.menu == menu {
-			i.menu = nil
-			if jobs != nil {
-				jobs.Cancel(i.jobKey())
-				i.reset()
+		if i.menu != menu {
+			return
+		}
+		i.menu = nil
+		if jobs == nil {
+			return
+		}
+		jobs.Cancel(i.jobKey())
+		cacheable := i.image.bitmap != nil || i.image.svg != nil && len(i.body) <= maxCachedSVGBytes
+		if cacheable && source.suspend != nil {
+			if cache := source.suspend(); cache != nil {
+				cache.suspend(i)
+				return
 			}
 		}
+		i.reset()
 	})
 	ui.Show(func() bool { i.changed.Get(); return i.loading }, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {

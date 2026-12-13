@@ -60,6 +60,7 @@ func (d *fakeData) BodyVersion() uint64                     { return d.version }
 func (d *fakeData) BodyLoading() bool                       { return d.loading }
 func (d *fakeData) PendingEntry() *logic.TrafficEntry       { return d.pending }
 func (d *fakeData) RetainedDetail() *store.DetailSnapshot   { return d.retained }
+func (d *fakeData) CommitDetail()                           { d.retained = nil }
 func (d *fakeData) ReleaseRetainedDetail() {
 	d.retained = nil
 	if d.release != nil {
@@ -67,8 +68,8 @@ func (d *fakeData) ReleaseRetainedDetail() {
 	}
 	d.publish()
 }
-func (d *fakeData) RequestBody() {
-	if d.request != nil {
+func (d *fakeData) SetBodyDemand(want bool) {
+	if want && d.request != nil {
 		d.request()
 	}
 }

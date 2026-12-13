@@ -755,6 +755,59 @@ func TestDeferredLiveDetailIgnoresOldReadsAndRefreshes(t *testing.T) {
 	}
 }
 
+func TestLiveDetailHandoffDeadlineAndCleanup(t *testing.T) {
+	for _, action := range []string{"expire", "commit", "close", "hide", "delete", "failure"} {
+		t.Run(action, func(t *testing.T) {
+			entries := entryRange(1, 3)
+			h := newTrafficHarness(t, entries)
+			defer h.rt.Close()
+			s := h.store
+			s.Select(entries[0])
+			s.SetShowDetailPanel(true)
+			s.SetBodyDemand(true)
+			h.settle()
+			original := s.BodyView
+			var resets int
+			s.OnDetailReset = func() { resets++ }
+			s.Select(entries[1])
+			h.clock.tick(100 * time.Millisecond)
+			s.Select(entries[2])
+			h.clock.tick(DetailTransitionDelay - 100*time.Millisecond - time.Nanosecond)
+			if previous := s.RetainedDetail(); previous == nil || previous.Body != original || previous.Entry.ID != 1 ||
+				s.BodyView != nil || s.Selected.ID != 3 || !slices.Equal(h.backend.live, []uint64{1, 0}) || resets != 0 {
+				t.Fatal("rapid navigation lost the previous view or retained its subscription")
+			}
+			want := 1
+			switch action {
+			case "expire":
+				h.clock.tick(time.Nanosecond)
+			case "commit":
+				s.SetBodyDemand(true)
+				h.settle()
+				s.CommitDetail()
+				want = 0
+			case "close":
+				s.SetShowDetailPanel(false)
+			case "hide":
+				s.SetSurfaceActive(false)
+			case "delete":
+				s.Delete([]uint64{3})
+			case "failure":
+				h.backend.bodyErr = errors.New("failed read")
+				s.SetBodyDemand(true)
+				h.settle()
+			}
+			if s.RetainedDetail() != nil || s.stopRetention != nil || resets != want {
+				t.Fatalf("retained=%t resets=%d", s.RetainedDetail() != nil, resets)
+			}
+			h.clock.tick(time.Second)
+			if resets != want {
+				t.Fatal("obsolete timer reset the new detail")
+			}
+		})
+	}
+}
+
 func TestTerminalPatchRefreshesBody(t *testing.T) {
 	entry := trafficEntry(1)
 	entry.Response = &proxyservice.HTTPMessage{Metrics: &proxyservice.HTTPMessageMetrics{State: proxyservice.HTTPMessageStatePending}}

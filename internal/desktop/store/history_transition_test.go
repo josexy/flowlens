@@ -48,7 +48,7 @@ func TestHistoryTransitionRetainsOneViewUntilOriginalDeadline(t *testing.T) {
 	if target.retained != snapshot || target.DetailEntry.ID != 3 {
 		t.Fatal("rapid selection replaced the snapshot or published the wrong record")
 	}
-	clock.tick(HistoryDetailTransitionDelay - 100*time.Millisecond - time.Nanosecond)
+	clock.tick(DetailTransitionDelay - 100*time.Millisecond - time.Nanosecond)
 	if target.retained == nil || released != 0 {
 		t.Fatal("retention ended before its deadline")
 	}
@@ -74,7 +74,7 @@ func TestDeferredHistoryDetailKeepsOriginalDeadline(t *testing.T) {
 	if data.PendingEntry().ID != 3 || data.RetainedDetail().Entry.ID != 1 || target.DetailEntry != nil || len(read) != 0 {
 		t.Fatal("keyboard navigation started a read or discarded the displayed view")
 	}
-	clock.tick(HistoryDetailTransitionDelay - 100*time.Millisecond)
+	clock.tick(DetailTransitionDelay - 100*time.Millisecond)
 	if data.RetainedDetail() != nil || data.PendingEntry().ID != 3 {
 		t.Fatal("a later key extended retention or lost the pending selection")
 	}

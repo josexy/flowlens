@@ -146,6 +146,25 @@ func TestAppendingCanCrossTheLimit(t *testing.T) {
 	}
 }
 
+func TestStreamingTextKeepsItsGutter(t *testing.T) {
+	for _, language := range []string{"plaintext", "http"} {
+		t.Run(language, func(t *testing.T) {
+			view := NewCodeView(language, true)
+			view.SetText(strings.Repeat("data: first\n\n", 499))
+			tt := codeViewTester(t, view)
+			tt.Frame()
+			left := view.State().TextX()
+			for _, chunk := range []string{"data: next\n\n", strings.Repeat("x", LongLineThreshold), strings.Repeat("\n", 10000)} {
+				view.AppendText(chunk)
+				tt.Frame()
+				if x := view.State().TextX(); left <= 0 || x != left {
+					t.Fatalf("text moved from %v to %v", left, x)
+				}
+			}
+		})
+	}
+}
+
 func TestWordWrapToggles(t *testing.T) {
 	view := NewCodeView("", true)
 	view.SetWordWrap(true)

@@ -216,7 +216,7 @@ When a multipart body cannot be read completely, the Multipart view SHALL list t
 - **THEN** the Multipart view states that the body could not be read, and Hex and Save remain available
 
 ### Requirement: Form view limits
-Parsing a large form body SHALL NOT block the interface. While parsing, the view SHALL show the loading indicator. A Form or Multipart view SHALL list at most 10,000 rows and note when more were omitted. Text values longer than 8 KiB SHALL be shown and opened shortened with an ellipsis, with a notice that long values are shortened. Save SHALL still write the complete body.
+Parsing a large form body SHALL NOT block the interface. While parsing, the view SHALL show the loading indicator subject to the shared detail loading delay and retention rules. A Form or Multipart view SHALL list at most 10,000 rows and note when more were omitted. Text values longer than 8 KiB SHALL be shown and opened shortened with an ellipsis, with a notice that long values are shortened. Save SHALL still write the complete body.
 
 #### Scenario: Large upload
 - **WHEN** a 300 MB multipart request with one file part is opened in Multipart
@@ -242,7 +242,7 @@ Form SHALL offer Copy, which copies the raw body text, and Save. Multipart SHALL
 - **THEN** the saved file is byte-identical to the captured body
 
 ### Requirement: Form view lifetime
-Parsed fields and parts SHALL belong to the body they were parsed from. Replacing the body, changing the selection, or closing the details SHALL cancel parsing in progress, discard its result, close an open part detail, and release the parsed data and part payloads.
+Parsed fields and parts SHALL belong to the body they were parsed from. Replacing the body, changing the selection, or closing the details SHALL cancel parsing in progress, discard its result, close an open part detail, and release the parsed data and part payloads. Already displayed form rows MAY remain disabled until the shared transition ends.
 
 #### Scenario: Selecting another entry while parsing
 - **WHEN** the user selects another entry while a large multipart body is being parsed
@@ -633,7 +633,7 @@ Base64 SHALL appear only where the user asks for an output format that needs it.
 - **THEN** the command passes the body with `--data-raw` and contains no Base64
 
 ### Requirement: Inspection cache release
-Inspection SHALL release obsolete payloads and viewer caches on replacement, removal or close. Live capture MAY keep one disabled view during keyboard navigation until inspection resumes or the table unmounts. History MAY keep one disabled view for up to 180 ms. Clearing or restarting capture SHALL also release hidden derived lists. Late results SHALL NOT restore discarded caches. Reopening details SHALL load the selected record normally and preserve viewing preferences.
+Inspection SHALL release obsolete payloads and viewer caches on replacement, removal or close. Live capture MAY keep one disabled view during keyboard navigation until inspection resumes or the table unmounts. Both tables MAY keep one disabled view during a bounded loading transition. Clearing or restarting capture SHALL also release hidden derived lists. Late results SHALL NOT restore discarded caches. Reopening details SHALL load the selected record normally and preserve viewing preferences.
 
 #### Scenario: Clearing after inspecting a large response
 - **WHEN** the user clears or restarts a capture after inspecting a large response
@@ -641,7 +641,7 @@ Inspection SHALL release obsolete payloads and viewer caches on replacement, rem
 
 #### Scenario: Closing or changing details
 - **WHEN** the user closes details, selects another entry, or deletes the selected entry in capture or history
-- **THEN** caches of the previous detail are released, except during keyboard navigation or the bounded history transition. Closing keeps row selection, and reopening shows the selected record
+- **THEN** caches of the previous detail are released, except during keyboard navigation or the bounded loading transition. Closing keeps row selection, and reopening shows the selected record
 - **AND** closing, deselecting, deleting the selected entry, or replacing the history releases any retained transition immediately, without requiring another frame
 
 #### Scenario: Obsolete background result
@@ -706,7 +706,7 @@ The body viewer SHALL materialize Raw and Formatted text only when needed. Bodie
 - **THEN** Raw shows the complete current stream and subsequent chunks append without rebuilding the preceding text
 
 ### Requirement: Stable detail loading transitions
-History row changes SHALL retain at most one previous view for up to 180 ms, with content and tabs disabled without dimming and close available. Ready details SHALL replace it immediately; slow reads SHALL release it and show loading feedback in stable panes. Retained data SHALL remain separate from the selected record and its actions. Summary fields SHALL NOT be treated as complete details.
+Both tables SHALL retain at most one previous view for up to 180 ms, from the first row change in history or start of live loading after any keyboard delay. Tabs and content SHALL be disabled without dimming, with close available. Ready panes SHALL replace it immediately. Slow loads SHALL release it and show progress in stable panes. Retained data SHALL stay separate from the selection and its actions. Summaries SHALL NOT serve as complete details.
 
 #### Scenario: Fast history selection
 - **WHEN** a history detail and any body needed by its active panes finish loading before 180 ms
@@ -738,6 +738,16 @@ History row changes SHALL retain at most one previous view for up to 180 ms, wit
 - **WHEN** details open without a previous displayed record
 - **THEN** the existing stable pending layout is shown, its spinner waits 180 ms, and ready content is displayed immediately
 
+#### Scenario: Live payload replacement
+- **WHEN** a user moves to another live record while Raw, Body or WebSocket is visible
+- **THEN** the previous subscription stops immediately and a fast replacement shows the complete new pane without an intermediate header-only document, blank body or empty message list
+- **AND** a slow replacement releases the old view by the original loading deadline, even after further row changes
+
+#### Scenario: Waiting for the visible representation
+- **WHEN** a new body requires asynchronous image decoding, form parsing or initial SSE parsing in a visible pane
+- **THEN** the loading transition includes that work, showing the result or error directly if ready within the deadline
+- **AND** a slow operation has continuous loading feedback until ready, with no intermediate empty SSE table
+
 ### Requirement: Demand-driven inspection
 Live inspection SHALL load payloads only for visible body-dependent panes. Hidden or obsolete inspection SHALL retire its work and subscriptions. Pending increments SHALL have both byte and count limits, with a coalesced snapshot on loss. Inspection SHALL preserve exact complete action data.
 
@@ -764,3 +774,25 @@ Live inspection SHALL load payloads only for visible body-dependent panes. Hidde
 #### Scenario: Canceled Hex export
 - **WHEN** the user cancels the save dialog
 - **THEN** the interface does not materialize a copy of the selected range
+
+### Requirement: Stable viewer geometry
+The shared Hex viewer SHALL use the actual available dimensions on the first painted frame and after resizing. Code views SHALL reserve gutter space for at least six digits. Read-only Raw text SHALL preserve its text origin across both plain text thresholds.
+
+#### Scenario: Opening Hex
+- **WHEN** Hex opens in a traffic detail, request editor, message or attachment dialog
+- **THEN** the visible rows and columns fit the current area immediately and unchanged dimensions produce the same layout on the next frame
+
+#### Scenario: Appending events
+- **WHEN** Raw text grows from 999 to 1,000 lines or crosses the large text threshold
+- **THEN** unchanged visible text stays at the same horizontal position
+
+### Requirement: HTTP workspace preview reuse
+HTTP request tabs SHALL reuse completed previews across workspace tab switches. A workspace SHALL keep at most two inactive previews, each a raster with a longest side of at most 2,048 pixels or an SVG with at most 256 KiB of source. Replacing a response or closing a tab SHALL discard its preview.
+
+#### Scenario: Returning to an image
+- **WHEN** the user switches between two HTTP tabs with previously displayed images that fit the budget
+- **THEN** returning displays the current image immediately without another decoding job
+
+#### Scenario: Invalidation
+- **WHEN** an inactive tab receives a new response or closes
+- **THEN** the old preview is released without waiting for another frame of that tab

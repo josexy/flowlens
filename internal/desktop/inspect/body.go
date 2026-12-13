@@ -36,6 +36,10 @@ type BodyContent struct {
 
 // BodyViewer shows one body in its applicable modes.
 type BodyViewer struct {
+	// SuspendPreview returns the workspace cache only when switching away
+	// from a request tab with this response still installed.
+	SuspendPreview func() *PreviewCache
+
 	deps      Dependencies
 	enableSSE bool
 
@@ -70,6 +74,7 @@ func NewBodyViewer(deps Dependencies, enableSSE bool) *BodyViewer {
 func (b *BodyViewer) release() {
 	if jobs := b.deps.Runtime.Jobs; jobs != nil {
 		jobs.Cancel(b.image.jobKey())
+		jobs.Cancel(b.hex.copyJob())
 		jobs.Cancel(fmt.Sprintf("inspect:sse:%p", b.sse))
 	}
 	b.form.cancel()
@@ -79,7 +84,9 @@ func (b *BodyViewer) release() {
 // Viewing preferences and a save already in progress belong to this viewer.
 func (b *BodyViewer) Reset() {
 	b.release()
+	b.image.detach()
 	next := NewBodyViewer(b.deps, b.enableSSE)
+	next.SuspendPreview = b.SuspendPreview
 	next.copyPreferences(b)
 	next.exporting = b.exporting
 	*b = *next
@@ -127,14 +134,18 @@ func (b *BodyViewer) set(content BodyContent) {
 		b.image.reset()
 	}
 	if b.formattedReady {
-		b.formatted.SetText("")
+		if b.active != logic.BodyTabFormatted {
+			b.formatted.SetText("")
+		}
 		b.formattedReady = false
 	}
 	if b.rawReady {
 		if grew {
 			appendStreamText(b.raw, previousBody, content.Body)
 		} else {
-			b.raw.SetText("")
+			if b.active != logic.BodyTabRaw {
+				b.raw.SetText("")
+			}
 			b.rawReady = false
 		}
 	}
@@ -183,32 +194,46 @@ func tabLabel(tab logic.BodyTab) string {
 	}
 }
 
-func (p *Panel) bodyPane(theme nui.Theme, viewer *BodyViewer, read func() *logic.TrafficEntry, response bool) {
-	ui.Show(func() bool { return p.payload.Get().ready }, func() {
+func paneContent(entry *logic.TrafficEntry, body *proxyservice.TrafficBodyView, response bool) BodyContent {
+	content := BodyContent{Identity: entry.ID, SourcePath: entry.Path}
+	if body == nil {
+		return content
+	}
+	message := entry.Request
+	if response {
+		message = entry.Response
+		content.Body, content.Binary, content.Unavailable = body.ResponseBody, body.ResponseBodyBinary, body.ResponseBodyUnavailable
+	} else {
+		content.Body, content.Binary, content.Unavailable = body.RequestBody, body.RequestBodyBinary, body.RequestBodyUnavailable
+	}
+	if message != nil {
+		content.ContentType, _ = logic.FirstHeaderValue(message.HeaderFields, "Content-Type")
+	}
+	return content
+}
+
+func (p *Panel) bodyPane(theme nui.Theme, read func() *logic.TrafficEntry, response bool) {
+	ui.DynamicOn(func() *BodyViewer {
+		state := p.payload.Get()
+		if !state.ready || state.preparing {
+			return nil
+		}
+		if response {
+			return p.responseBody
+		}
+		return p.requestBody
+	}, func(viewer *BodyViewer) {
+		if viewer == nil {
+			ui.Show(func() bool { state := p.payload.Get(); return state.loading || state.preparing }, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { p.bodyWait.spinner(theme) })
+			}, func() { ui.Dynamic(func() { emptyState(theme, lucide.FileX(), locales.DetailBodyEmpty()) }) })
+			return
+		}
 		viewer.Build(theme, func() BodyContent {
 			p.payload.Get()
 			entry := read()
-			content := BodyContent{Identity: entry.ID, SourcePath: entry.Path}
-			body := p.loadedBody(entry)
-			if body == nil {
-				return content
-			}
-			message := entry.Request
-			if response {
-				message = entry.Response
-				content.Body, content.Binary, content.Unavailable = body.ResponseBody, body.ResponseBodyBinary, body.ResponseBodyUnavailable
-			} else {
-				content.Body, content.Binary, content.Unavailable = body.RequestBody, body.RequestBodyBinary, body.RequestBodyUnavailable
-			}
-			if message != nil {
-				content.ContentType, _ = logic.FirstHeaderValue(message.HeaderFields, "Content-Type")
-			}
-			return content
+			return paneContent(entry, p.loadedBody(entry), response)
 		})
-	}, func() {
-		ui.Show(func() bool { return p.payload.Get().loading }, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { p.bodyWait.spinner(theme) })
-		}, func() { ui.Dynamic(func() { emptyState(theme, lucide.FileX(), locales.DetailBodyEmpty()) }) })
 	})
 }
 
@@ -220,8 +245,8 @@ func (b *BodyViewer) Build(theme nui.Theme, read func() BodyContent) {
 		tab  string
 	}
 	type presentation struct {
-		mode               logic.BodyTab
-		empty, unavailable bool
+		mode                       logic.BodyTab
+		empty, unavailable, binary bool
 	}
 	content := ui.NewMemo(read)
 	mode := ui.NewSignal(presentation{})
@@ -237,9 +262,12 @@ func (b *BodyViewer) Build(theme nui.Theme, read func() BodyContent) {
 			b.active = logic.BodyTab(v.tab)
 		}
 		b.set(current)
+		if current.Body != "" && (b.active == logic.BodyTabForm || b.active == logic.BodyTabMultipart) {
+			b.form.ensure(current, b.active)
+		}
 		b.choice.Set(string(b.active))
 		choices.Set(b.tabs)
-		mode.Set(presentation{b.active, current.Body == "", v.body.Unavailable})
+		mode.Set(presentation{b.active, current.Body == "", v.body.Unavailable, current.Binary})
 	})
 	ui.Show(func() bool { return mode.Get().unavailable }, func() {
 		ui.Dynamic(func() { emptyState(theme, lucide.TriangleAlert(), locales.DetailBodyUnavailable()) })
@@ -357,7 +385,7 @@ func (b *BodyViewer) actions(theme nui.Theme) {
 func (b *BodyViewer) imageSource() imageSource {
 	return imageSource{
 		identity: b.content.Identity, body: b.content.Body, contentType: b.content.ContentType,
-		svg: b.category == logic.BodySVG, save: b.saveCurrent, saving: b.exporting.Get, framed: true,
+		svg: b.category == logic.BodySVG, save: b.saveCurrent, saving: b.exporting.Get, framed: true, suspend: b.SuspendPreview,
 	}
 }
 

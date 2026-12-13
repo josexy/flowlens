@@ -100,7 +100,7 @@ Capture, Request Editor, resend, and WebSocket connections share up to 1,024 suc
 - **Resize columns** by dragging dividers. Widths, order, and visibility save automatically. Path initially fills available space. Manually resized columns keep their widths, with horizontal scrolling when needed.
 - **Selection:** Click selects a row; `Ctrl`-click (`Cmd` on macOS) toggles it; `Shift`-click selects a range. With table focus, use arrows to move, `Shift`+arrows to extend, and `Primary+A` to select all.
 - **Details** open with `Enter` or **View**. Double-click without modifiers to toggle the panel. **Close details** keeps the selection and returns focus to the table. Deselecting the last row closes the panel.
-- **Quick browsing** works in both live capture and history. `↑` and `↓` move the selection immediately, including with `Shift`. The open panel waits 120 ms after the last move before loading the selected row. Previous content is temporarily disabled. Click a row or press `Enter` to inspect it immediately.
+- **Quick browsing** works in both live capture and history. `↑` and `↓` move the selection immediately, including with `Shift`. The open panel waits 120 ms after the last move before loading the selected row. Click a row or press `Enter` to start loading it immediately.
 - **Long values:** Shortened cells end in `…`. Copy or inspect the record for full values; search, sorting, and exports use the complete record.
 - **Cleanup:** Clearing/restarting capture releases its view caches. Closing details or changing records releases the previous viewer; reopening reloads it. Stopping the proxy keeps captured records. See [memory use](#check-flowlens-memory-use) for delayed OS memory recovery.
 - **Exports:** Capture/history menus export all or selected entries as CSV/HAR. Row menus also save individual requests, responses, headers, bodies, or combined exchanges.
@@ -116,6 +116,8 @@ Search text, filters, and expanded nodes are kept when you switch pages or colla
 ### Bodies
 
 Opening a live record on Overview and Headers leaves the body unloaded. Switch to Raw, Body or WebSocket to read it. Leaving live capture stops updates to the hidden panel. Returning to it loads the latest data for the visible tabs. Click a WebSocket message preview to read, copy or save the complete message.
+
+When you switch rows, the previous detail can stay visible while FlowLens reads the selected body and prepares its preview. You can close the panel during this time. The previous tabs and content actions are disabled. After 180 ms of loading, a spinner replaces the previous content.
 
 - **Text and Raw:** Show the full body with search, selection, copy, save, and optional wrapping. At 512 Ki characters total or 128 Ki characters on one line, syntax highlighting and bracket matching are disabled.
 - **Binary:** Raw and Fmt are hidden. Images open in Image and multipart forms in [Multipart](#forms); other binary content opens in Hex. Unavailable tabs switch automatically; text-based formats such as SVG retain Raw.

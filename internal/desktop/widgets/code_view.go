@@ -60,6 +60,8 @@ func NewCodeViewWithWrap(language string, readOnly, wrap bool) *CodeView {
 	view.state.Buffer = editor.NewBuffer("")
 	view.state.ReadOnly = readOnly
 	view.state.SoftWrap = wrap
+	// The native default starts at three digits and widens as a stream grows.
+	view.state.GutterDigits = 6
 	// As 1.0.5's Monaco: scrolling stops at the last line.
 	view.state.NoScrollPastEnd = true
 	view.applyLanguage()
@@ -84,13 +86,14 @@ func (v *CodeView) applyLanguage() {
 	} else {
 		v.state.Whitespace = editor.WhitespaceSelection
 	}
+	language := languageByID(v.language)
 	if v.state.ReadOnly && v.large {
-		v.state.Buffer.SetLanguage(nil)
-		v.state.NoFolding = true
-		return
+		language = nil
 	}
-	v.state.NoFolding = false
-	v.state.Buffer.SetLanguage(languageByID(v.language))
+	// Raw HTTP and streamed text have no syntax language. Keep their gutter
+	// unchanged when an append crosses either plain-text threshold.
+	v.state.NoFolding = v.state.ReadOnly && language == nil
+	v.state.Buffer.SetLanguage(language)
 }
 
 // SetText replaces the text, without an undo step and without OnChange.

@@ -15,8 +15,9 @@ import (
 )
 
 type rawPane struct {
-	view *widgets.CodeView
-	text string
+	view     *widgets.CodeView
+	identity uint64
+	text     string
 	// Keep the exact SSE body borrowed from the store. Only a clipboard
 	// operation needs a contiguous copy of the headers and stream.
 	stream string
@@ -88,18 +89,6 @@ func responseRawText(entry *logic.TrafficEntry, body *proxyservice.TrafficBodyVi
 	return logic.FormatRawHTTPResponse(input)
 }
 
-func (p *Panel) requestRawPane(theme nui.Theme, entry *logic.TrafficEntry) {
-	p.buildRaw(theme, entry, p.requestRaw, false)
-}
-
-func (p *Panel) responseRawPane(theme nui.Theme, entry *logic.TrafficEntry) {
-	if !hasRawResponse(entry) {
-		emptyState(theme, lucide.Clock3(), locales.DetailRawHttpWaiting())
-		return
-	}
-	p.buildRaw(theme, entry, p.responseRaw, true)
-}
-
 func wrapButton(theme nui.Theme, view *widgets.CodeView) {
 	button := nui.Button(theme, "", func() nui.ButtonOptions {
 		color := nui.Neutral
@@ -111,10 +100,23 @@ func wrapButton(theme nui.Theme, view *widgets.CodeView) {
 	nui.Tooltip(theme, button, locales.DetailWrapBody, nui.TooltipOptions{})
 }
 
-func (p *Panel) buildRaw(theme nui.Theme, entry *logic.TrafficEntry, pane *rawPane, response bool) {
+func (p *Panel) buildRaw(theme nui.Theme, read func() *logic.TrafficEntry, pane *rawPane, response bool) {
 	unavailable := ui.NewSignal(false)
 	canCopy := ui.NewSignal(false)
-	ui.Watch(p.payload.Get, func(_, _ bodyRevision) {
+	type document struct {
+		record detailRevision
+		body   bodyRevision
+	}
+	ui.Watch(func() document {
+		entry := read()
+		return document{detailRevision{entry, entry.Revision}, p.payload.Get()}
+	}, func(current, _ document) {
+		entry := current.record.entry
+		if pane.identity != entry.ID {
+			// Identical text in a different record still starts a new
+			// document, with its own selection and stream prefix.
+			pane.identity, pane.text, pane.stream = entry.ID, "", ""
+		}
 		body := p.loadedBody(entry)
 		if response {
 			pane.setResponse(entry, body)

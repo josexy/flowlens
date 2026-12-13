@@ -29,10 +29,17 @@ type responseView struct {
 }
 
 func newResponseView(e *Editor, key string, state *logic.HTTPEditorState) *responseView {
-	return &responseView{
+	r := &responseView{
 		editor: e, key: key, state: state, body: inspect.NewBodyViewer(e.Host.Inspect, true),
 		cookies: inspect.NewCookieList(e.Host.Inspect), console: newConsoleView(e, key, state),
 	}
+	r.body.SuspendPreview = func() *inspect.PreviewCache {
+		if e.Data.Workspace.ActiveKey != key && state.Response == r.seen {
+			return &e.previews
+		}
+		return nil
+	}
+	return r
 }
 
 func formatElapsed(micros int64) string {

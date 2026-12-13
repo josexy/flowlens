@@ -1,6 +1,8 @@
 package store
 
 import (
+	"time"
+
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 )
@@ -16,9 +18,11 @@ func (r Runtime) releaseTrafficMemory(rows int, body *proxyservice.TrafficBodyVi
 	}
 }
 
-// detailTransition keeps a single inactive view separate from the selected
-// row. Keyboard navigation can postpone loading in either traffic table.
-// Only history may keep the view while reading the replacement.
+// DetailTransitionDelay bounds the time spent showing a previous view while
+// the selected record and its visible panes are prepared.
+const DetailTransitionDelay = 180 * time.Millisecond
+
+// detailTransition keeps a single inactive view separate from the selected row.
 type detailTransition struct {
 	detailChanges changes
 	deferred      bool
@@ -31,7 +35,22 @@ type detailTransition struct {
 // DetailDeferred is true until the table commits or abandons a keyboard choice.
 func (t *detailTransition) DetailDeferred() bool { return t.deferred }
 
-func (t *detailTransition) stopRetaining() {
+func (t *detailTransition) startDeadline(clock Clock) {
+	if t.stopRetention != nil || t.retained == nil {
+		return
+	}
+	retained := t.retained
+	t.stopRetention = clock.After(DetailTransitionDelay, func() {
+		if t.retained == retained {
+			t.ReleaseRetainedDetail()
+			t.detailChanges.publish()
+		}
+	})
+}
+
+// CommitDetail drops the snapshot when the mounted panel can replace its
+// contents in place. Forced expiry additionally tears down the old viewers.
+func (t *detailTransition) CommitDetail() {
 	if t.stopRetention != nil {
 		t.stopRetention()
 		t.stopRetention = nil
@@ -44,7 +63,7 @@ func (t *detailTransition) ReleaseRetainedDetail() {
 	if t.retained == nil {
 		return
 	}
-	t.stopRetaining()
+	t.CommitDetail()
 	if t.OnDetailReset != nil {
 		t.OnDetailReset()
 	}

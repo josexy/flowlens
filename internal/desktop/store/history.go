@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
@@ -13,9 +12,6 @@ import (
 	historyservice "github.com/josexy/flowlens/internal/services/history_service"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 )
-
-// HistoryDetailTransitionDelay bounds retention of the previous inspection view.
-const HistoryDetailTransitionDelay = 180 * time.Millisecond
 
 const (
 	jobHistoryList   = "history:list"
@@ -82,7 +78,7 @@ func (t *HistoryTraffic) setBodyView(view *proxyservice.TrafficBodyView) {
 
 func (t *HistoryTraffic) clearBody() {
 	t.deferred = false
-	t.stopRetaining()
+	t.CommitDetail()
 	t.resetBody()
 }
 
@@ -112,13 +108,7 @@ func (t *HistoryTraffic) retainDetail() {
 	if t.clock == nil {
 		t.clock = dispatcherClock{dispatcher: t.rt.Dispatcher}
 	}
-	retained := t.retained
-	t.stopRetention = t.clock.After(HistoryDetailTransitionDelay, func() {
-		if t.retained == retained {
-			t.ReleaseRetainedDetail()
-			t.detailChanges.publish()
-		}
-	})
+	t.startDeadline(t.clock)
 }
 
 // DeferDetail moves the selection immediately. Further arrows share the
@@ -592,7 +582,10 @@ func (d HistoryDetailData) RetainedDetail() *DetailSnapshot {
 	return d.History.Traffic.RetainedDetail()
 }
 
-// ReleaseRetainedDetail commits a ready replacement and drops the previous view.
+// CommitDetail hands the new record to the mounted viewers.
+func (d HistoryDetailData) CommitDetail() { d.History.Traffic.CommitDetail() }
+
+// ReleaseRetainedDetail discards the snapshot and its viewers.
 func (d HistoryDetailData) ReleaseRetainedDetail() { d.History.Traffic.ReleaseRetainedDetail() }
 
 // SelectedEntry returns the selected entry.
@@ -607,8 +600,13 @@ func (d HistoryDetailData) PendingEntry() *logic.TrafficEntry {
 	return nil
 }
 
-// RequestBody loads payloads only when an inspection pane needs them.
-func (d HistoryDetailData) RequestBody() { d.History.Traffic.RequestBody() }
+// SetBodyDemand loads a saved payload on first use. It remains available
+// within this selection without an ongoing subscription.
+func (d HistoryDetailData) SetBodyDemand(want bool) {
+	if want {
+		d.History.Traffic.RequestBody()
+	}
+}
 
 // BodyView returns the selected entry's bodies.
 func (d HistoryDetailData) BodyView() *proxyservice.TrafficBodyView {

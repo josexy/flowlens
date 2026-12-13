@@ -32,13 +32,12 @@ type Data interface {
 type DetailSource interface {
 	Data
 	ObserveDetail() uint64
-}
-
-// deferredData separates pending history metadata from on-demand payloads.
-// Live capture already supplies metadata and manages its body subscription.
-type deferredData interface {
+	// PendingEntry is only a target for the loading layout. RetainedDetail
+	// belongs to the disabled panes until CommitDetail or forced disposal.
 	PendingEntry() *logic.TrafficEntry
-	RequestBody()
+	RetainedDetail() *store.DetailSnapshot
+	CommitDetail()
+	SetBodyDemand(want bool)
 }
 
 // LiveData shows the selection of the live capture.
@@ -47,11 +46,31 @@ type LiveData struct{ Traffic *store.TrafficStore }
 // ObserveDetail isolates the active record from other table changes.
 func (d LiveData) ObserveDetail() uint64 { return d.Traffic.ObserveDetail() }
 
-// RetainedDetail keeps the current panes stable during keyboard navigation.
+// RetainedDetail keeps the current panes stable while the next row loads.
 func (d LiveData) RetainedDetail() *store.DetailSnapshot { return d.Traffic.RetainedDetail() }
 
-// SelectedEntry implements Data.
-func (d LiveData) SelectedEntry() *logic.TrafficEntry { return d.Traffic.Selected }
+// CommitDetail releases the previous snapshot after a successful handoff.
+func (d LiveData) CommitDetail() { d.Traffic.CommitDetail() }
+
+// PendingEntry identifies a row still inside the keyboard delay.
+func (d LiveData) PendingEntry() *logic.TrafficEntry {
+	if d.Traffic.DetailDeferred() {
+		return d.Traffic.Selected
+	}
+	return nil
+}
+
+// SelectedEntry never exposes an intermediate keyboard target, even if the
+// previous loading deadline expired while the user was moving again.
+func (d LiveData) SelectedEntry() *logic.TrafficEntry {
+	if d.Traffic.DetailDeferred() {
+		return nil
+	}
+	return d.Traffic.Selected
+}
+
+// SetBodyDemand follows the active panes of the selected live row.
+func (d LiveData) SetBodyDemand(want bool) { d.Traffic.SetBodyDemand(want) }
 
 // BodyView implements Data.
 func (d LiveData) BodyView() *proxyservice.TrafficBodyView { return d.Traffic.BodyView }
@@ -118,7 +137,7 @@ type Panel struct {
 	requestRaw   *rawPane
 	responseRaw  *rawPane
 	messages     *MessageStream
-	// Mounted bindings retain only small identifiers across payload resets.
+	// A mounted panel keeps its bindings across payload resets.
 	requestChoice, responseChoice *ui.Signal[string]
 	retaining                     *ui.Signal[bool]
 	payload                       *ui.Signal[bodyRevision]
@@ -129,6 +148,7 @@ type Panel struct {
 	detailWait                    loadingDelay
 	bodyWait                      loadingDelay
 	retained                      *store.DetailSnapshot
+	preparing                     *ui.Signal[preparedPanes]
 }
 
 // NewPanel returns a panel of data.
@@ -139,6 +159,7 @@ func NewPanel(data DetailSource, deps Dependencies) *Panel {
 		requestRaw: newRawPane(), responseRaw: newRawPane(), messages: NewMessageStream(deps),
 		requestChoice: ui.NewSignal(tabOverview), responseChoice: ui.NewSignal(tabResponseHeaders),
 		retaining: ui.NewSignal(false), payload: ui.NewSignal(bodyRevision{}),
+		preparing: ui.NewSignal(preparedPanes{}),
 	}
 }
 
@@ -153,6 +174,7 @@ func (p *Panel) Release() {
 	next.OnClose = p.OnClose
 	next.requestChoice, next.responseChoice = p.requestChoice, p.responseChoice
 	next.retaining, next.payload = p.retaining, p.payload
+	next.preparing = p.preparing
 	next.generation = p.generation + 1
 	next.entryID = p.entryID
 	next.requestTab, next.responseTab = p.requestTab, p.responseTab
@@ -160,16 +182,19 @@ func (p *Panel) Release() {
 	next.requestTabIDs, next.responseTabIDs = p.requestTabIDs, p.responseTabIDs
 	// Expiring a retained view must not start a second loading delay.
 	if p.retained != nil {
-		if deferred, ok := p.data.(deferredData); ok {
-			// More arrow movements can change the target without rebuilding
-			// the retained view. Carry its deadline to the latest row.
-			if pending := deferred.PendingEntry(); pending != nil {
-				next.pendingID, next.detailWait = pending.ID, p.detailWait
-			}
+		// More arrow movements can change the target without rebuilding
+		// the retained view. Carry its deadline to the latest row.
+		if pending := p.data.PendingEntry(); pending != nil {
+			next.pendingID, next.detailWait = pending.ID, p.detailWait
 		}
-		if p.data.BodyLoading() {
+		if next.pendingID != 0 || p.data.BodyLoading() || p.preparing.Peek() != (preparedPanes{}) {
 			next.bodyWait = p.bodyWait
 		}
+	}
+	// A deadline can fire during preparation. The old viewers go away,
+	// but the selected body's job must not restart.
+	if p.retained == nil || p.data.BodyView() == nil || p.data.SelectedEntry() == nil {
+		p.cancelPreparation()
 	}
 	next.requestSort, next.responseSort, next.trailerSort = p.requestSort, p.responseSort, p.trailerSort
 	next.requestBody.copyPreferences(p.requestBody)
@@ -241,6 +266,7 @@ func (p *Panel) loadSplit() {
 type bodyRevision struct {
 	version        uint64
 	loading, ready bool
+	preparing      bool
 }
 
 type detailRevision struct {
@@ -251,7 +277,7 @@ type detailRevision struct {
 type detailKey struct {
 	record                 *ui.Signal[detailRevision]
 	pending                *logic.TrafficEntry
-	id, generation         uint64
+	generation             uint64
 	raw, loading, closable bool
 }
 
@@ -260,25 +286,35 @@ type detailKey struct {
 func (p *Panel) Build(theme nui.Theme) {
 	key := ui.NewSignal(detailKey{})
 	source := p.data
-	ui.Watch(source.ObserveDetail, func(_, _ uint64) {
+	ui.OnCleanup(p.cancelPreparation)
+	type update struct {
+		revision          uint64
+		waiting           bool
+		request, response string
+	}
+	ui.Watch(func() update {
+		u := update{revision: source.ObserveDetail(), waiting: p.preparing.Get().waiting()}
+		if u.waiting {
+			// Once retention expires the tabs are interactive again.
+			u.request, u.response = p.requestChoice.Get(), p.responseChoice.Get()
+		}
+		return u
+	}, func(_, _ update) {
 		p.prepareTransition()
 		data := p.displayData()
 		entry := data.SelectedEntry()
 		next := detailKey{generation: p.generation, closable: p.OnClose != nil}
 		if entry == nil {
-			if deferred, ok := p.data.(deferredData); ok {
-				next.pending = deferred.PendingEntry()
-			}
+			next.pending = p.data.PendingEntry()
 			next.loading = data.BodyLoading()
 			if next.pending == nil {
 				p.pendingID, p.entryID = 0, 0
 			}
 		} else {
-			next.id, next.raw = entry.ID, logic.IsRawTCP(entry)
-			// Patches replace the entry pointer. Only a change of logical
-			// record or presentation should retire the mounted panes.
+			next.raw = logic.IsRawTCP(entry)
+			// Record changes update the documents inside compatible panes.
 			revision := detailRevision{entry, entry.Revision}
-			if old := key.Peek(); old.record != nil && old.id == next.id && old.generation == next.generation && old.raw == next.raw {
+			if old := key.Peek(); old.record != nil && old.generation == next.generation && old.raw == next.raw {
 				next.record = old.record
 				next.record.Set(revision)
 			} else {
@@ -287,18 +323,29 @@ func (p *Panel) Build(theme nui.Theme) {
 			if p.retained == nil {
 				p.pendingID, p.detailWait = 0, loadingDelay{}
 			}
-			p.reconcileTabs(entry, p.entryID != entry.ID)
+			changed := p.entryID != entry.ID
+			p.reconcileTabs(entry, changed)
+			if changed {
+				p.dropHiddenContent(entry, data.BodyView() != nil)
+			}
 			p.entryID = entry.ID
 			p.syncBodyDemand(entry)
 		}
-		if !data.BodyLoading() && p.retained == nil {
+		preparing := p.preparing.Peek() != (preparedPanes{})
+		if p.retained != nil {
+			// A body read can finish before its first preview. If the user
+			// leaves then, retain the loading pane without mounting the
+			// canceled decoder or parser again for the previous record.
+			preparing = p.payload.Peek().preparing
+		}
+		if !data.BodyLoading() && !preparing && p.retained == nil && next.pending == nil {
 			p.bodyWait = loadingDelay{}
 		}
 		p.requestChoice.Set(p.requestTab)
 		p.responseChoice.Set(p.responseTab)
 		p.retaining.Set(p.retained != nil)
 		key.Set(next)
-		p.payload.Set(bodyRevision{data.BodyVersion(), data.BodyLoading(), data.BodyView() != nil})
+		p.payload.Set(bodyRevision{data.BodyVersion(), data.BodyLoading(), data.BodyView() != nil, preparing})
 	})
 	ui.Dynamic(func() {
 		current := key.Get()
@@ -406,6 +453,7 @@ func headerFields(message func() *proxyservice.HTTPMessage, trailers bool) *ui.M
 }
 
 func (p *Panel) requestPane(theme nui.Theme, read func() *logic.TrafficEntry) {
+	id := ui.NewMemo(func() uint64 { return read().ID })
 	headers := headerFields(func() *proxyservice.HTTPMessage { return read().Request }, false)
 	items := ui.NewMemoFunc(func() []nui.TabItem { return requestItems(read()) }, nil)
 	ui.WatchFunc(items.Get, func(next, _ []nui.TabItem) { p.requestTabIDs = rememberTabIDs(p.requestTabIDs, next) }, nil)
@@ -415,8 +463,9 @@ func (p *Panel) requestPane(theme nui.Theme, read func() *logic.TrafficEntry) {
 			ui.Dynamic(func() {
 				switch p.requestChoice.Get() {
 				case tabRequestRaw:
-					p.requestRawPane(theme, read())
+					p.buildRaw(theme, read, p.requestRaw, false)
 				case tabRequestHeaders:
+					id.Get()
 					p.headersPane(theme, headersPaneOptions{
 						title: locales.WorkspaceHttpRequestRequestHeaderList(), fields: headers.Get(), sort: &p.requestSort,
 						jsonLabel: locales.DetailCopyRequestHeadersJson(), sortLabel: locales.DetailSortRequestHeaders(), textLabel: locales.DetailCopyRequestHeadersText(),
@@ -425,9 +474,10 @@ func (p *Panel) requestPane(theme nui.Theme, read func() *logic.TrafficEntry) {
 				case tabRequestQuery:
 					p.queryPane(theme, logic.ParseURLQuery(read().URL))
 				case tabRequestCookies:
+					id.Get()
 					p.requestCookiesPane(theme, headers.Get())
 				case tabRequestBody:
-					p.bodyPane(theme, p.requestBody, read, false)
+					p.bodyPane(theme, read, false)
 				default:
 					p.overviewPane(theme, read())
 				}
@@ -505,6 +555,7 @@ func (p *Panel) responseChips(theme nui.Theme, entry *logic.TrafficEntry) {
 }
 
 func (p *Panel) responsePane(theme nui.Theme, read func() *logic.TrafficEntry) {
+	id := ui.NewMemo(func() uint64 { return read().ID })
 	message := func() *proxyservice.HTTPMessage { return read().Response }
 	headers, trailers := headerFields(message, false), headerFields(message, true)
 	warning := ui.NewMemo(func() string { return truncatedTrailers(message()) })
@@ -523,10 +574,14 @@ func (p *Panel) responsePane(theme nui.Theme, read func() *logic.TrafficEntry) {
 				case tabWebSocket:
 					p.webSocketPane(theme)
 				case tabResponseRaw:
-					p.responseRawPane(theme, read())
+					ui.Show(func() bool { return hasRawResponse(read()) }, func() {
+						p.buildRaw(theme, read, p.responseRaw, true)
+					}, func() { ui.Dynamic(func() { emptyState(theme, lucide.Clock3(), locales.DetailRawHttpWaiting()) }) })
 				case tabResponseCookies:
+					id.Get()
 					p.responseCookiesPane(theme, headers.Get())
 				case tabResponseTrailer:
+					id.Get()
 					p.headersPane(theme, headersPaneOptions{
 						title: locales.DetailResponseTrailerList(), fields: trailers.Get(), sort: &p.trailerSort,
 						warning:   warning.Get(),
@@ -534,8 +589,9 @@ func (p *Panel) responsePane(theme nui.Theme, read func() *logic.TrafficEntry) {
 						jsonCopied: locales.DetailResponseTrailersCopiedJson(), textCopied: locales.DetailResponseTrailersCopiedText(), sorted: locales.DetailResponseTrailersSortedState,
 					})
 				case tabResponseBody:
-					p.bodyPane(theme, p.responseBody, read, true)
+					p.bodyPane(theme, read, true)
 				default:
+					id.Get()
 					p.headersPane(theme, headersPaneOptions{
 						title: locales.WorkspaceHttpRequestResponseHeaderList(), fields: headers.Get(), sort: &p.responseSort,
 						jsonLabel: locales.DetailCopyResponseHeadersJson(), sortLabel: locales.DetailSortResponseHeaders(), textLabel: locales.DetailCopyResponseHeadersText(),

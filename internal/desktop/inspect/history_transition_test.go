@@ -3,7 +3,10 @@ package inspect
 import (
 	"bytes"
 	"fmt"
+	"image"
+	"image/png"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,6 +150,162 @@ func TestHistoryTransitionWaitsForRequiredBody(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTransitionWaitsForBothVisibleRepresentations(t *testing.T) {
+	var pngBody bytes.Buffer
+	if err := png.Encode(&pngBody, image.NewGray(image.Rect(0, 0, 36, 18))); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"image", "broken", "sse", "timeout", "superseded", "close"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFixture(t, httpEntry(), &proxyservice.TrafficBodyView{RequestBody: "old request", ResponseBody: "old response"})
+			f.panel.requestTab, f.panel.responseTab = tabRequestBody, tabResponseBody
+			f.data.publish()
+			f.settle()
+			next := httpEntry()
+			next.ID = 2
+			next.Request.HeaderFields = []logic.HeaderField{{Name: "Content-Type", Value: logic.FormURLEncodedType}}
+			next.Response.HeaderFields = []logic.HeaderField{{Name: "Content-Type", Value: "image/png"}}
+			body := &proxyservice.TrafficBodyView{RequestBody: "new=field&long=" + strings.Repeat("x", asyncParseThreshold), ResponseBody: pngBody.String(), ResponseBodyBinary: true}
+			switch mode {
+			case "broken":
+				body.ResponseBody = "bad image"
+			case "sse":
+				next.Response.HeaderFields[0].Value = "text/event-stream"
+				body.ResponseBodyBinary = false
+				body.ResponseBody = "data: first\n\ndata: " + strings.Repeat("x", asyncParseThreshold) + "\n\n"
+			}
+			beginRetainedSwitch(f, next)
+			f.data.entry, f.data.pending, f.data.body = next, nil, body
+			f.data.publish()
+			f.tester.Frame()
+			f.rt.Jobs.Wait() // Completed results are still queued.
+			pending := f.panel.preparing.Peek()
+			if pending.request == nil || pending.response == nil || !pending.busy() || f.data.retained == nil ||
+				f.panel.requestBody.raw.Text() != "old request" || f.panel.responseBody.raw.Text() != "old response" {
+				t.Fatal("the payload read exposed unprepared panes")
+			}
+			assertLoadingIndicator(t, f, false)
+			switch mode {
+			case "timeout":
+				f.tester.Advance(loadingIndicatorDelay)
+				f.data.ReleaseRetainedDetail()
+				f.tester.Frame()
+				assertPanelPayloadsReleased(t, f.panel)
+				assertLoadingIndicator(t, f, true)
+			case "sse":
+				body.ResponseBody += "data: last\n\n"
+				f.data.publish()
+				f.tester.Frame()
+			case "superseded", "close":
+				f.data.entry, f.data.body = nil, nil
+				if mode == "superseded" {
+					f.data.pending = &logic.TrafficEntry{ID: 3}
+				} else {
+					f.data.ReleaseRetainedDetail()
+				}
+				f.data.publish()
+				f.settle()
+				if pending.request.form.result != nil || pending.response.image.image.bitmap != nil || f.panel.preparing.Peek() != (preparedPanes{}) {
+					t.Fatal("obsolete work repopulated the detail")
+				}
+				return
+			}
+			f.window.Drain()
+			f.tester.Frame()
+			if f.data.retained != nil || f.panel.requestBody != pending.request || f.panel.responseBody != pending.response || pending.busy() {
+				t.Fatal("the first ready frame did not adopt the prepared views")
+			}
+			assertLoadingIndicator(t, f, false)
+			f.has("field")
+			switch mode {
+			case "broken":
+				f.has(locales.DetailImageFormatUnsupported())
+			case "sse":
+				f.has("last")
+			default:
+				f.imageRects()
+			}
+		})
+	}
+}
+
+func TestDetailSwitchReusesEditorsAndDropsHiddenPayloads(t *testing.T) {
+	f := newFixture(t, httpEntry(), &proxyservice.TrafficBodyView{RequestBody: "request", ResponseBody: "identical"})
+	p := f.panel
+	p.requestTab, p.responseTab = tabRequestRaw, tabResponseBody
+	f.data.publish()
+	f.settle()
+	p.requestBody.set(BodyContent{Identity: 1, Body: "hidden"})
+	p.responseRaw.set("old raw")
+	p.messages.SetMessages([]logic.WebSocketDisplayMessage{{Data: "hidden"}})
+	old := p.responseBody.raw.State().Buffer
+	p.responseBody.raw.State().Select(0, 3)
+	raw, viewer := p.requestRaw, p.responseBody
+	next := httpEntry()
+	next.ID, next.URL = 2, "https://second.test/two"
+	beginRetainedSwitch(f, next)
+	f.data.entry, f.data.pending = next, nil
+	f.data.body = &proxyservice.TrafficBodyView{RequestBody: "new request", ResponseBody: "identical"}
+	f.data.publish()
+	f.tester.Frame()
+	if p.requestRaw != raw || p.responseBody != viewer || raw.view.Text() != strings.ReplaceAll(requestRawText(next, f.data.body), "\r\n", "\n") ||
+		viewer.raw.State().Buffer == old || viewer.raw.State().SelectedText() != "" || viewer.raw.Text() != "identical" {
+		t.Fatal("view identity, document replacement or selection reset failed")
+	}
+	if viewerHoldsPayload(p.requestBody) || p.responseRaw.view.Text() != "" || len(p.messages.source) != 0 {
+		t.Fatal("hidden panes retained the previous record")
+	}
+}
+
+func TestSwitchDuringInitialParseKeepsLoadingWithoutRestart(t *testing.T) {
+	old := httpEntry()
+	old.Response.HeaderFields = []logic.HeaderField{{Name: "Content-Type", Value: "text/event-stream"}}
+	f := newFixture(t, old, nil)
+	f.panel.responseTab = tabResponseBody
+	f.data.loading = true
+	f.data.publish()
+	f.tester.Advance(loadingIndicatorDelay)
+	f.data.loading = false
+	f.data.body = &proxyservice.TrafficBodyView{ResponseBody: "data: " + strings.Repeat("x", asyncParseThreshold) + "\n\n"}
+	f.data.publish()
+	f.tester.Frame()
+	f.rt.Jobs.Wait()
+	pending := f.panel.preparing.Peek().response
+	if pending == nil || !pending.sse.parsing {
+		t.Fatal("no pending initial parse")
+	}
+	next := httpEntry()
+	next.ID++
+	beginRetainedSwitch(f, next)
+	f.settle()
+	assertLoadingIndicator(t, f, true)
+	if len(pending.sse.events) != 0 || viewerHoldsPayload(f.panel.responseBody) || f.panel.preparing.Peek().response != nil {
+		t.Fatal("retaining the loading pane restarted or accepted an obsolete parse")
+	}
+	f.data.entry, f.data.pending = next, nil
+	f.data.body = &proxyservice.TrafficBodyView{ResponseBody: "new content"}
+	f.data.publish()
+	f.tester.Frame()
+	assertLoadingIndicator(t, f, false)
+	if f.panel.responseBody.raw.Text() != "new content" {
+		t.Fatal("the new document did not replace the loading pane")
+	}
+}
+
+func TestRetainedStreamReplacesRowsWithTheSameSequence(t *testing.T) {
+	f := sseFixture(t, "data: old event\n\n")
+	f.has("old event")
+	next := *f.data.entry
+	next.ID++
+	beginRetainedSwitch(f, &next)
+	f.data.entry, f.data.pending = &next, nil
+	f.data.body = &proxyservice.TrafficBodyView{ResponseBody: "data: new event\n\n"}
+	f.data.publish()
+	f.tester.Frame()
+	f.has("new event")
+	f.lacks("old event")
 }
 
 func TestHistoryTransitionTimeoutKeepsLoadingDeadline(t *testing.T) {

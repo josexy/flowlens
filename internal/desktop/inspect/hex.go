@@ -21,8 +21,6 @@ const (
 	hexRowHeight = 22
 	hexFontSize  = 13
 	hexGutter    = 14
-
-	defaultHexWidth = 720
 )
 
 // HexView shows bytes in offset, hexadecimal, and text columns.
@@ -111,6 +109,28 @@ type hexViewport struct {
 	version                   uint64
 }
 
+// Element.Size reports the previous frame. Place the row layer with the
+// current content box so the very first paint uses the final column count.
+type hexPlacement struct {
+	layer ui.Element
+	size  *ui.Signal[ui.Size]
+}
+
+func (*hexPlacement) ContentSize() (float32, float32) { return 0, 0 }
+
+func (p *hexPlacement) Place(w, h float32) {
+	size := ui.Size{Width: w, Height: h}
+	if size != p.size.Peek() {
+		p.size.Set(size)
+		// Place runs inside a batched layout handler. Materialize the
+		// visible row slots before arranging their parent.
+		ui.Flush()
+	}
+	if p.layer.Valid() {
+		p.layer.Place(0, 0, w, h)
+	}
+}
+
 func charWidth(font ui.Font) float32 {
 	if glyphs := ui.Shape("0", font); len(glyphs) > 0 && glyphs[0].Advance > 0 {
 		return glyphs[0].Advance
@@ -140,14 +160,14 @@ func (h *HexView) bind(theme nui.Theme, read func() BodyContent) {
 		}
 	})
 	area := ui.Box().Key("hex-list").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Overflow(s.Clip)).Focusable().Label(locales.DetailHex)
-	bounds := area.Size()
+	placement := &hexPlacement{size: ui.NewSignal(ui.Size{})}
 	viewport := ui.NewSignal(hexViewport{})
 	// Keep the logical offset as a row number. Only positions relative to
 	// the viewport become float32, even when the source is hundreds of MiB.
 	ui.Watch(func() hexViewport {
-		sz := bounds.Get()
-		if sz.Width <= 0 {
-			sz.Width = defaultHexWidth
+		sz := placement.size.Get()
+		if sz.Width <= 0 || sz.Height <= 0 {
+			return hexViewport{}
 		}
 		size := apptheme.TextSize(c, hexFontSize)
 		char := charWidth(ui.Font{Family: theme.Get().MonoFont, Size: size})
@@ -158,7 +178,10 @@ func (h *HexView) bind(theme nui.Theme, read func() BodyContent) {
 		visible := max(1, int(sz.Height/line))
 		return hexViewport{HexLayout: layout, height: sz.Height, char: char, line: line, size: size, count: min(int(rows), visible+1), rows: rows, last: max(0, rows-int64(visible)), length: length, version: h.changed.Get()}
 	}, func(v, prev hexViewport) {
-		h.width = bounds.Peek().Width
+		if v.BytesPerRow == 0 {
+			return
+		}
+		h.width = placement.size.Peek().Width
 		if prev.BytesPerRow != 0 && v.BytesPerRow != prev.BytesPerRow {
 			h.first = h.first * int64(prev.BytesPerRow) / int64(v.BytesPerRow)
 		}
@@ -211,7 +234,10 @@ func (h *HexView) bind(theme nui.Theme, read func() BodyContent) {
 		}
 		return false
 	}).OnPointer(func(ev ui.PointerEvent) { h.pointer(ev, viewport.Peek()) })
-	area.Children(func() {
+	area.Placer(placement).Children(func() {
+		placement.layer = ui.Box()
+	})
+	placement.layer.Children(func() {
 		ui.DynamicOn(func() int { return viewport.Get().count }, func(count int) {
 			for i := range count {
 				h.buildRow(theme, viewport, i)

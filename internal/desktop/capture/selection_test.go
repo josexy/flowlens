@@ -3,6 +3,7 @@ package capture
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +68,72 @@ func TestLiveDetailReadsOnlyForVisibleBodyTabs(t *testing.T) {
 			f.click(locales.DetailOverview())
 			if f.data.Traffic.BodyView != nil || len(reads) != 2 {
 				t.Fatal("leaving the body tab retained or reloaded the body")
+			}
+		})
+	}
+}
+
+func TestLivePayloadSwitchKeepsCompletePaneUntilDelivery(t *testing.T) {
+	for _, mode := range []string{"raw", "request", "response", "websocket", "keyboard"} {
+		t.Run(mode, func(t *testing.T) {
+			rows := manyEntries(3)
+			for _, row := range rows {
+				if mode == "websocket" {
+					row.Type = "wss"
+				}
+			}
+			f := newHistoryFixture(t, rows...)
+			table := f.attachDetailPanel(false)
+			for i := range rows {
+				value := fmt.Sprintf("payload-%d", i+1)
+				f.backend.bodies[rows[i].ID] = &proxyservice.TrafficBodyView{
+					RequestBody: value, ResponseBody: value,
+					WebSocketMessages: []*proxyservice.WebSocketMessage{{Direction: "receive", MsgType: "text", Data: value, DataSize: len(value)}},
+				}
+			}
+			f.openDetails(rows[0].Host)
+			switch mode {
+			case "request", "keyboard":
+				f.click(locales.DetailRequestBody())
+			case "raw":
+				f.click(locales.DetailRaw())
+			case "response":
+				f.click(locales.DetailResponseBody())
+			}
+			table.focusList()
+			f.settle()
+			traffic := f.data.Traffic
+			check := func(value string, disabled bool) {
+				t.Helper()
+				if mode == "websocket" {
+					f.requireText(value)
+					return
+				}
+				editor, ok := f.tester.AccessByRole(ui.RoleTextField, "Code editor")
+				if !ok || editor.Disabled != disabled || !strings.Contains(editor.Value, value) {
+					t.Fatalf("want %s, disabled=%t, got %+v", value, disabled, editor)
+				}
+			}
+			check("payload-1", false)
+			// Keep completed reads queued until after the selection frames.
+			for i := 1; i <= 2; i++ {
+				if mode == "keyboard" {
+					f.tester.Key(0, ui.KeyDown)
+					f.tester.Advance(keyboardDetailDelay)
+				} else if err := f.tester.Click(rows[i].Host); err != nil {
+					t.Fatal(err)
+				}
+				f.data.Runtime.Jobs.Wait()
+				if traffic.Selected.ID != rows[i].ID || traffic.BodyView != nil || !traffic.BodyViewLoading || traffic.RetainedDetail() == nil {
+					t.Fatal("displayed payload leaked into the selection or disappeared before delivery")
+				}
+				check("payload-1", true)
+			}
+			f.window.Drain()
+			f.tester.Frame()
+			check("payload-3", false)
+			if traffic.RetainedDetail() != nil || traffic.BodyView.ResponseBody != "payload-3" {
+				t.Fatal("latest delivery did not replace the retained view")
 			}
 		})
 	}

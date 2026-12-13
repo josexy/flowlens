@@ -245,22 +245,28 @@ func (s *TrafficStore) syncDetail() {
 		return
 	}
 	s.deferred = false
-	if resuming {
-		s.ReleaseRetainedDetail()
-	} else if (id != s.watchEntry || !s.ShowDetailPanel) && s.OnDetailReset != nil {
+	defer s.detailChanges.publish()
+	changed := id != s.watchEntry
+	opening := !s.watchPanel && s.ShowDetailPanel && !changed
+	s.watched, s.watchEntry, s.watchPanel = true, id, s.ShowDetailPanel
+	if !opening {
+		// Detach before releasing any viewer. Only the incoming panes
+		// can request a subscription for the new selection.
+		s.setDesiredLive(0)
+		s.terminalRefresh.Cancel()
+		s.resetBody()
+	}
+	if s.retained != nil {
+		if !s.inspecting() || s.retained.Body == nil {
+			s.ReleaseRetainedDetail()
+		} else {
+			// Keyboard navigation defers the read. Once it starts, all
+			// subsequent changes share this snapshot and deadline.
+			s.startDeadline(s.clock)
+		}
+	} else if (changed || !s.ShowDetailPanel) && s.OnDetailReset != nil {
 		s.OnDetailReset()
 	}
-	defer s.detailChanges.publish()
-	opening := !s.watchPanel && s.ShowDetailPanel && id == s.watchEntry
-	s.watched, s.watchEntry, s.watchPanel = true, id, s.ShowDetailPanel
-	if opening {
-		return
-	}
-
-	// Reconcile the incoming tabs before requesting a new selection.
-	s.setDesiredLive(0)
-	s.terminalRefresh.Cancel()
-	s.resetBody()
 }
 
 // SetBodyDemand follows the active panes of a mounted live detail.
@@ -320,7 +326,7 @@ func (s *TrafficStore) resetBody() {
 func (s *TrafficStore) DeferDetail(entry *logic.TrafficEntry) {
 	if !s.deferred {
 		s.deferred = true
-		s.retained = &DetailSnapshot{Entry: s.Selected, Body: s.BodyView, Version: s.BodyViewVersion, Loading: s.BodyViewLoading}
+		s.retainDetail()
 		s.setDesiredLive(0)
 		s.terminalRefresh.Cancel()
 		s.resetBody()
@@ -329,12 +335,21 @@ func (s *TrafficStore) DeferDetail(entry *logic.TrafficEntry) {
 	s.Selected = entry
 }
 
+func (s *TrafficStore) retainDetail() {
+	if s.retained == nil {
+		s.retained = &DetailSnapshot{Entry: s.Selected, Body: s.BodyView, Version: s.BodyViewVersion, Loading: s.BodyViewLoading}
+	}
+}
+
 // Select makes entry the selected one; nil clears the selection and closes the
 // detail panel.
 func (s *TrafficStore) Select(entry *logic.TrafficEntry) {
 	previous := s.selectedID()
 	if entry != nil && previous == entry.ID && s.Selected != entry {
 		defer s.detailChanges.publish()
+	}
+	if entry != nil && previous != entry.ID && s.inspecting() && s.BodyView != nil {
+		s.retainDetail()
 	}
 	s.Selected = entry
 	if entry == nil {
@@ -384,6 +399,7 @@ func (s *TrafficStore) ensureBodyLoaded() {
 		if err != nil {
 			// No valid offset is available after a failed read. Stop the
 			// subscription until explicit re-entry or a terminal patch.
+			s.ReleaseRetainedDetail()
 			s.setDesiredLive(0)
 			s.resetLiveReconciliation()
 			logger.G().Errorf("Failed to get traffic entry with body: %v", err)
@@ -1438,12 +1454,12 @@ func (s *TrafficStore) finishInitialSnapshot(generation uint64, buffer *initialT
 func (s *TrafficStore) Cleanup() {
 	s.generation++
 	s.deferred = false
-	s.ReleaseRetainedDetail()
 	s.rt.Jobs.Cancel(jobTrafficInitial)
 	s.rt.Jobs.Cancel(jobTrafficRecover)
 	s.resyncInFlight = false
 	s.rt.Jobs.Cancel(jobTrafficStatistics)
 	s.resetBody()
+	s.ReleaseRetainedDetail()
 	s.terminalRefresh.Cancel()
 	s.initial = nil
 	s.resyncRequested = false

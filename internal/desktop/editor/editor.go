@@ -51,6 +51,7 @@ type Editor struct {
 	Confirm    *widgets.ConfirmDialog
 
 	https     map[string]*httpPane
+	previews  inspect.PreviewCache
 	sockets   map[string]*socketPane
 	tabScroll *ui.ScrollState
 	newMenu   *ui.Signal[bool]

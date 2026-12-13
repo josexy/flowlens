@@ -1,6 +1,7 @@
 package inspect
 
 import (
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -12,16 +13,7 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
-const loadingIndicatorDelay = store.HistoryDetailTransitionDelay
-
-type transitionData interface {
-	RetainedDetail() *store.DetailSnapshot
-}
-
-type historyTransition interface {
-	deferredData
-	ReleaseRetainedDetail()
-}
+const loadingIndicatorDelay = store.DetailTransitionDelay
 
 func (p *Panel) displayData() Data {
 	if p.retained != nil {
@@ -31,50 +23,190 @@ func (p *Panel) displayData() Data {
 }
 
 func (p *Panel) prepareTransition() {
-	p.retained = nil
-	data, ok := p.data.(transitionData)
-	if !ok || data.RetainedDetail() == nil {
+	p.retained = p.data.RetainedDetail()
+	prev := p.payload.Peek()
+	// A first read or a slow replacement may already be showing the
+	// loading pane. Keep it through the initial decode or parse as well.
+	reading := prev.loading && !prev.ready
+	if p.retained == nil && !reading && p.preparing.Peek() == (preparedPanes{}) {
 		return
 	}
-	// Live data releases its snapshot when the keyboard delay ends. History
-	// can keep it until the incoming panes are ready or the deadline passes.
-	if history, ok := p.data.(historyTransition); ok {
-		if entry := p.data.SelectedEntry(); entry != nil && p.needsBody(entry) {
-			history.RequestBody()
-		}
-		if history.PendingEntry() == nil && !p.data.BodyLoading() {
-			history.ReleaseRetainedDetail()
-			return
+	if p.retained != nil {
+		if !p.retaining.Peek() {
+			p.freezeContent()
 		}
 		p.detailWait.start()
 		p.bodyWait.start()
 	}
-	p.retained = data.RetainedDetail()
-	// Menus and dialogs are hosted outside the disabled pane. Retire their
-	// actions before a shortcut or a click could copy the previous record.
-	if !p.retaining.Peek() {
-		p.messages.closeDetail()
-		for _, viewer := range []*BodyViewer{p.requestBody, p.responseBody} {
-			// Keep rendered data, but stop parsing or decoding the old body.
-			viewer.release()
-			viewer.sse.closeDetail()
-			viewer.form.detail.release()
-			viewer.hex.menu.Set(false)
-			if menu := viewer.image.menu; menu != nil {
-				menu.Set(false)
-			}
-		}
-	}
-}
-
-func (p *Panel) needsBody(entry *logic.TrafficEntry) bool {
-	if logic.IsRawTCP(entry) {
-		return false
+	entry := p.data.SelectedEntry()
+	if entry == nil {
+		p.cancelPreparation()
+		return
 	}
 	// Resolve the incoming tabs without changing those of the retained view.
 	next := *p
 	next.reconcileTabs(entry, entry.ID != p.entryID)
-	return next.bodyTabActive()
+	want := !logic.IsRawTCP(entry) && next.bodyTabActive()
+	if p.retained != nil {
+		p.data.SetBodyDemand(want)
+	}
+	if want && p.data.BodyLoading() && p.data.BodyView() == nil {
+		p.cancelPreparation()
+		return
+	}
+	if p.prepareBodies(entry, want && next.requestTab == tabRequestBody, want && next.responseTab == tabResponseBody) {
+		return
+	}
+	if p.retained != nil {
+		p.data.CommitDetail()
+		p.retained = nil
+	}
+}
+
+func (p *Panel) freezeContent() {
+	// Menus and dialogs are hosted outside the disabled pane. Retire their
+	// actions before a shortcut or a click could copy the previous record.
+	p.messages.closeDetail()
+	for _, viewer := range []*BodyViewer{p.requestBody, p.responseBody} {
+		viewer.release()
+		viewer.sse.closeDetail()
+		viewer.form.detail.release()
+		viewer.hex.menu.Set(false)
+		if menu := viewer.image.menu; menu != nil {
+			menu.Set(false)
+		}
+	}
+}
+
+// Only modes that need asynchronous work get a separate incoming viewer.
+// Its existing parser or decoder and its result move together on handoff.
+type preparedPanes struct {
+	request, response *BodyViewer
+}
+
+func (v preparedPanes) waiting() bool {
+	for _, b := range []*BodyViewer{v.request, v.response} {
+		if b != nil {
+			switch b.active {
+			case logic.BodyTabImage:
+				b.image.changed.Get()
+			case logic.BodyTabSSE:
+				b.sse.changed.Get()
+			default:
+				b.form.changed.Get()
+			}
+		}
+	}
+	return v.busy()
+}
+
+func (v preparedPanes) busy() bool {
+	for _, b := range []*BodyViewer{v.request, v.response} {
+		if b != nil && (b.image.loading || b.sse.parsing || b.form.parsing) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Panel) cancelPreparation() {
+	pending := p.preparing.Peek()
+	for _, b := range []*BodyViewer{pending.request, pending.response} {
+		if b != nil {
+			b.release()
+		}
+	}
+	p.preparing.Set(preparedPanes{})
+}
+
+func (p *Panel) prepareBodies(entry *logic.TrafficEntry, request, response bool) bool {
+	body := p.data.BodyView()
+	if body == nil || !request && !response {
+		p.cancelPreparation()
+		return false
+	}
+	v := p.preparing.Peek()
+	v.request = p.requestBody.prepare(v.request, paneContent(entry, body, false), request)
+	v.response = p.responseBody.prepare(v.response, paneContent(entry, body, true), response)
+	if v.busy() {
+		p.preparing.Set(v)
+		return true
+	}
+	if v.request != nil {
+		p.requestBody = v.request
+	}
+	if v.response != nil {
+		p.responseBody = v.response
+	}
+	p.preparing.Set(preparedPanes{})
+	return false
+}
+
+func (b *BodyViewer) prepare(pending *BodyViewer, content BodyContent, visible bool) *BodyViewer {
+	if pending != nil {
+		if visible && pending.content == content {
+			return pending
+		}
+		if visible && pending.active == logic.BodyTabSSE && pending.content.Identity == content.Identity &&
+			pending.content.ContentType == content.ContentType && !content.Binary && !content.Unavailable &&
+			strings.HasPrefix(content.Body, pending.content.Body) {
+			pending.set(content)
+			pending.sse.update(content)
+			return pending
+		}
+		pending.release()
+	}
+	if !visible || content.Body == "" || content.Unavailable {
+		return nil
+	}
+	tabs := logic.BodyTabs(content.ContentType, content.Binary, content.Body, b.enableSSE)
+	mode := logic.NextBodyTab(b.active, tabs, b.tabs)
+	switch mode {
+	case logic.BodyTabImage:
+	case logic.BodyTabForm, logic.BodyTabMultipart, logic.BodyTabSSE:
+		if len(content.Body) < asyncParseThreshold || mode == logic.BodyTabSSE && content.Binary {
+			return nil
+		}
+	default:
+		return nil
+	}
+	next := NewBodyViewer(b.deps, b.enableSSE)
+	next.copyPreferences(b)
+	next.exporting = b.exporting
+	next.set(content)
+	switch mode {
+	case logic.BodyTabImage:
+		next.image.changed = ui.NewSignal(uint64(0))
+		next.image.ensure(b.deps.Runtime.Jobs, next.imageSource())
+	case logic.BodyTabSSE:
+		next.sse.update(content)
+	default:
+		next.form.ensure(content, mode)
+	}
+	return next
+}
+
+// Mounted viewers replace their own documents. Hidden panes have no binding
+// that can release payloads left over from a different record.
+func (p *Panel) dropHiddenContent(entry *logic.TrafficEntry, ready bool) {
+	p.overview = overviewState{}
+	tcp := logic.IsRawTCP(entry)
+	if tcp || p.requestTab != tabRequestRaw {
+		p.requestRaw.set("")
+	}
+	if tcp || p.responseTab != tabResponseRaw || !hasRawResponse(entry) {
+		p.responseRaw.set("")
+	}
+	if (tcp || !ready || p.requestTab != tabRequestBody) && p.requestBody.shown {
+		p.requestBody.Reset()
+	}
+	if (tcp || !ready || p.responseTab != tabResponseBody) && p.responseBody.shown {
+		p.responseBody.Reset()
+	}
+	if tcp || p.responseTab != tabWebSocket {
+		p.messages.closeDetail()
+		p.messages.source, p.messages.filtered = nil, nil
+	}
 }
 
 func (p *Panel) bodyTabActive() bool {
@@ -190,10 +322,5 @@ func (p *Panel) syncBodyDemand(entry *logic.TrafficEntry) {
 	if p.retained != nil {
 		return
 	}
-	want := !logic.IsRawTCP(entry) && p.bodyTabActive()
-	if live, ok := p.data.(LiveData); ok {
-		live.Traffic.SetBodyDemand(want)
-	} else if deferred, ok := p.data.(deferredData); ok && want {
-		deferred.RequestBody()
-	}
+	p.data.SetBodyDemand(!logic.IsRawTCP(entry) && p.bodyTabActive())
 }

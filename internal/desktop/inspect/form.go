@@ -142,7 +142,6 @@ func (f *formView) ensure(content BodyContent, mode logic.BodyTab) {
 		}
 		f.parsing = false
 		f.apply(result, err)
-		f.changed.Set(f.changed.Peek() + 1)
 	})
 }
 
@@ -152,6 +151,7 @@ func (f *formView) apply(result formParse, err error) {
 		result = formParse{multipart: logic.MultipartForm{Problem: logic.MultipartUnreadable}}
 	}
 	f.result = &result
+	f.changed.Set(f.changed.Peek() + 1)
 }
 
 // multipartRows builds the rows of the parts of body once per result and
@@ -209,7 +209,6 @@ func (f *formView) notices(mode logic.BodyTab) []string {
 
 // build shows content's fields or parts for mode.
 func (f *formView) build(theme nui.Theme, content BodyContent, mode logic.BodyTab) {
-	f.ensure(content, mode)
 	f.detail.build(theme)
 	ui.Dynamic(func() {
 		f.changed.Get()

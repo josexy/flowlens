@@ -227,6 +227,28 @@ func TestLargeImageFitsThePane(t *testing.T) {
 	}
 }
 
+func TestSuspendedPreviewEvictionAndReset(t *testing.T) {
+	cache := &PreviewCache{}
+	a := NewBodyViewer(Dependencies{}, true)
+	b := NewBodyViewer(Dependencies{}, true)
+	c := NewBodyViewer(Dependencies{}, true)
+	for _, viewer := range []*BodyViewer{a, b, c} {
+		viewer.image.body = "preview"
+		cache.suspend(&viewer.image)
+	}
+	if a.image.body != "" || a.image.cache != nil || cache.older != &b.image || cache.recent != &c.image {
+		t.Fatal("oldest suspended preview was not evicted")
+	}
+	c.Reset()
+	if cache.recent != &b.image || cache.older != nil || c.image.body != "" {
+		t.Fatal("replaced response is still cached")
+	}
+	b.Reset()
+	if cache.recent != nil || cache.older != nil {
+		t.Fatal("workspace still owns a discarded image")
+	}
+}
+
 func TestSmallImageIsNotUpscaled(t *testing.T) {
 	f := bodyFixture(t, "image/png", imageFixture(t, func(w *bytes.Buffer, i image.Image) error { return png.Encode(w, i) }), true)
 	f.panel.responseBody.choice.Set(string(logic.BodyTabImage))
