@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
@@ -61,6 +62,60 @@ func anyOf(entries []*logic.TrafficEntry, match func(*logic.TrafficEntry) bool) 
 type tableMenuTarget struct {
 	header bool
 	ids    []uint64
+}
+
+// Keep the popup on the pane. A visibility change replaces the native table,
+// including the header that received the original menu request.
+func (t *Table) columnMenu(theme nui.Theme, pane ui.Element) func(ui.Element) {
+	point := ui.NewSignal(ui.Point{})
+	anchor := ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Width(0), s.Height(0),
+		s.Left(func() float32 { return point.Get().X }), s.Top(func() float32 { return point.Get().Y }))
+	widgets.ContextMenu(theme, anchor, t.headerOpen, t.columnMenuItems, func() nui.MenuOptions {
+		return nui.MenuOptions{Label: locales.TrafficColumns(), Offset: nui.Set(float32(2))}
+	})
+	var keyboard bool
+	ui.Watch(t.headerOpen.Get, func(open, was bool) {
+		if !was || open || !t.menuTarget.header {
+			return
+		}
+		t.menuTarget = tableMenuTarget{}
+		if !keyboard {
+			return
+		}
+		// Let the popup restore focus first. The header may have gone
+		// away, or the user may have clicked another control.
+		c := ui.Current()
+		c.Post(func() {
+			if pane.Valid() && !t.headerOpen.Peek() && !c.Root().FocusWithin() && t.list != nil && t.list.Valid() {
+				t.list.Focus(ui.FocusOptions{PreventScroll: true, FocusVisible: true})
+			}
+		})
+	})
+	return func(cell ui.Element) {
+		var press *ui.Point
+		cell.OnMenuPress(func(at ui.Point) { press = &at })
+		requested := ui.NewSignal(false)
+		ui.ContextMenuBase(cell, requested)
+		ui.Watch(requested.Get, func(open, _ bool) {
+			if !open {
+				return
+			}
+			requested.Set(false)
+			// Keyboard requests have no pointer press. Open below the header.
+			r := cell.Bounds()
+			at := ui.Point{X: r.X, Y: r.Y + r.H}
+			keyboard = press == nil
+			if !keyboard {
+				at, press = *press, nil
+			}
+			x, y, ok := pane.WindowToLocal(at.X, at.Y)
+			if ok {
+				point.Set(ui.Point{X: x, Y: y})
+				t.menuTarget = tableMenuTarget{header: true}
+				t.headerOpen.Set(true)
+			}
+		})
+	}
 }
 
 // The list chooses a right-clicked row before the context trigger runs.

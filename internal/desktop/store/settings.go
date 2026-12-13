@@ -161,9 +161,10 @@ type SettingsStore struct {
 	dirtySections  map[SettingsSection]bool
 	clock          Clock
 	stopDetailSave func()
-	// columnLayoutDirty asks for another save of the column layout after the
-	// one running.
-	columnLayoutDirty bool
+	// The table previews the latest layout while Current stays at the last
+	// successful write. Changes during a write share the next save.
+	pendingTable *settingservice.TrafficTableConfig
+	tableWaiters []func(error)
 
 	Saving                    bool
 	SavingTrafficTableConfig  bool
@@ -274,13 +275,24 @@ func (s *SettingsStore) TrafficDetailLayout() settingservice.TrafficDetailLayout
 	return normalizeDetailLayout(s.Current.TrafficDetailConfig.Layout)
 }
 
-// HiddenTrafficColumns returns the saved hidden column keys.
-func (s *SettingsStore) HiddenTrafficColumns() []string {
+func (s *SettingsStore) trafficTableConfig() *settingservice.TrafficTableConfig {
 	s.tableChanges.Observe()
-	if s.Current == nil || s.Current.TrafficTableConfig == nil {
+	if s.pendingTable != nil {
+		return s.pendingTable
+	}
+	if s.Current == nil {
 		return nil
 	}
-	return logic.NormalizeHiddenTrafficColumns(s.Current.TrafficTableConfig.HiddenColumns)
+	return s.Current.TrafficTableConfig
+}
+
+// HiddenTrafficColumns includes visibility changes still being saved.
+func (s *SettingsStore) HiddenTrafficColumns() []string {
+	config := s.trafficTableConfig()
+	if config == nil {
+		return nil
+	}
+	return logic.NormalizeHiddenTrafficColumns(config.HiddenColumns)
 }
 
 // RedactHARExports reports whether HAR exports redact sensitive values. It
@@ -672,34 +684,24 @@ func (s *SettingsStore) ShowAllTrafficColumns(done func(error)) bool {
 }
 
 func (s *SettingsStore) replaceHiddenColumns(values []string, done func(error)) bool {
-	if s.Current == nil || s.SavingTrafficTableConfig {
+	if s.Current == nil {
 		return false
 	}
-	previous := s.HiddenTrafficColumns()
 	next := logic.NormalizeHiddenTrafficColumns(values)
-	if slices.Equal(previous, next) {
+	if slices.Equal(s.HiddenTrafficColumns(), next) {
 		return true
 	}
 	order, widths := s.TrafficColumnLayout()
-	s.Current.TrafficTableConfig = &settingservice.TrafficTableConfig{HiddenColumns: next, ColumnOrder: order, ColumnWidths: widths}
-	s.saveTrafficTableConfig(func(err error) {
-		if err != nil {
-			s.Current.TrafficTableConfig = &settingservice.TrafficTableConfig{HiddenColumns: previous, ColumnOrder: order, ColumnWidths: widths}
-		}
-		if done != nil {
-			done(err)
-		}
-	})
+	s.saveTrafficTableConfig(&settingservice.TrafficTableConfig{HiddenColumns: next, ColumnOrder: order, ColumnWidths: widths}, done)
 	return true
 }
 
-// TrafficColumnLayout returns the saved column order and widths.
+// TrafficColumnLayout returns the displayed column order and widths.
 func (s *SettingsStore) TrafficColumnLayout() ([]string, map[string]float32) {
-	s.tableChanges.Observe()
-	if s.Current == nil || s.Current.TrafficTableConfig == nil {
+	config := s.trafficTableConfig()
+	if config == nil {
 		return nil, nil
 	}
-	config := s.Current.TrafficTableConfig
 	return slices.Clone(config.ColumnOrder), maps.Clone(config.ColumnWidths)
 }
 
@@ -714,35 +716,42 @@ func (s *SettingsStore) SetTrafficColumnLayout(order []string, widths map[string
 	if slices.Equal(current, order) && maps.Equal(currentWidths, widths) {
 		return
 	}
-	s.Current.TrafficTableConfig = &settingservice.TrafficTableConfig{
+	s.saveTrafficTableConfig(&settingservice.TrafficTableConfig{
 		HiddenColumns: s.HiddenTrafficColumns(), ColumnOrder: slices.Clone(order), ColumnWidths: maps.Clone(widths),
-	}
-	if s.SavingTrafficTableConfig {
-		s.columnLayoutDirty = true
-		s.tableChanges.publish()
-		return
-	}
-	s.saveTrafficTableConfig(nil)
+	}, nil)
 }
 
-func (s *SettingsStore) saveTrafficTableConfig(done func(error)) {
-	config := *s.Current.TrafficTableConfig
-	config.HiddenColumns = slices.Clone(config.HiddenColumns)
-	config.ColumnOrder = slices.Clone(config.ColumnOrder)
-	config.ColumnWidths = maps.Clone(config.ColumnWidths)
-	s.SavingTrafficTableConfig = true
+func (s *SettingsStore) saveTrafficTableConfig(next *settingservice.TrafficTableConfig, done func(error)) {
+	s.pendingTable = next
+	if done != nil {
+		s.tableWaiters = append(s.tableWaiters, done)
+	}
+	if !s.SavingTrafficTableConfig {
+		s.persistTrafficTable()
+	}
 	s.tableChanges.publish()
-	s.columnLayoutDirty = false
+}
+
+func (s *SettingsStore) persistTrafficTable() {
+	// Each gesture supplies a fresh immutable config, including order and widths.
+	config, waiters := s.pendingTable, s.tableWaiters
+	s.tableWaiters = nil
+	s.SavingTrafficTableConfig = true
 	runtime.Run(s.rt.Jobs, trafficTableJob, func(context.Context) (struct{}, error) {
-		return struct{}{}, s.deps.Backend.SaveTrafficTableConfig(&config)
+		return struct{}{}, s.deps.Backend.SaveTrafficTableConfig(config)
 	}, func(_ struct{}, err error) {
-		s.SavingTrafficTableConfig = false
-		defer s.tableChanges.publish()
-		if done != nil {
-			done(err)
+		if err == nil {
+			s.Current.TrafficTableConfig = config
 		}
-		if s.columnLayoutDirty && s.Current != nil {
-			s.saveTrafficTableConfig(nil)
+		if s.pendingTable != config {
+			s.persistTrafficTable()
+		} else {
+			s.pendingTable = nil
+			s.SavingTrafficTableConfig = false
+			s.tableChanges.publish()
+		}
+		for _, done := range waiters {
+			done(err)
 		}
 	})
 }

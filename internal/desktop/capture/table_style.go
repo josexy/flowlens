@@ -35,21 +35,9 @@ func headerBackground(theme nui.Tokens, hovered bool) s.Color {
 
 // headerCell draws the traffic header's band, title, and sort arrow. The
 // overlay lets input through to MyGo's sorting, moving, and resizing controls.
-func (t *Table) headerCell(theme nui.Theme, visible []columnDefinition) func(ui.Element, int) {
+func (t *Table) headerCell(theme nui.Theme, visible []columnDefinition, bindHeader func(ui.Element)) func(ui.Element, int) {
 	return func(cell ui.Element, col int) {
-		open := ui.NewSignal(false)
-		cell.OnMenuPress(func(ui.Point) { t.menuTarget = tableMenuTarget{header: true} })
-		ui.Watch(open.Get, func(on, was bool) {
-			if on || was {
-				t.headerOpen.Set(on)
-			}
-		})
-		ui.OnCleanup(func() {
-			if open.Peek() {
-				t.headerOpen.Set(false)
-			}
-		})
-		widgets.ContextMenu(theme, cell, open, t.columnMenuItems, func() nui.MenuOptions { return nui.MenuOptions{Label: locales.TrafficColumns()} })
+		bindHeader(cell)
 		background := s.Background(func() s.Color { return headerBackground(theme.Get(), false) })
 		if col >= len(visible) {
 			cell.Style(background).Role(ui.RoleNone)

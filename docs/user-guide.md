@@ -95,7 +95,9 @@ Capture, Request Editor, resend, and WebSocket connections share up to 1,024 suc
 
 ### Traffic Tables
 
-- **Columns:** Click a header, or `Tab` to it and press `Enter`/`Space`, to sort ascending, descending, then unsorted. Drag dividers to resize. Widths, order, and visibility save automatically. Path initially fills available space; manually resized columns keep their widths, with horizontal scrolling when needed.
+- **Show or hide columns** by right-clicking a header or pressing `Shift+F10` on a focused header. The table updates after each choice and the menu stays open. Choose **Show all columns** to restore them.
+- **Sort** by clicking a header or pressing `Enter` or `Space` on a focused header. Repeat to cycle through ascending, descending, and unsorted.
+- **Resize columns** by dragging dividers. Widths, order, and visibility save automatically. Path initially fills available space. Manually resized columns keep their widths, with horizontal scrolling when needed.
 - **Selection:** Click selects a row; `Ctrl`-click (`Cmd` on macOS) toggles it; `Shift`-click selects a range. With table focus, use arrows to move, `Shift`+arrows to extend, and `Primary+A` to select all.
 - **Details** open with `Enter` or **View**. Double-click without modifiers to toggle the panel. **Close details** keeps the selection and returns focus to the table. Deselecting the last row closes the panel.
 - **Quick browsing** works in both live capture and history. `↑` and `↓` move the selection immediately, including with `Shift`. The open panel waits 120 ms after the last move before loading the selected row. Previous content is temporarily disabled. Click a row or press `Enter` to inspect it immediately.

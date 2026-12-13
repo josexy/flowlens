@@ -120,6 +120,7 @@ func (t *Table) Reset() {
 	t.scroll.ScrollTo(0, 0)
 	t.menuTarget = tableMenuTarget{}
 	t.menu.Set(false)
+	t.headerOpen.Set(false)
 	t.clipboard.Set(nil)
 	t.resend.reset()
 	t.items.Set(nil)
@@ -356,12 +357,7 @@ func (t *Table) Build(theme nui.Theme) {
 			t.syncLayout(ui.Untrack(t.visibleColumns))
 		}
 	}, ui.TableLayout.Equal)
-	hidden := ui.NewSignal(uint16(0))
-	ui.Watch(func() uint16 {
-		// Keep the menu's native trigger alive during multi-column edits.
-		if t.headerOpen.Get() {
-			return hidden.Peek()
-		}
+	hidden := ui.NewMemo(func() uint16 {
 		keys := t.deps.Settings.HiddenTrafficColumns()
 		var mask uint16
 		for i, column := range columnDefinitions {
@@ -370,8 +366,8 @@ func (t *Table) Build(theme nui.Theme) {
 			}
 		}
 		return mask
-	}, func(mask, _ uint16) {
-		hidden.Set(mask)
+	})
+	ui.Watch(hidden.Get, func(mask, _ uint16) {
 		for i, column := range columnDefinitions {
 			if mask&(1<<i) != 0 && string(column.key) == t.sort.Peek().Column {
 				t.sort.Set(ui.SortOrder{})
@@ -398,7 +394,9 @@ func (t *Table) Build(theme nui.Theme) {
 			t.resumeDetail()
 		}
 	}, nil)
-	ui.Column().Key("traffic-table-pane").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+	pane := ui.Column().Key("traffic-table-pane").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background }))
+	pane.Children(func() {
+		bindHeader := t.columnMenu(theme, pane)
 		ui.DynamicOn(func() columnSet {
 			layout := t.layout.Get()
 			mask := hidden.Get()
@@ -412,7 +410,7 @@ func (t *Table) Build(theme nui.Theme) {
 				}
 			}
 			return columnSet{mask, t.epoch.Get(), layout.Widths[string(logic.ColumnPath)] > 0, last == string(logic.ColumnPath)}
-		}, func(set columnSet) { t.buildTable(theme, set) })
+		}, func(set columnSet) { t.buildTable(theme, set, bindHeader) })
 		if live := t.source.Live(); live != nil {
 			ui.Show(func() bool { return live.PendingLiveEntryCount() > 0 }, func() { t.newRequestsButton(theme, live) })
 		}
@@ -420,7 +418,7 @@ func (t *Table) Build(theme nui.Theme) {
 	t.resend.build(theme, t)
 }
 
-func (t *Table) buildTable(theme nui.Theme, set columnSet) {
+func (t *Table) buildTable(theme nui.Theme, set columnSet, bindHeader func(ui.Element)) {
 	visible := make([]columnDefinition, 0, len(columnDefinitions))
 	for i, column := range columnDefinitions {
 		if set.hidden&(1<<i) == 0 {
@@ -472,7 +470,7 @@ func (t *Table) buildTable(theme nui.Theme, set columnSet) {
 	// The native header reserves a track at the right even on an empty
 	// table. Match the rest of the header band behind that track.
 	table.Style(s.Background(func() s.Color { return headerBackground(theme.Get(), false) }))
-	table.KeepOffset(true).DragSelect().HeaderCell(t.headerCell(theme, visible))
+	table.KeepOffset(true).DragSelect().HeaderCell(t.headerCell(theme, visible, bindHeader))
 	list := table.Rows.Label(locales.TrafficColumns)
 	// Keep the native scrollbar over the row. MyGo reserves a track in
 	// every row, even in the absence of a scrollbar. Extend the rows by
@@ -594,7 +592,6 @@ func (t *Table) columnMenuItems() []nui.MenuItem {
 	for _, column := range visible {
 		shown[column.key] = true
 	}
-	saving := settings.SavingTrafficTableConfig
 	onFailure := func(err error) {
 		if err != nil {
 			t.deps.Notifier.Error(locales.TrafficColumnSettingsSaveFailed(err.Error()))
@@ -606,13 +603,13 @@ func (t *Table) columnMenuItems() []nui.MenuItem {
 		checked := shown[column.key]
 		items = append(items, nui.MenuItem{
 			ID: "column-" + string(column.key), Label: column.title(), Checked: nui.Set(checked), Close: nui.Set(false),
-			Disabled:        saving || (checked && len(visible) == 1),
+			Disabled:        checked && len(visible) == 1,
 			OnCheckedChange: func(on bool) { settings.SetTrafficColumnVisible(column.key, on, onFailure) },
 		})
 	}
 	return append(items, widgets.MenuSeparator("columns-separator"), nui.MenuItem{
 		ID: "show-all-columns", Label: locales.TrafficShowAllColumns(), Icon: lucide.ListChecks(), Close: nui.Set(false),
-		Disabled: saving || len(visible) == len(columnDefinitions),
+		Disabled: len(visible) == len(columnDefinitions),
 		OnSelect: func() { settings.ShowAllTrafficColumns(onFailure) },
 	})
 }

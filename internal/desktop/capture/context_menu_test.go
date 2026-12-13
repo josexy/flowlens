@@ -191,21 +191,27 @@ func TestRowMenuOpensFromTheKeyboard(t *testing.T) {
 	}
 }
 
+func scrolledColumnMenuFixture(t *testing.T, source string) (*fixture, *Table) {
+	t.Helper()
+	f := newHistoryFixture(t, manyEntries(200)...)
+	table := f.workspace.Table
+	if source == "history" {
+		f.history.entries["k1"] = manyEntries(200)
+		f.click("session one")
+		table = f.workspace.HistoryTable
+	}
+	table.list.ScrollTo(40, s.Start)
+	f.settle()
+	f.click("host41.test")
+	return f.fixture, table
+}
+
 func TestHeaderMenuAfterScrollingKeepsSelection(t *testing.T) {
 	for _, source := range []string{"capture", "history"} {
 		t.Run(source, func(t *testing.T) {
-			f := newHistoryFixture(t, manyEntries(200)...)
-			table := f.workspace.Table
-			if source == "history" {
-				f.history.entries["k1"] = manyEntries(200)
-				f.click("session one")
-				table = f.workspace.HistoryTable
-			}
-			table.list.ScrollTo(40, s.Start)
-			f.settle()
-			f.click("host41.test")
+			f, table := scrolledColumnMenuFixture(t, source)
 			for _, title := range []string{locales.TrafficHost(), locales.TrafficPath()} {
-				header := headerRect(t, f.fixture, title)
+				header := headerRect(t, f, title)
 				f.tester.RightClickAt(ui.Point{X: header.X + 20, Y: header.Y + header.H/2})
 				f.settle()
 				if !table.menuTarget.header || !menutest.Shown(f.tester) {
@@ -220,6 +226,103 @@ func TestHeaderMenuAfterScrollingKeepsSelection(t *testing.T) {
 				menutest.Close(f.tester, f.settle)
 			}
 		})
+	}
+}
+
+func TestRenderColumnMenuUpdatesTableDuringSave(t *testing.T) {
+	for _, source := range []string{"capture", "history"} {
+		t.Run(source, func(t *testing.T) {
+			f, table := scrolledColumnMenuFixture(t, source)
+			if source == "capture" {
+				f.tester.SetLocale("zh-Hans")
+				f.settle()
+			}
+			if err := menutest.Open(f.tester, f.settle, locales.TrafficHost()); err != nil {
+				t.Fatal(err)
+			}
+			f.tester.Advance(time.Second)
+			stable, ok := menutest.Item(f.tester, locales.TrafficSize())
+			if !ok {
+				t.Fatal("missing Size item")
+			}
+			before := f.tester.Image()
+			// Do not drain the save completion between clicks.
+			choose := func(label string) {
+				t.Helper()
+				if err := menutest.Choose(f.tester, func() { f.tester.Frame() }, label); err != nil {
+					t.Fatal(err)
+				}
+				item, ok := menutest.Item(f.tester, stable.Name)
+				if !ok || item.Bounds != stable.Bounds || item.Disabled {
+					t.Fatalf("menu moved or dimmed after choosing %q: %+v", label, item)
+				}
+				rendertest.RequireSamePixels(t, before, f.tester.Image(), stable.Bounds, stable.Name)
+			}
+			choose(locales.TrafficHost())
+			if _, ok := f.tester.AccessByRole(ui.RoleColumnHeader, locales.TrafficHost()); ok {
+				t.Fatal("hidden trigger is still a table column")
+			}
+			f.requireNoText("host41.test")
+			choose(locales.TrafficPath())
+			if _, ok := f.tester.AccessByRole(ui.RoleColumnHeader, locales.TrafficPath()); ok {
+				t.Fatal("second column is still visible")
+			}
+			f.settle()
+			snapshot, err := f.service.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(snapshot.TrafficTableConfig.HiddenColumns, []string{"host", "path"}) {
+				t.Fatalf("saved columns: %v", snapshot.TrafficTableConfig)
+			}
+			rendertest.ShootThemes(t, f.tester, "column-menu-"+source, f.setDark)
+			choose(locales.TrafficShowAllColumns())
+			f.requireText("host41.test")
+			if !slices.Equal(table.selectedIDs(), []uint64{41}) {
+				t.Fatal("column changes lost the selection")
+			}
+			menutest.Close(f.tester, f.settle)
+			if menutest.Shown(f.tester) || len(f.data.Settings.HiddenTrafficColumns()) != 0 {
+				t.Fatal("Show All or dismissal failed")
+			}
+		})
+	}
+}
+
+func TestColumnMenuKeyboardOnEmptyTable(t *testing.T) {
+	f := newFixture(t)
+	id := locales.TrafficId()
+	if err := f.tester.Focus(id); err != nil {
+		t.Fatal(err)
+	}
+	f.tester.Key(0, ui.KeyContextMenu)
+	f.settle()
+	if !menutest.Shown(f.tester) {
+		t.Fatal("the menu key did not open the column menu")
+	}
+	f.tester.Key(0, ui.KeyEscape)
+	f.settle()
+	if !f.tester.Focused(id) {
+		t.Fatal("closing without changing columns lost the trigger")
+	}
+	f.tester.Key(ui.Shift, ui.KeyF10)
+	f.settle()
+	for _, visible := range []bool{false, true} {
+		f.tester.Key(0, ui.KeyEnter)
+		f.settle()
+		item, ok := menutest.Item(f.tester, id)
+		_, shown := f.tester.AccessByRole(ui.RoleColumnHeader, id)
+		if !ok || item.Checked != visible || shown != visible {
+			t.Fatalf("ID menu and column disagree: %+v, shown=%t", item, shown)
+		}
+	}
+	f.tester.Key(0, ui.KeyEscape)
+	f.settle()
+	if menutest.Shown(f.tester) {
+		t.Fatal("Escape did not dismiss the column menu")
+	}
+	if !f.tester.Focused(id) && !f.tester.Focused(locales.TrafficColumns()) {
+		t.Fatal("closing the column menu lost keyboard focus")
 	}
 }
 
