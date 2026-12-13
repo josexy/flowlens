@@ -1,12 +1,12 @@
 # FlowLens desktop migration requirements
 
-**Planning baseline** · 2026-12-12 · FlowLens `7f3b852` (2.0.4) · No implementation work is completed by this document.
+**Planning baseline** · 2026-12-12 · FlowLens `7f3b852` (2.0.4)
 
-Use this document to review scope before implementation and to connect each requirement to evidence during the port. The [proposal](proposal.md) identifies the intended changes, [design](design.md) describes ownership and alternatives, and [tasks](tasks.md) orders the work. Links to a delta describe the proposed change. Existing capability specifications continue to govern behavior outside those deltas.
+The matrix links each requirement to its owner, [tasks](tasks.md), and [verification](verification.md). The [proposal](proposal.md) and [design](design.md) describe the migration. Existing capability specifications govern behavior outside the linked deltas.
 
 ## Target and compatibility policy
 
-| Item | Starting point | Target |
+| Item | Starting point | Initial migration target |
 | --- | --- | --- |
 | MyGo | `v0.11.1` | [v1.0.0-beta.11](https://github.com/egoist/mygo/blob/v1.0.0-beta.11/docs/ui/migration.md), commit `391364077e27fa38b3fc1030569aca603e18cd5c` |
 | Nuxt UI Go | `6d4e5efc5aa2` | [29eb3d75e745](https://github.com/josexy/nuxt-ui-go/blob/29eb3d75e745109b6c60d7b657038356a0a68270/docs/migration.md), module `v0.3.1-0.20261212045450-29eb3d75e745` |
@@ -14,7 +14,7 @@ Use this document to review scope before implementation and to connect each requ
 | Linux runtime | GTK 3 | GTK 4.14 or later, no WebKitGTK requirement. Unchanged package names and platform coverage |
 | Windows and macOS | Existing architectures, Windows text-size preference, macOS 13.0 | Keep native integration and minimum version. Verify at runtime |
 
-The working tree already contained the new module pins and a MyGo skill change during the investigation. Preserve those changes. The later Nuxt commit `f3876cc` changed only skill guidance. Do not float the dependency to a branch head.
+The table records the versions used for the initial port. For current builds, use the published versions in [go.mod](../../../go.mod) and the [native build flags](../../../docs/technical/building.md#direct-go-and-mygo-commands).
 
 **Allowed differences.** Native tooltip placement and delay, toast decoration, menu movement, focus colors, control padding and animation timing may vary within the specified layout, accessibility, motion and meaning constraints. Preserve explicit sizes, icons, timeouts, action placement rules and shortcut hints where specified.
 

@@ -10,6 +10,12 @@ Each `## <version>` section becomes the release notes that the Software Update w
 - If GTK 4 is missing, older than 4.14 or unconfirmed, defer the update and keep your current build. WebKitGTK is unnecessary.
 - If the new app cannot start, quit FlowLens and reinstall your previous compatible version from [Releases](https://github.com/josexy/flowlens/releases) using the same installation method. Keep the data directory intact. Older clients cannot automatically roll back this upgrade after a failed launch.
 
+### Traffic inspection
+
+- Switching capture or history rows briefly keeps the previous details visible but disabled while the next preview loads. Hex opens at the correct width, and streaming Raw text stays aligned as line numbers grow.
+- Large histories, WebSocket messages, and image previews use less memory. Opening a message or saving an image still gives you the original bytes.
+- Fixed canceled uploads that kept decoders running and unreadable cache entries that prevented later traffic from moving to disk.
+
 ## 2.0.4
 
 - Inspect URL-encoded form and `multipart/form-data` bodies with new Form and Multipart body views in capture, saved history, and Request Editor responses. File parts open a detail dialog with Text, image, or Hex previews and a Save part action; large bodies parse in the background.

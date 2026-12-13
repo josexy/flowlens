@@ -327,10 +327,10 @@ Traffic tables SHALL use conventional native single, additive, range, drag, and 
 - **THEN** applicable bulk actions retain that selection; header context menus continue to target columns
 
 ### Requirement: Bounded capture memory
-A capture session SHALL hold in memory only its newest 5000 entries and entries whose exchange is still in progress. Older finished entries SHALL move to disk for the rest of the session, so capture memory does not grow with session length. Captured WebSocket message payloads larger than the body cache threshold SHALL be held on disk.
+With a writable cache, capture SHALL move settled entries older than the newest 5000 to disk and spool WebSocket payloads above the body-cache threshold. Active entries and entries awaiting a write or retry MAY remain in memory. If the session cache is unavailable, capture SHALL retain entries in memory.
 
 #### Scenario: Long capture
-- **WHEN** a session has captured 200000 finished entries
+- **WHEN** all 200000 entries have settled and the pending writes have succeeded
 - **THEN** entries older than the newest 5000 hold no headers, bodies, WebSocket messages, or process details in memory
 
 #### Scenario: Status total
@@ -354,8 +354,8 @@ A capture session SHALL hold in memory only its newest 5000 entries and entries 
 - **THEN** every entry of the session is written in ID order, as for a session held entirely in memory
 
 #### Scenario: Large WebSocket messages
-- **WHEN** an open WebSocket connection has received 1000 messages of 8 MiB each
-- **THEN** those payloads are held on disk, and the WebSocket view, saved history, and export show them byte for byte
+- **WHEN** an open WebSocket connection receives 1000 messages of 8 MiB each with a writable cache and the default threshold
+- **THEN** the payloads are stored on disk, and opening or saving a message retrieves its original bytes even after the entry moves to a spill segment
 
 ### Requirement: Periodic capture saving
 The current capture SHALL be saved to its history periodically and at shutdown. A save SHALL NOT read whole bodies still being received into memory. When a save takes long, the next periodic save SHALL wait at least five times that save's duration, and never less than 60 seconds.
@@ -573,16 +573,18 @@ Right-clicking or pressing the context-menu key (`Menu` or `Shift+F10`) on the R
 - **THEN** the menu remains open without dimming items or moving focus, ignores conflicting clicks while busy, and updates the checkbox to the authoritative persisted state on completion or failure
 
 ### Requirement: Capture resources under cancellation and storage faults
-A failed or canceled upload SHALL release its capture producer and any decoder even if forwarding never reads the body. A per-record cache read fault SHALL allow later settled traffic to spill while keeping the failed record available for retry.
+A failed or canceled upload SHALL release its capture producer and decoder even if forwarding never reads the body. A source read failure during encoding SHALL delay only the affected entry. A destination write failure SHALL pause the writer and preserve unwritten entries.
 
 #### Scenario: Cancellation before upload
 - **WHEN** proxy shutdown cancels a queued compressed upload
-- **THEN** its decoder exits and no body producer prevents the record settling
+- **THEN** its decoder exits and the upload no longer prevents the entry from settling
 
 #### Scenario: Missing message cache
-- **WHEN** one WebSocket payload cannot be read
-- **THEN** subsequent readable records can leave the memory window and recovery preserves ID order
+- **WHEN** the spill writer cannot read a cached WebSocket payload during encoding
+- **THEN** it logs the failure, continues with readable entries, and retries the failed entry after five seconds
+- **AND** recovery preserves ID order
 
 #### Scenario: Unavailable destination
 - **WHEN** the spill store cannot write another record
-- **THEN** unwritten entries stay available, the fault is logged and retries back off without delaying shutdown
+- **THEN** the writer logs the failure and retries with exponential backoff from 1 to 30 seconds
+- **AND** shutdown interrupts the wait

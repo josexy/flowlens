@@ -17,8 +17,7 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
-// asyncParseThreshold is how much text the SSE and form views parse on the
-// main thread; they parse more off it.
+// Form bodies and SSE chunks at or above this byte count parse off the UI thread.
 const asyncParseThreshold = 256 * 1024
 
 // BodyContent is the body a viewer shows.
@@ -36,8 +35,8 @@ type BodyContent struct {
 
 // BodyViewer shows one body in its applicable modes.
 type BodyViewer struct {
-	// SuspendPreview returns the workspace cache only when switching away
-	// from a request tab with this response still installed.
+	// SuspendPreview returns a cache only when switching away from an HTTP
+	// tab that still owns this response.
 	SuspendPreview func() *PreviewCache
 
 	deps      Dependencies

@@ -48,9 +48,9 @@ Download the latest release from [GitHub Releases](https://github.com/josexy/flo
 | macOS | Apple Silicon DMG or universal DMG |
 | Linux x64 / ARM64 | Debian package (`.deb`), RPM package (`.rpm`), or a `.tar.gz` archive with `install.sh` |
 
-Linux builds from this branch need **GTK 4.14 or later**. FlowLens 2.0.4 uses GTK 3. Neither requires WebKitGTK.
+**Linux builds from this branch require GTK 4.14 or later.** The 2.0.4 release uses GTK 3. Neither requires WebKitGTK.
 
-Before upgrading, check the installed GTK 4 version with `dpkg-query -W libgtk-4-1` on Debian or Ubuntu, `rpm -q gtk4` on RPM systems, or `pacman -Q gtk4` on Arch Linux. Older in-app updaters can skip the installer check. If GTK 4.14 is unavailable, keep your compatible build. To recover, quit FlowLens and reinstall the [previous compatible release](https://github.com/josexy/flowlens/releases) without removing your application data.
+Older updaters can skip the installer check. [Check your GTK version](docs/technical/building.md#linux-runtime-transition) before upgrading. If you cannot confirm GTK 4.14 or later, keep your current build. If the upgrade fails to start, quit FlowLens and reinstall the [previous compatible release](https://github.com/josexy/flowlens/releases) without deleting your data.
 
 Verify downloads against `SHA256SUMS`. Windows packages are unsigned and macOS packages use ad-hoc signing (not notarized), so operating-system security warnings are expected on first launch.
 
@@ -68,7 +68,7 @@ See the [User Guide](docs/user-guide.md#set-up-capture) for detailed capture, ce
 
 ## Build from Source
 
-Use the Go version in [go.mod](go.mod) or newer and install [Task](https://taskfile.dev). Application builds use `CGO_ENABLED=0` and need no C compiler or Node.js. Python hooks require an external Python 3 interpreter.
+Install the Go version in [go.mod](go.mod) or newer and [Task](https://taskfile.dev). Task sets `CGO_ENABLED=0` and adds the `mygo_nowebview` tag. Building the app requires no C compiler or Node.js. Python hooks require an external Python 3 interpreter.
 
 ```shell
 git clone https://github.com/josexy/flowlens.git

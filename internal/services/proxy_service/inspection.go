@@ -33,7 +33,7 @@ func messagePreview(data []byte) string {
 	return string(data[:end]) + "…"
 }
 
-// WebSocketPayload resolves just the message the user opens.
+// WebSocketPayload reads the original bytes of a deferred inspection message.
 type WebSocketPayload struct {
 	Read func(context.Context) (string, error)
 }
@@ -79,14 +79,15 @@ func (s *captureSpillStore) message(ctx context.Context, id uint64, index int) (
 	return DecodeWebSocketPayload(ctx, r, hbinVersionCurrent, index)
 }
 
-// DecodeTrafficPreview streams past large messages and retains only row text.
-// load must reopen the source since this read's lease ends on return.
+// DecodeTrafficPreview reads both HTTP bodies and defers large WebSocket
+// payloads. The caller can release r on return, so load must reopen the
+// source and read the message at the supplied zero-based index.
 func DecodeTrafficPreview(ctx context.Context, r io.Reader, version uint16, load func(context.Context, int) (string, error)) (*TrafficBodyView, error) {
 	return decodeTrafficBody(r, version, &messageSelection{ctx: ctx, index: -1, load: load})
 }
 
-// DecodeWebSocketPayload reads the selected payload without allocating its
-// siblings. HBIN stores these messages together in one compressed record.
+// DecodeWebSocketPayload returns the original bytes at a zero-based message
+// index. It decompresses the shared HBIN record only through that message.
 func DecodeWebSocketPayload(ctx context.Context, r io.Reader, version uint16, index int) (string, error) {
 	if index < 0 {
 		return "", errors.New("invalid WebSocket message index")

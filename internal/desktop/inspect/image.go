@@ -39,8 +39,8 @@ const (
 	maxCachedSVGBytes = 256 << 10
 )
 
-// PreviewCache belongs to one HTTP workspace. Only completed previews can
-// enter it. Two slots let the outgoing tab suspend before the other resumes.
+// PreviewCache holds completed previews for two inactive HTTP tabs in one
+// workspace. The outgoing tab may suspend before the incoming tab resumes.
 type PreviewCache struct {
 	recent, older *imagePreview
 }
@@ -64,7 +64,6 @@ func (i *imagePreview) detach() {
 	}
 }
 
-// imagePreview decodes a picture off the main thread and shows it zoomable.
 type imagePreview struct {
 	cache       *PreviewCache
 	identity    uint64
@@ -76,8 +75,7 @@ type imagePreview struct {
 	image       decodedImage
 	width       int
 	height      int
-	// scale is the zoom over the fitted size: 1 shows the whole image in
-	// the pane without upscaling it, as 1.0.5's object-contain.
+	// At scale 1 the image fits the pane without upscaling.
 	scale float64
 	// offsetX and offsetY pan the image while it is zoomed past 1.
 	offsetX, offsetY float32
@@ -87,20 +85,16 @@ type imagePreview struct {
 	menu             *ui.Signal[bool]
 }
 
-// imageSource is the picture an imagePreview shows, and the menu and Save
-// of its owner: the body viewer or a multipart part's detail.
+// imageSource ties the original bytes and save action to the body or part.
 type imageSource struct {
 	identity    uint64
 	body        string
 	contentType string
 	svg         bool
 
-	// save writes the picture's bytes; saving tells that a save is running,
-	// which disables the menu's Save.
 	save   func()
 	saving func() bool
-	// framed borders the picture, as the body pane does; a detail dialog's
-	// content area has its own border.
+	// Part dialogs supply their own border.
 	framed  bool
 	suspend func() *PreviewCache
 }
@@ -110,11 +104,9 @@ func (i *imagePreview) reset() {
 	*i = imagePreview{scale: 1, sequence: i.sequence + 1, changed: i.changed}
 }
 
-// imagePanePadding is the image area's padding, 1.0.5's p-2.5.
 const imagePanePadding float32 = 10
 
-// decodeImage decodes body's raw bytes. It runs in a background job, so the
-// conversion to a byte slice never copies a large body on the main thread.
+// Keep the original dimensions for the info bar even when scaling the bitmap.
 func decodeImage(body string, svg bool) (decodedImage, error) {
 	data := []byte(body)
 	if svg {
@@ -354,8 +346,6 @@ func (i *imagePreview) build(theme nui.Theme, jobs *runtime.Jobs, source imageSo
 	})
 }
 
-// menuItems are the actions on the image, as 1.0.5's. Save is unavailable
-// while its owner saves.
 func (i *imagePreview) menuItems(source imageSource) []nui.MenuItem {
 	return []nui.MenuItem{
 		{ID: "zoom-in", Label: locales.DetailImageZoomIn(), Disabled: i.scale >= logic.ImageScaleMax, OnSelect: func() { i.zoom(logic.ImageScaleStep) }},
@@ -400,8 +390,6 @@ func (i *imagePreview) info(source imageSource) string {
 	return strings.Join(parts, " | ")
 }
 
-// infoBar shows the scale, the image's format, dimensions, and size, and
-// how to zoom, as 1.0.5 did above the image.
 func (i *imagePreview) infoBar(theme nui.Theme, source imageSource) {
 	bar := ui.Row().Key("image-info").Style(s.Width(s.Fill), s.NoShrink(true), s.MinHeight(28), s.Align(s.Center), s.Gap(10), s.Padding(0, 10, 0, 10), s.Background(func() s.Color { return theme.Get().Elevated }))
 	bar.Style(s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {

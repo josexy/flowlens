@@ -1,26 +1,20 @@
 # Building and Packaging
 
-Use the Go version in [go.mod](../../go.mod) or newer, the pinned MyGo CLI (`go tool mygo`), and preferably [Task](https://taskfile.dev). Ordinary builds and tests need no C compiler or Node.js. Python hooks use an external Python 3 interpreter.
+Use the Go version in [go.mod](../../go.mod) or newer and [Task](https://taskfile.dev). Run `task dev` for live reload or `task run` for a single launch. Ordinary builds and tests need no C compiler or Node.js. Python hooks use an external Python 3 interpreter.
 
 ## Native UI Dependency
 
-MyGo and Nuxt UI Go use the published versions pinned in `go.mod`; no sibling checkout or `replace` directive is required. UI ownership and cache lifetimes are described in [Memory Diagnostics](memory-diagnostics.md#application-owned-ui-resources).
+The repository pins MyGo, its CLI (`go tool mygo`), and Nuxt UI Go in `go.mod`. No sibling checkout or local module replacement is required.
 
-Task, CI and release builds use the `mygo_nowebview` build tag on all desktop platforms. Every window must supply native UI through `WindowOptions.Content`. The tag excludes MyGo's web engine loader. The separate `linux.webview: false` setting in `mygo.json` keeps WebKitGTK out of Linux package dependencies.
+Task, CI, and release jobs use `CGO_ENABLED=0` and the `mygo_nowebview` tag for ordinary desktop builds and tests. The tag excludes MyGo's web engine loader, so every window supplies native UI through `WindowOptions.Content`. Linux [package dependencies](#packaging-metadata-and-formats) are configured separately.
 
-## Cgo and Platform Tools
+### Direct Go and MyGo Commands
 
-Task, CI, release verification, and packaging all run with `CGO_ENABLED=0` on Windows, Linux, and macOS. On macOS, process attribution and icons, system proxy discovery and control, and physical-footprint memory sampling call system frameworks through the pinned `purego` dependency—no helper dylib or generated cgo wrapper is built.
-
-- **Cross-compilation:** Building executables requires no macOS SDK.
-- **macOS packaging:** Application signing and DMG creation still run on macOS using `codesign` and `hdiutil` (install the Xcode Command Line Tools if needed). System frameworks remain runtime dependencies, so compilation success alone does not verify native behavior.
-- **Race detector:** The optional `task test:race` task sets `CGO_ENABLED=1` on all desktop platforms and requires a supported C compiler. Pass package paths after `--` to narrow the run.
-- **Minimum macOS version:** `mygo.json` sets `macos.minimumSystemVersion` to `13.0`. Task and release packaging also pass `MYGO_LDFLAGS=-macos=13.0` to embed Mach-O deployment metadata. Set this variable when invoking `go tool mygo` directly, or pass `-ldflags=-macos=13.0` to a plain Darwin `go build`. Test both architectures on macOS 13.0; deployment metadata alone does not verify compatibility.
-
-When invoking MyGo directly, include `mygo_nowebview` in the comma-separated `-tags` list in `GOFLAGS`. With no other Go flags, start development as follows.
+The [Taskfile](../../Taskfile.yml) merges the tag into `go env GOFLAGS`. For direct commands, add it to your existing tag list, as in `GOFLAGS="-mod=readonly -tags=custom,mygo_nowebview"`. The examples assume no existing flags.
 
 ```sh
-CGO_ENABLED=0 GOFLAGS=-tags=mygo_nowebview MYGO_LDFLAGS=-macos=13.0 go tool mygo dev
+export CGO_ENABLED=0 GOFLAGS=-tags=mygo_nowebview MYGO_LDFLAGS=-macos=13.0
+go tool mygo dev
 ```
 
 ```powershell
@@ -30,18 +24,23 @@ $env:MYGO_LDFLAGS = "-macos=13.0"
 go tool mygo dev
 ```
 
-The Go linker ignores the macOS flag on other platforms.
+Use the same environment for `go test ./...`. Task and release packaging set `MYGO_LDFLAGS` for MyGo. For a direct Darwin `go build`, pass `-ldflags=-macos=13.0` instead. The linker ignores `-macos` on other platforms.
+
+## Cgo and Platform Tools
+
+- **Race detector** — `task test:race` keeps the native build tag and sets `CGO_ENABLED=1`. Install a supported C compiler. Pass package paths after `--` to narrow the run.
+- **macOS executables** — Cross-compilation requires no macOS SDK. Process attribution, icons, system proxy support, and physical-footprint sampling call system frameworks through `purego`.
+- **macOS packages** — Sign bundles and create DMGs on macOS using `codesign` and `hdiutil`. Install the Xcode Command Line Tools if needed. Set both `macos.minimumSystemVersion` in [mygo.json](../../mygo.json) and the Mach-O deployment target to `13.0`.
 
 ## CI Verification
 
-CI and release verification run Go formatting, UI lifecycle checks (`go tool mygo vet .`), message catalog checks (`go tool mygo i18n check`), and `go test ./...` with `CGO_ENABLED=0` on `ubuntu-latest` and `macos-latest`.
+[CI](../../.github/workflows/ci.yml) and [release verification](../../.github/workflows/release.yml) check Go formatting, UI lifecycles (`go tool mygo vet .`), message catalogs (`go tool mygo i18n check`), and `go test ./...` on `ubuntu-latest` and `macos-latest`.
 
 - On `macos-latest`, the test step sets `FLOWLENS_APPKIT_TEST=1` so the AppKit main-loop fixture runs as part of the standard suite.
 - CI also verifies `go mod tidy` consistency (`go.mod` and `go.sum`).
 - Local `task verify` additionally runs `golangci-lint`.
-- The release workflow builds all supported desktop packages, including the universal macOS application.
 
-Native macOS validation steps—including Intel/Rosetta execution and manual proxy and package checks—are documented in [macOS Native Verification](macos-native-verification.md). Pure-Go macOS native acceptance remains pending until those results are recorded; Windows checks and cross-compilation do not count as macOS runtime passes.
+Native macOS acceptance remains pending until both architectures pass the [runtime, proxy, and package checks](macos-native-verification.md), including on macOS 13.0.
 
 ## Common Builds
 
@@ -63,10 +62,10 @@ task package -- -platform windows/amd64,linux/amd64,linux/arm64 -skip-installer
 
 ### Packaging Metadata and Formats
 
-- **Linux formats:** `linux.formats` is left unset in `mygo.json` to keep MyGo's defaults (`deb`, `rpm`, and `pkgbuild`), and the tar archive is always produced. RPM architectures use `x86_64` and `aarch64`. `mygo build -upload` publishes `.deb`, `.rpm`, `.tar.gz`, and `install.sh` (keep `install.sh` beside its matching archive and run `sh install.sh` to install locally). The `PKGBUILD` and icon sources stay in the local build directory for `makepkg -si` on compatible Arch Linux systems.
-- **Linux dependencies:** The native UI needs GTK 4.14 or later. With `linux.webview` set to `false`, packages and the archive installer have no WebKitGTK prerequisite. Debian requires `libgtk-4-1 (>= 4.14)`, RPM requires `libgtk-4.so.1` and either `gtk4 >= 4.14` or `libgtk-4-1 >= 4.14`, and Arch requires `gtk4>=1:4.14` including the epoch. The Linux maintainer, short description, and `Development`/`Network` desktop categories are configured in `mygo.json`.
+- **Linux formats** — Leaving `linux.formats` unset keeps MyGo's defaults (`deb`, `rpm`, and `pkgbuild`). RPM uses `x86_64` and `aarch64`. The release includes `.deb`, `.rpm`, `.tar.gz`, and `install.sh`. Run `sh install.sh` beside the matching archive. The local `PKGBUILD` and icon sources support `makepkg -si` on Arch Linux.
+- **Linux dependencies** — In `mygo.json`, `linux.webview` is `false`, so packages and the archive installer omit WebKitGTK. The same file sets the maintainer, description, and `Development`/`Network` categories. See [GTK requirements by distribution](#linux-runtime-transition).
 - **Package identity and licenses:** Publisher, copyright, and license identifier (`MIT`) come from `mygo.json`. The root `LICENSE` is bundled via `resources` (beside the executable on Windows/Linux, or in `Contents/Resources` on macOS). The font license at `fonts/OFL.txt` is retained, while embedded fonts and PNG images are excluded from duplicate resource copies.
-- **Signed update artifacts:** When `MYGO_UPDATER_PRIVATE_KEY` is set, every target also produces a signed update archive (`flowlens-<version>-<target>.tar.gz`) and manifest (`update-<target>.json`), where targets are `windows-amd64`, `windows-arm64`, `darwin-arm64`, `darwin-universal`, `linux-amd64`, and `linux-arm64`. Linux reuses its standard tar archive for updates. `mygo build -upload` uploads these alongside installers and DMGs. Without the signing key, Windows and macOS builds omit update archives and manifests.
+- **Signed update artifacts** — With `MYGO_UPDATER_PRIVATE_KEY` set, each target produces a signed archive (`flowlens-<version>-<target>.tar.gz`) and manifest (`update-<target>.json`). Targets use hyphens, as in `darwin-universal`. Linux reuses its standard tar archive. Without the key, Windows and macOS omit update archives and manifests.
 
 ## Application and Tray Icons
 
@@ -74,7 +73,7 @@ All platforms share the same shield-and-nodes artwork generated from `assets/ico
 
 | Usage | Generated File |
 | --- | --- |
-| Windows and Linux app/tray icon; macOS Dock icon under `mygo dev` | `resources/icon.png` |
+| Windows and Linux app/tray icon, macOS Dock icon under `go tool mygo dev` | `resources/icon.png` |
 | macOS application bundle (`macos.icon` in `mygo.json`) | `assets/macos/app-icon.icns` |
 | macOS menu bar | `resources/trayicon-template.png` |
 
@@ -84,9 +83,15 @@ The macOS menu-bar icon is a 72-pixel template image displayed at 18 points with
 
 ## Linux runtime transition
 
-The published 2.0.4 build uses GTK 3. Check the installed runtime before moving to a GTK 4 build. Use `dpkg-query -W libgtk-4-1`, `rpm -q gtk4` or `pacman -Q gtk4` for the local distribution. With development files installed, `pkg-config --modversion gtk4` also reports the version. If the runtime is missing, cannot be verified or is older than 4.14, defer installation until a supported runtime is available.
+FlowLens 2.0.4 uses GTK 3. Before upgrading, verify **GTK 4.14 or later**. Keep the current version if GTK 4 is missing, too old, or unverified.
 
-Package managers enforce dependencies when resolving packages. The archive installer checks the library cache before replacement. A valid cache without GTK 4 blocks installation. On systems with no usable `ldconfig` cache, check GTK manually.
+| Distribution | Check the installed version | Package requirement |
+| --- | --- | --- |
+| Debian / Ubuntu | `dpkg-query -W libgtk-4-1` | `libgtk-4-1 (>= 4.14)` |
+| RPM-based | `rpm -q gtk4` or `rpm -q libgtk-4-1` | `libgtk-4.so.1` and either `gtk4 >= 4.14` or `libgtk-4-1 >= 4.14` |
+| Arch Linux | `pacman -Q gtk4` | `gtk4>=1:4.14` including the epoch |
+
+Package managers enforce these dependencies. The archive installer checks the library cache before replacement. If the `ldconfig` cache is unavailable, check manually. With GTK development files installed, `pkg-config --modversion gtk4` also reports the version.
 
 Use `task package` for distributable builds. After the pinned CLI builds the packages, [the packaging command](../../internal/cmd/package/main.go) removes MyGo’s exception for headless servers without GTK and updates the script checksum. Both Linux and macOS generate `install.sh`. The release workflow finalizes the draft script and its checksum once all platform uploads finish. The signed archives and manifests stay untouched. Review the generated check when changing the CLI pin.
 
@@ -121,7 +126,7 @@ To cut a release:
 ### Release Workflow Behavior
 
 - `.github/workflows/release.yml` verifies that the tag (or manually supplied `workflow_dispatch` version) matches `mygo.json` and creates a draft GitHub Release before running verification and build jobs.
-- Each `mygo build -upload` validates the update configuration and checks that `MYGO_UPDATER_PRIVATE_KEY` matches `updates.publicKey` before compiling or uploading. MyGo also extracts update notes from `CHANGELOG.md`.
+- `go tool mygo build -upload` checks the update configuration and verifies that `MYGO_UPDATER_PRIVATE_KEY` matches `updates.publicKey` before building or uploading. It extracts update notes from `CHANGELOG.md`.
 - The workflow builds Windows `amd64`/`arm64` on `windows-latest`, Linux `amd64`/`arm64` on `ubuntu-latest`, and macOS `arm64`/`universal` on `macos-latest`, all with `CGO_ENABLED=0`. `darwin/universal` bundles `arm64` and `amd64` into one app; specifying `darwin/arm64,darwin/amd64` would instead build two separate apps.
 - Build jobs run sequentially (`max-parallel: 1`) because MyGo merges and replaces the shared `SHA256SUMS` file on each upload.
 - The final `check-assets` job verifies both Windows installers, both macOS DMGs, all six platform update archives, both Debian and RPM architectures, `install.sh`, their `SHA256SUMS` entries, and all six `update-<target>.json` manifests (which MyGo intentionally excludes from `SHA256SUMS`).

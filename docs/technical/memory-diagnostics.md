@@ -58,37 +58,51 @@ Heap profiles can lag by two GC cycles. Use runtime counters for recovery curves
 
 ## Why Memory Stays High While Idle
 
-Little allocation can delay GC, pools and cleanups can survive additional cycles, and Go returns free pages gradually. Partly occupied spans and renderer caches may remain after payloads are released. Some UI caches need subsequent frames to trim.
+An idle application may allocate too little to trigger GC. Go returns free pages gradually, and pools or partially occupied spans can survive several collections. Some renderer caches shrink only on later frames.
 
-When discarding at least 4,096 rows or closing an inspection with at least 8 MiB of HTTP body data, the desktop schedules a background check after one second. If Go still holds at least 32 MiB of heap objects, free pages and unused span space combined, it calls `debug.FreeOSMemory`. The check runs at most once every 30 seconds and coalesces repeated releases. Ordinary row changes do not request it. A natural recovery run includes this application behavior.
+Natural recovery includes the desktop's [background heap check](../../internal/desktop/runtime/heap.go).
+
+- **Trigger** — Discarding at least 4,096 rows, or releasing a selected request and response totaling at least 8 MiB when resetting a session, closing details, or leaving live capture. Ordinary row changes do not trigger a check.
+- **Timing** — The first check runs after one second. Repeated requests share one pending check, with at least 30 seconds between checks.
+- **Threshold** — The worker calls `debug.FreeOSMemory` when heap objects, free pages, and unused span space total at least 32 MiB.
 
 ## What FlowLens Keeps on Purpose
 
 | State | Retention and release |
 | --- | --- |
-| Live capture | Newest 5,000 entries plus older in-progress exchanges and records waiting for a spill retry. Bodies above the configured threshold (10 KiB by default) spill to disk. Clear or restart releases the live window. |
-| Open history | Table/filter metadata for all rows. Closing or replacing the history releases it; switching workbench pages keeps it open. |
-| Selected body and editor response | Live capture keeps one disabled view during arrow navigation and for up to 180 ms of replacement loading after the 120 ms pause. History counts the navigation delay toward its 180 ms limit. Further selections do not extend a running loading deadline. Formatted text is unavailable at or above 512 KiB. |
-| History indexes | Up to four recent indexes with an estimated 16 MiB budget. The newest survives even if it alone exceeds the budget. Contiguous IDs share one starting ID and store just two offsets per row. |
+| Live capture | The service targets the newest 5,000 entries. Active exchanges, pending writes, and [cache failures](traffic-metrics-and-har.md#capture-memory) can increase this count. Stopping the proxy keeps the session. |
+| Open history | All [row summaries](traffic-metrics-and-har.md#history-reads) stay searchable until the history closes or is replaced. Switching pages keeps it open. |
+| History indexes | Up to four indexes, evicted least recently used first. The most recent stays cached even if it alone exceeds the estimated 16 MiB budget. |
+| HTTP Request Editor | Each workspace can keep two completed image previews from inactive request tabs. Replacing a response, closing its tab, or evicting the preview releases it. |
 | Codec pools | Reusable zstd/Brotli buffers. zstd uses a 1 MiB encoder window and rejects decoder windows above 8 MiB. |
 | MyGo resources | Text layouts, element states, frame arenas, atlases, and drawing buffers. Native memory is separate from Go heap measurements. |
 
-History scans skip unused headers, trailers, certificates, and TLS fields. A scan shares repeated short strings and equal adjacent metadata among immutable summaries. The lookup table is discarded when the scan ends. Export, resend, Copy as cURL, and Edit Request load full records when needed.
+### Detail Loading
 
-Live and history details request bodies when Raw, Body or WebSocket is visible. Leaving live capture detaches the subscription and releases the body. A live selection allows one active body read and at most 512 queued updates or 4 MiB of queued data. Overflow discards the batch and requests a fresh snapshot. A failed read detaches the stream. Cancellation drops completed results even while the UI thread is busy. A visible SSE body still grows with the stream, and Raw appends new bytes while the response headers and existing prefix match.
+Up and Down defer reads until 120 ms after the last row change. A click or explicit activation skips the delay. Only visible **Raw**, **Body**, or **WebSocket** panes request payloads.
 
-The WebSocket list keeps previews of spooled messages and large HBIN messages. Opening a message reads its full payload on demand. HBIN can require sequential decompression up to that message. Hex selection export waits for a destination and passes the selected byte range of the original string to the background writer.
+| Source | When the 180 ms deadline starts | When the body is released |
+| --- | --- | --- |
+| Live capture | When inspection resumes after any keyboard delay. The old subscription stops as soon as the row changes. | When no visible pane needs it or the user leaves live capture. Returning requests a fresh snapshot. |
+| Saved history | On the first row change, including the keyboard delay. | The selected body stays available across pane changes until the selection changes or details close. |
 
-Raster previews use a single decoder slot and scale large images to a 2,048-pixel longest side. Some codecs still allocate temporary full-size pixels. Leaving a preview releases its bitmap, with one exception for switching workspace tabs. The HTTP editor can keep two recent inactive previews per workspace, each a scaled raster or an SVG from at most 256 KiB of source. Eviction, response replacement and tab closure release the cached preview immediately. Unfinished decodes are canceled.
+One previous view can stay disabled until both panes finish loading, including image decoding and initial form or SSE parsing. Further row changes share the deadline. Timeout, closure, or a failed read releases the old view without waiting for a frame. Slow reads and preview preparation share a loading indicator. On first open it waits 180 ms.
+
+Live inspection allows one active snapshot read. The queue holds at most 512 updates and 4 MiB of chunk, message, and error data. Exceeding either limit discards the batch and requests one fresh snapshot. A failed read stops the subscription. Cancellation also releases completed results awaiting main-thread delivery.
+
+These limits apply to pending updates. A visible SSE stream still grows with incoming data. **Raw** appends only the new bytes while the headers and existing body prefix match.
 
 ## Application-Owned UI Resources
 
-- **App icon:** `widgets.AppIcon` shares one bitmap decoded at 256 pixels; title bars and Software Update draw it at 18 and 48 DIPs. GPU textures are per window.
+- **App icon** — `widgets.AppIcon` shares one bitmap decoded at 256 pixels. Title bars and Software Update draw it at 18 and 48 DIPs. GPU textures are per window.
 - **Traffic table** — `capture.Table` sorts a borrowed result, then publishes a new immutable sequence of numeric IDs with their positions only for a new order or membership. `widgets.Table` lends MyGo the app's active ID, selected set, column layout and sort signals through `nui.Table`. The native list keeps missing selection keys until FlowLens prunes them. A bulk shrink replaces the set contents and releases old map capacity.
 - **Cells** — Mounted cells of a row share a single signal pointing at the record for its ID and position. Their final cleanup removes that row's signal. Replacing the record with the same ID updates the visible values without submitting the list again. The process icon cache holds at most 256 bitmaps, with subscriptions scoped to mounted consumers.
 - **Labels** — Traffic cells shape at most 256 UTF-8 bytes including the ellipsis, without splitting runes. Search, sort, copy, inspection and export use the full value.
 - **Choices and menus** — Inputs own their selected values separately from the available choices. A context menu computes its items only while open. Dropdowns may prepare choices while closed. Unmounting releases the anchor. A source replacement dismisses row actions, and deferred commands recheck the source and records before use.
-- **Viewer memory** — Hex uses the measured content box before the first paint and keeps only the original bytes, visible rows and bounded overscan. A large logical offset does not require a per-row ID array. Compatible text panes stay mounted while a new document replaces the old buffer and selection. Hidden panes drop obsolete data on replacement.
+- **Text** — Compatible panes reuse the mounted editor. Changing records replaces its buffer and selection, even for identical text. Hidden panes release obsolete data. **Fmt** requires a body under 512 KiB. Read-only syntax highlighting stops at 524,288 UTF-16 code units overall or 131,072 on one line.
+- **Hex** — The first paint uses the measured pane size. Only visible rows and limited overscan add storage to the source bytes. Export slices the original string after the user chooses a destination.
+- **Images** — One decoder runs at a time. Raster previews fit within 2,048 × 2,048 pixels, though some codecs allocate full-size scratch buffers. Leaving a preview cancels unfinished work. Only HTTP workspace tab switches can retain completed previews. Cached SVG sources are limited to 256 KiB each.
+- **WebSocket** — [Deferred messages](traffic-metrics-and-har.md#websocket-payloads) keep a text preview or binary size until the user opens them. Reading one message from HBIN may require decompressing the preceding data again.
 
 ### Live and Snapshot Policies
 
@@ -111,10 +125,10 @@ The MyGo window can retain style capacity after releasing records. `TestHistoryM
 
 ## Table and Sidebar Benchmarks
 
-Run allocation benchmarks separately from profiling. In PowerShell, set `$env:CGO_ENABLED = "0"` and `$env:FLOWLENS_TABLE_HEAP_DIR` instead of the inline variables.
+Run allocation benchmarks separately from profiling. For PowerShell or existing Go flags, use the [direct build settings](building.md#direct-go-and-mygo-commands) and set `$env:FLOWLENS_TABLE_HEAP_DIR` to a local directory for the heap profile.
 
 ```sh
-export CGO_ENABLED=0
+export CGO_ENABLED=0 GOFLAGS=-tags=mygo_nowebview
 go test ./internal/desktop/capture -run '^$' -bench '^BenchmarkTraffic(TableStorage|TableStress|TableLive|TableLongPathScroll|TableViewport)$' -benchmem -benchtime=20x -count=3
 go test ./internal/desktop/capture -run '^$' -bench '^Benchmark(HistorySidebar|CategorySidebar)$' -benchmem -benchtime=20x -count=3
 

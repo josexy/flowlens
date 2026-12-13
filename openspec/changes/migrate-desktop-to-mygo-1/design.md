@@ -2,7 +2,7 @@
 
 ## Context
 
-The [proposal](proposal.md) fixes the dependency pair and describes the scope. Start with the [migration requirements and evidence](migration-requirements.md). Paths below are relative to the repository. A short path beginning with a desktop package name is relative to `internal/desktop/`.
+See the [proposal](proposal.md) for scope, [go.mod](../../../go.mod) for current dependencies, and the [migration requirements](migration-requirements.md) for the original baseline. Desktop package paths below are relative to `internal/desktop/`.
 
 The old window body is both the UI builder and the place where code synchronizes drafts, checks the current selection, drains notifications, updates registrations and schedules another frame. MyGo 1.0 builds each mounted component once. An invalidation repaints the existing tree. It cannot re-evaluate a plain `if`, an option literal, a copied pointer or a menu closure. A passing build covers only part of this migration.
 
@@ -123,11 +123,13 @@ Keep tab IDs and operation IDs independent of display order. A stream or WebSock
 
 ### 8. Bound viewers and defer expensive work
 
-**Hex.** Reuse `inspect/hex.go` and `logic/hexdump.go`. A list of every row index would allocate 128 MiB for a 256 MiB body at 16 bytes per row on a 64-bit machine. Maintain a logical first row and byte offsets in 64-bit arithmetic. Bind the measured viewport and font to `NewHexLayout`. Build the visible interval plus small overscan using a bounded row slice or clipped drawing region. Map scroll gestures and scrollbar travel to logical rows, using a bounded physical scroll range where a huge pixel offset would lose precision. Address the first and last row explicitly and clamp partial rows. Rebase the local coordinate near the visible region. Recompute the first visible byte and pointer mapping on resize. Keep selection anchors as byte offsets on the same source and reset them on replacement. Preserve existing range copy/export and save interlocks.
+- **Hex** — `inspect/hex.go` measures the pane during layout. `logic.NewHexLayout` uses that width and the current font before the first paint. Keep only visible rows plus one extra row. Track the first row and byte offsets with 64-bit integers. Preserve selected bytes on resize and clear them on replacement. Export the selected range only after the user chooses a destination.
 
-**Painting and assets.** Read snapshots in `Draw` and request repaint from tracked changes. Observe size in bindings or after layout. Replace next-frame bounds polling in Hex, title bars, overlays, splitters and image preview. Preserve pointer capture, panning, wheel/pinch zoom, cancellation and context menus. Register `golang.org/x/image/webp` explicitly at the desktop image boundary. Verify BMP with production imports because the existing test imports a BMP encoder. Keep the existing AVIF and ICO registrations, ICO bounds checks and SVG validation. Preserve Hex fallback and the original bytes on decode failure.
+- **Images** — Register BMP, WebP, AVIF, and ICO decoders in production. Validate ICO bounds and SVG input. Keep pan, zoom, context menus, and access to original bytes in Hex and Save. Limit raster previews to 2,048 pixels on the longest side. The HTTP workspace may reuse [two completed inactive previews](../../specs/traffic-inspection/spec.md#requirement-http-workspace-preview-reuse). Replacing a response or closing the tab invalidates its preview.
 
-**History and streams.** Load summary → selected metadata → optional body. Keep one attempted read per stage and identity, with cancellation and retry on explicit reopening. A failed body leaves readable metadata. Keep one previous history detail, disabled except for close, for the original deadline of at most 180 ms. Do not extend the deadline or start a second wait on rapid changes. Release on timeout, failure, invalidation or close even while hidden. Keep initial spinner delay separate. Do not allocate formatted text at or above 512 KiB. Append SSE text and bytes in order, including split UTF-8. Release obsolete image, form, message and editor caches immediately. Preserve binary versus text and available-empty versus missing bodies.
+- **Row changes** — The stores own the [loading deadline](../../../docs/technical/memory-diagnostics.md#detail-loading). History starts it at the first row change. Live capture detaches the old subscription immediately and starts it after any keyboard delay. The panel keeps one disabled view, with close available, until both visible panes are ready or the deadline expires. Failure, close, or invalidation releases it immediately.
+
+- **Payloads** — Read history metadata before loading bodies on demand. Retry a failed read on reopening and keep readable metadata. Preserve empty versus missing bodies and exact binary bytes. Append SSE chunks in order, including split UTF-8. Reuse compatible text panes with fresh document buffers on row changes. Skip formatting at 512 KiB and above.
 
 ### 9. Integrate the remaining surfaces without changing services
 
@@ -138,7 +140,7 @@ Keep tab IDs and operation IDs independent of display order. A stream or WebSock
 
 ### 10. Preserve the production build path and make the Linux transition visible
 
-Pin published modules, keep `CGO_ENABLED=0`, use the project CLI and keep `linux.webview=false`. The minimum is GTK 4.14. Verify actual Debian and RPM metadata, the local PKGBUILD, and the installer path that runs before replacement. An unused WebKit helper string in a generated installer is not proof of a dependency. Exercise the native-only path. Keep existing Windows installers, macOS disk images, Linux formats, architecture names, signed update archives, manifests and checksum policy. Adding a new macOS package format would require release and website changes with no migration benefit.
+Use the pinned CLI, `CGO_ENABLED=0`, and the `mygo_nowebview` tag for desktop builds. Keep `linux.webview` set to `false` in `mygo.json`. Verify the GTK 4.14 minimum in Debian and RPM metadata, the local PKGBUILD, and the archive installer before replacement. Test without WebKitGTK. Keep the existing platform targets, artifacts, signatures, manifests, and checksums.
 
 The old updater in a writable installation replaces files from a signed archive directly. A check inserted only in the new executable cannot prevent a failed first launch on an older Linux distribution. Put a prerequisite and recovery warning in the first applicable release notes **and** the release workflow text. Include a way to verify the actual runtime version, a recommendation to defer installation when unsupported and a previous-compatible-release recovery path. Do not present a package-manager upgrade as universally available. Suppressing manifests or changing update eligibility for existing clients would change the update contract and requires separate planning.
 
@@ -158,8 +160,7 @@ The old updater in a writable installation replaces files from a signed archive 
 ### Existing discrepancies to preserve and report
 
 - [Traffic export](../../specs/traffic-history/spec.md) describes selected HAR output in ID order. `capture/menu.go` enumerates IDs in displayed order and the live and history writers respect supplied IDs. A descending or non-ID sort exposes the distinction. Characterize both paths with the same reversed-ID fixture before migration. Keep the existing handoff unchanged, flag any baseline mismatch in verification and handle a sort-policy or spec correction separately. This change does not authorize silently choosing a new ordering. Source timing attribution remains independent of export order.
-- The [task entry point requirement](../../specs/build-and-release/spec.md) lists `task build`. The current Taskfile provides `task package` and `task run` without a separate build task. Use `go build ./...` for compilation and the existing package entry point. Keep the independent discrepancy visible.
-- Current contributor instructions assume per-frame validity. Replace that guidance with scoped lifetimes during implementation, preserving main-thread, typed topic, ownership and single-scale rules. The website's explicit GTK 3 wording is intentionally changed by the [Linux](specs/build-and-release/spec.md) and [website](specs/project-website/spec.md) deltas.
+- The original [Task entry points](../../specs/build-and-release/spec.md#requirement-task-entry-points) listed a separate build task that the Taskfile never provided. The current commands are `task run` to build and launch, `task package` for distribution, and `go build ./...` with the [native flags](../../../docs/technical/building.md#direct-go-and-mygo-commands) for compilation alone.
 
 ## Migration Plan
 

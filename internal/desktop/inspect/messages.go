@@ -152,8 +152,6 @@ func (m *MessageStream) Build(theme nui.Theme, truncated func() bool) {
 	m.detail(theme)
 }
 
-// directionTag is a message's Send or Receive tag, in 1.0.5's direction
-// colors.
 func directionTag(theme nui.Theme, direction string) {
 	colors := desktoptheme.WebSocketPalette(theme.Get().Dark)
 	label, tint, text := locales.WorkspaceWebsocketClientFilterReceive(), colors.Receive, colors.ReceiveTag
@@ -184,6 +182,7 @@ func (m *MessageStream) open_(message logic.WebSocketDisplayMessage) {
 				m.deps.Notifier.Error(locales.DetailBodyUnavailable())
 				return
 			}
+			// A replacement snapshot can reuse the row ID with a different reader.
 			if !slices.ContainsFunc(m.source, func(row logic.WebSocketDisplayMessage) bool {
 				return row.ID == message.ID && row.Payload == message.Payload
 			}) {
@@ -216,9 +215,6 @@ func (m *MessageStream) preview(message logic.WebSocketDisplayMessage) string {
 	return message.Data
 }
 
-// row is a message of the list as 1.0.5 drew it: its direction's arrow and
-// tag, then its text or its size, with a line under it but the last when the
-// rows fill the list.
 func (m *MessageStream) row(theme nui.Theme, message logic.WebSocketDisplayMessage, cell ui.ListRow, size ui.Reader[ui.Size]) {
 	colors := desktoptheme.WebSocketPalette(theme.Get().Dark)
 	color := colors.Receive
@@ -254,8 +250,6 @@ func (m *MessageStream) detailTitle() string {
 	return locales.WorkspaceWebsocketClientMessageDetailReceive()
 }
 
-// detail shows the open message as 1.0.5 did: its direction, type and size,
-// then its text, or a hex view of a binary message.
 func (m *MessageStream) detail(theme nui.Theme) {
 	ui.Watch(m.open.Get, func(open, wasOpen bool) {
 		if !open && wasOpen {
@@ -310,7 +304,6 @@ func (m *MessageStream) detail(theme nui.Theme) {
 			},
 		}
 		if active != nil && active.Error != "" {
-			// Native messages carry their send error, which 1.0.5's had not.
 			options.Lead = func(palette nui.Theme) {
 				nui.Alert(palette, nui.AlertOptions{Description: active.Error, Color: nui.Warning, Variant: nui.Soft, Icon: lucide.TriangleAlert()}).Style(s.Width(s.Fill))
 			}
@@ -327,8 +320,6 @@ func (m *MessageStream) save(message *logic.WebSocketDisplayMessage) {
 	saveToFile(m.deps, m.exporting, name, proxyservice.SaveBodyToFileRequest{Body: message.Data, ContentType: contentType})
 }
 
-// webSocketPane lists the entry's messages. Without a body view, once it is
-// not loading, the stream shows its toolbar and "No messages", as in 1.0.5.
 func (p *Panel) webSocketPane(theme nui.Theme) {
 	stream := p.messages
 	truncation := ui.NewSignal(false)

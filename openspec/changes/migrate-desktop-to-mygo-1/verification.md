@@ -1,6 +1,8 @@
 # Migration verification
 
-Evidence is organized by the groups in [tasks](tasks.md) and the [requirements matrix](migration-requirements.md). Unless stated otherwise the host is Windows amd64, Intel Core i9-14900HX, Go 1.27.4, CGO_ENABLED=0 and no Go workspace. Native runtime acceptance remains independent of headless checks.
+These results cover the [initial migration](migration-requirements.md#target-and-compatibility-policy), before the dependency update in `70ba001` and the native build tag in `92dc61a`. For current checks, follow [Building and Packaging](../../../docs/technical/building.md#direct-go-and-mygo-commands). The [task list](tasks.md#12-native-and-rendering-acceptance) tracks outstanding native acceptance.
+
+Unless stated otherwise, the host was Windows amd64 with an Intel Core i9-14900HX, Go 1.27.4, `CGO_ENABLED=0`, and no Go workspace.
 
 ## 1. Baseline and pins (M07–M09, M18)
 

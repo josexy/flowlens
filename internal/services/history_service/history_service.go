@@ -384,12 +384,13 @@ type HistoryDetail struct {
 	Body  *proxyservice.TrafficBodyView
 }
 
+// GetHistoryDetail reads full metadata and payloads for a record action.
+// If only the body read fails, the returned detail still contains Entry.
 func (s *HistoryService) GetHistoryDetail(ctx context.Context, key string, id uint64) (HistoryDetail, error) {
 	return s.readHistoryDetail(ctx, key, id, true)
 }
 
 // GetHistoryEntry reads complete metadata without decoding the body record.
-// Inspection can publish headers before requesting a potentially large body.
 func (s *HistoryService) GetHistoryEntry(ctx context.Context, key string, id uint64) (*proxyservice.TrafficEntry, error) {
 	detail, err := s.readHistoryDetail(ctx, key, id, false)
 	return detail.Entry, err
@@ -448,13 +449,13 @@ func (s *HistoryService) GetHistoryTrafficBodyView(key string, id uint64) (*prox
 	return s.GetHistoryBody(context.Background(), key, id)
 }
 
-// GetHistoryBody reads all original payloads independently of the metadata.
+// GetHistoryBody reads both HTTP bodies and all WebSocket payloads.
 func (s *HistoryService) GetHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error) {
 	return readHistoryBody(s, ctx, key, id, proxyservice.DecodeTrafficBodyWithVersion)
 }
 
-// InspectHistoryBody defers large message payloads until the dialog opens.
-// Keep only stable identifiers across reads, never the open file or index.
+// InspectHistoryBody defers large WebSocket payloads. Opening a message
+// reopens the history by key, so previews retain neither the file nor its index.
 func (s *HistoryService) InspectHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error) {
 	load := func(ctx context.Context, index int) (string, error) {
 		return readHistoryBody(s, ctx, key, id, func(r io.Reader, v uint16) (string, error) {

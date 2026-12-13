@@ -907,9 +907,8 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 		}
 		resp, err := invoker.Invoke(req)
 		if err != nil {
-			// A canceled HTTP/1 ticket may return before a transport takes
-			// ownership. Close the capture wrapper even in that case. Its
-			// Close is idempotent if the transport also closes the upload.
+			// A queued HTTP/1 upload can fail before the transport owns it.
+			// Closing the wrapper twice is safe and releases the decoder.
 			if exchange != nil && req.Body != nil && req.Body != http.NoBody {
 				_ = req.Body.Close()
 			}
@@ -1205,10 +1204,8 @@ func closeTrafficWsMsgsSpool(wsMsgs *TrafficWsMsgs) {
 	wsMsgs.lock.Unlock()
 }
 
-// newCapturedWebSocketMessage records a captured frame with one copy: a
-// payload above the body-cache threshold is appended to the entry's WebSocket
-// cache file, a smaller one is kept in Data. payload is only valid during the
-// call.
+// newCapturedWebSocketMessage must copy or spool payload before returning.
+// A failed spool keeps the full message in memory.
 func (s *ProxyService) newCapturedWebSocketMessage(
 	trafficID uint64,
 	wsMsgs *TrafficWsMsgs,
@@ -2102,7 +2099,8 @@ func (s *ProxyService) GetTrafficBodyView(id uint64) (*TrafficBodyView, error) {
 	return s.readTrafficBodyView(context.Background(), id, false)
 }
 
-// InspectTrafficBody reads a cancelable snapshot with deferred WebSocket data.
+// InspectTrafficBody reads a snapshot that may defer WebSocket payloads.
+// Use GetTrafficBodyView for actions that require complete message data.
 func (s *ProxyService) InspectTrafficBody(ctx context.Context, id uint64) (*TrafficBodyView, error) {
 	return s.readTrafficBodyView(ctx, id, true)
 }

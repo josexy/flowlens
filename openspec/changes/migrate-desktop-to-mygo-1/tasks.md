@@ -1,13 +1,15 @@
 # Tasks
 
-Work from the repository root in the migration branch. Use Go 1.27.4 and `CGO_ENABLED=0` for ordinary checks (`$env:CGO_ENABLED = '0'` in PowerShell or `export CGO_ENABLED=0` in a POSIX shell). Follow the [design](design.md) and record evidence against [M01–M19](migration-requirements.md). All items begin open. A failed or unavailable check stays open with its reason. Package checks can run together once their source and test dependencies compile. No publishing is part of this list.
+Run checks from the repository root using the pins in [go.mod](../../../go.mod). Task sets `CGO_ENABLED=0` and `mygo_nowebview` for ordinary checks. Apply the [same settings](../../../docs/technical/building.md#direct-go-and-mygo-commands) to direct Go commands on the current branch. The baseline below records the original migration environment.
+
+Follow the [design](design.md) and record [verification](verification.md) against [M01–M19](migration-requirements.md). Leave failed or unavailable checks open with a reason. Do not publish.
 
 ## 1. Baseline and paired dependency cutover
 
 - [x] 1.1 Record `git status --short`, `git diff -- go.mod go.sum`, `go version`, `go env GOOS GOARCH GOWORK CGO_ENABLED` and `task --list`. Identify existing user edits, the old committed pair and missing Taskfile build entry. Confirm no sibling replacement or unintended skill changes enter the migration.
 - [x] 1.2 In a clean isolated copy of the old revision run `go test -mod=readonly -run '^$' ./...` and `go test -count=1 ./internal/app ./internal/desktop/...`. Save failures, representative light/dark renders and the workload results from 5.5 and 7.8 under matched settings. Confirm the baseline covers the original, unmodified dependency graph.
 - [x] 1.3 Characterize selected HAR order with live and history rows displayed in reverse ID order, and a whole-source control. Record actual requested and emitted IDs alongside the existing spec discrepancy. Keep this as comparison evidence, without introducing a sorting change.
-- [x] 1.4 Use the target pins already present if correct. Verify `go list -m github.com/egoist/mygo github.com/josexy/nuxt-ui-go` resolves `v1.0.0-beta.11` and `v0.3.1-0.20261212045450-29eb3d75e745`. Review `go mod tidy -diff`, apply only necessary module cleanup and confirm `go mod verify` succeeds.
+- [x] 1.4 Check the [initial migration pins](migration-requirements.md#target-and-compatibility-policy) with `go list -m github.com/egoist/mygo github.com/josexy/nuxt-ui-go`. Review `go mod tidy -diff`, apply only necessary module cleanup, and confirm `go mod verify` succeeds.
 - [x] 1.5 Run `go tool mygo skills get maintenance`, `go tool mygo migrate-ui .` and `go test -mod=readonly -run '^$' ./...` on the target copy. Record the initial blockers. Review `go tool mygo migrate-ui -write .` in isolation and bring across only relevant conversions. Compare the changes with the direct-import inventory and explicitly assign omitted consumers to later groups.
 - [x] 1.6 Update the obsolete frame, reference-lifetime and theme instructions in `AGENTS.md`. Check the guidance against the pinned CLI, `ui/doc.go` and Nuxt migration guide. Verify `git diff --check` and retain the existing job, module ownership and verification rules.
 

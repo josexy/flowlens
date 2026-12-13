@@ -12,8 +12,7 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
-// Above these sizes, read-only text is shown plain: wrapped capture payloads
-// are otherwise costly to highlight and lay out.
+// Read-only views disable highlighting at either limit, in UTF-16 code units.
 const (
 	LargeTextThreshold = 512 * 1024
 	LongLineThreshold  = 128 * 1024
@@ -48,8 +47,7 @@ type CodeView struct {
 	OnChange func(text string)
 }
 
-// NewCodeView returns an empty view of a language, named as the old editor
-// named it: json, xml, html, javascript, css, python, and so on.
+// NewCodeView creates an empty editor. Unknown language IDs use plain text.
 func NewCodeView(language string, readOnly bool) *CodeView {
 	return NewCodeViewWithWrap(language, readOnly, false)
 }
@@ -62,7 +60,6 @@ func NewCodeViewWithWrap(language string, readOnly, wrap bool) *CodeView {
 	view.state.SoftWrap = wrap
 	// The native default starts at three digits and widens as a stream grows.
 	view.state.GutterDigits = 6
-	// As 1.0.5's Monaco: scrolling stops at the last line.
 	view.state.NoScrollPastEnd = true
 	view.applyLanguage()
 	return view

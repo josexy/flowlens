@@ -2,11 +2,11 @@
 
 ## Why
 
-FlowLens builds its native windows anew each frame. MyGo 1.0 retains mounted elements and Nuxt UI Go now binds them to observable state, so updating the two modules alone breaks compilation and leaves ordinary field changes invisible to a mounted window.
+The previous desktop rebuilt windows every frame. MyGo 1.0 builds each mounted component once, so a plain field read during construction cannot reflect later changes. Nuxt UI Go controls need observable state.
 
 ## What Changes
 
-- **BREAKING** Migrate the five native window entry points, shared controls and UI tests together from MyGo `v0.11.1` and Nuxt UI Go `6d4e5ef` to `v1.0.0-beta.11` and `29eb3d75e745`. Replace per-frame polling with explicit state publication, events and cleanup scoped to each owner.
+- **BREAKING** Migrate the five native window entry points, shared controls, and UI tests together to the MyGo and Nuxt UI Go versions pinned in [go.mod](../../../go.mod). Replace per-frame polling with subscriptions and cleanup scoped to each owner.
 - Keep existing drafts and selections usable through background activity, language switches, theme previews and changes to Windows text scaling. Resolve shortcuts and row actions against their current target. Preserve undo, keyboard navigation, modal behavior and the semantics of closing or canceling.
 - Bind live capture and history by stable identity. Reconcile disappearing rows explicitly, keep selected actions scoped to their source, bound viewer storage and preserve image formats, streaming and byte-exact inspection.
 - **BREAKING** Raise the Linux native runtime minimum from GTK 3 to GTK 4.14. Keep native packages independent of WebKitGTK. Explain the transition to existing users before they install, including the limits of older in-app updaters.
@@ -32,7 +32,7 @@ None. The work extends existing desktop and distribution contracts.
 
 ## Impact
 
-The implementation affects `internal/app`, `internal/desktop`, `locales`, module pins, project guidance and release copy. The baseline inventory contains 171 Go files directly importing UI packages, including 69 test files. The migration tool proposed changing 131 files and left 1,045 review notes. In an isolated Windows amd64 compile-only check, 25 of 57 packages still failed after mechanical migration.
+The migration affects `internal/app`, `internal/desktop`, `locales`, module pins, contributor guidance, and release copy. The [baseline inventory](migration-requirements.md#direct-ui-import-inventory) and [verification record](verification.md) document the original dependencies and test results.
 
 The existing service owners retain networking, event ordering, persistence, exports, trusted plugin execution and update integrity. The proposal changes no stored schema, HBIN format, HTTP semantics, signing key, release asset names or macOS 13.0 baseline. It includes no release or deployment.
 

@@ -84,20 +84,31 @@ Earlier development-only layouts are unsupported, and files with unknown version
 
 Saved history display names are overridden in `flowlens.db` by the `history_aliases` table, keyed by the history key. Renaming never rewrites `.hbin` or `.hidx` bytes or invalidates cached entry offsets. A present row with an empty name explicitly clears an embedded capture name or imported HAR filename; without a row, the embedded name is used. Overrides are removed only after successful disk deletion during individual deletion, Clear All, Clear Cache and History, or retention cleanup. A clean directory refresh also removes orphan overrides while preserving active captures and keys with any remaining history data, index, or backup file, including unsupported versions; recovery or directory-read failures prevent orphan pruning. Copying history files without `flowlens.db` carries only their original embedded names, not these overrides.
 
-For inspection, decoded HBIN request and response bytes are owned by their read operation and transferred directly into immutable body views. Reader cleanup and decoder-pool reuse cannot change those views. Live capture readers copy a body still arriving, so each read keeps the bytes received when it started. A finished in-memory body never changes and is shared read-only, so saves and spills write it without a copy; body views still copy it. This does not change empty versus unavailable bodies, binary payloads, or the streaming HAR/traffic export paths.
+### History Reads
 
-History browsing retains lightweight rows with message protocols, metrics, first content types, connection addresses, process details, and TCP ALPN needed by existing columns, filters, categories, and action availability. Full ordered headers, trailers, TLS/certificate details, and bodies are reread for inspection and actions. Summary rows are never used as full request/export inputs and are not written back to HBIN. File reads are buffered and cancellation-aware; replacing or closing a selection prevents stale results from repopulating it.
+The [history service](../../internal/services/history_service/history_service.go) separates browsing, inspection, and full-record actions for HBIN v1–v3.
 
-History inspection reads complete metadata first and requests the body record only when Raw, Body, or WebSocket needs it. Headers and certificate details do not wait for body decoding. Complete action reads remain independent of inspection state. Each read stage is cancelable and publishes only for the current selection. A body failure leaves readable metadata available and does not retry on every redraw. Reopening details allows a fresh attempt.
+| Operation | Data read |
+| --- | --- |
+| `ListHistoryEntries` | Row summaries for display, filtering, sorting, categories, and action availability. Summaries are never written back to HBIN. |
+| `GetHistoryEntry` | Complete metadata, including ordered headers, trailers, TLS details, and certificates. |
+| `InspectHistoryBody` | Request and response bodies plus [WebSocket previews](#websocket-payloads) on first demand from **Raw**, **Body**, or **WebSocket**. |
+| `GetHistoryBody` | Both HTTP bodies and all WebSocket payloads. |
+| `GetHistoryDetail` | Complete metadata and original payloads. If body decoding fails, the result still includes the metadata. |
 
-Up and Down defer inspection reads until 120 ms after the last row change. History counts that wait toward its 180 ms transition. Live capture detaches the previous subscription immediately and starts its 180 ms loading deadline when inspection resumes. Further selections do not restart a running deadline.
+Summaries keep protocols, metrics, addresses, process data, connection timings, TCP ALPN, and message presence, truncation, and order flags. Each message keeps the first case-insensitive `Content-Type` match with its original casing and value, even when empty. Bounded reads skip other headers, trailers, certificates, and unused TLS fields while still detecting invalid counts, flags, and truncated data.
 
-One previous detail may remain visible, separate from the current selection, with content and tabs disabled without dimming and close still available. The active panes switch together when their metadata, required payload and any initial image decoding, form parsing or SSE parsing are ready. Timeout, read failure, close, deletion or history replacement releases the previous detail even without another panel frame. Slow reads and preparation share a loading indicator. Initial loading indicators wait 180 ms. Raw copy remains disabled until its payload is available.
+Each scan shares up to 4,096 distinct strings of at most 256 bytes and reuses identical metadata across adjacent rows. The string lookup table expires with the scan. Contiguous IDs need only a starting ID and two 32-bit offsets per row in the [cached index](memory-diagnostics.md#what-flowlens-keeps-on-purpose). Gaps require an ID lookup table. The on-disk index still stores each ID.
 
-For HBIN v1-v3 list reads, the shared decoder skips the encoded payloads of nonessential fields instead of decoding and then discarding them: header names/values other than the first case-insensitive Content-Type, all trailers, certificates (including subject/issuer and name arrays), and TLS fields other than selected ALPN for TCP rows. The first Content-Type keeps its original casing and value, including an empty value before a duplicate. Message presence, truncation/order flags, metrics, process data, and connection timings retain their normal semantics. Skipping uses bounded reads rather than seeking past data, preserving count/flag validation, truncation errors, and cancellation without allocations proportional to the skipped payload size. Complete decoding and the stored format are unchanged.
+Changing rows or closing the panel cancels [detail reads](memory-diagnostics.md#detail-loading) and discards late results. Reopening details retries a failed read. **Copy raw HTTP message** requires an available payload. Copy as cURL, editing, resend, and export read their inputs independently of the panel.
 
-- **Periodic and terminal saves:** Live capture persists to its history pair every `60` seconds while modified, and immediately on shutdown, restart, and cache cleanup. After a periodic save completes, the next save waits `max(60s, 5 × saveDuration)` (for example, a 30-second save schedules the next save 150 seconds later). Each save writes to temporary files and swaps atomically. Spilled entries are copied as raw encoded bytes straight into the save's write buffer, with no per-entry copy buffer, and re-indexed at their new offsets; in-memory entries are encoded during save; bodies still streaming are copied from their cache files up to bytes received so far without loading them into memory.
-- **4 GiB limit:** HBIN v3 indexes entries using 32-bit offsets, capping any single history at `4 GiB` of encoded data. A save exceeding that limit fails and is logged, while the session's cached data stays exportable until the session ends.
+Decoded HBIN bodies pass directly into immutable views and survive decoder reuse. A live view copies a snapshot of the bytes received so far. Saves and spills can share a finished in-memory body read-only.
+
+### Saving a Capture
+
+- **Schedule** — The first periodic check runs after 60 seconds. After each save, the next check waits `max(60s, 5 × saveDuration)`. Shutdown, restart, and cache cleanup trigger immediate saves.
+- **Writes** — The writer encodes in-memory entries, copies spilled records directly into its write buffer, and indexes their new offsets. It streams in-progress cache files up to the bytes already received. Temporary files replace the history pair atomically.
+- **Size limit** — HBIN v3 uses 32-bit offsets. A save exceeding 4 GiB of encoded data fails and is logged. The session cache remains exportable until the session ends.
 
 ## Recording Admission
 
@@ -111,14 +122,29 @@ For HBIN v1-v3 list reads, the shared decoder skips the encoded payloads of none
 
 ## Capture Memory
 
-A live capture targets a window of the newest `5,000` entries. Older exchanges remain in memory while an HTTP exchange, body producer, WebSocket connection or process lookup is still active. If an upload fails before forwarding starts, the interceptor closes its capture reader so the decoder exits and the producer releases its hold.
+The live table shows up to 5,000 entries. The proxy also keeps older entries while an HTTP exchange, body producer, WebSocket connection, or process lookup is active. If forwarding fails before reading an upload, the interceptor closes the body so its decoder can exit and the entry can settle.
 
-Older settled entries spill to disk in batches of up to `256`:
+Decoded HTTP bodies move to the session cache above the configured threshold (10 KiB by default). If the cache is unavailable or a write fails, capture falls back to memory.
 
-- **Spill trigger:** New entries wake the spiller once in-memory entries exceed `5,000 + 256`; the final producer completing an exchange also wakes the spiller whenever more than `5,000` entries remain, allowing older exchanges to spill after traffic subsides.
-- **Transparency:** Status-bar totals, saved histories, capture-wide exports, and per-entry actions (details, resend, edit, copy, export, delete) seamlessly include spilled entries.
-- **Location:** Spill segments are stored as `spill-NNNN.hbin` files inside the session body-cache directory (`cache/<session-uuid>/`), rolling to a new segment at `1 GiB`.
-- **Encoding:** Spilled entries use the HBIN v3 entry layout (header followed by a `zstd` body record containing both bodies and WebSocket messages) tracked by a ~`24`-byte in-memory index entry. Deleting a spilled entry zeroes its bytes on disk.
-- A source read failure during encoding leaves that record in memory for retry in five seconds. Later readable entries can still spill. A destination write failure pauses the spiller with exponential backoff from one to 30 seconds. Both failures are logged.
-- WebSocket payloads above the body-cache threshold go to `<id>_ws.body` when the cache is available. The list keeps metadata and up to 256 bytes of text plus an ellipsis. Opening a message resolves its complete bytes even if the entry has since moved to a spill segment. HBIN writers and full action reads use the original data. No preview or reader is persisted.
-- **Lifetime:** Deleting an entry removes its cached data; clearing capture removes all session data. Failed cache-file removals remain tracked for subsequent cleanup attempts, including when an open handle prevents deletion on Windows. The entire session body-cache directory is deleted when restarting capture (after Save or Discard), after a clean shutdown save succeeds, and on the next launch following a crash or failed final save. If the body cache directory is unavailable, capture keeps all entries in memory.
+### Spilling Settled Entries
+
+The [background writer](../../internal/services/proxy_service/capture_spiller.go) moves settled entries outside the newest 5,000 to disk in batches of up to 256. New entries wake it above 5,256 in-memory entries. The last producer finishing an exchange wakes it above 5,000, even if traffic has stopped.
+
+Segments in `cache/<session-uuid>/spill-NNNN.hbin` use the HBIN v3 header and a zstd record for both bodies and WebSocket messages. The next entry starts a new segment once the current one reaches 1 GiB. An ID-sorted index uses about 24 bytes per entry. Totals, history saves, exports, and individual actions include spilled entries.
+
+| Storage fault | Behavior |
+| --- | --- |
+| Session cache unavailable | The proxy keeps all entries in memory. |
+| HTTP body unavailable before encoding | The writer marks that side unavailable and preserves the other side. |
+| Cached data fails to read during encoding | The writer logs the fault, skips that entry for five seconds, and continues with readable entries. |
+| Segment write fails | Unwritten entries stay in memory. The writer logs the fault and retries with exponential backoff from 1 to 30 seconds. Shutdown interrupts the wait. |
+
+Deleting a spilled entry removes its index record and attempts to overwrite its bytes with zeros. Failed cache-file removals remain tracked for retry, including files held open on Windows. Clearing capture drops the session data. See [cache cleanup](../user-guide.md#cache-lifecycle-and-cleanup) for restart, shutdown, and crash recovery.
+
+### WebSocket Payloads
+
+Messages above the same body-cache threshold go to `<id>_ws.body` in the session directory. If the write fails, the message stays in memory.
+
+`InspectTrafficBody` defers reading spooled messages. For spill segments and saved histories, `DecodeTrafficPreview` defers messages whose stored payload exceeds 256 bytes. Deferred text keeps up to 256 bytes at a UTF-8 boundary plus an ellipsis when shortened. Binary rows show the original size.
+
+Opening a row reads its full payload, even if the entry moved to a segment after the preview loaded. HBIN reads decompress up to the selected message and skip the preceding payloads. Full reads and saves use original bytes. Neither previews nor deferred readers are persisted.

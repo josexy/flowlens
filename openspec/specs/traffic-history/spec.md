@@ -332,7 +332,7 @@ Structure folders SHALL show a 20 px folder icon and an end-aligned chevron that
 - **THEN** its chevron rotates, its icon becomes an open folder, and its children appear below it
 
 ### Requirement: History memory release
-Decoded history entries and bodies SHALL be retained only for the open history. Closing or replacing it SHALL release its details, viewer caches, filters, table rows, and categories. The service MAY cache compact entry indexes for at most four recently accessed histories; listing, refreshing, and startup cleanup SHALL NOT load additional entry indexes.
+FlowLens SHALL retain decoded entries and bodies only for the open history. Closing or replacing it SHALL release its details, viewer caches, filters, rows, and categories. The service MAY cache up to four recently used indexes. Listing, refreshing, and startup cleanup SHALL NOT load additional indexes.
 
 #### Scenario: Closing the history tab
 - **WHEN** the user closes the history tab of a history with 100000 entries
@@ -399,12 +399,12 @@ Opening a history SHALL skip details not needed by its rows without allocations 
 - **THEN** the read stops through the existing cancellation path and obsolete results cannot repopulate the list
 
 ### Requirement: Staged history inspection
-History inspection SHALL display complete metadata without waiting for body decoding. Bodies SHALL load when Raw, Body, or WebSocket inspection requires them. Complete request/action inputs, HBIN v1-v3 compatibility, exact content, cancellation, and selection cleanup SHALL remain intact.
+History inspection SHALL read complete metadata first. Only Raw, Body, or WebSocket panes SHALL request the body record. Metadata-only views SHALL remain independent of body decoding. When switching rows, the visible panes follow the [detail loading rules](../traffic-inspection/spec.md#requirement-stable-detail-loading-transitions).
 
 #### Scenario: Inspecting headers with a large body
-- **WHEN** the user opens a history entry in Overview or Headers
+- **WHEN** the user opens a history entry with only Overview and Headers visible
 - **THEN** complete metadata is available without loading its body
-- **AND** switching to a body-dependent view starts at most one payload read for the selection
+- **AND** switching between body-dependent panes starts at most one body-record read for the selection
 
 #### Scenario: Body read fails
 - **WHEN** body decoding fails after metadata is available
@@ -517,12 +517,12 @@ Saved history name overrides SHALL persist across restarts without modifying HBI
 - **THEN** the orphaned name override is removed while overrides for existing histories and the active capture key are preserved
 
 ### Requirement: Releasing large session storage
-Browsing SHALL bound retained indexes and release discarded rows and viewers. The desktop SHALL coalesce reclamation after bulk release and avoid forcing collection on each row change.
+The desktop SHALL combine pending heap checks after bulk releases. Ordinary row changes SHALL NOT force collection. When the index cache exceeds an estimated 16 MiB, the history service SHALL evict least recently used indexes first and always keep the most recently used one.
 
 #### Scenario: Close a large session
-- **WHEN** the user closes a large history
-- **THEN** its records become collectible and an idle background operation can return unused pages to the operating system
+- **WHEN** closing or replacing a history releases at least 4,096 rows or 8 MiB of selected HTTP bodies
+- **THEN** a background check can return unused pages to the operating system without blocking navigation
 
 #### Scenario: Large index
-- **WHEN** recent history indexes exceed the estimated 16 MiB budget
-- **THEN** older indexes are evicted first and the most recent remains usable even if it alone exceeds the budget
+- **WHEN** the most recently used index alone exceeds the budget
+- **THEN** it remains cached and all older indexes are evicted

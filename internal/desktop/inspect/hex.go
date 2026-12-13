@@ -26,12 +26,9 @@ const (
 // HexView shows bytes in offset, hexadecimal, and text columns.
 type HexView struct {
 	deps Dependencies
-	// SelectionFilename is the name Export suggests for the bytes selected,
-	// hex-selection.bin when empty.
+	// SelectionFilename defaults to hex-selection.bin.
 	SelectionFilename string
-	// Exporting, when set, is the busy flag of the owner's Save, which Export
-	// shares, as 1.0.5's WebSocket message dialog did: neither saves while
-	// the other does.
+	// Exporting lets the owner prevent overlapping Save and Export actions.
 	Exporting *ui.Signal[bool]
 
 	identity uint64
@@ -79,9 +76,7 @@ func (h *HexView) SelectionRange() (int64, int64, bool) {
 	return min(h.anchor, h.focus), max(h.anchor, h.focus) + 1, true
 }
 
-// load reads the bytes of body in place. binary marks a body whose bytes are
-// not text, which Copy as text renders byte by byte. A body that only grew
-// keeps the reading position and the selection.
+// Only an append to the same document preserves position and byte selection.
 func (h *HexView) load(identity uint64, body string, binary bool) {
 	if h.source != nil && identity == h.identity && body == h.body && binary == h.binary {
 		return
@@ -442,8 +437,7 @@ func (h *HexView) exportSelection() {
 	}
 	savePreparedBody(h.deps, h.exportBusy(), name, func() proxyservice.SaveBodyToFileRequest {
 		request := proxyservice.SaveBodyToFileRequest{ContentType: "application/octet-stream"}
-		// Every captured body and message is backed by an immutable string.
-		// The writer can use this slice directly without a selection buffer.
+		// Captured bytes are immutable, so the writer can borrow the range.
 		if value, ok := source.(logic.HexString); ok {
 			request.Body = string(value)[start:end]
 		} else {

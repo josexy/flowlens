@@ -9,12 +9,9 @@ import (
 	"sync"
 )
 
-// historyIndexCacheCapacity bounds how many saved histories keep their entry
-// index in memory: the open history plus a few recently exported ones.
 const historyIndexCacheCapacity = 4
 
-// Keep the most recent index even when it alone exceeds the budget. Loading
-// it again on every row click would multiply both I/O and allocations.
+// The newest index may exceed this estimate to avoid rereading it on every click.
 const historyIndexCacheBytes = 16 << 20
 
 // historyIndexCache keeps the entry indexes of the most recently used saved
@@ -40,8 +37,7 @@ func (c *historyIndexCache) get(key string) (*historyFileIndex, bool) {
 	return nil, false
 }
 
-// put caches index as the most recently used, evicting the least recently
-// used index beyond the capacity.
+// put evicts older indexes to satisfy both the count and byte budgets.
 func (c *historyIndexCache) put(key string, index *historyFileIndex) {
 	c.evict(key)
 	if over := len(c.items) - historyIndexCacheCapacity + 1; over > 0 {
@@ -51,8 +47,8 @@ func (c *historyIndexCache) put(key string, index *historyFileIndex) {
 	var bytes int64
 	for i := len(c.items) - 1; i >= 0; i-- {
 		entries := c.items[i].index.entries
-		// The dense array uses two uint32 offsets. Charge a conservative
-		// additional 32 bytes per non-contiguous ID for its map slot.
+		// A gap adds a map slot for every ID, including the contiguous prefix.
+		// Estimate 32 bytes per map slot in addition to the two uint32 offsets.
 		bytes += 8*int64(cap(entries.hidxs)) + 32*int64(len(entries.index))
 		if bytes > historyIndexCacheBytes && i < len(c.items)-1 {
 			c.items = slices.Delete(c.items, 0, i+1)
