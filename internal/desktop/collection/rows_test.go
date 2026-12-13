@@ -33,6 +33,45 @@ func TestFolderShowsChildCountPill(t *testing.T) {
 	}
 }
 
+func TestRenderCollectionTreeRowSpacing(t *testing.T) {
+	f := newFixture(t)
+	f.tester.SetScale(1.5)
+	f.tester.Resize(320, 340)
+	root := f.folder("", "Examples")
+	folder := f.folder(root, "Requests")
+	for _, name := range []string{"Sign in", "Create project", "Add member", "Send invite", "Sign out"} {
+		f.request(folder, name, "https://example.test/")
+	}
+	f.reload()
+	f.data.Collection.SelectNode(folder)
+	f.data.Collection.Expanded.Add(folder)
+	f.settle()
+
+	f.data.Settings.BeginEdit()
+	for _, tc := range []struct {
+		font            int
+		folder, request float32
+	}{
+		{16, 29.6, 29.6},
+		{14, 29.6, 27.1}, // Only the folder needs room for a 20-DIP count pill.
+		{24, 39.6, 39.6},
+	} {
+		f.data.Settings.Draft.CommonConfig.AppFontSize = tc.font
+		f.data.Settings.PreviewDraftAppearance()
+		f.settle()
+		_, rootY := f.center("Examples")
+		_, folderY := f.center("Requests")
+		_, firstY := f.center("Sign in")
+		_, secondY := f.center("Create project")
+		if math.Abs(float64(folderY-rootY-tc.folder)) > 0.01 || math.Abs(float64(secondY-firstY-tc.request)) > 0.01 {
+			t.Errorf("font %d: folder spacing %.2f, request spacing %.2f, want %.2f and %.2f", tc.font, folderY-rootY, secondY-firstY, tc.folder, tc.request)
+		}
+		if tc.font == 14 {
+			rendertest.ShootThemes(t, f.tester, "collection-tree-compact", f.setDark)
+		}
+	}
+}
+
 func TestTruncatedNameHasTooltip(t *testing.T) {
 	f := newFixture(t)
 	name := strings.TrimSpace("A very long folder name " + strings.Repeat("that keeps going ", 6))

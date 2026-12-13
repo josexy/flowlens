@@ -75,7 +75,11 @@ Bodies saved with a collection entry SHALL be stored in managed files that stay 
 - **THEN** its managed file is removed and files of other requests remain
 
 ### Requirement: Collection tree row presentation
-Collection rows SHALL be 32 px tall and rounded, with a hover background. Folders SHALL show a 20 px folder icon, a pill with their child count, and, when they have children, an end-aligned chevron that rotates when open. Requests SHALL show the HTTP method or `WS` in 14 px semibold in the method's color before the name. Hovering a name SHALL show the full name in a tooltip to its right.
+Collection rows SHALL be rounded, with a hover background and vertical spacing based on theme density. Icons SHALL scale with the interface font (20 DIP by default). Folders SHALL show a folder icon, a pill with their child count, and, when they have children, an end-aligned chevron that rotates when open. Requests SHALL show the HTTP method or `WS` in semibold in the method's color before the name (14 DIP by default). Hovering a name SHALL show the full name in a tooltip to its right.
+
+#### Scenario: Compact rows at a smaller font size
+- **WHEN** the user reduces the interface font size with a folder expanded
+- **THEN** request rows shrink with their icons while folder rows retain room for the 20-DIP child-count pill
 
 #### Scenario: Folder with children
 - **WHEN** a folder holds three requests

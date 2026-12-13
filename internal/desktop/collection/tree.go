@@ -125,7 +125,6 @@ func (v *View) choose(id string, mods ui.Modifiers) {
 }
 
 func (v *View) tree(theme nui.Theme) {
-	c := ui.Current()
 	collection := v.Data.Collection
 	data := treeData(collection, false)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
@@ -148,7 +147,6 @@ func (v *View) tree(theme nui.Theme) {
 				v.drag.Set(treeDrag{})
 			}
 		})
-		ui.Watch(func() float32 { return max(32, apptheme.TextSize(c, 20)+12) }, func(h, _ float32) { tree.RowHeight(h) })
 		type selection struct{ id, parent string }
 		ui.Watch(func() selection {
 			collection.Observe()
@@ -210,9 +208,11 @@ func (v *View) tree(theme nui.Theme) {
 }
 
 func folderIcon(row store.CollectionRow, r ui.TreeRow) {
+	c := ui.Current()
+	size := func() float32 { return apptheme.TextSize(c, 20) }
 	ui.DynamicOn(r.Expanded, func(expanded bool) {
 		row.Expanded = expanded
-		ui.Icon(rowIcon(row)).Style(s.Width(20), s.Height(20), s.NoShrink(true))
+		ui.Icon(rowIcon(row)).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 	})
 }
 
@@ -225,6 +225,16 @@ func (v *View) row(theme nui.Theme, row store.CollectionRow, r ui.TreeRow) {
 		v.Data.Collection.Observe()
 		return v.Data.Collection.SelectedNodeID == id
 	}
+	// Only folders need room for the count pill at small font sizes.
+	const countPillSize = 20
+	c := ui.Current()
+	r.Element().Style(s.Height(func() float32 {
+		height := apptheme.TextSize(c, 20)
+		if row.Folder {
+			height = max(height, countPillSize)
+		}
+		return height + 12*theme.Get().Density
+	}))
 	line := widgets.TreeRow(theme, v.list.Element, r, selected).Style(s.Dynamic(func() s.Attr {
 		d := v.drag.Get()
 		if d.active && d.source.id == id {
@@ -258,7 +268,7 @@ func (v *View) row(theme nui.Theme, row store.CollectionRow, r ui.TreeRow) {
 		}
 		ui.Text(row.Name).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), apptheme.FontSize(14))
 		if row.Folder {
-			ui.Row().Style(s.NoShrink(true), s.MinHeight(20), s.MinWidth(20), s.Padding(0, 6), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.Background(func() s.Color { return theme.Get().Elevated })).Label("child-count").Children(func() {
+			ui.Row().Style(s.NoShrink(true), s.MinHeight(countPillSize), s.MinWidth(countPillSize), s.Padding(0, 6), s.Radius(countPillSize/2), s.Align(s.Center), s.Justify(s.Center), s.Background(func() s.Color { return theme.Get().Elevated })).Label("child-count").Children(func() {
 				ui.Text(strconv.Itoa(row.Children)).Style(apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
 			})
 			if row.HasChildren {
