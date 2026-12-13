@@ -106,7 +106,7 @@ func newFixture(t *testing.T, configure ...func(*queueBackend)) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{data: data, view: New(data), window: window, backend: b}
-	f.tester = ui.NewTester(f.view.Build, 1180, 780)
+	f.tester = rendertest.New(t, f.view.Build, 1180, 780)
 	f.tester.SetLocale("en")
 	data.BreakpointQueue.Initialize()
 	t.Cleanup(data.BreakpointQueue.Cleanup)
@@ -129,10 +129,19 @@ func (f *fixture) await(t *testing.T, ready func() bool) {
 	f.tester.Frame()
 }
 
+// MyGo can replace the mounted tree without a native window close.
+func (f *fixture) remount(t *testing.T) {
+	t.Helper()
+	f.tester.Close()
+	f.tester = rendertest.New(t, f.view.Build, 1180, 780)
+	f.tester.SetLocale("zh-Hans")
+	f.tester.Advance(time.Second)
+}
+
 func TestExecutorValidationRetryAndBodyIdentity(t *testing.T) {
 	f := newFixture(t)
 	q := f.data.BreakpointQueue
-	f.view.tab = "body"
+	f.view.tab.Set("body")
 	f.tester.Frame()
 	old := f.view.code
 	if old == nil {
@@ -155,7 +164,7 @@ func TestExecutorValidationRetryAndBodyIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.await(t, func() bool { return q.SelectedID == 2 && q.Selected().BodyLoaded })
-	f.view.tab = "body"
+	f.view.tab.Set("body")
 	f.tester.Frame()
 	if f.view.code == old {
 		t.Fatal("item switch retained undo buffer")
@@ -164,14 +173,46 @@ func TestExecutorValidationRetryAndBodyIdentity(t *testing.T) {
 		t.Fatal("original status not preserved")
 	}
 	q.Selected().StatusCode = 204
+	q.Selected().Edited()
 	f.tester.Frame()
 	if _, ok := f.tester.Find(locales.BreakpointsBodyless()); !ok {
 		t.Fatal("bodyless status explanation missing")
 	}
 	q.Selected().StatusCode = 200
+	q.Selected().Edited()
 	f.tester.Frame()
 	if f.view.code == nil {
 		t.Fatal("body editor not restored")
+	}
+}
+
+func TestExecutorRemountKeepsSelectedBodyTickerAndQuitPrompt(t *testing.T) {
+	f := newFixture(t)
+	v := f.view
+	v.SetActive(true)
+	v.tab.Set("body")
+	f.tester.Frame()
+	code := v.code
+	if !code.WordWrap() || !code.State().SoftWrap {
+		t.Fatal("short body did not start with wrapping enabled")
+	}
+	code.SetWordWrap(false)
+	code.State().Buffer.Edit(codeeditor.Edit{Text: "edited"})
+	code.State().Refresh()
+	f.tester.Frame()
+	canceled := false
+	v.AskQuit(func(ok bool) { canceled = !ok })
+	f.tester.Advance(time.Second)
+	f.remount(t)
+	if !v.PromptPending() || !f.tester.HasText(locales.BreakpointsQuitPrompt()) || !f.data.Runtime.Jobs.Active("breakpoint-window:ticker") {
+		t.Fatal("remount dismissed the quit prompt or stopped the timer")
+	}
+	if err := f.tester.Click(locales.CommonCancel()); err != nil {
+		t.Fatal(err)
+	}
+	f.tester.Advance(time.Second)
+	if !canceled || v.tab.Peek() != "body" || v.code != code || v.code.WordWrap() || !strings.HasPrefix(v.code.Text(), "edited") {
+		t.Fatal("remount lost the quit response, tab or edited buffer")
 	}
 }
 
@@ -199,6 +240,7 @@ func TestExecutorCloseAndQuitChoicesAndActiveTicker(t *testing.T) {
 		t.Fatal("cancel closed window or resolved queue")
 	}
 	proceeded := false
+	v.SetActive(true)
 	v.AskQuit(func(ok bool) { proceeded = ok })
 	f.tester.Frame()
 	f.tester.Advance(time.Second)
@@ -208,6 +250,9 @@ func TestExecutorCloseAndQuitChoicesAndActiveTicker(t *testing.T) {
 	f.await(t, func() bool { return proceeded })
 	if len(f.data.BreakpointQueue.Items) != 0 {
 		t.Fatal("quit continued before queue reconciliation")
+	}
+	if f.data.Runtime.Jobs.Active("breakpoint-window:ticker") {
+		t.Fatal("empty queue kept timer active")
 	}
 }
 
@@ -236,7 +281,7 @@ func TestRenderBreakpointExecutor(t *testing.T) {
 					phase, tabs = "response", []string{"headers", "body", "original"}
 				}
 				for _, tab := range tabs {
-					f.view.tab = tab
+					f.view.tab.Set(tab)
 					rendertest.ShootThemes(t, f.tester, "breakpoint-executor-"+lang+"-"+phase+"-"+tab, setTheme)
 				}
 			}
@@ -245,7 +290,9 @@ func TestRenderBreakpointExecutor(t *testing.T) {
 			f.await(t, func() bool { return f.data.BreakpointQueue.Selected().BodyLoaded })
 			request := f.data.BreakpointQueue.Selected()
 			request.Method, request.Target = "PATCH", "/users/42?name=Alice&page=2"
-			f.view.tab = "query"
+			request.SyncTarget()
+			request.Edited()
+			f.view.tab.Set("query")
 			rendertest.ShootThemes(t, f.tester, "breakpoint-executor-"+lang+"-request-line-edited", setTheme)
 			request.Restore()
 			f.data.BreakpointQueue.Select(2)
@@ -255,31 +302,42 @@ func TestRenderBreakpointExecutor(t *testing.T) {
 			for _, state := range []string{"streaming", "too-large", "bodyless", "loading", "binary", "none", "text", "file-chosen"} {
 				*draft = original
 				draft.Original.Body = breakpointservice.BodyInfo{Availability: "available", Size: 2048, ContentType: "image/png", Reason: breakpointservice.BodyReasonBinaryContentType}
+				draft.Edited()
 				switch state {
 				case "streaming":
 					draft.Original.Body = breakpointservice.BodyInfo{Availability: "streaming", Reason: breakpointservice.BodyReasonStreaming, ContentType: "text/event-stream"}
+					draft.Edited()
 				case "too-large":
 					draft.Original.Body = breakpointservice.BodyInfo{Availability: "too_large", Truncated: true, Size: 9 << 20, Reason: breakpointservice.BodyReasonTooLarge}
+					draft.Edited()
 				case "bodyless":
 					draft.Original.StatusCode = 204
+					draft.Edited()
 				case "loading":
 					draft.Original.Body = original.Original.Body
+					draft.Edited()
 					draft.BodyLoading = true
+					draft.Edited()
 				case "none":
 					draft.Original.Body.Size = 0
+					draft.Edited()
 				case "text":
 					draft.Original.Body = original.Original.Body
+					draft.Edited()
 				}
 				draft.StatusCode = draft.Original.StatusCode
+				draft.Edited()
 				draft.Restore()
 				if state == "file-chosen" {
 					draft.BodyFile = &logic.RequestFileValue{Path: "/tmp/replacement/body.json", Name: "body.json", Size: 1536}
+					draft.Edited()
 				}
-				f.view.tab = "body"
+				f.view.tab.Set("body")
 				rendertest.ShootThemes(t, f.tester, "breakpoint-executor-"+lang+"-"+state, setTheme)
 			}
 			*draft = original
-			f.view.tab = "headers"
+			draft.Edited()
+			f.view.tab.Set("headers")
 			f.tester.Frame()
 			if err := f.tester.Click(locales.DetailStatusCode()); err != nil {
 				t.Fatal(err)
@@ -305,10 +363,19 @@ func TestRenderBreakpointExecutor(t *testing.T) {
 func TestLargeEditableBodyUsesPlainEditor(t *testing.T) {
 	f := newFixture(t)
 	f.data.BreakpointQueue.Selected().BodyText = strings.Repeat("a", 512*1024)
-	f.view.tab = "body"
+	f.data.BreakpointQueue.Selected().Edited()
+	f.view.tab.Set("body")
 	f.tester.Frame()
 	if f.view.code.WordWrap() {
 		t.Fatal("large body wraps")
+	}
+	f.remount(t)
+	state := f.view.code.State()
+	state.Buffer.Edit(codeeditor.Edit{End: state.Buffer.Len(), Text: "short"})
+	state.Refresh()
+	f.tester.Frame()
+	if f.view.codePlain || !f.view.code.WordWrap() {
+		t.Fatal("shortening the body after a remount did not restore wrapping")
 	}
 }
 
@@ -321,7 +388,7 @@ func TestExecutorStatusTransitionsRebuildBodyEditor(t *testing.T) {
 				b.items[0].Body = breakpointservice.BodyInfo{Availability: "available", ContentType: "image/png"}
 			})
 			d := f.data.BreakpointQueue.Selected()
-			f.view.tab = "body"
+			f.view.tab.Set("body")
 			f.tester.Frame()
 			if f.view.code != nil || !d.BodyLocked() || !f.tester.HasText(locales.BreakpointsBodyless()) {
 				t.Fatal("original bodyless body is replaceable")
@@ -349,16 +416,19 @@ func TestExecutorStatusTransitionsRebuildBodyEditor(t *testing.T) {
 			}
 			first := f.view.code
 			first.State().Buffer.Edit(codeeditor.Edit{Start: 0, End: 0, Text: "new body"})
+			first.State().Refresh()
 			f.tester.Frame()
 			if body := d.Decision(breakpointservice.Execute).Body; d.BodyText != "new body" || !d.BodyEdited || body == nil || body.Text != "new body" {
 				t.Fatal("new body edit did not reach decision")
 			}
 			d.StatusCode = status
+			d.Edited()
 			f.tester.Frame()
 			if f.view.code != nil {
 				t.Fatal("bodyless status retained writable editor")
 			}
 			d.StatusCode = 200
+			d.Edited()
 			f.tester.Frame()
 			if f.view.code == first || f.view.code.Text() != "new body" {
 				t.Fatal("status transition did not rebuild editor or preserve draft")
@@ -413,19 +483,28 @@ func control(f *fixture, name string) (ui.AccessInfo, bool) {
 func TestExecutorRestoreRebuildsEditorAndTabActions(t *testing.T) {
 	f := newFixture(t)
 	d := f.data.BreakpointQueue.Selected()
-	f.view.tab = "body"
+	f.view.tab.Set("body")
 	f.tester.Frame()
 	original, editor := d.BodyText, f.view.code
 	editor.State().Buffer.Edit(codeeditor.Edit{Start: 0, End: 0, Text: "edited"})
+	editor.State().Refresh()
 	f.tester.Frame()
 	d.QueryRows[0].Value = "changed"
+	d.SyncTarget()
+	d.Edited()
 	d.HeaderRows[0].Value = "text/plain"
+	d.Edited()
 	d.Method, d.Error = "PUT", "invalid headers"
+	d.Edited()
 	f.tester.Frame()
 	d.Target = "/members?name=changed"
+	d.SyncTarget()
+	d.Edited()
 	f.tester.Frame()
 	d.BodyType = breakpointservice.BodyFile
+	d.Edited()
 	d.BodyFile = &logic.RequestFileValue{Path: "/tmp/body.bin", Name: "body.bin", Size: 3}
+	d.Edited()
 	f.tester.Frame()
 	if err := f.tester.Click(locales.BreakpointsRestore()); err != nil {
 		t.Fatal(err)
@@ -437,12 +516,12 @@ func TestExecutorRestoreRebuildsEditorAndTabActions(t *testing.T) {
 	if f.view.code == editor || f.view.code.Text() != original || d.HasChanges() {
 		t.Fatal("restore kept edited state or undo buffer")
 	}
-	restore, ok := f.tester.Access(locales.BreakpointsRestore())
+	restore, ok := f.tester.AccessNamed(locales.BreakpointsRestore())
 	if !ok || !restore.Disabled {
 		t.Fatal("clean draft restore should be disabled")
 	}
 	for _, tab := range []string{"query", "headers"} {
-		f.view.tab = tab
+		f.view.tab.Set(tab)
 		f.tester.Frame()
 		if err := f.tester.Click(locales.CommonClear()); err != nil {
 			t.Fatal(err)
@@ -471,11 +550,13 @@ func TestExecutorHTTP2HeaderValidation(t *testing.T) {
 	f.data.BreakpointQueue.Select(2)
 	f.await(t, func() bool { return f.data.BreakpointQueue.Selected().BodyLoaded })
 	f.data.BreakpointQueue.Selected().HeaderRows = []logic.EditableRow{{Enabled: true, Key: "Connection", Value: "close"}}
+	f.data.BreakpointQueue.Selected().Edited()
 	f.tester.Frame()
 	if _, ok := f.tester.Find(locales.WorkspaceHttpRequestHeaderInvalidName("Connection")); !ok {
 		t.Fatal("HTTP/2 inline error missing")
 	}
 	f.data.BreakpointQueue.Selected().HeaderRows[0].Key = "Transfer-Encoding"
+	f.data.BreakpointQueue.Selected().Edited()
 	f.tester.Frame()
 	if f.tester.HasText(locales.WorkspaceHttpRequestHeaderInvalidName("Transfer-Encoding")) {
 		t.Fatal("managed draft still shows a protocol error")
@@ -484,9 +565,9 @@ func TestExecutorHTTP2HeaderValidation(t *testing.T) {
 
 func TestExecutorCompactLayoutAndResizableQueue(t *testing.T) {
 	f := newFixture(t)
-	execute, ok := f.tester.Access(locales.BreakpointsExecute())
-	bulk, found := f.tester.Access(locales.BreakpointsExecuteAll())
-	if !ok || !found || execute.Bounds.Y > 50 || bulk.Bounds.Y < 700 || bulk.Bounds.X+bulk.Bounds.W > f.view.queueWidth {
+	execute, ok := f.tester.AccessNamed(locales.BreakpointsExecute())
+	bulk, found := f.tester.AccessNamed(locales.BreakpointsExecuteAll())
+	if !ok || !found || execute.Bounds.Y > 50 || bulk.Bounds.Y < 700 || bulk.Bounds.X+bulk.Bounds.W > f.view.queueWidth.Peek() {
 		t.Fatal("actions are not in their respective bars", execute, bulk)
 	}
 	divider, ok := f.tester.AccessByRole(ui.RoleSplitter, "")
@@ -494,18 +575,18 @@ func TestExecutorCompactLayoutAndResizableQueue(t *testing.T) {
 		t.Fatal("queue divider missing")
 	}
 	x, y := divider.Bounds.X+divider.Bounds.W/2, divider.Bounds.Y+divider.Bounds.H/2
-	f.tester.Press(x, y)
-	f.tester.Move(x+50, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
+	f.tester.MoveTo(ui.Point{X: x + 50, Y: y})
 	f.tester.Frame()
 	f.tester.CancelPress()
-	if f.view.queueWidth <= 290 {
-		t.Fatal("queue cannot resize", f.view.queueWidth)
+	if f.view.queueWidth.Peek() <= 290 {
+		t.Fatal("queue cannot resize", f.view.queueWidth.Peek())
 	}
-	f.view.queueWidth = 220
-	f.tester.SetSize(960, 600)
+	f.view.queueWidth.Set(220)
+	f.tester.Resize(960, 600)
 	f.tester.Frame()
 	f.tester.Frame()
-	abort, ok := f.tester.Access(locales.BreakpointsAbort())
+	abort, ok := f.tester.AccessNamed(locales.BreakpointsAbort())
 	if !ok || abort.Bounds.X+abort.Bounds.W > 960 {
 		t.Fatal("main actions overflow the minimum window")
 	}
@@ -544,17 +625,20 @@ func TestExecutorTabLabelsMatchDetailStyle(t *testing.T) {
 			// None has no dot; a chosen file or a kept original File body has one.
 			d := f.data.BreakpointQueue.Selected()
 			d.BodyType = breakpointservice.BodyNone
+			d.Edited()
 			f.tester.Frame()
 			plain := strings.TrimSuffix(tc.request[2], " •")
 			if _, ok := f.tester.AccessByRole(ui.RoleTab, plain); !ok {
 				t.Errorf("None body tab %q not found", plain)
 			}
 			d.BodyType = breakpointservice.BodyFile
+			d.Edited()
 			f.tester.Frame()
 			if _, ok := f.tester.AccessByRole(ui.RoleTab, plain); !ok {
 				t.Errorf("File without a choice over text marked")
 			}
 			d.BodyFile = &logic.RequestFileValue{Path: "/tmp/a", Name: "a", Size: 1}
+			d.Edited()
 			f.tester.Frame()
 			if _, ok := f.tester.AccessByRole(ui.RoleTab, tc.request[2]); !ok {
 				t.Errorf("chosen file not marked")
@@ -567,12 +651,13 @@ func TestExecutorTabLabelsMatchDetailStyle(t *testing.T) {
 				}
 			}
 			// The original request shows both methods when a breakpoint changed it.
-			f.view.tab = "original"
+			f.view.tab.Set("original")
 			f.tester.Frame()
 			if !f.tester.HasText(locales.BreakpointsOriginalMethod()) || !f.tester.HasText(locales.BreakpointsFinalMethod()) || !f.tester.HasText("GET") || !f.tester.HasText("PUT") || f.tester.HasText(locales.DetailMethod()) {
 				t.Error("method change missing from the original request", f.tester.Texts())
 			}
 			f.data.BreakpointQueue.Selected().Original.OriginalMethod = "PUT"
+			f.data.BreakpointQueue.Selected().Edited()
 			f.tester.Frame()
 			if !f.tester.HasText(locales.DetailMethod()) || f.tester.HasText(locales.BreakpointsOriginalMethod()) {
 				t.Error("unchanged method shown twice")
@@ -610,7 +695,7 @@ func TestExecutorRequestLineMethodTargetAndStatusChoices(t *testing.T) {
 	})
 	q := f.data.BreakpointQueue
 	d := q.Selected()
-	f.view.tab = "query"
+	f.view.tab.Set("query")
 	f.tester.Frame()
 	if !f.tester.HasText("https://api.example.com") {
 		t.Fatal("fixed origin missing", f.tester.Texts())
@@ -671,7 +756,7 @@ func TestExecutorBodyTypesAndNoHexView(t *testing.T) {
 		b.items[1].Body = breakpointservice.BodyInfo{Availability: "available", Size: 2048, ContentType: "image/png", Reason: breakpointservice.BodyReasonBinaryContentType}
 	})
 	q := f.data.BreakpointQueue
-	f.view.tab = "body"
+	f.view.tab.Set("body")
 	f.tester.Frame()
 	for _, label := range []string{locales.DetailHex(), locales.FilterText()} {
 		if _, ok := f.tester.AccessByRole(ui.RoleTab, label); ok {
@@ -681,7 +766,7 @@ func TestExecutorBodyTypesAndNoHexView(t *testing.T) {
 	// A binary original starts as File with its size and Content-Type and is never read.
 	q.Select(2)
 	f.await(t, func() bool { return q.Selected().BodyLoaded })
-	f.view.tab = "body"
+	f.view.tab.Set("body")
 	f.tester.Frame()
 	d := q.Selected()
 	if d.BodyType != breakpointservice.BodyFile || d.BodyText != "" || !f.tester.HasText(locales.BreakpointsOriginalBody()) || !f.tester.HasText(locales.DetailMessageSize()+": 2 KB") || !f.tester.HasText("Content-Type: image/png") || f.tester.HasText(locales.BreakpointsBodyReasonBinary()) {
@@ -699,11 +784,13 @@ func TestExecutorBodyTypesAndNoHexView(t *testing.T) {
 	}
 	// Syntax highlighting follows the draft's edited Content-Type header.
 	d.HeaderRows = []logic.EditableRow{{Enabled: true, Key: "Content-Type", Value: "application/json"}}
+	d.Edited()
 	f.tester.Frame()
 	if got := codeLanguage(f.view.codePlain, draftContentType(d)); f.view.codePlain || got != "json" {
 		t.Fatal("draft Content-Type did not update language", got)
 	}
 	d.HeaderRows = nil
+	d.Edited()
 	if got := codeLanguage(f.view.codePlain, draftContentType(d)); got != "plaintext" {
 		t.Fatal("removed Content-Type kept old language", got)
 	}
@@ -713,6 +800,7 @@ func TestExecutorBodyTypesAndNoHexView(t *testing.T) {
 	}
 	code := f.view.code
 	code.State().Buffer.Edit(codeeditor.Edit{Start: 0, End: 0, Text: "replacement"})
+	code.State().Refresh()
 	f.tester.Frame()
 	chooseBodyType(t, f, breakpointservice.BodyNone)
 	if d.BodyType != breakpointservice.BodyNone || !f.tester.HasText(locales.BreakpointsNoBody()) {
@@ -734,15 +822,17 @@ func TestExecutorBodyTypesAndNoHexView(t *testing.T) {
 		t.Fatal("drop area missing")
 	}
 	d.Resolving = true
+	d.Edited()
 	f.tester.Frame()
-	f.tester.DropFiles(area.X+area.W/2, area.Y+area.H/2, "/tmp/ignored.json")
+	f.tester.DropFiles(area.Center(), "/tmp/ignored.json")
 	f.tester.Frame()
 	if d.BodyFile != nil || len(resolved) != 0 {
 		t.Fatal("drop accepted while busy", d.BodyFile, resolved)
 	}
 	d.Resolving = false
+	d.Edited()
 	f.tester.Frame()
-	f.tester.DropFiles(area.X+area.W/2, area.Y+area.H/2, "/tmp/first.json", "/tmp/second.json")
+	f.tester.DropFiles(area.Center(), "/tmp/first.json", "/tmp/second.json")
 	f.await(t, func() bool { return d.BodyFile != nil })
 	if d.BodyFile.Path != "/tmp/first.json" || !slices.Equal(resolved, []string{"/tmp/first.json"}) || !f.tester.HasText("first.json") {
 		t.Fatal("dropped file", d.BodyFile, resolved)
@@ -764,7 +854,8 @@ func TestExecutorFileChoiceDiscardsStaleAndOversizedResults(t *testing.T) {
 	q := f.data.BreakpointQueue
 	d := q.Selected()
 	d.BodyType = breakpointservice.BodyFile
-	f.view.tab = "body"
+	d.Edited()
+	f.view.tab.Set("body")
 	f.tester.Frame()
 	release := make(chan string)
 	f.view.PickFile = func() (string, error) { return <-release, nil }
@@ -775,20 +866,20 @@ func TestExecutorFileChoiceDiscardsStaleAndOversizedResults(t *testing.T) {
 		}
 		return &logic.RequestFileValue{Path: path, Name: filepath.Base(path), Size: size}, nil
 	}
-	pick := func(path string, discard func()) {
+	pick := func(path string, beforeReturn func()) {
 		t.Helper()
 		if err := f.tester.Click(locales.WorkspaceHttpRequestFileChoose()); err != nil {
 			t.Fatal(err)
 		}
 		f.tester.Frame()
-		if discard != nil {
-			discard()
+		if beforeReturn != nil {
+			beforeReturn()
 		}
 		release <- path
 		f.await(t, func() bool { return !f.data.Runtime.Jobs.Active("breakpoint-window:file") })
 	}
 	// Revert, clearing, and selecting another item each discard a pending pick.
-	pick("/tmp/reverted.json", func() { d.Restore(); d.BodyType = breakpointservice.BodyFile; f.tester.Frame() })
+	pick("/tmp/reverted.json", func() { d.Restore(); d.BodyType = breakpointservice.BodyFile; d.Edited(); f.tester.Frame() })
 	if d.BodyFile != nil {
 		t.Fatal("pick applied after revert")
 	}
@@ -800,13 +891,44 @@ func TestExecutorFileChoiceDiscardsStaleAndOversizedResults(t *testing.T) {
 	if d.BodyFile != nil {
 		t.Fatal("pick applied after selecting another item")
 	}
+	f.await(t, func() bool { return q.Selected() == d && d.BodyLoaded })
+	f.view.tab.Set("body")
+	f.tester.Frame()
 	// A file over 8 MiB is refused when resolved.
 	pick("/tmp/large.bin", nil)
 	if d.BodyFile != nil || !f.tester.HasText(locales.BreakpointsFileTooLarge("large.bin")) {
 		t.Fatal("oversized file accepted")
 	}
-	pick("/tmp/ok.json", nil)
+	pick("/tmp/ok.json", func() { f.remount(t) })
 	if d.BodyFile == nil || d.BodyFile.Path != "/tmp/ok.json" {
 		t.Fatal("fresh pick not applied", d.BodyFile)
+	}
+}
+
+func TestSelectionAndRebuildNeverSubmitOrShareEdits(t *testing.T) {
+	f := newFixture(t)
+	queue := f.data.BreakpointQueue
+	request := queue.Selected()
+	request.Target = "/changed?first=one"
+	request.SyncTarget()
+	request.Edited()
+	queue.Select(2)
+	f.await(t, func() bool { return queue.Selected().BodyLoaded })
+	response := queue.Selected()
+	response.StatusCode = 403
+	response.Edited()
+	queue.Select(1)
+	f.await(t, func() bool { return queue.Selected().BodyLoaded })
+	f.tester.Resize(1010, 700)
+	f.tester.Key(ui.Cmd, ui.KeyS)
+	f.tester.Key(ui.Cmd, ui.KeyEnter)
+	f.tester.Frame()
+	if queue.Selected() != request || request.Target != "/changed?first=one" || response.StatusCode != 403 || request.Resolving || response.Resolving {
+		t.Fatal("draft or decision crossed pause identities")
+	}
+	f.backend.mu.Lock()
+	defer f.backend.mu.Unlock()
+	if len(f.backend.decisions) != 0 {
+		t.Fatal("executor accepted a workbench shortcut")
 	}
 }

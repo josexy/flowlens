@@ -4,11 +4,31 @@
 package store
 
 import (
+	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	rewriteservice "github.com/josexy/flowlens/internal/services/rewrite_service"
 )
+
+// changes is a main-thread dependency for one store or one independent part
+// of it. The records themselves stay with their owner. Publish once the
+// mutation is consistent so observers never see a half-reconciled result.
+type changes struct{ revision *ui.Signal[uint64] }
+
+// Observe subscribes the calling binding and returns the observed revision.
+func (c *changes) Observe() uint64 {
+	if c.revision == nil {
+		c.revision = ui.NewSignal(uint64(0))
+	}
+	return c.revision.Get()
+}
+
+func (c *changes) publish() {
+	if c.revision != nil {
+		c.revision.Set(c.revision.Peek() + 1)
+	}
+}
 
 // Runtime carries the interface's threading primitives into each store.
 type Runtime struct {
@@ -53,14 +73,19 @@ type Store struct {
 	Plugins         *PluginsStore
 	Updater         *UpdaterStore
 	MemStats        *MemStatsStore
-	// ShuttingDown makes the main window show the shutdown indicator.
-	ShuttingDown bool
+	shutdown        *ui.Signal[bool]
 	// ClearProcessIcons forgets the process icons the windows hold, after
 	// local data is cleared.
 	ClearProcessIcons func()
 
 	storage StorageBackend
 }
+
+// BeginShutdown shows the shutdown indicator exactly once.
+func (s *Store) BeginShutdown() { s.shutdown.Set(true) }
+
+// ShuttingDown follows the shutdown coordinator's loading state.
+func (s *Store) ShuttingDown() bool { return s.shutdown.Get() }
 
 // Dependencies are the services the stores use.
 type Dependencies struct {
@@ -90,6 +115,7 @@ type Dependencies struct {
 func New(rt Runtime, dependencies Dependencies) *Store {
 	events := NewEventRouter()
 	data := &Store{
+		shutdown:  ui.NewSignal(false),
 		Runtime:   rt,
 		Settings:  NewSettingsStore(rt, dependencies.Settings),
 		Workbench: NewWorkbenchStore(),

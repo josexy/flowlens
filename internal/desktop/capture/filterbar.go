@@ -1,6 +1,7 @@
 package capture
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -51,24 +52,29 @@ func filterTabLabel(tab string) string {
 
 // BuildFilterBar builds the type tabs and the search box. The tabs scroll
 // sideways when they overflow, with a vertical wheel too.
-func BuildFilterBar(c *ui.Context, theme nui.Theme, filter *store.FilterStore, focus *ui.Handle) {
-	row := ui.Row(c).FillWidth().Shrink(0).MinHeight(32).AlignItems(ui.Center).Gap(6).PaddingX(8).PaddingY(2).Background(theme.Background)
-	row.BorderWidth(0, 0, 1, 0).BorderColor(theme.Border)
-	row.Children(func() {
-		strip := ui.ScrollHorizontal(c.Key("filter-tabs")).Grow(1).Basis(0).MinWidth(0).Scrollbars(false)
-		widgets.WheelScroll(c, strip).Children(func() {
-			items := make([]widgets.PillTab, len(logic.TrafficFilterTabs))
-			for index, tab := range logic.TrafficFilterTabs {
-				items[index] = widgets.PillTab{ID: tab, Label: filterTabLabel(tab)}
-			}
-			widgets.PillTabs(c, theme, &filter.ActiveTab, items, locales.TrafficType())
+func BuildFilterBar(theme nui.Theme, filter *store.FilterStore, focus *func()) {
+	active := widgets.EditValue(func() string { filter.Observe(); return filter.ActiveTab }, filter.SetActiveTab)
+	search := widgets.EditValue(func() string { filter.Observe(); return filter.SearchText }, filter.SetSearch)
+	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.MinHeight(32), s.Align(s.Center), s.Gap(6), s.Padding(2, 8), s.Background(func() s.Color { return theme.Get().Background }), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
+		strip := ui.ScrollView().Key("filter-tabs").Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.Basis(0), s.MinWidth(0)).Scrollbars(false)
+		widgets.WheelScroll(strip).Children(func() {
+			widgets.PillTabs(theme, active, func() []nui.TabItem {
+				items := make([]nui.TabItem, len(logic.TrafficFilterTabs))
+				for index, tab := range logic.TrafficFilterTabs {
+					items[index] = nui.TabItem{ID: tab, Label: filterTabLabel(tab)}
+				}
+				return items
+			}, locales.TrafficType)
 		})
-		ui.Box(c).Width(200).Shrink(0).PaddingX(4).Children(func() {
-			nui.Input(c, theme, &filter.SearchText, nui.InputOptions{
-				Label: locales.FilterSearchPlaceholder(), Placeholder: locales.FilterSearchPlaceholder(),
-				Leading: lucide.Search(), Size: nui.SM, Clearable: true, ClearLabel: locales.ToolbarClear(),
-				Style: func(_, editor, _, _ ui.Element) { editor.Bind(focus) },
+		ui.Box().Style(s.Width(200), s.NoShrink(true), s.Padding(0, 4)).Children(func() {
+			input := nui.Input(theme, search, func() nui.InputOptions {
+				return nui.InputOptions{
+					Label: locales.FilterSearchPlaceholder(), Placeholder: locales.FilterSearchPlaceholder(),
+					Leading: lucide.Search(), Size: nui.SM, Clearable: true, ClearLabel: locales.ToolbarClear(),
+				}
 			})
+			*focus = func() { input.Focus() }
+			ui.OnCleanup(func() { *focus = nil })
 		})
 	})
 }

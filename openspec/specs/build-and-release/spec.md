@@ -9,7 +9,7 @@ Defines how developers build, verify, and release FlowLens without a JavaScript 
 Compiling FlowLens and running ordinary Go tests SHALL require no C or Objective-C compiler on supported desktop platforms. Building, verifying, and packaging the application SHALL use Go, Task, and the pinned MyGo CLI, without Node.js, npm, or generated web bindings; only the optional project website uses Node.js. macOS packaging and signing tools and optional race-detector prerequisites SHALL be documented separately from application compilation.
 
 #### Scenario: Fresh checkout
-- **WHEN** a developer with Go and Task runs the build task in a fresh checkout
+- **WHEN** a developer with Go and Task runs `task run` in a fresh checkout
 - **THEN** the application compiles without installing a JavaScript or C/Objective-C toolchain
 
 #### Scenario: macOS packaging tools
@@ -22,11 +22,11 @@ Compiling FlowLens and running ordinary Go tests SHALL require no C or Objective
 - **THEN** no website task runs and no JavaScript toolchain is needed
 
 ### Requirement: Task entry points
-The Taskfile SHALL provide tasks for development run, build, packaging, tests, UI lifecycle checks, Go lint and fixes, modernization checks, and catalog generation and checking.
+The Taskfile SHALL support live reload, a single build and launch, packaging, tests, and verification. Desktop builds and tests SHALL use the `mygo_nowebview` tag alongside existing Go flags and build tags.
 
 #### Scenario: Listing tasks
 - **WHEN** a developer runs `task --list`
-- **THEN** `dev`, `build`, `package`, `run`, `test`, `lint:go`, `lint:go:fix`, `modernize`, `modernize:fix`, `vet:ui`, `i18n:generate`, and `i18n:check` are listed with descriptions
+- **THEN** `dev`, `run`, `package`, `icons:generate`, `test`, `test:race`, `verify`, `fmt:check`, `lint:go`, `lint:go:fix`, `modernize`, `modernize:fix`, `vet:ui`, `i18n:generate`, and `i18n:check` are listed with descriptions
 
 #### Scenario: Full verification
 - **WHEN** a developer runs the verification task on a machine with no display
@@ -50,7 +50,7 @@ FlowLens SHALL build with `CGO_ENABLED=0` for all supported Windows, Linux, and 
 
 #### Scenario: Default build configuration
 - **WHEN** a developer or workflow runs ordinary development, test, verification, or release commands through the repository entry points
-- **THEN** cgo is disabled on macOS as well as Windows and Linux
+- **THEN** Task, CI, and release jobs use `CGO_ENABLED=0` and the `mygo_nowebview` tag on Windows, Linux, and macOS targets
 
 #### Scenario: Minimum supported macOS version
 - **WHEN** a packaged application built with cgo disabled runs on macOS 13.0 on a supported architecture

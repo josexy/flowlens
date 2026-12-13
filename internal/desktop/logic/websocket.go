@@ -13,6 +13,7 @@ type WebSocketDisplayMessage struct {
 	Direction string
 	MsgType   string
 	Data      string
+	Payload   *proxyservice.WebSocketPayload
 	DataSize  int
 	CreatedAt time.Time
 	Error     string
@@ -41,6 +42,7 @@ func ToWebSocketDisplayMessage(item *proxyservice.WebSocketMessage, id string, c
 		Direction: NormalizeWebSocketDirection(item.Direction),
 		MsgType:   NormalizeWebSocketMsgType(item.MsgType),
 		Data:      item.Data,
+		Payload:   item.Payload,
 		DataSize:  item.DataSize,
 		CreatedAt: createdAt,
 	}

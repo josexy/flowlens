@@ -21,6 +21,7 @@ func cookieFixture(t *testing.T, setCookies ...string) *fixture {
 	}
 	f := newFixture(t, entry, &proxyservice.TrafficBodyView{})
 	f.panel.responseTab = tabResponseCookies
+	f.data.publish()
 	f.settle()
 	return f
 }
@@ -79,7 +80,7 @@ func TestCookieRawHeaderCopies(t *testing.T) {
 	// popover's, at the end of its Raw Set-Cookie row.
 	raw, _ := f.tester.Find(locales.DetailCookieRawHeader())
 	head, _ := f.tester.Find(locales.DetailCookieAttributeCount("1"))
-	f.tester.ClickAt(head.X+head.W-12, raw.Y+raw.H/2)
+	f.tester.ClickAt(ui.Point{X: head.X + head.W - 12, Y: raw.Y + raw.H/2})
 	f.settle()
 	if got := f.tester.Clipboard(); got != "Set-Cookie: b=2; HttpOnly" {
 		t.Fatalf("copied %q", got)
@@ -97,11 +98,15 @@ func TestCookieAttributesFitShortWindow(t *testing.T) {
 	header := "sid=abc; " + strings.Join(attributes, "; ")
 	f := cookieFixture(t, header)
 	const width, height = 1400, 420
-	f.tester.SetSize(width, height)
+	f.tester.Resize(width, height)
 	f.settle()
 	f.openAttributes("sid", "14")
 	label := locales.DetailCookieViewAttributes("14", "sid")
-	trigger, _ := f.tester.Find(label)
+	anchor, exists := f.tester.AccessByRole(ui.RoleButton, label)
+	if !exists {
+		t.Fatal("missing attributes button")
+	}
+	trigger := anchor.Bounds
 	popup, ok := f.tester.AccessByRole(ui.RolePopup, label)
 	if !ok {
 		t.Fatalf("no popover %q", label)
@@ -112,7 +117,7 @@ func TestCookieAttributesFitShortWindow(t *testing.T) {
 	}
 	head, _ := f.tester.Find(locales.DetailCookieAttributeCount("14"))
 	for range 6 {
-		f.tester.Scroll(head.X, head.Y+head.H+40, 0, 2000)
+		f.tester.Scroll(ui.Point{X: head.X, Y: head.Y + head.H + 40}, 0, 2000)
 		f.settle()
 	}
 	raw, ok := f.tester.Find("Set-Cookie: " + header)
@@ -120,7 +125,7 @@ func TestCookieAttributesFitShortWindow(t *testing.T) {
 		t.Fatalf("raw header %+v is not inside panel %+v after scrolling to the end", raw, panel)
 	}
 	title, _ := f.tester.Find(locales.DetailCookieRawHeader())
-	f.tester.ClickAt(head.X+head.W-12, title.Y+title.H/2)
+	f.tester.ClickAt(ui.Point{X: head.X + head.W - 12, Y: title.Y + title.H/2})
 	f.settle()
 	if got := f.tester.Clipboard(); got != "Set-Cookie: "+header {
 		t.Fatalf("copied %q", got)
@@ -130,9 +135,9 @@ func TestCookieAttributesFitShortWindow(t *testing.T) {
 func TestCookieValueOpensReadOnlyEditor(t *testing.T) {
 	f := cookieFixture(t, "token=abcdef; Path=/")
 	value, _ := f.tester.Find("abcdef")
-	f.tester.ClickAt(value.X+2, value.Y+value.H/2)
+	f.tester.ClickAt(ui.Point{X: value.X + 2, Y: value.Y + value.H/2})
 	f.settle()
-	if editor, ok := f.tester.Access("cell-editor"); !ok || editor.Value != "abcdef" {
+	if editor, ok := f.tester.AccessNamed("cell-editor"); !ok || editor.Value != "abcdef" {
 		t.Fatalf("editor %+v", editor)
 	}
 }
@@ -141,6 +146,7 @@ func TestLongHeaderOpensReadOnlyEditor(t *testing.T) {
 	entry := renderEntry()
 	f := newFixture(t, entry, &proxyservice.TrafficBodyView{})
 	f.panel.requestTab = tabRequestHeaders
+	f.data.publish()
 	f.settle()
 	agent := entry.Request.HeaderFields[2].Value
 	accept, ok := f.tester.Find("accept")
@@ -151,9 +157,9 @@ func TestLongHeaderOpensReadOnlyEditor(t *testing.T) {
 	if value.H > widgets.FieldGridRowHeight {
 		t.Fatalf("user-agent row is %v tall", value.H)
 	}
-	f.tester.ClickAt(value.X+4, value.Y+value.H/2)
+	f.tester.ClickAt(ui.Point{X: value.X + 4, Y: value.Y + value.H/2})
 	f.settle()
-	editor, ok := f.tester.Access("cell-editor")
+	editor, ok := f.tester.AccessNamed("cell-editor")
 	if !ok || editor.Value != agent {
 		t.Fatalf("editor %+v", editor)
 	}

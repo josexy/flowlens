@@ -184,6 +184,10 @@ func TestCapturedSSEChunkPublisherOwnsChunk(t *testing.T) {
 	if string(updates[0].Chunk) != "data: one\n\n" {
 		t.Fatalf("delivered chunk = %q after the source buffer changed", updates[0].Chunk)
 	}
+	svc.SetLiveTrafficDetail(15)
+	if allocs := testing.AllocsPerRun(100, func() { publish(0, buffer) }); allocs != 0 {
+		t.Fatalf("unwatched chunk allocated %v times", allocs)
+	}
 }
 
 // reusedBufferReader returns each chunk through the caller's buffer, so a

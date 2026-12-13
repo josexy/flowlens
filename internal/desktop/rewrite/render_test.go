@@ -88,7 +88,9 @@ func TestRenderRewritePreview(t *testing.T) {
 	}
 	f, rule := regexFixture(t)
 	rule.Action.Body.Pattern, rule.Action.Body.Replacement = "POST", "X-POST-Y"
+	f.data.Rewrite.DraftChanged(rule)
 	f.form().preview.sample = `"method":"POST"`
+	f.form().preview.changed.Notify()
 	f.pump()
 	f.click(locales.RewriteRulesRegexTestPreview())
 	f.preview(0).respond(1, `"method":"X-POST-Y"`)
@@ -106,8 +108,8 @@ func TestRenderRewriteDrag(t *testing.T) {
 		setRenderTheme(t, f.data, dark)
 		f.settle()
 		x, y := f.center("Redirect API")
-		f.tester.Press(x, y)
-		f.tester.Move(x+32, y+ruleview.RowHeight*1.6)
+		f.tester.Press(ui.Point{X: x, Y: y}, 0)
+		f.tester.MoveTo(ui.Point{X: x + 32, Y: y + ruleview.RowHeight*1.6})
 		f.tester.Frame()
 	})
 	f.tester.Key(0, ui.KeyEscape)
@@ -145,7 +147,7 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 					}
 					bounds := make(map[string]ui.Rect)
 					for _, label := range labels {
-						info, ok := f.tester.Access(label)
+						info, ok := f.tester.AccessNamed(label)
 						if !ok || info.Disabled {
 							t.Fatalf("control %q unavailable before write: %+v", label, info)
 						}
@@ -194,17 +196,17 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 					if !f.data.Rewrite.Busy() {
 						t.Fatal("write did not start")
 					}
-					f.tester.Move(1399, 1499)
+					f.tester.MoveTo(ui.Point{X: 1399, Y: 1499})
 					// Extra pending frames must keep the selected value and all unrelated
 					// controls steady, while duplicate writes remain disabled.
 					for range 3 {
 						f.tester.Advance(100 * time.Millisecond)
-						info, ok := f.tester.Access(label)
+						info, ok := f.tester.AccessNamed(label)
 						if !ok || !info.Disabled || (kind != store.RuleMutationSave && !info.Checked) {
 							t.Errorf("pending control lost its selected state or write guard: %+v", info)
 						}
 						for _, other := range labels {
-							info, ok := f.tester.Access(other)
+							info, ok := f.tester.AccessNamed(other)
 							if !ok || !info.Disabled || info.Bounds != bounds[other] {
 								t.Errorf("unrelated control %q moved or lost its write guard: %+v", other, info)
 							}
@@ -228,7 +230,7 @@ func TestMutationFeedbackStaysOnActiveControl(t *testing.T) {
 						t.Fatal("write repeated", f.backend.log())
 					}
 					if kind != store.RuleMutationSave {
-						info, ok := f.tester.Access(label)
+						info, ok := f.tester.AccessNamed(label)
 						if !ok || info.Disabled || info.Checked == fail {
 							t.Fatalf("switch did not settle to the persisted value: %+v", info)
 						}

@@ -3,56 +3,52 @@ package widgets
 import (
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// ReorderListState keeps native list drags tied to the order and revision at
-// pointer-down. Refreshes and filtering invalidate a drag without moving data.
-type ReorderListState struct {
-	list     ui.ListState
-	ids      []string
-	revision string
-	enabled  bool
-	armed    bool
+// ReorderRows describes one immutable order. Keys include drafts at the
+// end, while only the first Movable rows can be reordered.
+type ReorderRows struct {
+	Keys     []string
+	Revision string
+	Movable  int
 }
 
-// Build uses MyGo's row preview, insertion marker, edge scrolling and cancel
-// handling. IDs are the reorderable prefix; any remaining rows are drafts.
-// Configure the returned element before calling Rows.
-func (s *ReorderListState) Build(c *ui.Context, ids []string, revision string, enabled bool, count int, reorder func([]string)) ui.Element {
-	if !slices.Equal(ids, s.ids) || revision != s.revision || !enabled {
-		s.armed = false
-	}
-	s.ids, s.revision, s.enabled = slices.Clone(ids), revision, enabled
-	s.list.KeepOffset = true
-	s.list.Reorder = nil
-	if enabled {
-		s.list.Reorder = func(rows []int, to int) {
-			if !s.armed || len(rows) != 1 || rows[0] < 0 || rows[0] >= len(ids) {
-				return
-			}
-			s.armed = false
-			from := rows[0]
-			to = min(max(to, 0), len(ids))
-			if to > from {
-				to--
-			}
-			if to == from {
-				return
-			}
-			next := slices.Delete(slices.Clone(ids), from, from+1)
-			next = slices.Insert(next, to, ids[from])
-			reorder(next)
+// ReorderList keeps native previews, insertion feedback and edge scrolling.
+// A drop is valid only while the same order and revision remain eligible.
+func ReorderList(read func() ReorderRows, row func(string, ui.ListRow), reorder func([]string), attrs ...s.Attr) {
+	data := ui.NewMemoFunc(read, func(a, b ReorderRows) bool {
+		return a.Revision == b.Revision && a.Movable == b.Movable && slices.Equal(a.Keys, b.Keys)
+	})
+	scroll := ui.NewScrollState()
+	ui.DynamicOn(func() bool { return data.Get().Movable > 0 }, func(enabled bool) {
+		list := ui.List(func() []string { return data.Get().Keys }, func(id string) string { return id }, row).KeepOffset(true).Style(attrs...)
+		list.TrackScroll(scroll)
+		if !enabled {
+			return
 		}
-	}
-	return ui.List(c, &s.list, count).ObserveInput(s.observe)
-}
-
-func (s *ReorderListState) observe(event ui.InputEvent) {
-	if event.Kind == ui.InputPointerDown && event.Button == 0 {
-		s.armed = s.enabled
-	}
-	if event.Kind == ui.InputPointerUp && event.Canceled {
-		s.armed = false
-	}
+		armed := false
+		ui.WatchFunc(data.Get, func(_, _ ReorderRows) { armed = false }, nil)
+		list.ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputPointerDown {
+				armed = ev.Button == 0
+			}
+			if ev.Kind == ui.InputPointerUp && ev.Canceled || ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape {
+				armed = false
+			}
+		})
+		list.Reorder(func(rows []int, to int) {
+			current := data.Peek()
+			if !armed || len(rows) != 1 || rows[0] < 0 || rows[0] >= current.Movable {
+				return
+			}
+			armed = false
+			ids := current.Keys[:current.Movable]
+			next := ui.MoveItems(ids, rows, min(max(to, 0), len(ids)))
+			if !slices.Equal(next, ids) {
+				reorder(next)
+			}
+		})
+	})
 }

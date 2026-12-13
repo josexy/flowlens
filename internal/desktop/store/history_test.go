@@ -45,7 +45,7 @@ func (f *fakeHistory) GetHistoryEntry(ctx context.Context, key string, id uint64
 	detail, err := f.GetHistoryDetail(ctx, key, id)
 	return detail.Entry, err
 }
-func (f *fakeHistory) GetHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error) {
+func (f *fakeHistory) InspectHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error) {
 	detail, err := f.GetHistoryDetail(ctx, key, id)
 	return detail.Body, err
 }
@@ -387,7 +387,7 @@ func (b *controlledHistory) GetHistoryEntry(ctx context.Context, key string, id 
 	return detail.Entry, err
 }
 
-func (b *controlledHistory) GetHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error) {
+func (b *controlledHistory) InspectHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error) {
 	if b.body != nil {
 		return b.body(ctx, key, id)
 	}

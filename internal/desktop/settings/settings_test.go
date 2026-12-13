@@ -9,9 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/keytest"
+	"github.com/josexy/flowlens/internal/desktop/locale"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
@@ -113,7 +116,7 @@ func (f *fixture) called(call string) bool {
 	return slices.Contains(f.calls, call)
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T, frames ...widgets.WindowFrame) *fixture {
 	t.Helper()
 	i18n.SetLocaleFunc(func() string { return "en" })
 	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
@@ -146,12 +149,7 @@ func newFixture(t *testing.T) *fixture {
 	if err := f.data.Settings.Load(); err != nil {
 		t.Fatal(err)
 	}
-	f.dispatch = shortcuts.NewDispatcher(func() *settingservice.ShortcutConfig {
-		if f.data.Settings.Current == nil {
-			return nil
-		}
-		return f.data.Settings.Current.Shortcuts
-	})
+	f.dispatch = shortcuts.NewDispatcher(f.data.Settings.Shortcuts)
 	f.view = New(f.data, Host{
 		ListFonts: func() []settingservice.FontOption {
 			return []settingservice.FontOption{{Label: "Inter", Value: "Inter"}, {Label: "Fira Code", Value: "Fira Code"}}
@@ -213,9 +211,13 @@ func newFixture(t *testing.T) *fixture {
 		FindPython: func(string) ([]pythonpluginservice.InterpreterCandidate, error) { return f.found, nil },
 		Close:      func() { f.closed++ },
 	}, f.dispatch, f.notifier, f.confirm)
+	if len(frames) > 0 {
+		f.view.Host.Frame = frames[0]
+	}
 	f.view.MacOS = false
 	f.view.Begin()
-	f.tester = ui.NewTester(f.view.Build, 1300, 1400)
+	t.Cleanup(f.view.End)
+	f.tester = rendertest.New(t, f.view.Build, 1300, 1400)
 	f.tester.SetLocale("en")
 	f.settle()
 	return f
@@ -256,14 +258,14 @@ func (f *fixture) has(text string) bool { return f.tester.HasText(text) }
 // clickControl clicks the control beside a row's label.
 func (f *fixture) clickControl(label string) {
 	f.t.Helper()
-	rect, ok := f.tester.Find(label)
-	if !ok {
-		f.t.Fatalf("no %q in %v", label, f.tester.Texts())
+	for _, role := range []ui.AccessRole{ui.RoleSwitch, ui.RolePopUpButton, ui.RoleTextField} {
+		if node, ok := f.tester.AccessByRole(role, label); ok {
+			f.tester.ClickAt(node.Bounds.Center())
+			f.settle()
+			return
+		}
 	}
-	x, y := rect.X+182+14, rect.Y+rect.H/2
-	f.tester.Press(x, y)
-	f.tester.Release(x, y)
-	f.settle()
+	f.t.Fatalf("no control %q in %v", label, f.tester.Texts())
 }
 
 // clickAction clicks the button at the end of a row.
@@ -277,7 +279,7 @@ func (f *fixture) clickAction(label string) {
 	for _, node := range f.tester.AccessAll() {
 		bounds := node.Bounds
 		if node.Role == ui.RoleButton && bounds.X > rect.X+rect.W && bounds.Y <= y && y <= bounds.Y+bounds.H {
-			f.tester.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+			f.tester.ClickAt(ui.Point{X: bounds.X + bounds.W/2, Y: bounds.Y + bounds.H/2})
 			f.settle()
 			return
 		}
@@ -308,9 +310,11 @@ func TestSixSectionsAndDraftsSurviveNavigation(t *testing.T) {
 	}
 	f.open(locales.SettingsTabGeneral())
 	f.draft().CommonConfig.LogDisabled = true
+	f.view.syncDirty()
 	f.settle()
 	f.open(locales.SettingsTabStorage())
 	f.draft().CacheConfig.MaxWsMessages = 42
+	f.view.syncDirty()
 	f.settle()
 	f.open(locales.SettingsTabGeneral())
 	if !f.draft().CommonConfig.LogDisabled || !f.view.Dirty() {
@@ -329,6 +333,76 @@ func TestSixSectionsAndDraftsSurviveNavigation(t *testing.T) {
 	}
 	if !f.has(locales.SettingsSavedNotice()) && !f.has(locales.SettingsSavedAppliedNotice()) {
 		t.Fatalf("%v", f.tester.Texts())
+	}
+}
+
+func (f *fixture) setLanguage(language string) {
+	f.t.Helper()
+	if err := f.data.Settings.SetLanguage(language); err != nil {
+		f.t.Fatal(err)
+	}
+	f.tester.SetLocale(locale.Tag(language))
+	f.settle()
+}
+
+func TestLanguageChangesKeepSettingsDraftAndLogs(t *testing.T) {
+	f := newFixture(t, widgets.WindowFrame{Custom: true, Title: locales.MenuSettings})
+	draft := f.draft()
+	size := draft.CommonConfig.AppFontSize + 1
+	draft.CommonConfig.AppFontSize = size
+	f.view.syncDirty()
+	f.open(locales.SettingsTabShortcuts())
+	f.open(locales.SettingsTabLogs())
+	for _, language := range []string{"zh", "en", "zh", "en"} {
+		f.setLanguage(language)
+		if f.draft() != draft || !f.view.Dirty() || !f.has(locales.SettingsLogLevelLabel()) || !f.has(locales.SettingsLogOpenDir()) {
+			t.Fatalf("language %s: same draft=%v, visible=%v", language, f.draft() == draft, f.tester.Texts())
+		}
+	}
+	f.click(locales.SettingsSave())
+	if f.view.Dirty() || f.data.Settings.Current.CommonConfig.AppFontSize != size {
+		t.Fatal("language change lost the pending edit")
+	}
+}
+
+func TestLanguageChangeKeepsShortcutSearch(t *testing.T) {
+	f := newFixture(t)
+	f.open(locales.SettingsTabShortcuts())
+	f.click(locales.ShortcutsSearchPlaceholder())
+	f.tester.Type(locales.ShortcutsCommandsAppOpenSettings())
+	f.settle()
+	f.setLanguage("zh")
+	if !f.has(locales.ShortcutsEmptySearch()) || !f.tester.Focused(locales.ShortcutsSearchPlaceholder()) {
+		t.Fatal("shortcut search lost focus or still matched the previous translation")
+	}
+	f.tester.Key(ui.Cmd, ui.KeyZ)
+	f.settle()
+	if f.view.shortcuts.search.Peek() != "" || !f.has(locales.ShortcutsCommandsAppOpenSettings()) {
+		t.Fatal("undo did not restore the translated shortcut list")
+	}
+}
+
+func TestLanguageChangeKeepsCertificatePathEditor(t *testing.T) {
+	f := newFixture(t)
+	f.open(locales.SettingsTabProxy())
+	f.clickControl(locales.SettingsCaUseBuiltin())
+	f.clickControl(locales.ToolbarCaCertPath())
+	proxy := f.draft().ProxyConfig
+	before := proxy.CACertPath
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type("draft.crt")
+	f.setLanguage("zh")
+	if f.draft() == nil || proxy.CACertPath != "draft.crt" || !f.tester.Focused(locales.ToolbarCaCertPath()) {
+		t.Fatal("certificate path lost its draft or focus")
+	}
+	f.tester.Key(ui.Cmd, ui.KeyZ)
+	f.settle()
+	if proxy.CACertPath != before {
+		t.Fatal("undo lost the original certificate path")
+	}
+	f.click(locales.SettingsSelectCaCertFile())
+	if got := f.lastPicker(); got.Title != locales.SettingsSelectCaCertFile() || got.Message != locales.SettingsSelectCaCertFileMessage() {
+		t.Fatalf("picker used the previous language: %+v", got)
 	}
 }
 
@@ -355,6 +429,7 @@ func TestExternalLanguageAndThemeChangesDoNotDirtyOpenDraft(t *testing.T) {
 
 	fontSize := f.draft().CommonConfig.AppFontSize
 	f.draft().CommonConfig.AppFontSize++
+	f.view.syncDirty()
 	f.settle()
 	assertDirty(true)
 
@@ -397,6 +472,7 @@ func TestToolbarProxyChangesDoNotDirtyOpenDraft(t *testing.T) {
 	}
 
 	f.draft().CommonConfig.AppFontSize++
+	f.view.syncDirty()
 	wantSize := f.draft().CommonConfig.AppFontSize
 	f.settle()
 	f.click(locales.SettingsSave())
@@ -414,6 +490,7 @@ func TestFailedSaveKeepsNewerColumnLayout(t *testing.T) {
 	f.data.Settings.SetTrafficColumnLayout([]string{"host", "id"}, map[string]float32{"host": 300})
 	f.settle()
 	f.draft().CommonConfig.AppFontSize++
+	f.view.syncDirty()
 	wantSize := f.draft().CommonConfig.AppFontSize
 	f.open(locales.SettingsTabShortcuts())
 	f.click(locales.ShortcutsClearFor(locales.ShortcutsCommandsAppSave()))
@@ -444,6 +521,7 @@ func TestCloseConfirmsWhenDirty(t *testing.T) {
 	f.view.Begin()
 	f.settle()
 	f.draft().CommonConfig.LogDisabled = true
+	f.view.syncDirty()
 	f.settle()
 	if f.view.CloseRequested() || !f.confirm.Open() {
 		t.Fatal("asks first")
@@ -462,6 +540,7 @@ func TestCloseConfirmsWhenDirty(t *testing.T) {
 func TestSaveKeepsNewerLayout(t *testing.T) {
 	f := newFixture(t)
 	f.draft().CommonConfig.LogDisabled = true
+	f.view.syncDirty()
 	f.settle()
 	layout := settingservice.TrafficDetailLayoutVertical
 	if f.data.Settings.TrafficDetailLayout() == layout {
@@ -480,6 +559,7 @@ func TestSaveKeepsNewerLayout(t *testing.T) {
 func TestGeneralPreviewAndRestartNotice(t *testing.T) {
 	f := newFixture(t)
 	f.draft().CommonConfig.ThemePrimaryColor = "emerald"
+	f.view.syncDirty()
 	f.settle()
 	if f.data.Settings.Theme().PrimaryColor != "emerald" {
 		t.Fatal("live preview", f.data.Settings.Theme().PrimaryColor)
@@ -495,14 +575,17 @@ func TestGeneralPreviewAndRestartNotice(t *testing.T) {
 	window := f.draft().WindowConfig
 	if window.FrameMode == settingservice.WindowFrameModeCustom {
 		window.FrameMode = settingservice.WindowFrameModeSystem
+		f.view.syncDirty()
 	} else {
 		window.FrameMode = settingservice.WindowFrameModeCustom
+		f.view.syncDirty()
 	}
 	f.settle()
 	if !f.has(locales.SettingsWindowFrameModeRestartNotice()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	f.draft().CommonConfig.AppFontSize = 20
+	f.view.syncDirty()
 	f.settle()
 	if !f.has(locales.SettingsFontPreviewText()) {
 		t.Fatalf("%v", f.tester.Texts())
@@ -523,7 +606,9 @@ func TestGeneralPreviewAndRestartNotice(t *testing.T) {
 func TestRestoreDefaultsFillsDraft(t *testing.T) {
 	f := newFixture(t)
 	f.draft().CommonConfig.AppFontSize = 22
+	f.view.syncDirty()
 	f.draft().ProxyConfig.Port = 9999
+	f.view.syncDirty()
 	f.settle()
 	f.click(locales.SettingsSave())
 	f.click(locales.SettingsReset())
@@ -540,7 +625,9 @@ func TestRestoreDefaultsClearsRevertedEdits(t *testing.T) {
 		f.click(locales.SettingsSave())
 	}
 	f.draft().CommonConfig.AppFontSize = 22
+	f.view.syncDirty()
 	f.draft().ProxyConfig.Port = 9999
+	f.view.syncDirty()
 	f.settle()
 	f.click(locales.SettingsReset())
 	button, ok := f.tester.AccessByRole(ui.RoleButton, locales.SettingsSave())
@@ -554,7 +641,9 @@ func TestCustomUpstreamMustBeValid(t *testing.T) {
 	f.open(locales.SettingsTabProxy())
 	proxy := f.draft().ProxyConfig
 	proxy.UpstreamMode = settingservice.UpstreamProxyModeCustom
+	f.view.syncDirty()
 	proxy.UpstreamProxy = ""
+	f.view.syncDirty()
 	f.settle()
 	f.click(locales.SettingsSave())
 	if !f.has(locales.SettingsUpstreamProxyCustomRequired()) || !f.view.Dirty() {
@@ -562,6 +651,7 @@ func TestCustomUpstreamMustBeValid(t *testing.T) {
 	}
 	f.dismissToasts()
 	proxy.UpstreamProxy = "not a url"
+	f.view.syncDirty()
 	f.settle()
 	f.click(locales.SettingsSave())
 	if !f.view.Dirty() {
@@ -569,6 +659,7 @@ func TestCustomUpstreamMustBeValid(t *testing.T) {
 	}
 	f.dismissToasts()
 	proxy.UpstreamProxy = "http://127.0.0.1:8888"
+	f.view.syncDirty()
 	f.settle()
 	f.click(locales.SettingsSave())
 	if f.view.Dirty() {
@@ -585,6 +676,7 @@ func TestRestartPromptAfterProxyChange(t *testing.T) {
 	f.proxy.result = proxyservice.ProxyConfigApplyResult{Applied: true, RestartRequired: true, RestartReasons: []proxyservice.ProxyRestartReason{proxyservice.ProxyRestartReasonListenAddress}}
 	f.open(locales.SettingsTabProxy())
 	f.draft().ProxyConfig.UpstreamMode = settingservice.UpstreamProxyModeNone
+	f.view.syncDirty()
 	f.settle()
 	f.click(locales.SettingsSave())
 	if !f.has(locales.SettingsSavedPartialRestartNotice(locales.SettingsRestartReasonListenAddressChanged())) {
@@ -601,6 +693,7 @@ func TestCustomCAModeRequiresPathsAndDisablesGeneration(t *testing.T) {
 	f.open(locales.SettingsTabProxy())
 	proxy := f.draft().ProxyConfig
 	proxy.UseBuiltinCA = false
+	f.view.syncDirty()
 	f.settle()
 	if !f.has(locales.ToolbarCaCertPath()) || !f.has(locales.ToolbarCaKeyPath()) {
 		t.Fatalf("%v", f.tester.Texts())
@@ -618,6 +711,7 @@ func TestCustomCAModeRequiresPathsAndDisablesGeneration(t *testing.T) {
 		t.Fatal(proxy.CACertPath)
 	}
 	proxy.CAKeyPath = "/certs/ca.key"
+	f.view.syncDirty()
 	f.dismissToasts()
 	f.click(locales.SettingsSave())
 	if f.view.Dirty() {
@@ -690,7 +784,9 @@ func TestRegenerateNeedsUninstallAndConfirmation(t *testing.T) {
 	f.trust = &settingservice.CACertificateTrustStatus{Supported: true, Present: true, Installed: true, SHA256Fingerprint: "ab:cd"}
 	f.open(locales.SettingsTabProxy())
 	f.draft().ProxyConfig.RootCAPaths = []string{"/ca/root.pem"}
+	f.view.syncDirty()
 	f.draft().ProxyConfig.ClientCerts = []settingservice.ClientCertConfig{{Enabled: true, Hostname: "api.example.com"}}
+	f.view.syncDirty()
 	f.settle()
 
 	uninstall, regenerate := locales.SettingsCaTrustUninstall(), locales.SettingsRegenerateCa()
@@ -746,6 +842,7 @@ func TestCaptureCAChangesRequireSaving(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			test.change(proxy)
+			f.view.syncDirty()
 			f.settle()
 			if !f.has(locales.SettingsCaActionsSaveFirst()) {
 				t.Fatal("no guidance to save the capture CA configuration")
@@ -757,6 +854,7 @@ func TestCaptureCAChangesRequireSaving(t *testing.T) {
 			}
 
 			*proxy = saved
+			f.view.syncDirty()
 			f.settle()
 			if f.has(locales.SettingsCaActionsSaveFirst()) {
 				t.Fatal("save guidance remained after restoring the saved CA configuration")
@@ -798,6 +896,7 @@ func TestRootsAndClientCertificatesPersist(t *testing.T) {
 	}
 	cert := &f.draft().ProxyConfig.ClientCerts[0]
 	cert.Hostname, cert.CertPath, cert.KeyPath = "api.example.com", "/c.pem", "/k.pem"
+	f.view.syncDirty()
 	f.settle()
 	f.click(locales.SettingsSave())
 	stored, _ := f.service.Snapshot()
@@ -811,6 +910,7 @@ func TestIncompleteTLSSectionsCanCollapse(t *testing.T) {
 		f := newFixture(t)
 		f.open(locales.SettingsTabProxy())
 		f.draft().ProxyConfig.RootCAPaths = []string{"/ca/draft.pem"}
+		f.view.syncDirty()
 		f.settle()
 		f.click(locales.SettingsAddRootCaAction())
 		f.click(locales.SettingsAddPathManually())
@@ -874,7 +974,7 @@ func TestPythonTrustConfirmationDetectAndTest(t *testing.T) {
 	}
 	f.found = []pythonpluginservice.InterpreterCandidate{{InterpreterPath: "/usr/bin/python3.13", Implementation: "CPython", PythonMajor: 3, PythonMinor: 13, PythonPatch: 1}, {InterpreterPath: "/usr/bin/python3.11", Implementation: "CPython", PythonMajor: 3, PythonMinor: 11, Current: true}}
 	f.click(locales.SettingsPythonInterpreterDetect())
-	if !f.view.python.discovery || f.view.python.selected != "/usr/bin/python3.11" || !f.has("CPython 3.13.1") || !f.has(locales.SettingsPythonInterpreterDetectLatest()) {
+	if !f.view.python.discovery.Peek() || f.view.python.selected.Peek() != "/usr/bin/python3.11" || !f.has("CPython 3.13.1") || !f.has(locales.SettingsPythonInterpreterDetectLatest()) {
 		t.Fatalf("%+v %v", f.view.python, f.tester.Texts())
 	}
 	f.click("/usr/bin/python3.13")
@@ -888,6 +988,7 @@ func TestPythonTrustConfirmationDetectAndTest(t *testing.T) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	config.InterpreterPath = "/other"
+	f.view.syncDirty()
 	f.settle()
 	if f.has(locales.SettingsPythonInterpreterTestFailed("bad interpreter")) {
 		t.Fatal("result resets with the path")
@@ -897,6 +998,7 @@ func TestPythonTrustConfirmationDetectAndTest(t *testing.T) {
 		t.Fatal(f.calls)
 	}
 	f.data.Settings.PythonStatus = &pythonpluginservice.RuntimeStatus{Enabled: true, Error: "worker crashed"}
+	f.view.syncDirty()
 	f.settle()
 	if !f.has("worker crashed") || !f.has(locales.PythonRuntimeError()) {
 		t.Fatalf("%v", f.tester.Texts())
@@ -904,10 +1006,7 @@ func TestPythonTrustConfirmationDetectAndTest(t *testing.T) {
 }
 
 func holdKey(f *fixture, mods ui.Modifiers, key ui.Key) {
-	f.tester.Frame()
-	f.tester.KeyRepeat(mods, key)
-	f.settle()
-	f.tester.KeyUp(key)
+	f.tester.Key(mods, key)
 	f.settle()
 }
 
@@ -916,38 +1015,38 @@ func TestShortcutRecordConflictClearRestore(t *testing.T) {
 	f.open(locales.SettingsTabShortcuts())
 	config := f.draft().Shortcuts
 	label := locales.ShortcutsCommandsAppSave()
-	f.view.shortcuts.search = "save"
+	f.view.shortcuts.search.Set("save")
 	f.settle()
 	if !f.has(label) || f.has(locales.ShortcutsCommandsWorkspaceNewHttpRequest()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	f.view.shortcuts.search = "zzz"
+	f.view.shortcuts.search.Set("zzz")
 	f.settle()
 	if !f.has(locales.ShortcutsEmptySearch()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
-	f.view.shortcuts.search = ""
+	f.view.shortcuts.search.Set("")
 	f.settle()
 	f.click(locales.ShortcutsRecordFor(label))
-	if f.view.shortcuts.recording != shortcuts.AppSave || !f.has(locales.ShortcutsRecording()) {
+	if f.view.shortcuts.recording.Peek() != shortcuts.AppSave || !f.has(locales.ShortcutsRecording()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	holdKey(f, 0, ui.KeyEscape)
-	if f.view.shortcuts.recording != "" {
+	if f.view.shortcuts.recording.Peek() != "" {
 		t.Fatal("escape cancels")
 	}
 	if _, overridden := config.Overrides[shortcuts.AppSave]; overridden {
 		t.Fatal("no change")
 	}
 	f.click(locales.ShortcutsRecordFor(label))
-	holdKey(f, ui.Ctrl, ui.KeyK)
+	holdKey(f, ui.Cmd, ui.KeyK)
 	override := config.Overrides[shortcuts.AppSave]
 	if override.Binding == nil || override.Binding.Key != "k" || !slices.Contains(override.Binding.Modifiers, settingservice.ShortcutModifierPrimary) {
 		t.Fatalf("%+v", override)
 	}
 	newTab := locales.ShortcutsCommandsWorkspaceNewHttpRequest()
 	f.click(locales.ShortcutsRecordFor(newTab))
-	holdKey(f, ui.Ctrl, ui.KeyK)
+	holdKey(f, ui.Cmd, ui.KeyK)
 	if !f.confirm.Open() {
 		t.Fatal("asks about the conflict")
 	}
@@ -981,6 +1080,7 @@ func TestShortcutRuntimeStatusAndScope(t *testing.T) {
 	f := newFixture(t)
 	f.data.Settings.ShortcutRuntime = shortcutservice.ShortcutRuntimeState{Commands: map[string]shortcutservice.ShortcutCommandRuntimeState{shortcuts.AppShowMainWindow: {Status: shortcutservice.ShortcutStatusConflict}}, Warnings: []shortcutservice.ShortcutWarning{shortcutservice.WarningMacNonANSICompatibility}}
 	f.draft().Shortcuts.Overrides = map[string]settingservice.ShortcutOverride{shortcuts.AppShowMainWindow: {Binding: &settingservice.ShortcutBinding{Key: "h", Modifiers: []settingservice.ShortcutModifier{settingservice.ShortcutModifierPrimary}}, Scope: settingservice.ShortcutScopeGlobal}}
+	f.view.syncDirty()
 	f.open(locales.SettingsTabShortcuts())
 	if !f.has(locales.ShortcutsRuntimeConflict()) || !f.has(locales.ShortcutsWarningsMacNonANSICompatibility()) || !f.has(locales.ShortcutsScopeGlobal()) {
 		t.Fatalf("%v", f.tester.Texts())
@@ -1011,8 +1111,8 @@ func TestUnsavedShortcutIsDiscarded(t *testing.T) {
 func TestLogLevelAppliesImmediately(t *testing.T) {
 	f := newFixture(t)
 	f.open(locales.SettingsTabLogs())
-	f.view.logs.level = "debug"
-	f.settle()
+	f.clickControl(locales.SettingsLogLevelLabel())
+	f.click(locales.SettingsLogLevelDebug())
 	if !f.called("level:debug") || f.log.Level != logger.LogLevelDebug || f.view.Dirty() {
 		t.Fatal(f.calls)
 	}
@@ -1081,6 +1181,7 @@ func TestSaveShortcutRunsSave(t *testing.T) {
 		t.Fatal("nothing to save")
 	}
 	f.draft().CommonConfig.LogDisabled = true
+	f.view.syncDirty()
 	f.settle()
 	if !f.dispatch.Invoke(shortcuts.AppSave) {
 		t.Fatal("runs")
@@ -1106,6 +1207,7 @@ func TestPartialShortcutSaveKeepsOnlyUnappliedChangesDirty(t *testing.T) {
 	f := newFixture(t)
 	f.shortcut.result = &shortcutservice.ShortcutApplyResult{Config: f.data.Settings.Current.Clone().Shortcuts}
 	f.draft().CommonConfig.AppFontSize++
+	f.view.syncDirty()
 	wantSize := f.draft().CommonConfig.AppFontSize
 	f.open(locales.SettingsTabShortcuts())
 	f.click(locales.ShortcutsClearFor(locales.ShortcutsCommandsAppSave()))
@@ -1127,6 +1229,7 @@ func TestPartialShortcutSaveKeepsOnlyUnappliedChangesDirty(t *testing.T) {
 func TestDiscardForUpdateUsesItsOwnWording(t *testing.T) {
 	f := newFixture(t)
 	f.draft().CommonConfig.LogDisabled = true
+	f.view.syncDirty()
 	f.settle()
 	proceeded, canceled := 0, 0
 	f.view.AskDiscardBeforeQuit(true, func() { proceeded++ }, func() { canceled++ })
@@ -1147,37 +1250,37 @@ func TestDiscardForUpdateUsesItsOwnWording(t *testing.T) {
 }
 
 func TestCustomFrameDrawsWindowControls(t *testing.T) {
-	f := newFixture(t)
+	title := func() string { return "Settings window" }
 	closes := 0
-	f.view.Host.Frame = widgets.WindowFrame{Custom: true, Title: "Settings window", Close: func() { closes++ }}
-	f.settle()
-	if !f.has("Settings window") {
-		t.Fatalf("%v", f.tester.Texts())
+	f := newFixture(t, widgets.WindowFrame{Custom: true, Title: title, Close: func() { closes++ }})
+	if !f.has(title()) {
+		t.Fatal(f.tester.Texts())
 	}
 	f.click("Close")
 	if closes != 1 {
 		t.Fatal(closes)
 	}
-	f.view.Host.Frame.MacOS = true
-	f.settle()
-	if f.has("Minimize") {
+	f.tester.Close()
+	mac := newFixture(t, widgets.WindowFrame{Custom: true, MacOS: true, Title: title})
+	if mac.has("Minimize") {
 		t.Fatal("macOS keeps its native controls")
 	}
-	f.view.Host.Frame = widgets.WindowFrame{Title: "Settings window"}
-	f.settle()
-	if f.has("Settings window") {
-		t.Fatal("the system draws the title bar")
+	mac.tester.Close()
+	system := newFixture(t, widgets.WindowFrame{Title: title})
+	if system.has(title()) {
+		t.Fatal("system title rendered twice")
 	}
 }
 
 func TestNavigationUsesKeyboardAndKeepsDraft(t *testing.T) {
 	f := newFixture(t)
 	f.draft().CommonConfig.LogDisabled = true
+	f.view.syncDirty()
 	f.settle()
 	keytest.TabTo(t, f.tester, locales.SettingsTabProxy())
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
-	if f.view.tab != tabProxy || !f.draft().CommonConfig.LogDisabled || !f.view.Dirty() {
+	if f.view.tab.Peek() != tabProxy || !f.draft().CommonConfig.LogDisabled || !f.view.Dirty() {
 		t.Fatal("keyboard navigation lost the settings draft")
 	}
 	f.tester.Key(ui.Shift, ui.KeyTab)
@@ -1186,7 +1289,7 @@ func TestNavigationUsesKeyboardAndKeepsDraft(t *testing.T) {
 	}
 	f.tester.Key(0, ui.KeySpace)
 	f.settle()
-	if f.view.tab != tabGeneral || !f.draft().CommonConfig.LogDisabled {
+	if f.view.tab.Peek() != tabGeneral || !f.draft().CommonConfig.LogDisabled {
 		t.Fatal("Space did not return to General with its draft")
 	}
 }
@@ -1202,12 +1305,14 @@ func (f *fixture) lastPicker() FilePicker {
 func TestFilePickersCarryMessagesAndFilters(t *testing.T) {
 	f := newFixture(t)
 	// Tall enough for the whole Proxy page.
-	f.tester.SetSize(1300, 4000)
+	f.tester.Resize(1300, 4000)
 	f.open(locales.SettingsTabProxy())
 	proxy := f.draft().ProxyConfig
 	proxy.UseBuiltinCA = false
+	f.view.syncDirty()
 	proxy.RootCAPaths = []string{"/ca/one.pem"}
-	f.view.proxy.rootsOpen = true
+	f.view.syncDirty()
+	f.view.proxy.rootsOpen.Set(true)
 	f.settle()
 	f.click(locales.SettingsAddClientCert())
 	certificates, keys := locales.SettingsCertificateFileFilter(), locales.SettingsPrivateKeyFileFilter()
@@ -1253,7 +1358,7 @@ func TestStorageExportSwitchEditsDraftAndResets(t *testing.T) {
 	if !ok || control.Checked {
 		t.Fatalf("switch = %+v, %t", control, ok)
 	}
-	f.tester.ClickAt(control.Bounds.X+control.Bounds.W/2, control.Bounds.Y+control.Bounds.H/2)
+	f.tester.ClickAt(ui.Point{X: control.Bounds.X + control.Bounds.W/2, Y: control.Bounds.Y + control.Bounds.H/2})
 	f.settle()
 	if control, _ := f.tester.AccessByRole(ui.RoleSwitch, label); !control.Checked || !f.draft().ExportConfig.RedactHAR {
 		t.Fatal("the switch did not edit the draft")
@@ -1275,5 +1380,112 @@ func TestStorageExportSwitchEditsDraftAndResets(t *testing.T) {
 	stored, err = f.service.Snapshot()
 	if err != nil || stored.ExportConfig.RedactHAR || f.data.Settings.RedactHARExports() {
 		t.Fatalf("saved after reset = %+v, %v", stored.ExportConfig, err)
+	}
+}
+
+func TestInterpreterPickerDoesNotReplaceNewTypingAndUndoReturnsToSavedValue(t *testing.T) {
+	f := newFixture(t)
+	f.open(locales.SettingsTabPythonPlugins())
+	config := f.draft().PythonPluginConfig
+	original := config.InterpreterPath
+	wait := make(chan struct{})
+	release := sync.OnceFunc(func() { close(wait) })
+	t.Cleanup(release)
+	f.view.Host.PickFile = func(FilePicker) (string, error) { <-wait; return "obsolete.exe", nil }
+	f.view.browsePython(config)
+	input, ok := f.tester.AccessByRole(ui.RoleTextField, locales.SettingsPythonInterpreterLabel())
+	if !ok {
+		t.Fatal("interpreter input missing")
+	}
+	f.tester.ClickAt(input.Bounds.Center())
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type("new.exe")
+	release()
+	f.settle()
+	if config.InterpreterPath != "new.exe" || !f.view.Dirty() {
+		t.Fatal("picker overwrote newer typing", config.InterpreterPath)
+	}
+	f.tester.Key(ui.Cmd, ui.KeyZ)
+	f.settle()
+	if config.InterpreterPath != original || f.view.Dirty() {
+		t.Fatal("undo left an unsaved draft", config.InterpreterPath)
+	}
+}
+
+func TestClosingDuringCertificateReadDiscardsItsCompletion(t *testing.T) {
+	f := newFixture(t)
+	wait := make(chan struct{})
+	release := sync.OnceFunc(func() { close(wait) })
+	t.Cleanup(release)
+	f.view.Host.CAInfo = func() (*settingservice.CACertificateInfo, error) { <-wait; return nil, errors.New("late failure") }
+	f.view.selectTab(tabProxy)
+	f.tester.Frame()
+	if !f.view.CloseRequested() {
+		t.Fatal("clean window blocked")
+	}
+	f.view.Begin()
+	release()
+	f.settle()
+	if f.has(locales.SettingsErrorLoadCaInfo()) || f.view.Dirty() {
+		t.Fatal("closed settings reported a late result")
+	}
+}
+
+func TestDeniedTrustInstallationLeavesSavedCAAndTrustUnchanged(t *testing.T) {
+	f := newFixture(t)
+	f.trustErr = errors.New("permission denied")
+	f.open(locales.SettingsTabProxy())
+	f.click(locales.SettingsCaTrustInstall())
+	if !f.called("install:ab:cd") || f.trust.Installed || f.view.Dirty() || !f.has(locales.SettingsCaTrustInstallFailed("permission denied")) {
+		t.Fatal("denied installation was not reported", f.tester.Texts())
+	}
+}
+
+func TestShortcutRemainsLocalUntilSaveUpdatesAnAlreadyMountedWindow(t *testing.T) {
+	f := newFixture(t)
+	other := shortcuts.NewDispatcher(f.data.Settings.Shortcuts)
+	hint := func() string { return strings.Join(other.Hint(shortcuts.AppSave), "+") }
+	before := hint()
+	mounts := 0
+	peer := rendertest.New(t, func() {
+		mounts++
+		ui.Text(hint)
+	}, 320, 120)
+	peer.Frame()
+	f.open(locales.SettingsTabShortcuts())
+	f.click(locales.ShortcutsRecordFor(locales.ShortcutsCommandsAppSave()))
+	holdKey(f, ui.Ctrl, ui.KeyK)
+	peer.Frame()
+	if !peer.HasText(before) {
+		t.Fatal("unsaved key changed another window")
+	}
+	f.click(locales.SettingsSave())
+	peer.Frame()
+	if mounts != 1 || hint() == before || !peer.HasText(hint()) {
+		t.Fatal("saved key did not update mounted hint", peer.Texts())
+	}
+}
+
+func TestDiscardRestoresThemeInAnotherMountedWindow(t *testing.T) {
+	f := newFixture(t)
+	mounts := 0
+	current := func() string { return f.data.Settings.Theme().PrimaryColor }
+	saved := current()
+	peer := rendertest.New(t, func() { mounts++; ui.Text(current) }, 320, 100)
+	peer.Frame()
+	f.draft().CommonConfig.ThemePrimaryColor = "emerald"
+	f.view.syncDirty()
+	peer.Frame()
+	if !peer.HasText("emerald") {
+		t.Fatal("peer did not preview draft")
+	}
+	if f.view.CloseRequested() {
+		t.Fatal("closing lost an unsaved draft")
+	}
+	f.confirm.Accept()
+	f.settle()
+	peer.Frame()
+	if mounts != 1 || !peer.HasText(saved) {
+		t.Fatal("discard did not restore the saved appearance", peer.Texts())
 	}
 }

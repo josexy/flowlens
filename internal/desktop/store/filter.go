@@ -19,6 +19,7 @@ type trafficFilterMatch struct {
 // selections. An entry's results are remembered until it or the filter
 // changes, so a live update costs only the entries it touched.
 type FilterStore struct {
+	changes
 	source TrafficSource
 	policy logic.TrafficProcessingPolicy
 
@@ -244,8 +245,16 @@ func (f *FilterStore) BaseVersion() uint64 {
 	return f.baseVersion
 }
 
+// SetSearch updates user input and the search results as one edit.
+func (f *FilterStore) SetSearch(text string) {
+	if f.SearchText != text {
+		f.SearchText = text
+		f.publish()
+	}
+}
+
 // SetActiveTab selects a tab.
-func (f *FilterStore) SetActiveTab(tab string) { f.ActiveTab = tab }
+func (f *FilterStore) SetActiveTab(tab string) { defer f.publish(); f.ActiveTab = tab }
 
 func toggled(values []string, value string) []string {
 	if slices.Contains(values, value) {
@@ -255,25 +264,33 @@ func toggled(values []string, value string) []string {
 }
 
 // ToggleHost adds or removes a host selection.
-func (f *FilterStore) ToggleHost(host string) { f.SelectedHosts = toggled(f.SelectedHosts, host) }
+func (f *FilterStore) ToggleHost(host string) {
+	defer f.publish()
+	f.SelectedHosts = toggled(f.SelectedHosts, host)
+}
 
 // SetSelectedHosts replaces the host selections.
-func (f *FilterStore) SetSelectedHosts(hosts []string) { f.SelectedHosts = slices.Clone(hosts) }
+func (f *FilterStore) SetSelectedHosts(hosts []string) {
+	defer f.publish()
+	f.SelectedHosts = slices.Clone(hosts)
+}
 
 // ClearSelectedHosts removes the host selections.
-func (f *FilterStore) ClearSelectedHosts() { f.SelectedHosts = nil }
+func (f *FilterStore) ClearSelectedHosts() { defer f.publish(); f.SelectedHosts = nil }
 
 // ToggleProcess adds or removes a process selection.
 func (f *FilterStore) ToggleProcess(key string) {
+	defer f.publish()
 	f.SelectedProcessKeys = toggled(f.SelectedProcessKeys, key)
 }
 
 // ClearSelectedProcesses removes the process selections.
-func (f *FilterStore) ClearSelectedProcesses() { f.SelectedProcessKeys = nil }
+func (f *FilterStore) ClearSelectedProcesses() { defer f.publish(); f.SelectedProcessKeys = nil }
 
 // Release drops the computed lists and remembered results, so the filter keeps
 // no entry of a source that was closed. The next read recomputes them.
 func (f *FilterStore) Release() {
+	defer f.publish()
 	f.computed = false
 	if f.policy == logic.TrafficSnapshot {
 		clear(f.baseOwned)
@@ -291,6 +308,7 @@ func (f *FilterStore) Release() {
 
 // ClearFilters returns every filter to its default.
 func (f *FilterStore) ClearFilters() {
+	defer f.publish()
 	f.SearchText, f.ActiveTab = "", logic.TabAll
 	f.SelectedHosts, f.SelectedProcessKeys = nil, nil
 }

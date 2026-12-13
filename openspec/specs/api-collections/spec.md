@@ -38,6 +38,12 @@ Editor tabs SHALL be savable into a chosen folder from the tab context menu, and
 - **WHEN** the user saves an unsaved tab with a name and destination folder
 - **THEN** the request appears in the tree and the tab becomes linked to it
 
+#### Scenario: Browsing save destinations
+- **WHEN** the user opens the save dialog
+- **THEN** the tree shows only folders, reveals the last chosen folder if it still exists, and shows a trailing chevron only for folders with subfolders
+- **AND** clicking a folder chooses it and toggles its subfolders, while clicking its chevron changes only expansion
+- **AND** moving keyboard focus leaves the destination unchanged until the user presses Enter or Space
+
 #### Scenario: Saving a linked tab
 - **WHEN** the user presses Save on a linked tab with changes
 - **THEN** the existing entry is updated without a save dialog
@@ -69,7 +75,11 @@ Bodies saved with a collection entry SHALL be stored in managed files that stay 
 - **THEN** its managed file is removed and files of other requests remain
 
 ### Requirement: Collection tree row presentation
-Collection rows SHALL be 32 px tall and rounded, with a hover background. Folders SHALL show a 20 px folder icon, a pill with their child count, and, when they have children, an end-aligned chevron that rotates when open. Requests SHALL show the HTTP method or `WS` in 14 px semibold in the method's color before the name. Hovering a name SHALL show the full name in a tooltip to its right.
+Collection rows SHALL be rounded, with a hover background and vertical spacing based on theme density. Icons SHALL scale with the interface font (20 DIP by default). Folders SHALL show a folder icon, a pill with their child count, and, when they have children, an end-aligned chevron that rotates when open. Requests SHALL show the HTTP method or `WS` in semibold in the method's color before the name (14 DIP by default). Hovering a name SHALL show the full name in a tooltip to its right.
+
+#### Scenario: Compact rows at a smaller font size
+- **WHEN** the user reduces the interface font size with a folder expanded
+- **THEN** request rows shrink with their icons while folder rows retain room for the 20-DIP child-count pill
 
 #### Scenario: Folder with children
 - **WHEN** a folder holds three requests
@@ -79,12 +89,20 @@ Collection rows SHALL be 32 px tall and rounded, with a hover background. Folder
 - **WHEN** a request name is wider than the sidebar
 - **THEN** the name is cut with an ellipsis, and hovering shows the full name
 
-### Requirement: Collection drag handle and feedback
-Each row SHALL show a grip handle on hover, and dragging SHALL start only from that handle. While dragging, the source row SHALL be dimmed to half opacity. A valid target folder SHALL show a primary tint and ring. Move to Root SHALL appear as a dashed drop zone at the top of the tree.
+### Requirement: Collection row dragging and feedback
+In normal mode, users SHALL be able to drag a folder or request directly from its row without a separate handle. Multi-select mode SHALL disable dragging. While dragging, the source row SHALL be dimmed to half opacity. A valid target folder SHALL show a primary tint and ring. Move to Root SHALL appear as a dashed drop zone at the top of the tree.
 
 #### Scenario: Clicking a request
-- **WHEN** the user presses and releases on a request name without using the grip
+- **WHEN** the user presses and releases on a request name without crossing the drag threshold
 - **THEN** the request opens and no drag begins
+
+#### Scenario: Dragging a node
+- **WHEN** the user drags a node by its name or icon onto a valid folder
+- **THEN** the node moves once without activating the source row
+
+#### Scenario: Canceling a drag
+- **WHEN** the user cancels a drag or releases outside a valid target
+- **THEN** the node stays in its original folder and the source row does not activate
 
 #### Scenario: Moving to the root
 - **WHEN** the user drags a nested folder onto the Move to Root zone

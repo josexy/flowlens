@@ -6,7 +6,7 @@ import (
 )
 
 func TestCollectionAllRowsIncludesCollapsedNodesInExistingOrder(t *testing.T) {
-	s := &CollectionStore{Expanded: map[string]bool{}}
+	s := NewCollectionStore(Runtime{}, nil, nil)
 	s.setTree(&CollectionTree{Folders: []*CollectionFolder{
 		{ID: "later", Name: "A", SortOrder: 2},
 		{ID: "parent", Name: "Z", SortOrder: 1,
@@ -29,7 +29,7 @@ func TestCollectionAllRowsIncludesCollapsedNodesInExistingOrder(t *testing.T) {
 	if all[0].Children != 3 || all[1].ParentID != "parent" || all[2].Depth != 2 || all[2].ParentID != "alpha" || all[2].Request == nil {
 		t.Fatalf("lost hierarchy or direct child count: %+v", all)
 	}
-	if len(s.Rows()) != 2 || len(s.Expanded) != 0 {
+	if len(s.Rows()) != 2 || s.Expanded.PeekLen() != 0 {
 		t.Fatal("reading all nodes changed visible rows or expansion")
 	}
 	s.ToggleAllExpanded()

@@ -18,6 +18,8 @@ type UpdaterBackend interface {
 
 // UpdaterStore mirrors the state of the update service for every window.
 type UpdaterStore struct {
+	changes
+	subscription        uint64
 	Snapshot            appservice.UpdateSnapshot
 	ActionPending       bool
 	RestartAfterInstall bool
@@ -34,11 +36,11 @@ func NewUpdaterStore(rt Runtime, backend UpdaterBackend) *UpdaterStore {
 }
 
 // Phase is the current phase.
-func (s *UpdaterStore) Phase() appservice.UpdatePhase { return s.Snapshot.Phase }
+func (s *UpdaterStore) Phase() appservice.UpdatePhase { s.Observe(); return s.Snapshot.Phase }
 
 // Busy reports whether an operation is running.
 func (s *UpdaterStore) Busy() bool {
-	switch s.Snapshot.Phase {
+	switch s.Phase() {
 	case appservice.UpdatePhaseChecking, appservice.UpdatePhaseInstalling:
 		return true
 	}
@@ -47,15 +49,17 @@ func (s *UpdaterStore) Busy() bool {
 
 // SelfUpdate reports whether the installation can replace itself.
 func (s *UpdaterStore) SelfUpdate() bool {
+	s.Observe()
 	return s.Snapshot.ApplyMode == appservice.UpdateApplyModeSelf
 }
 
 // ApplySnapshot takes a state that is not older than the current one.
 func (s *UpdaterStore) ApplySnapshot(next appservice.UpdateSnapshot) {
-	if next.Revision < s.Snapshot.Revision {
+	if next.Revision < s.Snapshot.Revision || s.Snapshot == next {
 		return
 	}
 	s.Snapshot = next
+	s.publish()
 }
 
 // Initialize subscribes to the service and reads its state.
@@ -63,23 +67,31 @@ func (s *UpdaterStore) Initialize(updates Topic[appservice.UpdateSnapshot], post
 	if s.Initialized || s.offs != nil {
 		return
 	}
+	generation := s.subscription
 	s.offs = []func(){
 		updates.Subscribe(func(snapshot appservice.UpdateSnapshot) {
-			post(func() { s.ApplySnapshot(snapshot) })
+			post(func() {
+				if generation == s.subscription {
+					s.ApplySnapshot(snapshot)
+				}
+			})
 		}),
 	}
 	runtime.Run(s.rt.Jobs, "updater:initialize", func(context.Context) (appservice.UpdateSnapshot, error) {
 		return s.backend.GetUpdateSnapshot(), nil
 	}, func(snapshot appservice.UpdateSnapshot, err error) {
 		s.Initialized = true
-		if err == nil {
-			s.ApplySnapshot(snapshot)
+		if err == nil && snapshot.Revision >= s.Snapshot.Revision {
+			s.Snapshot = snapshot
 		}
+		s.publish()
 	})
 }
 
 // Cleanup unsubscribes, after which Initialize subscribes again.
 func (s *UpdaterStore) Cleanup() {
+	s.subscription++
+	s.rt.Jobs.Cancel("updater:initialize")
 	for _, off := range s.offs {
 		off()
 	}
@@ -91,12 +103,22 @@ func (s *UpdaterStore) run(action func() error, done func(error)) {
 		return
 	}
 	s.ActionPending = true
+	s.publish()
 	runtime.Run(s.rt.Jobs, "updater:action", func(context.Context) (struct{}, error) { return struct{}{}, action() }, func(_ struct{}, err error) {
 		s.ActionPending = false
+		s.publish()
 		if done != nil {
 			done(err)
 		}
 	})
+}
+
+// SetRestartAfterInstall changes the choice for the next installation.
+func (s *UpdaterStore) SetRestartAfterInstall(restart bool) {
+	if s.RestartAfterInstall != restart {
+		s.RestartAfterInstall = restart
+		s.publish()
+	}
 }
 
 // Check looks for a newer version.

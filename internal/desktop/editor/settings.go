@@ -1,6 +1,7 @@
 package editor
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
@@ -9,16 +10,16 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
-func settingsContent(c *ui.Context, theme nui.Theme, title string, controls func()) {
-	widgets.PaneTitle(c, theme, title, nil)
-	widgets.PaneContent(c, func() {
-		ui.Scroll(c.Key("settings")).Fill().Children(func() {
-			ui.Column(c).FillWidth().Gap(6).Children(controls)
+func settingsContent(theme nui.Theme, title func() string, controls func()) {
+	widgets.PaneTitle(theme, title, nil)
+	widgets.PaneContent(func() {
+		ui.ScrollView().Key("settings").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(controls)
 		})
 	})
 }
 
-func proxySettings(c *ui.Context, theme nui.Theme, mode, customProxy *string, state *widgets.SelectState[string]) {
+func (r *requestRows) proxySettings(theme nui.Theme, mode, customProxy *string) {
 	options := func() []nui.Option[string] {
 		return []nui.Option[string]{
 			{Value: logic.ProxyModeNone, Label: locales.SettingsUpstreamProxyModeNone()},
@@ -27,13 +28,16 @@ func proxySettings(c *ui.Context, theme nui.Theme, mode, customProxy *string, st
 			{Value: logic.ProxyModeCustom, Label: locales.SettingsUpstreamProxyModeCustom()},
 		}
 	}
-	selectRow(c, theme, "proxy", locales.WorkspaceHttpRequestProxyMode(), mode, state, options, nil)
-	if *mode == logic.ProxyModeCustom {
-		label := locales.WorkspaceHttpRequestCustomProxy()
-		settingRow(c, theme, "custom", label, func() {
-			nui.Input(c.Key("input"), theme, customProxy, nui.InputOptions{Label: label, Placeholder: locales.CommonProxyUrlPlaceholder(), Size: nui.SM}).FillWidth()
+	selection := bindField(r, mode)
+	selectRow(theme, "proxy", locales.WorkspaceHttpRequestProxyMode, selection, options)
+	ui.Show(func() bool { return selection.Get() == logic.ProxyModeCustom }, func() {
+		label := locales.WorkspaceHttpRequestCustomProxy
+		settingRow(theme, "custom", label, func() {
+			nui.Input(theme, bindField(r, customProxy), func() nui.InputOptions {
+				return nui.InputOptions{Label: label(), Placeholder: locales.CommonProxyUrlPlaceholder(), Size: nui.SM}
+			}).Style(s.Width(s.Fill))
 		})
-	}
+	})
 }
 
 func tlsProfileOptions() []nui.Option[string] {
@@ -54,38 +58,49 @@ func tlsProfileOptions() []nui.Option[string] {
 	return options
 }
 
-func settingRow(c *ui.Context, theme nui.Theme, key, label string, control func()) {
-	ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Gap(10).MinHeight(36).Children(func() {
-		ui.Text(c, label).Width(170).Shrink(0).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Toned)
-		ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(control)
+func settingRow(theme nui.Theme, key string, label func() string, control func()) {
+	ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.MinHeight(36)).Children(func() {
+		ui.Text(label).Style(s.Width(170), s.NoShrink(true), apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Toned }))
+		ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(control)
 	})
 }
 
-func selectRow(c *ui.Context, theme nui.Theme, key, label string, value *string, state *widgets.SelectState[string], options func() []nui.Option[string], onChange func()) {
-	settingRow(c, theme, key, label, func() {
-		nui.Select(c.Key("select"), theme, value, state.Prepare(c.Locale(), options), nui.SelectOptions{Label: label, OnChange: onChange})
+func selectRow(theme nui.Theme, key string, label func() string, value *ui.Signal[string], options func() []nui.Option[string]) {
+	settingRow(theme, key, label, func() {
+		nui.Select(theme, value, options, func() nui.SelectOptions { return nui.SelectOptions{Label: label()} })
 	})
 }
 
-// numberField edits an integer setting.
-type numberField struct {
-	value nui.Optional[float64]
-	state nui.NumberState
-	seen  int64
-	ready bool
+func (r *requestRows) tlsSettings(theme nui.Theme, skip *bool, profile *string) {
+	settingRow(theme, "skip-tls", locales.WorkspaceHttpRequestSkipVerifyTls, func() {
+		nui.Switch(theme, bindField(r, skip), nui.SwitchOptions{Size: nui.SM}).Label(locales.WorkspaceHttpRequestSkipVerifyTls)
+	})
+	selectRow(theme, "tls", locales.WorkspaceHttpRequestTlsFingerprint, bindField(r, profile), tlsProfileOptions)
 }
 
-func (f *numberField) build(c *ui.Context, theme nui.Theme, key, label, placeholder string, target *int64, minimum float64, step float64) {
-	if !f.ready || *target != f.seen {
-		f.value, f.seen, f.ready = nui.Set(float64(*target)), *target, true
-	}
-	settingRow(c, theme, key, label, func() {
-		nui.InputNumber(c.Key("number"), theme, &f.value, &f.state, nui.InputNumberOptions{
-			Label: label, Placeholder: placeholder, Orientation: nui.Vertical, Min: nui.Set(minimum), Step: step,
+func numberField[T int | int64](r *requestRows, theme nui.Theme, key string, label, placeholder func() string, target *T, step float64, normalize func(float64) T) {
+	value := widgets.EditValue(func() nui.Optional[float64] { r.observe(); return nui.Set(float64(*target)) }, func(n nui.Optional[float64]) {
+		if !n.Set {
+			return
+		}
+		if normalize != nil {
+			*target = normalize(n.Value)
+		} else {
+			*target = T(n.Value)
+		}
+		r.commit()
+	})
+	settingRow(theme, key, label, func() {
+		nui.InputNumber(theme, value, func() nui.InputNumberOptions {
+			o := nui.InputNumberOptions{InputOptions: nui.InputOptions{Label: label()}, Orientation: nui.Vertical, Min: nui.Set(float64(0)), Step: step}
+			if placeholder != nil {
+				o.Placeholder = placeholder()
+			}
+			return o
 		})
 	})
-	if f.value.Set {
-		*target = int64(f.value.Value)
-		f.seen = *target
-	}
+}
+
+func (r *requestRows) timeoutField(theme nui.Theme, target *int64) {
+	numberField(r, theme, "timeout", locales.WorkspaceHttpRequestRequestTimeout, locales.WorkspaceHttpRequestRequestTimeoutPlaceholder, target, 100, nil)
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	desktoptheme "github.com/josexy/flowlens/internal/desktop/theme"
@@ -23,129 +24,127 @@ const labelColumnWidth = 120
 
 // overviewRow is a label and its value, tinted with the accent under the
 // pointer.
-func overviewRow(c *ui.Context, theme nui.Theme, key string) ui.Element {
-	row := ui.Row(c.Key(key)).FillWidth().Gap(10).PaddingX(8).PaddingY(4).Radius(6)
-	if row.Hovered() {
-		row.Background(theme.Primary.Alpha(0.12)).Border(1, theme.Primary.Alpha(0.22))
-	} else {
-		row.Border(1, ui.Transparent)
-	}
+func overviewRow(theme nui.Theme, key string) ui.Element {
+	row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(10), s.Padding(4, 8, 4, 8), s.Radius(6))
+	row.Style(s.BorderWidth(1), s.BorderColor(s.Transparent), theme.Style(func(t nui.Tokens) s.Attr {
+		return s.Hover(s.Background(t.Primary.Alpha(.12)), s.BorderColor(t.Primary.Alpha(.22)))
+	}))
 	return row
 }
 
 // overviewLabel is the label column of an overview row.
-func overviewLabel(c *ui.Context, theme nui.Theme, label string) ui.Element {
-	return ui.Text(c, strings.ToUpper(label)).Width(labelColumnWidth).Shrink(0).FontSize(desktoptheme.TextSize(c, 14)).FontWeight(600).LetterSpacing(0.5).TextColor(theme.Toned).Selectable()
+func overviewLabel(theme nui.Theme, label string) ui.Element {
+	return ui.Text(strings.ToUpper(label)).Style(s.Width(labelColumnWidth), s.NoShrink(true), desktoptheme.FontSize(14), s.FontWeight(600), s.LetterSpacing(0.5), s.TextColor(func() s.Color { return theme.Get().Toned })).Selectable()
 }
 
 // overviewValue is the value column of an overview row.
-func overviewValue(c *ui.Context, theme nui.Theme, value string) ui.Element {
-	return ui.Text(c, value).Grow(1).Basis(0).MinWidth(0).FontSize(desktoptheme.TextSize(c, 14)).TextColor(theme.Text).Selectable()
+func overviewValue(theme nui.Theme, value string) ui.Element {
+	return ui.Text(value).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), desktoptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Text })).Selectable()
 }
 
-func detailRow(c *ui.Context, theme nui.Theme, key, label, value string) {
-	overviewRow(c, theme, key).Children(func() {
-		overviewLabel(c, theme, label)
-		overviewValue(c, theme, value)
+func detailRow(theme nui.Theme, key, label, value string) {
+	overviewRow(theme, key).Children(func() {
+		overviewLabel(theme, label)
+		overviewValue(theme, value)
 	})
 }
 
 // urlRow shows a URL with its parts in their own colors.
-func urlRow(c *ui.Context, theme nui.Theme, key, label, raw string) {
-	colors := desktoptheme.URLPalette(theme.Dark)
-	parsed := logic.ParseHighlightedURL(raw)
-	span := func(text string, color ui.Color, weight int) ui.Span {
-		return ui.Span{Text: text, Color: color, Weight: weight, Size: desktoptheme.TextSize(c, 14)}
-	}
-	spans := []ui.Span{span(parsed.Scheme, theme.Muted, 0), span(parsed.Host, colors.Host, 600), span(parsed.Path, colors.Path, 0)}
-	if parsed.HasQuery {
-		spans = append(spans, span("?", colors.QueryPunct, 0))
-		for index, item := range parsed.QueryItems {
-			if index > 0 {
-				spans = append(spans, span("&", colors.QueryPunct, 0))
-			}
-			spans = append(spans, span(item.Key, colors.QueryKey, 0))
-			if item.HasEquals {
-				spans = append(spans, span("=", colors.QueryPunct, 0), span(item.Value, colors.QueryValue, 0))
+func urlRow(theme nui.Theme, key, label, raw string) {
+	c := ui.Current()
+	ranges := func() []ui.Span {
+		t := theme.Get()
+		colors := desktoptheme.URLPalette(t.Dark)
+		parsed := logic.ParseHighlightedURL(raw)
+		span := func(text string, color s.Color, weight int) ui.Span {
+			return ui.Span{Text: text, Style: s.Of(s.TextColor(color), s.FontWeight(s.Weight(weight)), s.FontSize(desktoptheme.TextSize(c, 14)))}
+		}
+		spans := []ui.Span{span(parsed.Scheme, t.Muted, 0), span(parsed.Host, colors.Host, 600), span(parsed.Path, colors.Path, 0)}
+		if parsed.HasQuery {
+			spans = append(spans, span("?", colors.QueryPunct, 0))
+			for index, item := range parsed.QueryItems {
+				if index > 0 {
+					spans = append(spans, span("&", colors.QueryPunct, 0))
+				}
+				spans = append(spans, span(item.Key, colors.QueryKey, 0))
+				if item.HasEquals {
+					spans = append(spans, span("=", colors.QueryPunct, 0), span(item.Value, colors.QueryValue, 0))
+				}
 			}
 		}
+		spans = append(spans, span(parsed.Hash, colors.Hash, 0))
+		return spans
 	}
-	spans = append(spans, span(parsed.Hash, colors.Hash, 0))
-	overviewRow(c, theme, key).Children(func() {
-		overviewLabel(c, theme, label)
-		ui.RichText(c, spans...).Grow(1).Basis(0).MinWidth(0).Selectable()
+	overviewRow(theme, key).Children(func() {
+		overviewLabel(theme, label)
+		ui.Spans(ranges).Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Selectable()
 	})
 }
 
-func optionalRow(c *ui.Context, theme nui.Theme, key, label, value string) {
+func optionalRow(theme nui.Theme, key, label, value string) {
 	if value != "" {
-		detailRow(c, theme, key, label, value)
+		detailRow(theme, key, label, value)
 	}
 }
 
 // listRow shows values one per line, as 1.0.5 listed supported TLS values.
-func listRow(c *ui.Context, theme nui.Theme, key, label string, values []string) {
+func listRow(theme nui.Theme, key, label string, values []string) {
 	if len(values) == 0 {
 		return
 	}
-	overviewRow(c, theme, key).AlignItems(ui.Start).Children(func() {
-		overviewLabel(c, theme, label)
-		ui.Column(c.Key("values")).Grow(1).Basis(0).MinWidth(0).Gap(3).Children(func() {
+	overviewRow(theme, key).Style(s.Align(s.Start)).Children(func() {
+		overviewLabel(theme, label)
+		ui.Column().Key("values").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
 			for index, value := range values {
 				// These flex along the vertical axis: keep the text's natural
 				// height, including wrapped lines, instead of a zero basis.
-				ui.Text(c.Key(index), value).FillWidth().Shrink(0).FontSize(desktoptheme.TextSize(c, 14)).TextColor(theme.Text).Selectable().LineHeight(1.45)
+				ui.Text(value).Key(index).Style(s.Width(s.Fill), s.NoShrink(true), desktoptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Text }), s.LineHeight(1.45)).Selectable()
 			}
 		})
 	})
 }
 
-func timeRow(c *ui.Context, theme nui.Theme, key, label string, value time.Time) {
+func timeRow(theme nui.Theme, key, label string, value time.Time) {
 	if !value.IsZero() {
-		detailRow(c, theme, key, label, logic.FormatTimeLocal(value))
+		detailRow(theme, key, label, logic.FormatTimeLocal(value))
 	}
 }
 
-func section(c *ui.Context, theme nui.Theme, key, title string, open *bool, body func()) {
-	ui.Column(c.Key(key)).FillWidth().Margin(4, 0, 0, 0).Children(func() {
-		header := ui.ButtonBase(c.Key("header")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).PaddingX(8).PaddingY(7).Radius(6).Label(title)
-		color := theme.Toned
-		switch {
-		case *open:
-			color = theme.Primary
-			header.Background(theme.Primary.Alpha(0.14)).Border(1, theme.Primary.Alpha(0.22))
-		case header.Hovered() || header.FocusVisible():
-			color = theme.Text
-			header.Background(theme.Primary.Alpha(0.12)).Border(1, ui.Transparent)
-		default:
-			header.Border(1, ui.Transparent)
-		}
-		header.OnClick(func() { *open = !*open })
-		header.Children(func() {
-			ui.Text(c, title).SingleLine().Shrink(1).MinWidth(0).FontSize(desktoptheme.TextSize(c, 14)).FontWeight(600).TextColor(color)
-			icon := lucide.ChevronRight()
-			if *open {
-				icon = lucide.ChevronDown()
+func section(theme nui.Theme, key, title string, open *bool, body func()) {
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Margin(4, 0, 0, 0)).Children(func() {
+		header := ui.ButtonBase().Key("header").Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12), s.Padding(7, 8, 7, 8), s.Radius(6)).Label(title)
+		expanded := ui.NewSignal(*open)
+		header.Style(s.BorderWidth(1), theme.Style(func(t nui.Tokens) s.Attr {
+			if expanded.Get() {
+				return s.Of(s.Background(t.Primary.Alpha(.14)), s.BorderColor(t.Primary.Alpha(.22)), s.TextColor(t.Primary))
 			}
-			ui.Icon(c, icon).Size(15, 15).TextColor(color)
+			highlight := s.Of(s.TextColor(t.Text), s.Background(t.Primary.Alpha(.12)))
+			return s.Of(s.TextColor(t.Toned), s.BorderColor(s.Transparent), s.Hover(highlight), s.FocusVisible(highlight))
+		})).Expanded(expanded).OnClick(func() { *open = !*open; expanded.Set(*open) })
+		header.Children(func() {
+			ui.Text(title).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), desktoptheme.FontSize(14), s.FontWeight(600))
+			ui.Icon(func() *ui.SVG {
+				if expanded.Get() {
+					return lucide.ChevronDown()
+				}
+				return lucide.ChevronRight()
+			}).Style(s.Width(15), s.Height(15))
 		})
-		if *open {
-			ui.Column(c.Key("body")).FillWidth().Gap(2).Children(body)
-		}
+		ui.Show(expanded, func() { ui.Column().Key("body").Style(s.Width(s.Fill), s.Gap(2)).Children(func() { ui.Dynamic(body) }) })
 	})
 }
 
-func (p *Panel) overviewPane(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
-	ui.Column(c).Fill().MinHeight(0).Children(func() {
-		widgets.PaneTitle(c, theme, locales.DetailOverview(), nil)
-		widgets.PaneContent(c, func() {
-			ui.Scroll(c).Fill().Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					p.basicRows(c, theme, entry)
-					p.processSection(c, theme, entry)
-					p.tlsSection(c, theme, entry)
-					p.certificateSection(c, theme, entry)
-					p.metricsSections(c, theme, entry)
+func (p *Panel) overviewPane(theme nui.Theme, entry *logic.TrafficEntry) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		widgets.PaneTitle(theme, locales.DetailOverview(), nil)
+		widgets.PaneContent(func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					p.basicRows(theme, entry)
+					p.processSection(theme, entry)
+					p.tlsSection(theme, entry)
+					p.certificateSection(theme, entry)
+					p.metricsSections(theme, entry)
 				})
 			})
 		})
@@ -159,33 +158,33 @@ func proto(message *proxyservice.HTTPMessage) string {
 	return message.Proto
 }
 
-func (p *Panel) basicRows(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
-	overviewRow(c, theme, "method").Children(func() {
-		overviewLabel(c, theme, locales.DetailMethod())
+func (p *Panel) basicRows(theme nui.Theme, entry *logic.TrafficEntry) {
+	overviewRow(theme, "method").Children(func() {
+		overviewLabel(theme, locales.DetailMethod())
 		color := desktoptheme.MethodColor(entry.Method)
-		ui.Box(c).MinHeight(20).PaddingX(8).Radius(6).Center().Background(color.Alpha(0.13).Over(theme.Background)).Children(func() {
-			ui.Text(c, entry.Method).SingleLine().FontSize(desktoptheme.TextSize(c, 14)).Bold().TextColor(color)
+		ui.Box().Style(s.MinHeight(20), s.Padding(0, 8, 0, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Background(func() s.Color { return color.Alpha(0.13).Over(theme.Get().Background) })).Children(func() {
+			ui.Text(entry.Method).Style(s.SingleLine(true), desktoptheme.FontSize(14), s.FontWeight(s.Bold), s.TextColor(color))
 		})
 	})
-	urlRow(c, theme, "url", locales.DetailUrl(), entry.URL)
-	detailRow(c, theme, "path", locales.DetailPath(), entry.Path)
+	urlRow(theme, "url", locales.DetailUrl(), entry.URL)
+	detailRow(theme, "path", locales.DetailPath(), entry.Path)
 	status := "-"
 	if entry.StatusCode != 0 {
 		status = strconv.Itoa(entry.StatusCode)
 	}
-	detailRow(c, theme, "status", locales.DetailStatusCode(), status)
-	detailRow(c, theme, "proto-req", locales.DetailProtocol()+" (Req)", proto(entry.Request))
-	detailRow(c, theme, "proto-res", locales.DetailProtocol()+" (Res)", proto(entry.Response))
-	detailRow(c, theme, "server", locales.DetailServerAddress(), entry.Host)
+	detailRow(theme, "status", locales.DetailStatusCode(), status)
+	detailRow(theme, "proto-req", locales.DetailProtocol()+" (Req)", proto(entry.Request))
+	detailRow(theme, "proto-res", locales.DetailProtocol()+" (Res)", proto(entry.Response))
+	detailRow(theme, "server", locales.DetailServerAddress(), entry.Host)
 	if metadata := entry.Metadata; metadata != nil {
-		optionalRow(c, theme, "local-src", locales.DetailLocalSourceAddress(), metadata.LocalSourceAddr)
-		optionalRow(c, theme, "local-dst", locales.DetailLocalDestinationAddress(), metadata.LocalDestinationAddr)
-		optionalRow(c, theme, "remote-src", locales.DetailRemoteSourceAddress(), metadata.RemoteSourceAddr)
-		optionalRow(c, theme, "remote-dst", locales.DetailRemoteDestinationAddress(), metadata.RemoteDestinationAddr)
-		timeRow(c, theme, "local-time", locales.DetailLocalConnectionTime(), metadata.LocalConnectionEstablishedAt)
-		timeRow(c, theme, "remote-time", locales.DetailRemoteConnectionTime(), metadata.RemoteConnectionEstablishedAt)
-		timeRow(c, theme, "request-time", locales.DetailRequestTime(), metadata.RequestProcessedAt)
-		timeRow(c, theme, "tls-time", locales.DetailSslHandshake(), metadata.SSLHandshakeCompletedAt)
+		optionalRow(theme, "local-src", locales.DetailLocalSourceAddress(), metadata.LocalSourceAddr)
+		optionalRow(theme, "local-dst", locales.DetailLocalDestinationAddress(), metadata.LocalDestinationAddr)
+		optionalRow(theme, "remote-src", locales.DetailRemoteSourceAddress(), metadata.RemoteSourceAddr)
+		optionalRow(theme, "remote-dst", locales.DetailRemoteDestinationAddress(), metadata.RemoteDestinationAddr)
+		timeRow(theme, "local-time", locales.DetailLocalConnectionTime(), metadata.LocalConnectionEstablishedAt)
+		timeRow(theme, "remote-time", locales.DetailRemoteConnectionTime(), metadata.RemoteConnectionEstablishedAt)
+		timeRow(theme, "request-time", locales.DetailRequestTime(), metadata.RequestProcessedAt)
+		timeRow(theme, "tls-time", locales.DetailSslHandshake(), metadata.SSLHandshakeCompletedAt)
 	}
 }
 
@@ -242,103 +241,103 @@ func orDash(value string) string {
 	return value
 }
 
-func (p *Panel) processSection(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
+func (p *Panel) processSection(theme nui.Theme, entry *logic.TrafficEntry) {
 	if entry.Metadata == nil || entry.Metadata.Process == nil {
 		return
 	}
 	process := entry.Metadata.Process
-	section(c, theme, "process", locales.DetailProcess(), &p.overview.process, func() {
-		overviewRow(c, theme, "app").AlignItems(ui.Center).Children(func() {
-			overviewLabel(c, theme, locales.DetailProcessApplicationName())
+	section(theme, "process", locales.DetailProcess(), &p.overview.process, func() {
+		overviewRow(theme, "app").Style(s.Align(s.Center)).Children(func() {
+			overviewLabel(theme, locales.DetailProcessApplicationName())
 			if process.Status == proxyservice.ProcessStatusResolved && p.deps.Icons != nil {
-				widgets.ProcessIcon(c, p.deps.Icons, process.IconKey, 24, theme.Muted).Shrink(0)
+				widgets.ProcessIcon(p.deps.Icons, func() string { return process.IconKey }, 24, theme).Style(s.NoShrink(true))
 			}
-			overviewValue(c, theme, processDisplayName(process))
+			overviewValue(theme, processDisplayName(process))
 		})
 		if message := processStatusMessage(process); message != "" {
-			ui.Text(c.Key("status"), message).FontSize(desktoptheme.TextSize(c, 14)).TextColor(theme.Muted).Padding(4, 8, 4, 8)
+			ui.Text(message).Key("status").Style(desktoptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Padding(4, 8, 4, 8))
 		}
-		detailRow(c, theme, "name", locales.DetailProcessName(), orDash(process.ProcessName))
+		detailRow(theme, "name", locales.DetailProcessName(), orDash(process.ProcessName))
 		pid := logic.UnknownValue
 		if process.PID != 0 {
 			pid = strconv.FormatUint(uint64(process.PID), 10)
 		}
-		detailRow(c, theme, "pid", locales.DetailProcessPid(), pid)
-		optionalRow(c, theme, "app-id", locales.DetailProcessAppId(), process.AppID)
-		overviewRow(c, theme, "path").AlignItems(ui.Center).Children(func() {
-			overviewLabel(c, theme, locales.DetailProcessExecutablePath())
-			overviewValue(c, theme, orDash(process.ExecutablePath))
+		detailRow(theme, "pid", locales.DetailProcessPid(), pid)
+		optionalRow(theme, "app-id", locales.DetailProcessAppId(), process.AppID)
+		overviewRow(theme, "path").Style(s.Align(s.Center)).Children(func() {
+			overviewLabel(theme, locales.DetailProcessExecutablePath())
+			overviewValue(theme, orDash(process.ExecutablePath))
 			if process.ExecutablePath != "" {
-				iconButton(c, theme, "copy-path", lucide.Copy(), locales.DetailCopyProcessPath(), false, func() { p.copyText(process.ExecutablePath, locales.DetailProcessPathCopied()) })
+				iconButton(theme, "copy-path", lucide.Copy(), locales.DetailCopyProcessPath(), false, func() { p.copyText(process.ExecutablePath, locales.DetailProcessPathCopied()) })
 			}
 		})
 	})
 }
 
-func (p *Panel) tlsSection(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
+func (p *Panel) tlsSection(theme nui.Theme, entry *logic.TrafficEntry) {
 	if entry.Metadata == nil || entry.Metadata.TLS == nil {
 		return
 	}
 	tls := entry.Metadata.TLS
-	section(c, theme, "tls", locales.DetailTlsInfo(), &p.overview.tls, func() {
-		optionalRow(c, theme, "sni", locales.DetailTlsServerName(), tls.ServerName)
-		optionalRow(c, theme, "version", locales.DetailTlsVersion(), tls.SelectedVersion)
-		optionalRow(c, theme, "alpn", locales.DetailAlpn(), tls.SelectedALPN)
-		optionalRow(c, theme, "cipher", locales.DetailCipherSuite(), tls.SelectedCipherSuite)
-		listRow(c, theme, "supported-versions", locales.DetailSupportedTlsVersions(), tls.SupportedVersion)
-		listRow(c, theme, "supported-alpn", locales.DetailSupportedAlpns(), tls.SupportedALPN)
-		listRow(c, theme, "supported-ciphers", locales.DetailSupportedCipherSuites(), tls.SupportedCipherSuites)
+	section(theme, "tls", locales.DetailTlsInfo(), &p.overview.tls, func() {
+		optionalRow(theme, "sni", locales.DetailTlsServerName(), tls.ServerName)
+		optionalRow(theme, "version", locales.DetailTlsVersion(), tls.SelectedVersion)
+		optionalRow(theme, "alpn", locales.DetailAlpn(), tls.SelectedALPN)
+		optionalRow(theme, "cipher", locales.DetailCipherSuite(), tls.SelectedCipherSuite)
+		listRow(theme, "supported-versions", locales.DetailSupportedTlsVersions(), tls.SupportedVersion)
+		listRow(theme, "supported-alpn", locales.DetailSupportedAlpns(), tls.SupportedALPN)
+		listRow(theme, "supported-ciphers", locales.DetailSupportedCipherSuites(), tls.SupportedCipherSuites)
 	})
 }
 
-func pkixRows(c *ui.Context, theme nui.Theme, prefix string, name *proxyservice.PkixName, labels pkixLabels) {
+func pkixRows(theme nui.Theme, prefix string, name *proxyservice.PkixName, labels pkixLabels) {
 	if name == nil {
 		return
 	}
-	optionalRow(c, theme, prefix+"cn", labels.common, name.CommonName)
-	optionalRow(c, theme, prefix+"org", labels.org, strings.Join(name.Organization, ", "))
-	optionalRow(c, theme, prefix+"ou", labels.unit, strings.Join(name.OrganizationalUnit, ", "))
-	optionalRow(c, theme, prefix+"country", labels.country, strings.Join(name.Country, ", "))
-	optionalRow(c, theme, prefix+"locality", labels.locality, strings.Join(name.Locality, ", "))
-	optionalRow(c, theme, prefix+"province", labels.province, strings.Join(name.Province, ", "))
-	optionalRow(c, theme, prefix+"street", labels.street, strings.Join(name.StreetAddress, ", "))
-	optionalRow(c, theme, prefix+"postal", labels.postal, strings.Join(name.PostalCode, ", "))
-	optionalRow(c, theme, prefix+"serial", labels.serial, name.SerialNumber)
+	optionalRow(theme, prefix+"cn", labels.common, name.CommonName)
+	optionalRow(theme, prefix+"org", labels.org, strings.Join(name.Organization, ", "))
+	optionalRow(theme, prefix+"ou", labels.unit, strings.Join(name.OrganizationalUnit, ", "))
+	optionalRow(theme, prefix+"country", labels.country, strings.Join(name.Country, ", "))
+	optionalRow(theme, prefix+"locality", labels.locality, strings.Join(name.Locality, ", "))
+	optionalRow(theme, prefix+"province", labels.province, strings.Join(name.Province, ", "))
+	optionalRow(theme, prefix+"street", labels.street, strings.Join(name.StreetAddress, ", "))
+	optionalRow(theme, prefix+"postal", labels.postal, strings.Join(name.PostalCode, ", "))
+	optionalRow(theme, prefix+"serial", labels.serial, name.SerialNumber)
 }
 
 type pkixLabels struct {
 	common, org, unit, country, locality, province, street, postal, serial string
 }
 
-func (p *Panel) certificateSection(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
+func (p *Panel) certificateSection(theme nui.Theme, entry *logic.TrafficEntry) {
 	if entry.Metadata == nil || entry.Metadata.Certificate == nil {
 		return
 	}
 	cert := entry.Metadata.Certificate
-	section(c, theme, "cert", locales.DetailCertInfo(), &p.overview.cert, func() {
+	section(theme, "cert", locales.DetailCertInfo(), &p.overview.cert, func() {
 		if cert.Version != 0 {
-			detailRow(c, theme, "version", locales.DetailCertVersion(), strconv.Itoa(cert.Version))
+			detailRow(theme, "version", locales.DetailCertVersion(), strconv.Itoa(cert.Version))
 		}
 		if cert.NotBeforeMicros != 0 {
-			detailRow(c, theme, "before", locales.DetailCertNotBefore(), logic.FormatUnixMicrosLocal(cert.NotBeforeMicros))
+			detailRow(theme, "before", locales.DetailCertNotBefore(), logic.FormatUnixMicrosLocal(cert.NotBeforeMicros))
 		}
 		if cert.NotAfterMicros != 0 {
-			detailRow(c, theme, "after", locales.DetailCertNotAfter(), logic.FormatUnixMicrosLocal(cert.NotAfterMicros))
+			detailRow(theme, "after", locales.DetailCertNotAfter(), logic.FormatUnixMicrosLocal(cert.NotAfterMicros))
 		}
-		pkixRows(c, theme, "subject-", cert.Subject, pkixLabels{
+		pkixRows(theme, "subject-", cert.Subject, pkixLabels{
 			locales.DetailCertSubject(), locales.DetailCertSubjectOrg(), locales.DetailCertSubjectOu(), locales.DetailCertSubjectCountry(),
 			locales.DetailCertSubjectLocality(), locales.DetailCertSubjectProvince(), locales.DetailCertSubjectStreet(), locales.DetailCertSubjectPostal(), locales.DetailCertSubjectSerial(),
 		})
-		pkixRows(c, theme, "issuer-", cert.Issuer, pkixLabels{
+		pkixRows(theme, "issuer-", cert.Issuer, pkixLabels{
 			locales.DetailCertIssuer(), locales.DetailCertIssuerOrg(), locales.DetailCertIssuerOu(), locales.DetailCertIssuerCountry(),
 			locales.DetailCertIssuerLocality(), locales.DetailCertIssuerProvince(), locales.DetailCertIssuerStreet(), locales.DetailCertIssuerPostal(), locales.DetailCertIssuerSerial(),
 		})
-		optionalRow(c, theme, "dns", locales.DetailCertDns(), strings.Join(cert.DNSNames, ", "))
-		optionalRow(c, theme, "ips", locales.DetailCertIps(), strings.Join(cert.IPAddresses, ", "))
-		optionalRow(c, theme, "serial", locales.DetailCertSerialNumber(), cert.SerialNumber)
-		optionalRow(c, theme, "algorithm", locales.DetailCertSignatureAlgorithm(), cert.SignatureAlgorithm)
-		optionalRow(c, theme, "sha1", locales.DetailCertSha1Fingerprint(), cert.Sha1Fingerprint)
-		optionalRow(c, theme, "sha256", locales.DetailCertSha256Fingerprint(), cert.Sha256Fingerprint)
+		optionalRow(theme, "dns", locales.DetailCertDns(), strings.Join(cert.DNSNames, ", "))
+		optionalRow(theme, "ips", locales.DetailCertIps(), strings.Join(cert.IPAddresses, ", "))
+		optionalRow(theme, "serial", locales.DetailCertSerialNumber(), cert.SerialNumber)
+		optionalRow(theme, "algorithm", locales.DetailCertSignatureAlgorithm(), cert.SignatureAlgorithm)
+		optionalRow(theme, "sha1", locales.DetailCertSha1Fingerprint(), cert.Sha1Fingerprint)
+		optionalRow(theme, "sha256", locales.DetailCertSha256Fingerprint(), cert.Sha256Fingerprint)
 	})
 }
 
@@ -353,7 +352,7 @@ func hasMetrics(message *proxyservice.HTTPMessage) bool {
 	return message != nil && message.Metrics != nil
 }
 
-func stateBadge(c *ui.Context, theme nui.Theme, metrics *proxyservice.HTTPMessageMetrics) {
+func stateBadge(theme nui.Theme, metrics *proxyservice.HTTPMessageMetrics) {
 	label, color := "", nui.Neutral
 	switch metrics.State {
 	case proxyservice.HTTPMessageStatePending:
@@ -364,15 +363,15 @@ func stateBadge(c *ui.Context, theme nui.Theme, metrics *proxyservice.HTTPMessag
 		label, color = locales.DetailMetricStateCanceled(), nui.Neutral
 	}
 	if label != "" {
-		nui.Badge(c, theme, label, nui.BadgeOptions{Color: color, Variant: nui.Subtle, Size: nui.SM})
+		nui.Badge(theme, label, nui.BadgeOptions{Color: color, Variant: nui.Subtle, Size: nui.SM})
 	}
 }
 
-func metricRow(c *ui.Context, theme nui.Theme, key, label, value string, badge func()) {
-	overviewRow(c, theme, key).AlignItems(ui.Center).Children(func() {
-		overviewLabel(c, theme, label)
+func metricRow(theme nui.Theme, key, label, value string, badge func()) {
+	overviewRow(theme, key).Style(s.Align(s.Center)).Children(func() {
+		overviewLabel(theme, label)
 		if value != logic.UnknownValue || badge == nil {
-			ui.Text(c, value).FontSize(desktoptheme.TextSize(c, 14)).TextColor(theme.Text).Selectable()
+			ui.Text(value).Style(desktoptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Text })).Selectable()
 		}
 		if badge != nil {
 			badge()
@@ -380,12 +379,12 @@ func metricRow(c *ui.Context, theme nui.Theme, key, label, value string, badge f
 	})
 }
 
-func (p *Panel) metricsSections(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
+func (p *Panel) metricsSections(theme nui.Theme, entry *logic.TrafficEntry) {
 	if !hasMetrics(entry.Request) && !hasMetrics(entry.Response) {
 		if entry.Type != "tcp" {
-			ui.Row(c.Key("no-metrics")).FillWidth().Gap(8).Padding(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, lucide.Info()).Size(14, 14).TextColor(theme.Muted)
-				ui.Text(c, locales.DetailLegacyMetricsUnavailable()).FontSize(desktoptheme.TextSize(c, 14)).TextColor(theme.Muted)
+			ui.Row().Key("no-metrics").Style(s.Width(s.Fill), s.Gap(8), s.Padding(8), s.Align(s.Center)).Children(func() {
+				ui.Icon(lucide.Info()).Style(s.Width(14), s.Height(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
+				ui.Text(locales.DetailLegacyMetricsUnavailable).Style(desktoptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
 			})
 		}
 		return
@@ -395,23 +394,23 @@ func (p *Panel) metricsSections(c *ui.Context, theme nui.Theme, entry *logic.Tra
 	if entry.Metadata != nil && entry.Metadata.ConnectionTimings != nil {
 		timings = *entry.Metadata.ConnectionTimings
 	}
-	section(c, theme, "timing", locales.DetailTiming(), &p.overview.timing, func() {
-		metricRow(c, theme, "dns", locales.DetailUpstreamDns(), logic.FormatDurationMicros(timings.DNSStartedAtMicros, timings.DNSEndedAtMicros), nil)
-		metricRow(c, theme, "connect", locales.DetailUpstreamConnect(), logic.FormatDurationMicros(timings.ConnectStartedAtMicros, timings.ConnectEndedAtMicros), nil)
-		metricRow(c, theme, "tls", locales.DetailUpstreamTls(), logic.FormatDurationMicros(timings.TLSStartedAtMicros, timings.TLSEndedAtMicros), nil)
-		metricRow(c, theme, "req-start", locales.DetailRequestStart(), logic.FormatUnixMicrosLocal(request.StartedAtMicros), nil)
-		metricRow(c, theme, "req-end", locales.DetailRequestEnd(), logic.FormatUnixMicrosLocal(request.EndedAtMicros), nil)
-		metricRow(c, theme, "req-duration", locales.DetailRequestDuration(), logic.FormatDurationMicros(request.StartedAtMicros, request.EndedAtMicros), func() { stateBadge(c, theme, request) })
-		metricRow(c, theme, "res-start", locales.DetailResponseStart(), logic.FormatUnixMicrosLocal(response.StartedAtMicros), nil)
-		metricRow(c, theme, "res-end", locales.DetailResponseEnd(), logic.FormatUnixMicrosLocal(response.EndedAtMicros), nil)
-		metricRow(c, theme, "res-duration", locales.DetailResponseDuration(), logic.FormatDurationMicros(response.StartedAtMicros, response.EndedAtMicros), func() { stateBadge(c, theme, response) })
-		metricRow(c, theme, "total", locales.DetailTotalDuration(), logic.FormatDurationMicros(request.StartedAtMicros, response.EndedAtMicros), nil)
+	section(theme, "timing", locales.DetailTiming(), &p.overview.timing, func() {
+		metricRow(theme, "dns", locales.DetailUpstreamDns(), logic.FormatDurationMicros(timings.DNSStartedAtMicros, timings.DNSEndedAtMicros), nil)
+		metricRow(theme, "connect", locales.DetailUpstreamConnect(), logic.FormatDurationMicros(timings.ConnectStartedAtMicros, timings.ConnectEndedAtMicros), nil)
+		metricRow(theme, "tls", locales.DetailUpstreamTls(), logic.FormatDurationMicros(timings.TLSStartedAtMicros, timings.TLSEndedAtMicros), nil)
+		metricRow(theme, "req-start", locales.DetailRequestStart(), logic.FormatUnixMicrosLocal(request.StartedAtMicros), nil)
+		metricRow(theme, "req-end", locales.DetailRequestEnd(), logic.FormatUnixMicrosLocal(request.EndedAtMicros), nil)
+		metricRow(theme, "req-duration", locales.DetailRequestDuration(), logic.FormatDurationMicros(request.StartedAtMicros, request.EndedAtMicros), func() { stateBadge(theme, request) })
+		metricRow(theme, "res-start", locales.DetailResponseStart(), logic.FormatUnixMicrosLocal(response.StartedAtMicros), nil)
+		metricRow(theme, "res-end", locales.DetailResponseEnd(), logic.FormatUnixMicrosLocal(response.EndedAtMicros), nil)
+		metricRow(theme, "res-duration", locales.DetailResponseDuration(), logic.FormatDurationMicros(response.StartedAtMicros, response.EndedAtMicros), func() { stateBadge(theme, response) })
+		metricRow(theme, "total", locales.DetailTotalDuration(), logic.FormatDurationMicros(request.StartedAtMicros, response.EndedAtMicros), nil)
 	})
 	requestSize := logic.SummarizeHTTPMessageSize(request.HeaderSize, request.BodySize, entry.Request != nil && entry.Request.HeadersTruncated)
 	responseSize := logic.SummarizeHTTPMessageSize(response.HeaderSize, response.BodySize, entry.Response != nil && entry.Response.HeadersTruncated)
-	section(c, theme, "size", locales.DetailMessageSize(), &p.overview.size, func() {
+	section(theme, "size", locales.DetailMessageSize(), &p.overview.size, func() {
 		size := func(key, label string, value int64) {
-			metricRow(c, theme, key, label, logic.FormatFileSize(value), nil)
+			metricRow(theme, key, label, logic.FormatFileSize(value), nil)
 		}
 		size("req-total", locales.DetailRequestSize(), requestSize.Total)
 		size("req-header", locales.DetailRequestHeaderSize(), requestSize.Header)

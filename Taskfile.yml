@@ -3,6 +3,17 @@ version: "3"
 # Ordinary compilation uses Go bindings to platform APIs on every desktop OS.
 env:
   CGO_ENABLED: '0'
+  # Task gives an exported GOFLAGS precedence over its own env. Apply the
+  # merged flags on the Go commands so existing flags and tags survive.
+  FLOWLENS_GOFLAGS:
+    sh: |
+      command -v go >/dev/null || exit 0
+      flags=$(go env GOFLAGS)
+      case " $flags " in
+        *[=,]mygo_nowebview[,\ ]*) printf '%s' "$flags" ;;
+        *" -tags="*|*" --tags="*) printf '%s' "${flags//-tags=/-tags=mygo_nowebview,}" ;;
+        *) printf '%s' "${flags:+$flags }-tags=mygo_nowebview" ;;
+      esac
   # MyGo supplies its own -ldflags, so GOFLAGS cannot set this build metadata.
   # The Go linker ignores -macos for non-Darwin executables.
   MYGO_LDFLAGS: '-macos=13.0 {{.MYGO_LDFLAGS}}'
@@ -16,7 +27,7 @@ tasks:
   dev:
     desc: Runs the application with live reload
     cmds:
-      - go tool mygo dev
+      - GOFLAGS="$FLOWLENS_GOFLAGS" go tool mygo dev
 
   run:
     desc: Builds with MyGo and runs the application once
@@ -24,13 +35,14 @@ tasks:
       RUN_DIR: .mygo/run
       EXECUTABLE: '{{if eq OS "darwin"}}FlowLens.app/Contents/MacOS/FlowLens{{else if eq OS "windows"}}FlowLens.exe{{else}}flowlens{{end}}'
     cmds:
-      - go tool mygo build -o "{{.RUN_DIR}}" -skip-installer -skip-dmg
+      - GOFLAGS="$FLOWLENS_GOFLAGS" go tool mygo build -o "{{.RUN_DIR}}" -skip-installer -skip-dmg
       - '"./{{.RUN_DIR}}/{{OS}}-{{ARCH}}/{{.EXECUTABLE}}"'
 
   package:
     desc: Packages a production build for the current platform
     cmds:
-      - go tool mygo build {{.CLI_ARGS}}
+      - GOFLAGS="$FLOWLENS_GOFLAGS" go tool mygo build {{.CLI_ARGS}}
+      - go run ./internal/cmd/package {{.CLI_ARGS}}
 
   icons:generate:
     desc: Exports application and tray icons from their SVG sources
@@ -40,7 +52,7 @@ tasks:
   test:
     desc: Runs all Go tests
     cmds:
-      - go test ./...
+      - GOFLAGS="$FLOWLENS_GOFLAGS" go test ./...
 
   test:race:
     desc: Runs Go tests with the race detector, by default on the concurrency-heavy packages
@@ -49,7 +61,7 @@ tasks:
     vars:
       PACKAGES: '{{.CLI_ARGS | default "./internal/desktop/... ./internal/pkg/process_attribution ./internal/services/proxy_service"}}'
     cmds:
-      - go test -race {{.PACKAGES}}
+      - GOFLAGS="$FLOWLENS_GOFLAGS" go test -race {{.PACKAGES}}
 
   fmt:check:
     desc: Fails if any Go file needs formatting
@@ -60,37 +72,37 @@ tasks:
     desc: Checks Go code with golangci-lint
     cmds:
       - golangci-lint config verify
-      - golangci-lint run ./...
+      - GOFLAGS="$FLOWLENS_GOFLAGS" golangci-lint run ./...
 
   lint:go:fix:
     desc: Applies safe Go lint and formatting fixes
     cmds:
-      - golangci-lint run --fix ./...
+      - GOFLAGS="$FLOWLENS_GOFLAGS" golangci-lint run --fix ./...
 
   modernize:
     desc: Analyzes Go code for modernization opportunities
     cmds:
-      - go fix -diff ./...
+      - GOFLAGS="$FLOWLENS_GOFLAGS" go fix -diff ./...
 
   modernize:fix:
     desc: Applies Go modernization fixes
     cmds:
-      - go fix ./...
+      - GOFLAGS="$FLOWLENS_GOFLAGS" go fix ./...
 
   vet:ui:
     desc: Checks native UI lifecycle rules
     cmds:
-      - go tool mygo vet .
+      - GOFLAGS="$FLOWLENS_GOFLAGS" go tool mygo vet .
 
   i18n:generate:
     desc: Generates the typed message package from the catalogs
     cmds:
-      - go tool mygo generate
+      - GOFLAGS="$FLOWLENS_GOFLAGS" go tool mygo generate
 
   i18n:check:
     desc: Checks the message catalogs
     cmds:
-      - go tool mygo i18n check
+      - GOFLAGS="$FLOWLENS_GOFLAGS" go tool mygo i18n check
 
   verify:
     desc: Runs formatting, lint, UI lifecycle, catalog, and test checks

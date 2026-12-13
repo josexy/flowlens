@@ -1,6 +1,7 @@
 package inspect
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
@@ -24,7 +25,7 @@ const (
 type partDetail struct {
 	deps Dependencies
 
-	open bool
+	open *ui.Signal[bool]
 	part logic.MultipartPart
 	// value is the part's bytes, a substring of the body.
 	value    string
@@ -36,19 +37,18 @@ type partDetail struct {
 	opening uint64
 
 	image  imagePreview
-	menu   widgets.PointMenu
+	choice *ui.Signal[string]
 	hex    *HexView
-	saving bool
+	saving *ui.Signal[bool]
 
 	// text shows a text file; textReady tells that it holds one.
 	text      *widgets.CodeView
 	textReady bool
 	wrap      widgets.DetailWrap
-	clipboard *string
 }
 
 func newPartDetail(deps Dependencies) *partDetail {
-	d := &partDetail{deps: deps, tab: partTabHex, text: widgets.NewCodeView("plaintext", true)}
+	d := &partDetail{deps: deps, tab: partTabHex, open: ui.NewSignal(false), choice: ui.NewSignal(partTabHex), saving: ui.NewSignal(false), text: widgets.NewCodeView("plaintext", true)}
 	d.hex = d.newHex()
 	return d
 }
@@ -56,7 +56,7 @@ func newPartDetail(deps Dependencies) *partDetail {
 func (d *partDetail) newHex() *HexView {
 	hex := NewHexView(d.deps)
 	hex.SelectionFilename = "multipart-selection.bin"
-	hex.Exporting = &d.saving
+	hex.Exporting = d.saving
 	return hex
 }
 
@@ -77,7 +77,8 @@ func (d *partDetail) show(part logic.MultipartPart, body string) {
 		d.tab = partTabHex
 	}
 	d.opening++
-	d.open = true
+	d.choice.Set(d.tab)
+	d.open.Set(true)
 }
 
 // cancel abandons the image decoding.
@@ -92,10 +93,12 @@ func (d *partDetail) cancel() {
 // busy flag.
 func (d *partDetail) release() {
 	d.cancel()
-	d.open = false
+	if d.open.Peek() {
+		d.open.Set(false)
+	}
 	d.part, d.value, d.kind, d.partType = logic.MultipartPart{}, "", "", ""
 	d.image.reset()
-	d.menu.State.Open = false
+
 	if d.hex.source != nil {
 		d.hex = d.newHex()
 	}
@@ -108,44 +111,46 @@ func (d *partDetail) imageSource() imageSource {
 	return imageSource{
 		identity: d.opening, body: d.value, contentType: d.partType,
 		svg:  logic.ClassifyBody(d.partType, d.part.Binary) == logic.BodySVG,
-		menu: &d.menu, save: d.save, saving: d.saving,
+		save: d.save, saving: d.saving.Get,
 	}
 }
 
 func (d *partDetail) save() {
-	if d.saving || d.value == "" {
+	if d.saving.Peek() || d.value == "" {
 		return
 	}
-	saveToFile(d.deps, &d.saving, logic.MultipartPartFilename(d.part), proxyservice.SaveBodyToFileRequest{Body: d.value, ContentType: d.partType})
+	saveToFile(d.deps, d.saving, logic.MultipartPartFilename(d.part), proxyservice.SaveBodyToFileRequest{Body: d.value, ContentType: d.partType})
 }
 
-// build shows the detail while it is open. Call it on every build of its
-// owner, so that closing it releases the part.
-func (d *partDetail) build(c *ui.Context, theme nui.Theme) {
-	if d.clipboard != nil {
-		c.WriteClipboard(*d.clipboard)
-		d.clipboard = nil
-	}
-	widgets.DetailDialog(c.Key("part-detail"), theme, &d.open, widgets.DetailDialogOptions{
-		Title:   locales.DetailMultipartPart(),
-		Header:  d.header,
-		Actions: d.actions(),
-		Wrap:    &d.wrap,
-		Content: func(c *ui.Context, palette nui.Theme) {
-			switch {
-			case d.tab == partTabImage && d.kind == logic.MultipartImage:
-				d.image.build(c, palette, d.deps.Runtime.Jobs, d.imageSource())
-			case d.tab == partTabText && d.kind == logic.MultipartTextFile:
-				d.text.SetWordWrap(d.wrap.On())
-				d.text.BuildUnframed(c, d.deps.Settings.CodeFont())
-			default:
-				d.hex.Build(c, palette, d.opening, d.value, d.part.Binary)
-			}
-		},
+// build owns the modal and its selection until close or source replacement.
+func (d *partDetail) build(theme nui.Theme) {
+	ui.Watch(d.open.Get, func(open, wasOpen bool) {
+		if !open && wasOpen {
+			d.release()
+		}
 	})
-	if !d.open && (d.value != "" || d.image.started || d.hex.source != nil || d.textReady) {
-		d.release()
-	}
+	ui.Watch(d.choice.Get, func(choice, _ string) { d.tab = choice })
+	widgets.DetailDialog(theme, d.open, func() widgets.DetailDialogOptions {
+		d.open.Get()
+		return widgets.DetailDialogOptions{
+			Title: locales.DetailMultipartPart(), Header: func(t nui.Theme) { ui.Dynamic(func() { d.header(t) }) },
+			Actions: d.actions(), Wrap: &d.wrap,
+			Content: func(palette nui.Theme) {
+				ui.DynamicOn(d.choice.Get, func(tab string) {
+					switch {
+					case tab == partTabImage && d.kind == logic.MultipartImage:
+						d.image.build(palette, d.deps.Runtime.Jobs, d.imageSource())
+					case tab == partTabText && d.kind == logic.MultipartTextFile:
+						view := d.text
+						ui.Watch(d.wrap.On, func(on, _ bool) { view.SetWordWrap(on) })
+						view.BuildUnframed(d.deps.Settings.CodeFont)
+					default:
+						d.hex.Build(palette, d.opening, d.value, d.part.Binary)
+					}
+				})
+			},
+		}
+	})
 }
 
 // actions are Wrap and Copy for a text file, then Save, which an empty part
@@ -155,30 +160,30 @@ func (d *partDetail) actions() []widgets.DetailAction {
 	if d.kind == logic.MultipartTextFile {
 		actions = append(actions, d.wrap.Action(locales.DetailWrapBody()), widgets.DetailAction{Key: "copy", Icon: lucide.Copy(), Label: locales.DetailCopyPartText(), Run: func() {
 			text := d.value
-			d.clipboard = &text
+			ui.Current().WriteClipboard(text)
 			d.deps.Notifier.Success(locales.DetailBodyCopied())
 		}})
 	}
-	return append(actions, widgets.DetailAction{Key: "save", Icon: lucide.Download(), Label: locales.DetailSavePart(), Disabled: d.saving || d.value == "", Run: d.save})
+	return append(actions, widgets.DetailAction{Key: "save", Icon: lucide.Download(), Label: locales.DetailSavePart(), Disabled: d.saving.Get() || d.value == "", Run: d.save})
 }
 
 // header shows the part's field name, file name, type, and size, and for
 // an image part its views.
-func (d *partDetail) header(c *ui.Context, palette nui.Theme) {
-	nui.Badge(c, palette, orPlaceholder(d.part.Name, locales.DetailFormUnnamed()), nui.BadgeOptions{Color: nui.Neutral, Size: nui.LG}).Shrink(0).MaxWidth(200)
-	ui.Text(c, orPlaceholder(d.part.FileName, locales.DetailMultipartNoFileName())).SingleLine().Shrink(1).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Text)
-	nui.Badge(c, palette, orPlaceholder(d.part.ContentType, locales.DetailMultipartNoType()), nui.BadgeOptions{Color: nui.Info}).Shrink(0).MaxWidth(200)
-	ui.Text(c, logic.FormatFileSize(int64(len(d.value)))).SingleLine().Shrink(0).FontSize(apptheme.TextSize(c, 14)).FontFeatures("tnum").TextColor(palette.Muted)
-	var items []widgets.PillTab
+func (d *partDetail) header(palette nui.Theme) {
+	nui.Badge(palette, orPlaceholder(d.part.Name, locales.DetailFormUnnamed()), nui.BadgeOptions{Color: nui.Neutral, Size: nui.LG}).Style(s.NoShrink(true), s.MaxWidth(200))
+	ui.Text(orPlaceholder(d.part.FileName, locales.DetailMultipartNoFileName())).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), apptheme.FontSize(14), s.TextColor(func() s.Color { return palette.Get().Text }))
+	nui.Badge(palette, orPlaceholder(d.part.ContentType, locales.DetailMultipartNoType()), nui.BadgeOptions{Color: nui.Info}).Style(s.NoShrink(true), s.MaxWidth(200))
+	ui.Text(logic.FormatFileSize(int64(len(d.value)))).Style(s.SingleLine(true), s.NoShrink(true), apptheme.FontSize(14), s.FontFeatures("tnum"), s.TextColor(func() s.Color { return palette.Get().Muted }))
+	var items []nui.TabItem
 	switch d.kind {
 	case logic.MultipartImage:
-		items = []widgets.PillTab{{ID: partTabImage, Label: locales.DetailPreview()}, {ID: partTabHex, Label: locales.DetailHex()}}
+		items = []nui.TabItem{{ID: partTabImage, Label: locales.DetailPreview()}, {ID: partTabHex, Label: locales.DetailHex()}}
 	case logic.MultipartTextFile:
-		items = []widgets.PillTab{{ID: partTabText, Label: locales.DetailPartText()}, {ID: partTabHex, Label: locales.DetailHex()}}
+		items = []nui.TabItem{{ID: partTabText, Label: locales.DetailPartText()}, {ID: partTabHex, Label: locales.DetailHex()}}
 	}
 	if items != nil {
-		ui.Box(c).Grow(1)
-		widgets.PillTabs(c.Key("part-tabs"), palette, &d.tab, items, locales.DetailMultipartPart()).Shrink(0)
+		ui.Box().Style(s.Grow(1))
+		widgets.PillTabs(palette, d.choice, items, locales.DetailMultipartPart).Style(s.NoShrink(true))
 	}
 }
 

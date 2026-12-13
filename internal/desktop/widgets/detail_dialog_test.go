@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
@@ -12,44 +13,51 @@ import (
 )
 
 type detailProbe struct {
-	open    bool
+	open    *ui.Signal[bool]
 	wrap    DetailWrap
-	saving  bool
+	saving  *ui.Signal[bool]
 	saves   int
 	copies  int
 	dialog  ui.Rect
 	content ui.Rect
 }
 
-func detailView(p *detailProbe) func(*ui.Context) {
-	return func(c *ui.Context) {
-		theme := nui.App(c, nui.DefaultApp())
-		ui.Column(c).Fill().Children(func() {
-			ui.Button(c, "Open").OnClick(func() { p.open = true })
+func detailView(p *detailProbe) func() {
+	p.open = ui.NewSignal(false)
+	if p.saving == nil {
+		p.saving = ui.NewSignal(false)
+	}
+	return func() {
+		theme := nui.App(nui.DefaultApp())
+		ui.Button("Open").OnClick(func() { p.open.Set(true) })
+		DetailDialog(theme, p.open, func() DetailDialogOptions {
+			return DetailDialogOptions{
+				Title:  "Message detail",
+				Header: func(theme nui.Theme) { nui.Badge(theme, "#4", nui.BadgeOptions{Color: nui.Neutral}) },
+				Wrap:   &p.wrap,
+				Actions: []DetailAction{
+					p.wrap.Action("Wrap"),
+					{Key: "copy", Icon: lucide.Copy(), Label: "Copy", Run: func() { p.copies++ }},
+					{Key: "save", Icon: lucide.Download(), Label: "Save", Disabled: p.saving.Get(), Run: func() { p.saves++ }},
+				},
+				Content: func(theme nui.Theme) {
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Label("content")
+				},
+			}
 		})
-		dialog := DetailDialog(c, theme, &p.open, DetailDialogOptions{
-			Title:  "Message detail",
-			Header: func(c *ui.Context, theme nui.Theme) { nui.Badge(c, theme, "#4", nui.BadgeOptions{Color: nui.Neutral}) },
-			Wrap:   &p.wrap,
-			Actions: []DetailAction{
-				p.wrap.Action("Wrap"),
-				{Key: "copy", Icon: lucide.Copy(), Label: "Copy", Run: func() { p.copies++ }},
-				{Key: "save", Icon: lucide.Download(), Label: "Save", Disabled: p.saving, Run: func() { p.saves++ }},
-			},
-			Content: func(c *ui.Context, theme nui.Theme) {
-				p.content = ui.Box(c).Fill().Bounds()
-			},
-		})
-		if p.open {
-			p.dialog = dialog.Bounds()
-		}
 	}
 }
 
 func openDetailDialog(t *testing.T, p *detailProbe, width, height int) *ui.Tester {
 	t.Helper()
-	tester := ui.NewTester(detailView(p), width, height)
+	tester := rendertest.New(t, detailView(p), float32(width), float32(height))
 	reopenDetailDialog(t, tester)
+	info, ok := tester.AccessByRole(ui.RoleDialog, "Message detail")
+	if !ok {
+		t.Fatal("detail dialog missing")
+	}
+	p.dialog = info.Bounds
+	p.content, _ = tester.Find("content")
 	return tester
 }
 
@@ -91,9 +99,9 @@ func TestDetailDialogSize(t *testing.T) {
 func TestDetailDialogContentHasSquareCorners(t *testing.T) {
 	p := &detailProbe{}
 	tester := openDetailDialog(t, p, 1600, 1000)
-	for _, theme := range []nui.Theme{nui.Light(), nui.Dark()} {
+	for _, theme := range []nui.Tokens{nui.Light(), nui.Dark()} {
 		tester.SetDark(theme.Dark)
-		tester.Frame()
+		rendertest.SettleTheme(tester)
 		frame := tester.Image()
 		// The renderer snaps the frame to device pixels. The child is inset by the border.
 		left := int(math.Round(float64(p.content.X))) - 1
@@ -119,28 +127,28 @@ func TestDetailDialogActionsShowTooltips(t *testing.T) {
 func TestDetailDialogWrapIsPressedAndResetsOnOpen(t *testing.T) {
 	p := &detailProbe{}
 	tester := openDetailDialog(t, p, 1600, 1000)
-	if info, ok := tester.Access("Wrap"); !ok || info.Checked {
+	if info, ok := tester.AccessNamed("Wrap"); !ok || info.Checked {
 		t.Fatalf("wrap starts %+v", info)
 	}
 	if err := tester.Click("Wrap"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
-	if info, ok := tester.Access("Wrap"); !p.wrap.On() || !ok || !info.Checked {
+	if info, ok := tester.AccessNamed("Wrap"); !p.wrap.On() || !ok || !info.Checked {
 		t.Fatalf("wrap on %v, shown %+v", p.wrap.On(), info)
 	}
-	p.open = false
+	p.open.Set(false)
 	tester.Frame()
 	reopenDetailDialog(t, tester)
-	if info, ok := tester.Access("Wrap"); p.wrap.On() || !ok || info.Checked {
+	if info, ok := tester.AccessNamed("Wrap"); p.wrap.On() || !ok || info.Checked {
 		t.Fatalf("after reopening, wrap on %v, shown %+v", p.wrap.On(), info)
 	}
 }
 
 func TestDetailDialogSaveIsUnavailableWhileSaving(t *testing.T) {
-	p := &detailProbe{saving: true}
+	p := &detailProbe{saving: ui.NewSignal(true)}
 	tester := openDetailDialog(t, p, 1600, 1000)
-	if info, ok := tester.Access("Save"); !ok || !info.Disabled {
+	if info, ok := tester.AccessNamed("Save"); !ok || !info.Disabled {
 		t.Fatalf("save %+v", info)
 	}
 	_ = tester.Click("Save")
@@ -148,7 +156,7 @@ func TestDetailDialogSaveIsUnavailableWhileSaving(t *testing.T) {
 	if p.saves != 0 {
 		t.Fatal("a disabled Save ran")
 	}
-	p.saving = false
+	p.saving.Set(false)
 	tester.Frame()
 	if err := tester.Click("Save"); err != nil {
 		t.Fatal(err)

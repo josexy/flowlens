@@ -31,10 +31,10 @@ func (s *updateWindowController) open() {
 		return
 	}
 	options := mygo.WindowOptions{
-		Title: locales.UpdaterWindowTitle(), Width: updaterWindowDefaultWidth, Height: updaterWindowDefaultHeight,
+		Width: updaterWindowDefaultWidth, Height: updaterWindowDefaultHeight,
 		MinWidth: updaterWindowMinWidth, MinHeight: updaterWindowMinHeight,
 	}
-	frame := secondaryFrame(&options, s.data.Settings.UsesCustomFrame(), locales.UpdaterWindowTitle(), func() *mygo.Window { return s.window })
+	frame := secondaryFrame(&options, s.data.Settings.UsesCustomFrame(), locales.UpdaterWindowTitle, func() *mygo.Window { return s.window })
 	s.view = update.New(s.data, update.Host{
 		OpenURL: mygo.Shell.OpenExternal,
 		Close: func() {
@@ -47,9 +47,8 @@ func (s *updateWindowController) open() {
 	options.Content = ui.View(s.view.Build)
 	window := mygo.NewWindow(options)
 	s.window = window
-	s.data.Runtime.Dispatcher.Register(updaterWindowName, window)
+	registerSecondary(s.data, updaterWindowName, window, frame)
 	window.OnClosed(func() {
-		s.data.Runtime.Dispatcher.Unregister(updaterWindowName)
 		s.window, s.view = nil, nil
 	})
 	window.Show()

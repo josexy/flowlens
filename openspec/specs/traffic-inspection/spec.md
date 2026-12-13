@@ -33,7 +33,7 @@ Headers and trailers SHALL be shown in wire order, retaining duplicates, casing,
 The body viewer SHALL classify bodies as JSON, XML, HTML, JavaScript, CSS, text, image, SVG, or binary and offer the applicable Formatted, Form, Multipart, Image, Raw, SSE, and Hex views. Form SHALL be offered for URL-encoded form bodies and Multipart for multipart form-data bodies; Raw, Formatted, and Form SHALL be offered only for bodies available as text. An unavailable active mode SHALL fall back to an applicable mode, preferring Image for image bodies and Hex for ordinary binary bodies.
 
 #### Scenario: JSON body
-- **WHEN** a JSON response is viewed
+- **WHEN** the user selects Formatted for a JSON response within the formatting and highlighting limits
 - **THEN** the Formatted view shows indented JSON with syntax highlighting
 
 #### Scenario: Image body
@@ -46,8 +46,8 @@ The body viewer SHALL classify bodies as JSON, XML, HTML, JavaScript, CSS, text,
 - **THEN** a message is shown and Hex remains available; Raw remains available only when the body is available as text
 
 #### Scenario: HTML body
-- **WHEN** an HTML response is viewed
-- **THEN** its source is shown with syntax highlighting and is not executed or rendered as a page
+- **WHEN** the user views an HTML response
+- **THEN** the viewer displays the source without executing it or rendering a page, with highlighting in Formatted within the text limits
 
 #### Scenario: Ordinary binary body
 - **WHEN** a binary body without an image, form, or SSE view is opened
@@ -216,7 +216,7 @@ When a multipart body cannot be read completely, the Multipart view SHALL list t
 - **THEN** the Multipart view states that the body could not be read, and Hex and Save remain available
 
 ### Requirement: Form view limits
-Parsing a large form body SHALL NOT block the interface. While parsing, the view SHALL show the loading indicator. A Form or Multipart view SHALL list at most 10,000 rows and note when more were omitted. Text values longer than 8 KiB SHALL be shown and opened shortened with an ellipsis, with a notice that long values are shortened. Save SHALL still write the complete body.
+Forms of at least 256 KiB SHALL parse in the background. During row changes the panel SHALL use the [shared loading delay](#requirement-stable-detail-loading-transitions). Form and Multipart SHALL list up to 10,000 rows and report any omissions. Text field values over 8 KiB SHALL end in an ellipsis in both the list and the read-only editor, with a truncation notice. Save SHALL write the complete body.
 
 #### Scenario: Large upload
 - **WHEN** a 300 MB multipart request with one file part is opened in Multipart
@@ -242,7 +242,7 @@ Form SHALL offer Copy, which copies the raw body text, and Save. Multipart SHALL
 - **THEN** the saved file is byte-identical to the captured body
 
 ### Requirement: Form view lifetime
-Parsed fields and parts SHALL belong to the body they were parsed from. Replacing the body, changing the selection, or closing the details SHALL cancel parsing in progress, discard its result, close an open part detail, and release the parsed data and part payloads.
+Replacing a body, changing rows, or closing details SHALL cancel parsing, discard late results, close the part dialog, and release obsolete fields and part payloads. Previously displayed rows MAY remain disabled until the row transition ends.
 
 #### Scenario: Selecting another entry while parsing
 - **WHEN** the user selects another entry while a large multipart body is being parsed
@@ -396,8 +396,9 @@ Response cookies SHALL appear in the compact field table, with an attributes but
 At 100% an image SHALL fit inside the pane without upscaling. Ctrl+wheel SHALL zoom in steps. When the image is zoomed beyond 100%, dragging SHALL pan it with a grab cursor. A bar above the image SHALL show the scale percentage, the format, the dimensions and size, and the "Ctrl + wheel to zoom" hint. The context menu SHALL keep zoom in, zoom out, reset, and save.
 
 #### Scenario: Large image
-- **WHEN** a 4000 x 3000 image is previewed in a smaller pane
-- **THEN** it is shown whole, scaled to fit, at 100%
+- **WHEN** a 4000 × 3000 raster image opens in a smaller pane
+- **THEN** the whole image fits at 100% and the preview's longest side is at most 2,048 pixels
+- **AND** the info bar reports 4000 × 3000 and the original file size, and Save writes the original bytes
 
 #### Scenario: Zoom and pan
 - **WHEN** the user holds Ctrl and scrolls up, then drags the image
@@ -426,11 +427,11 @@ The SSE view SHALL list messages in a bordered table with a header of ID, Event 
 - **THEN** a note under the list says so
 
 ### Requirement: WebSocket message rows
-The WebSocket message list, in the detail panel and the WebSocket Client, SHALL show each message as FlowLens 1.0.5 did: a 44 px row inside a bordered box, with a direction arrow, a Send or Receive tag, and the text, or the size of a binary message. Send SHALL be amber and Receive blue, and a tag SHALL draw its text on a 12% tint of its direction's color.
+The detail panel and WebSocket Client SHALL show 44 px rows inside a bordered list. Each row SHALL show a direction arrow, a Send or Receive tag, and a text preview or binary payload size. Send SHALL be amber and Receive blue, with a 12% tint of the direction color behind the tag.
 
 #### Scenario: Received text message in the list
 - **WHEN** the stream holds a received text message
-- **THEN** its row shows a blue down arrow, a Receive tag, and the text, and no size
+- **THEN** its row shows a blue down arrow, a Receive tag, and a text preview without a size
 
 ### Requirement: SSE message detail content
 The SSE message detail SHALL show the message's sequence number and event type as badges and its effective ID, then the Data, Formatted, and Raw Event views. The Formatted view SHALL highlight JSON.
@@ -538,12 +539,34 @@ The panel SHALL show the focused entry with applicable request tabs Overview, Ra
 - **WHEN** details were hidden by double-click and the user double-clicks a traffic row again without modifiers
 - **THEN** details open and load the selected row normally
 
+### Requirement: Keyboard navigation with details open
+In live capture and history, Up and Down movement, including Shift range changes, SHALL update selection, count, scrolling and row action targets immediately. An open detail panel SHALL wait 120 ms after the last change of inspection target before loading it. A closed panel SHALL stay closed.
+
+#### Scenario: Browsing several rows
+- **WHEN** successive Up or Down movements change the target less than 120 ms apart
+- **THEN** intermediate rows start no inspection reads or live subscriptions and the panel skips their contents
+- **AND** the final row uses its latest data, with history bodies still loaded on demand
+
+#### Scenario: Previous content is visible
+- **WHEN** keyboard navigation postpones inspection
+- **THEN** the previous content and tabs are disabled without dimming, and close remains available
+- **AND** the 180 ms history retention deadline still runs from the first row change
+
+#### Scenario: Explicit interaction during the delay
+- **WHEN** the user clicks a row, presses Enter or chooses View before the delay expires
+- **THEN** the chosen row is inspected immediately and the earlier delayed change cannot replace it
+- **AND** unmodified double-click still toggles the panel
+
+#### Scenario: Invalidated target
+- **WHEN** details close, the target leaves the selection, the source changes or the table unmounts during the delay
+- **THEN** the obsolete timer cannot load that row or reopen the panel, even when a new source reuses its ID
+
 ### Requirement: Byte-exact body viewing
 The body viewer SHALL show, copy, and save a captured or historical body as its exact stored bytes. As before, a body SHALL be treated as binary when it has a binary or multipart content type, an unsupported content encoding, or invalid UTF-8: its body Raw and Formatted views are unavailable, and its Hex view and saved file hold its bytes.
 
 #### Scenario: Binary body in Hex view
-- **WHEN** the user opens the Hex view of a binary response body
-- **THEN** the bytes are shown at once, without a loading state, and match the captured payload byte for byte
+- **WHEN** the user opens Hex for a loaded binary response
+- **THEN** Hex shows the exact captured bytes immediately without a second loading step
 
 #### Scenario: Saving a binary body
 - **WHEN** the user saves a binary request or response body
@@ -558,10 +581,10 @@ The body viewer SHALL show, copy, and save a captured or historical body as its 
 - **THEN** its body Raw view is hidden, and Hex opens with the original bytes, not replacement characters
 
 ### Requirement: Live body growth
-A live SSE body in the detail panel SHALL grow by the data received, in offset order, without gaps or repeated data. A body first loaded as binary SHALL switch to text when SSE data arrives, as before.
+A live SSE body SHALL grow in offset order without gaps or repeated data while a payload pane is visible. A body first loaded as binary SHALL switch to text when SSE data arrives.
 
 #### Scenario: Streaming SSE response
-- **WHEN** an SSE response receives chunks while its entry is shown
+- **WHEN** an SSE response receives chunks while Raw or Body is visible
 - **THEN** the body and the SSE list extend with each chunk in order, and the Hex view shows the bytes received so far
 
 #### Scenario: Out-of-order delivery
@@ -611,16 +634,16 @@ Base64 SHALL appear only where the user asks for an output format that needs it.
 - **THEN** the command passes the body with `--data-raw` and contains no Base64
 
 ### Requirement: Inspection cache release
-Capture and history inspection SHALL release obsolete payloads and derived viewer caches when their selection changes, is removed, or details close. History row changes MAY retain one disabled previous view for at most the 180 ms transition window. Clearing or restarting capture SHALL also release hidden derived lists. Late results SHALL NOT restore discarded caches. Reopening details SHALL load the selected record normally and preserve viewing preferences.
+Inspection SHALL release obsolete payloads and viewer caches on replacement, removal, or close, subject to the [row transition deadline](#requirement-stable-detail-loading-transitions). Clearing or restarting capture SHALL also release hidden derived lists. Late results SHALL NOT restore discarded data. Reopening details SHALL preserve viewing preferences.
 
 #### Scenario: Clearing after inspecting a large response
 - **WHEN** the user clears or restarts a capture after inspecting a large response
 - **THEN** its body, Raw, formatted, Hex, image, SSE, and WebSocket viewer data and derived lists are released without requiring another frame of that view
 
 #### Scenario: Closing or changing details
-- **WHEN** the user closes details, selects another entry, or deletes the selected entry in capture or history
-- **THEN** caches of the previous detail are released, except for the bounded history transition; closing keeps row selection, and reopening shows the selected record
-- **AND** closing, deselecting, deleting the selected entry, or replacing the history releases any retained transition immediately, without requiring another frame
+- **WHEN** the user closes details, clears the selection, deletes the selected entry, or replaces the history
+- **THEN** any retained view is released immediately without another frame
+- **AND** closing the panel keeps the row selected so reopening shows the same record
 
 #### Scenario: Obsolete background result
 - **WHEN** an image or SSE parsing result arrives after its detail was discarded
@@ -631,7 +654,7 @@ Capture and history inspection SHALL release obsolete payloads and derived viewe
 - **THEN** obsolete derived body or dialog payload caches are released while the current body and message list remain available
 
 #### Scenario: Hidden transition expires
-- **WHEN** a history transition remains pending for 180 ms while its panel is not rendering
+- **WHEN** a live or history transition reaches its deadline while the panel is not rendering
 - **THEN** its retained record and viewer caches are released on the main thread without waiting for another panel frame
 
 ### Requirement: ICO image preview
@@ -684,10 +707,10 @@ The body viewer SHALL materialize Raw and Formatted text only when needed. Bodie
 - **THEN** Raw shows the complete current stream and subsequent chunks append without rebuilding the preceding text
 
 ### Requirement: Stable detail loading transitions
-History row changes SHALL retain at most one previous view for up to 180 ms, with content and tabs disabled without dimming and close available. Ready details SHALL replace it immediately; slow reads SHALL release it and show loading feedback in stable panes. Retained data SHALL remain separate from the selected record and its actions. Summary fields SHALL NOT be treated as complete details.
+Both tables SHALL retain at most one previous view while preparing the visible panes. History SHALL start the 180 ms deadline on the first row change. Live capture MAY retain the view during keyboard navigation and SHALL start the deadline when loading resumes. Further selections SHALL NOT extend a running deadline. The panel SHALL switch both panes together as soon as they are ready. A retained view or summary SHALL NOT supply data for the new selection's actions.
 
 #### Scenario: Fast history selection
-- **WHEN** a history detail and any body needed by its active panes finish loading before 180 ms
+- **WHEN** the visible history panes are ready before the deadline
 - **THEN** the old view is replaced in one step without an intermediate blank pane, changed tab counts, missing response chips, or spinner
 
 #### Scenario: Slow history selection
@@ -696,8 +719,8 @@ History row changes SHALL retain at most one previous view for up to 180 ms, wit
 
 #### Scenario: Waiting for a body
 - **WHEN** Raw, Body, or WebSocket requires an unfinished payload read
-- **THEN** the previous view may remain only until the transition deadline; afterwards available new metadata remains visible with loading feedback and incomplete Raw copying disabled
-- **AND** Overview and Headers do not request or wait for bodies
+- **THEN** after the deadline the panel shows available metadata and loading feedback with Raw copying disabled
+- **AND** Overview and Headers alone do not request a body
 
 #### Scenario: Changing or closing a pending selection
 - **WHEN** the user selects another record or closes details before the loading deadline
@@ -706,7 +729,7 @@ History row changes SHALL retain at most one previous view for up to 180 ms, wit
 
 #### Scenario: Retained content actions
 - **WHEN** a previous view is retained during a row change
-- **THEN** its tabs, selection/copy, save, dialogs, and other content actions are disabled for pointer and keyboard input, while close remains usable
+- **THEN** its tabs and content stay visible without dimming, pointer and keyboard actions are disabled, and close remains usable
 
 #### Scenario: Failed replacement
 - **WHEN** replacement metadata or its required body fails to load
@@ -715,3 +738,63 @@ History row changes SHALL retain at most one previous view for up to 180 ms, wit
 #### Scenario: First selection
 - **WHEN** details open without a previous displayed record
 - **THEN** the existing stable pending layout is shown, its spinner waits 180 ms, and ready content is displayed immediately
+
+#### Scenario: Live payload replacement
+- **WHEN** a user moves to another live record while Raw, Body or WebSocket is visible
+- **THEN** the previous subscription stops immediately and a fast replacement shows the complete new pane without an intermediate header-only document, blank body or empty message list
+- **AND** a slow replacement releases the old view by the original loading deadline, even after further row changes
+
+#### Scenario: Preparing a visible preview
+- **WHEN** a new body requires asynchronous image decoding, form parsing or initial SSE parsing in a visible pane
+- **THEN** the loading transition includes that work, showing the result or error directly if ready within the deadline
+- **AND** a slow operation has continuous loading feedback until ready, with no intermediate empty SSE table
+
+### Requirement: Demand-driven inspection
+Live inspection SHALL request a body only while Raw, Body, or WebSocket is visible. When demand ends, it SHALL cancel obsolete reads, detach the subscription, and release the active body. Actions SHALL use the original payloads independently of preview state.
+
+#### Scenario: Leaving a live stream
+- **WHEN** the user switches to history during a live stream
+- **THEN** hidden detail stops accumulating bytes and returning to the stream refreshes the selected snapshot
+
+#### Scenario: Live queue overflow
+- **WHEN** an update would exceed 512 queued updates or 4 MiB of queued data
+- **THEN** the desktop discards the batch and requests one fresh snapshot, with at most one live inspection read in progress
+
+#### Scenario: Missing snapshot
+- **WHEN** a live body read fails
+- **THEN** the subscription and queued updates are released and reopening the body starts a fresh read
+
+#### Scenario: Leaving an image preview
+- **WHEN** the user leaves an image preview in live capture or history
+- **THEN** the viewer releases the bitmap once any retained row transition ends
+
+#### Scenario: Opening a deferred WebSocket message
+- **WHEN** the user opens a message whose row contains only a preview or byte count
+- **THEN** the dialog reads the complete original payload, including binary messages from HBIN v1 and v2
+- **AND** cancellation prevents a late result from reopening the dialog
+
+#### Scenario: Canceled Hex export
+- **WHEN** the user cancels the save dialog
+- **THEN** the interface does not materialize a copy of the selected range
+
+### Requirement: Stable viewer geometry
+Hex SHALL use the measured pane size on the first paint and after resizing. Code views SHALL reserve at least six line-number digits. Read-only Raw text SHALL stay horizontally aligned when crossing either the document or line length limit.
+
+#### Scenario: Opening Hex
+- **WHEN** Hex opens in a traffic detail, request editor, message or attachment dialog
+- **THEN** the visible rows and columns fit the current area immediately and unchanged dimensions produce the same layout on the next frame
+
+#### Scenario: Appending events
+- **WHEN** Raw text grows from 999 to 1,000 lines or reaches 524,288 UTF-16 code units overall or 131,072 on one line
+- **THEN** unchanged visible text stays at the same horizontal position
+
+### Requirement: HTTP workspace preview reuse
+HTTP request tabs SHALL reuse completed previews across workspace tab switches. A workspace SHALL keep at most two inactive previews, each a raster with a longest side of at most 2,048 pixels or an SVG with at most 256 KiB of source. Replacing a response or closing a tab SHALL discard its preview.
+
+#### Scenario: Returning to an image
+- **WHEN** the user switches between two HTTP tabs with previously displayed images that fit the budget
+- **THEN** returning displays the current image immediately without another decoding job
+
+#### Scenario: Invalidation
+- **WHEN** an inactive tab receives a new response or closes
+- **THEN** the old preview is released without waiting for another frame of that tab

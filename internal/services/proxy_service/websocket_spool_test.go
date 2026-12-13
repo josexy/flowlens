@@ -218,8 +218,12 @@ func TestLiveUpdateCarriesSpooledWebSocketPayload(t *testing.T) {
 	if len(updates) != 1 || updates[0].TrafficID != id || updates[0].Message == nil {
 		t.Fatalf("live updates = %+v", updates)
 	}
-	if message := updates[0].Message; message.Data != string(payload) || message.spooled != nil {
-		t.Fatalf("live message has %d bytes, spooled %v", len(message.Data), message.spooled != nil)
+	message := updates[0].Message
+	if len(message.Data) > messagePreviewBytes+3 || message.Payload == nil || message.spooled != nil {
+		t.Fatalf("unbounded live message: %d bytes", len(message.Data))
+	}
+	if data, err := message.Payload.Read(t.Context()); err != nil || data != string(payload) {
+		t.Fatalf("read live message: %d bytes, %v", len(data), err)
 	}
 }
 

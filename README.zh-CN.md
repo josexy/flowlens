@@ -47,7 +47,9 @@ FlowLens 支持捕获代理流量，以及查看、编辑、重放和整理请�
 | macOS | Apple Silicon DMG 或通用（Universal）DMG |
 | Linux x64 / ARM64 | Debian 安装包（`.deb`）、RPM 安装包（`.rpm`），或 `.tar.gz` 压缩包配合 `install.sh` |
 
-Linux 安装包使用 GTK 3 渲染原生界面，无需依赖 WebKitGTK。
+**从本分支构建的 Linux 版需要 GTK 4.14 或更高版本。** 已发布的 2.0.4 版使用 GTK 3。两者均无需 WebKitGTK。
+
+旧版应用内更新可能跳过安装检查。升级前请[检查 GTK 版本](docs/technical/building.md#linux-runtime-transition)。如果无法确认已安装 GTK 4.14 或更高版本，请保留当前版本。若升级后无法启动，请退出 FlowLens，保留应用数据并重新安装[之前可用的版本](https://github.com/josexy/flowlens/releases)。
 
 请使用 `SHA256SUMS` 校验下载文件。Windows 安装包未签名，macOS 安装包仅使用 ad-hoc 签名（未公证），首次启动时出现操作系统安全提示属于正常现象。
 
@@ -65,7 +67,7 @@ Linux 安装包使用 GTK 3 渲染原生界面，无需依赖 WebKitGTK。
 
 ## 从源码构建
 
-使用 [go.mod](go.mod) 指定版本或更新版本的 Go，并安装 [Task](https://taskfile.dev)。应用构建使用 `CGO_ENABLED=0`，无需 C 编译器或 Node.js。Python Hook 需要外部 Python 3 解释器。
+安装 [go.mod](go.mod) 指定版本或更高版本的 Go 和 [Task](https://taskfile.dev)。Task 会设置 `CGO_ENABLED=0` 并添加 `mygo_nowebview` 构建标签。构建应用无需 C 编译器或 Node.js。Python Hook 需要外部 Python 3 解释器。
 
 ```shell
 git clone https://github.com/josexy/flowlens.git

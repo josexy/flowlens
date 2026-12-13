@@ -3,8 +3,8 @@ package locale
 import (
 	"testing"
 
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/locales"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
@@ -23,33 +23,40 @@ func TestTagMapping(t *testing.T) {
 }
 
 func TestMessagesAndComponentsSwitchAtRuntime(t *testing.T) {
-	current := Tag("")
-	i18n.SetLocaleFunc(func() string { return current })
-	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
-
-	value := "text"
-	view := func(c *ui.Context) {
-		theme := nui.App(c, nui.DefaultApp())
-		ui.Column(c).Fill().Children(func() {
-			ui.Text(c, locales.CommonClose())
-			nui.Input(c.Key("field"), theme, &value, nui.InputOptions{Clearable: true})
+	value := ui.NewSignal("text")
+	var field *ui.TextInputElement
+	mounts := 0
+	tester := rendertest.New(t, func() {
+		mounts++
+		theme := nui.App(nui.DefaultApp())
+		ui.Column().Children(func() {
+			ui.Text(locales.CommonClose())
+			ui.Text(func() string { return locales.CommonClose() + " (2)" })
+			field = nui.Input(theme, value, nui.InputOptions{Clearable: true})
 		})
+	}, 400, 200)
+	tester.SetLocale(Tag(""))
+	tester.Key(0, ui.KeyTab)
+	tester.Key(ui.Cmd, ui.KeyA)
+	tester.Type("draft")
+	tester.Key(ui.Shift, ui.KeyLeft)
+	original := field
+	for _, tc := range []struct{ lang, close, clear string }{
+		{Chinese, "关闭", "清空"}, {English, "Close", "Clear"}, {Chinese, "关闭", "清空"},
+	} {
+		tester.SetLocale(Tag(tc.lang))
+		if !tester.HasText(tc.close) || !tester.HasText(tc.close+" (2)") {
+			t.Fatalf("messages in %s: %q", tc.lang, tester.Texts())
+		}
+		if _, found := tester.Find(tc.clear); !found {
+			t.Fatalf("component text in %s: %q", tc.lang, tester.Texts())
+		}
+		if start, end := field.TextSelection(); field != original || mounts != 1 || value.Peek() != "draft" || start != 4 || end != 5 {
+			t.Fatalf("lost selection or draft after %s: %d mounts, %q [%d,%d]", tc.lang, mounts, value.Peek(), start, end)
+		}
 	}
-	tester := ui.NewTester(view, 400, 200)
-	tester.SetLocale(current)
-	if !tester.HasText("关闭") {
-		t.Fatalf("default language: texts %q", tester.Texts())
-	}
-	if _, found := tester.Find("清空"); !found {
-		t.Fatalf("component text is not Chinese: %q", tester.Texts())
-	}
-
-	current = Tag("en")
-	tester.SetLocale(current)
-	if !tester.HasText("Close") {
-		t.Fatalf("English: texts %q", tester.Texts())
-	}
-	if _, found := tester.Find("Clear"); !found {
-		t.Fatalf("component text is not English: %q", tester.Texts())
+	tester.Key(ui.Cmd, ui.KeyZ)
+	if value.Peek() != "text" {
+		t.Fatalf("undo after switching language: %q", value.Peek())
 	}
 }

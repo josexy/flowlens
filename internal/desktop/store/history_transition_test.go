@@ -48,13 +48,40 @@ func TestHistoryTransitionRetainsOneViewUntilOriginalDeadline(t *testing.T) {
 	if target.retained != snapshot || target.DetailEntry.ID != 3 {
 		t.Fatal("rapid selection replaced the snapshot or published the wrong record")
 	}
-	clock.tick(HistoryDetailTransitionDelay - 100*time.Millisecond - time.Nanosecond)
+	clock.tick(DetailTransitionDelay - 100*time.Millisecond - time.Nanosecond)
 	if target.retained == nil || released != 0 {
 		t.Fatal("retention ended before its deadline")
 	}
 	clock.tick(time.Nanosecond)
 	if target.retained != nil || target.stopRetention != nil || released != 1 || target.DetailEntry.ID != 3 {
 		t.Fatal("deadline did not release the previous view without a panel frame")
+	}
+}
+
+func TestDeferredHistoryDetailKeepsOriginalDeadline(t *testing.T) {
+	s, backend, clock, settle := historyTransitionHarness(t)
+	target := s.Traffic
+	data := HistoryDetailData{History: s}
+	read := make(chan uint64, 3)
+	backend.entry = func(_ context.Context, _ string, id uint64) (*proxyservice.TrafficEntry, error) {
+		read <- id
+		return trafficEntry(id), nil
+	}
+	target.DeferDetail(target.Entries[1])
+	clock.tick(100 * time.Millisecond)
+	target.DeferDetail(target.Entries[2])
+	settle()
+	if data.PendingEntry().ID != 3 || data.RetainedDetail().Entry.ID != 1 || target.DetailEntry != nil || len(read) != 0 {
+		t.Fatal("keyboard navigation started a read or discarded the displayed view")
+	}
+	clock.tick(DetailTransitionDelay - 100*time.Millisecond)
+	if data.RetainedDetail() != nil || data.PendingEntry().ID != 3 {
+		t.Fatal("a later key extended retention or lost the pending selection")
+	}
+	target.Select(target.Selected)
+	settle()
+	if len(read) != 1 || <-read != 3 || data.PendingEntry() != nil || target.DetailEntry.ID != 3 || target.BodyView != nil {
+		t.Fatal("the final selection should read only its metadata")
 	}
 }
 

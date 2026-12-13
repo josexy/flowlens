@@ -130,7 +130,7 @@ export const en = {
         "The Windows installer isn't code-signed and the Mac app isn't notarized by Apple, so your system may ask you to confirm the first time you open FlowLens.",
       updates:
         'Use the update button in the status bar to check for new versions. Upgrading from 1.0.x? Install the latest version from this page once. Your data is kept.',
-      linux: 'The Linux version needs GTK 3. Installing the .deb or .rpm with your package manager adds it automatically.',
+      linux: 'FlowLens 2.0.4 for Linux uses GTK 3. Newer builds need GTK 4.14 or later. Neither requires WebKitGTK. Check your installed GTK version before updating. If your distribution cannot provide it, keep your compatible version.',
       checksums: { before: 'Want to verify your download? Compare it with the ', link: 'SHA-256 checksums', after: '.' },
     },
   },

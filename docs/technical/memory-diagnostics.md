@@ -58,28 +58,51 @@ Heap profiles can lag by two GC cycles. Use runtime counters for recovery curves
 
 ## Why Memory Stays High While Idle
 
-Little allocation can delay GC, pools and cleanups can survive additional cycles, and Go returns free pages gradually. Partly occupied spans and renderer caches may remain after payloads are released. Some UI caches need subsequent frames to trim.
+An idle application may allocate too little to trigger GC. Go returns free pages gradually, and pools or partially occupied spans can survive several collections. Some renderer caches shrink only on later frames.
+
+Natural recovery includes the desktop's [background heap check](../../internal/desktop/runtime/heap.go).
+
+- **Trigger** — Discarding at least 4,096 rows, or releasing a selected request and response totaling at least 8 MiB when resetting a session, closing details, or leaving live capture. Ordinary row changes do not trigger a check.
+- **Timing** — The first check runs after one second. Repeated requests share one pending check, with at least 30 seconds between checks.
+- **Threshold** — The worker calls `debug.FreeOSMemory` when heap objects, free pages, and unused span space total at least 32 MiB.
 
 ## What FlowLens Keeps on Purpose
 
 | State | Retention and release |
 | --- | --- |
-| Live capture | Newest 5,000 settled entries plus in-progress exchanges. Bodies above the configured threshold (10 KiB by default) spill to disk. Clear or restart releases the live window. |
-| Open history | Table/filter metadata for all rows. Closing or replacing the history releases it; switching workbench pages keeps it open. |
-| Selected body and editor response | Viewer data for the current response. Replacement or closure releases it; a history row switch may keep one disabled previous detail for up to 180 ms. Formatted text is unavailable at or above 512 KiB. |
-| History indexes | Up to four recent histories, evicted least-recently-used first. |
+| Live capture | The service targets the newest 5,000 entries. Active exchanges, pending writes, and [cache failures](traffic-metrics-and-har.md#capture-memory) can increase this count. Stopping the proxy keeps the session. |
+| Open history | All [row summaries](traffic-metrics-and-har.md#history-reads) stay searchable until the history closes or is replaced. Switching pages keeps it open. |
+| History indexes | Up to four indexes, evicted least recently used first. The most recent stays cached even if it alone exceeds the estimated 16 MiB budget. |
+| HTTP Request Editor | Each workspace can keep two completed image previews from inactive request tabs. Replacing a response, closing its tab, or evicting the preview releases it. |
 | Codec pools | Reusable zstd/Brotli buffers. zstd uses a 1 MiB encoder window and rejects decoder windows above 8 MiB. |
 | MyGo resources | Text layouts, element states, frame arenas, atlases, and drawing buffers. Native memory is separate from Go heap measurements. |
 
-History scans skip unused headers, trailers, certificates, and TLS fields. Details load metadata first and bodies only when needed. Closing or replacing a selection cancels reads and rejects late results. Export, resend, Copy as cURL, and Edit Request load full records when needed.
+### Detail Loading
+
+Up and Down defer reads until 120 ms after the last row change. A click or explicit activation skips the delay. Only visible **Raw**, **Body**, or **WebSocket** panes request payloads.
+
+| Source | When the 180 ms deadline starts | When the body is released |
+| --- | --- | --- |
+| Live capture | When inspection resumes after any keyboard delay. The old subscription stops as soon as the row changes. | When no visible pane needs it or the user leaves live capture. Returning requests a fresh snapshot. |
+| Saved history | On the first row change, including the keyboard delay. | The selected body stays available across pane changes until the selection changes or details close. |
+
+One previous view can stay disabled until both panes finish loading, including image decoding and initial form or SSE parsing. Further row changes share the deadline. Timeout, closure, or a failed read releases the old view without waiting for a frame. Slow reads and preview preparation share a loading indicator. On first open it waits 180 ms.
+
+Live inspection allows one active snapshot read. The queue holds at most 512 updates and 4 MiB of chunk, message, and error data. Exceeding either limit discards the batch and requests one fresh snapshot. A failed read stops the subscription. Cancellation also releases completed results awaiting main-thread delivery.
+
+These limits apply to pending updates. A visible SSE stream still grows with incoming data. **Raw** appends only the new bytes while the headers and existing body prefix match.
 
 ## Application-Owned UI Resources
 
-- **App icon:** `widgets.AppIcon` shares one bitmap decoded at 256 pixels; title bars and Software Update draw it at 18 and 48 DIPs. GPU textures are per window.
-- **Traffic table:** `widgets.Table` binds `nui.KeyedTableState[*logic.TrafficEntry, uint64]` with `SetBorrowedRows`. Nuxt keeps the borrowed rows, one ordered-ID snapshot, and the selection, and compacts selection storage after a clear or shrink. Other tables use Nuxt's copied, string-keyed API.
-- **Cells:** Each built traffic cell keeps one decoration container for backgrounds, markers, and hit testing. `BuildCell` passes it only during the callback, and drawing callbacks keep visual values, never elements.
-- **Labels:** Cell text is cut to 256 UTF-8 bytes, including the ellipsis, without splitting runes. Search, sorting, copy, inspection, and export use full values. Visual clipping alone does not bound text shaping.
-- **Choices and menus:** `widgets.SelectState` resubmits options only when its key, usually the locale, changes. Menu revisions must cover the items and the targets their callbacks capture. Context menus build items when opened; dropdowns also build them while closed.
+- **App icon** — `widgets.AppIcon` shares one bitmap decoded at 256 pixels. Title bars and Software Update draw it at 18 and 48 DIPs. GPU textures are per window.
+- **Traffic table** — `capture.Table` sorts a borrowed result, then publishes a new immutable sequence of numeric IDs with their positions only for a new order or membership. `widgets.Table` lends MyGo the app's active ID, selected set, column layout and sort signals through `nui.Table`. The native list keeps missing selection keys until FlowLens prunes them. A bulk shrink replaces the set contents and releases old map capacity.
+- **Cells** — Mounted cells of a row share a single signal pointing at the record for its ID and position. Their final cleanup removes that row's signal. Replacing the record with the same ID updates the visible values without submitting the list again. The process icon cache holds at most 256 bitmaps, with subscriptions scoped to mounted consumers.
+- **Labels** — Traffic cells shape at most 256 UTF-8 bytes including the ellipsis, without splitting runes. Search, sort, copy, inspection and export use the full value.
+- **Choices and menus** — Inputs own their selected values separately from the available choices. A context menu computes its items only while open. Dropdowns may prepare choices while closed. Unmounting releases the anchor. A source replacement dismisses row actions, and deferred commands recheck the source and records before use.
+- **Text** — Compatible panes reuse the mounted editor. Changing records replaces its buffer and selection, even for identical text. Hidden panes release obsolete data. **Fmt** requires a body under 512 KiB. Read-only syntax highlighting stops at 524,288 UTF-16 code units overall or 131,072 on one line.
+- **Hex** — The first paint uses the measured pane size. Only visible rows and limited overscan add storage to the source bytes. Export slices the original string after the user chooses a destination.
+- **Images** — One decoder runs at a time. Raster previews fit within 2,048 × 2,048 pixels, though some codecs allocate full-size scratch buffers. Leaving a preview cancels unfinished work. Only HTTP workspace tab switches can retain completed previews. Cached SVG sources are limited to 256 KiB each.
+- **WebSocket** — [Deferred messages](traffic-metrics-and-har.md#websocket-payloads) keep a text preview or binary size until the user opens them. Reading one message from HBIN may require decompressing the preceding data again.
 
 ### Live and Snapshot Policies
 
@@ -94,16 +117,18 @@ Every filter and sort result is borrowed until the next refresh or release. Back
 
 ## Sidebar Cache Lifetimes
 
-- **Categories:** Facets are rebuilt when the source, `BaseVersion`, selected hosts/processes, or locale changes; the structure tree follows `Version`; sidebar search only re-filters prepared items. Live capture rebuilds at most every 250 ms, while user actions refresh at once.
-- **Hiding Categories:** Leaving the page or collapsing the sidebar releases entries, summaries, tree and listbox state, handles, and menus. Search, filters, expansion, and scroll survive for the same source. Reopening rebuilds once and drops expansion for nodes that no longer exist; a table filter that hides nodes while the sidebar is visible keeps their expansion. Closing or replacing the source clears its navigation, even while hidden.
-- **History list:** A native keyed list builds only visible session rows, so UI cost does not grow with the number of saved sessions (metadata still does). Activation uses native notices, so reordering cannot open a session. The row menu follows its session key and closes when the row scrolls out, is removed, or the sidebar hides.
+- **Categories** — Facets follow the source, `BaseVersion`, selected hosts and processes, and locale. The structure tree follows `Version`. Category search filters the prepared items. Live data changes are coalesced over 250 ms. User edits refresh immediately. The three groups use one outer scroll range, with each native list or tree laying out a bounded viewport.
+- **Hiding Categories** — Leaving the page or collapsing the sidebar releases the derived rows, summaries, tree, menus and pending refresh. The same source keeps search, filters, expansion and scroll position. Reopening prunes invalid expansion keys. A temporary table filter preserves expansion. Closing or replacing the source clears the previous source's navigation even while hidden.
+- **Saved sessions** — The history store owns immutable metadata. The sidebar creates visible rows plus overscan. The keyboard cursor uses the session key independently of which history is installed. A new metadata revision, scrolling away or hiding the sidebar dismisses the menu.
+
+The MyGo window can retain style capacity after releasing records. `TestHistoryMemoryCyclesSettleAfterCollection` reports the first remount separately, then checks four more 100,000-record cycles with two forced collections per heap sample. It checks weak references to discarded records from every cycle. Compare the steady growth with the 2 MiB bound, and profile the first remount independently if it changes.
 
 ## Table and Sidebar Benchmarks
 
-Run allocation benchmarks separately from profiling. In PowerShell, set `$env:CGO_ENABLED = "0"` and `$env:FLOWLENS_TABLE_HEAP_DIR` instead of the inline variables.
+Run allocation benchmarks separately from profiling. For PowerShell or existing Go flags, use the [direct build settings](building.md#direct-go-and-mygo-commands) and set `$env:FLOWLENS_TABLE_HEAP_DIR` to a local directory for the heap profile.
 
 ```sh
-export CGO_ENABLED=0
+export CGO_ENABLED=0 GOFLAGS=-tags=mygo_nowebview
 go test ./internal/desktop/capture -run '^$' -bench '^BenchmarkTraffic(TableStorage|TableStress|TableLive|TableLongPathScroll|TableViewport)$' -benchmem -benchtime=20x -count=3
 go test ./internal/desktop/capture -run '^$' -bench '^Benchmark(HistorySidebar|CategorySidebar)$' -benchmem -benchtime=20x -count=3
 
@@ -114,12 +139,14 @@ go tool pprof -sample_index=inuse_space -top /tmp/flowlens-profiles/BenchmarkTra
 
 | Benchmark | Measures |
 | --- | --- |
-| `TableStorage` | Table bookkeeping after two GCs, with no UI and the source records kept alive. All, filtered, sorted, and filtered+sorted run separately; selection and shrink-to-two-rows are separate cases. |
-| `TableStress` | Warmed UI heap; the mutable `Patch1` case uses the live policy. |
+| `TableStorage` | Filtering, sorting, row identity and selection storage after two GCs with the source records kept alive. Includes selection clear and shrinking to two rows before native table mount. |
+| `TableStress` | Warmed UI heap above prepared table storage. The mutable `Patch1` case uses the live policy. |
 | `TableLive` | Live updates with selection, sorting, and churn. |
 | `TableLongPathScroll` | Newly visible rows with 64-byte to 64-KiB paths. |
-| `TableViewport` | Built rows/cells, node and state counts, and UI heap at 1160 DIP wide, three heights, and 5k/50k/100k rows. |
+| `TableViewport` | Mounted rows, new cells per frame and UI heap at 1160 DIP wide, three heights and 5k/50k/100k rows. The tester reports cumulative nodes made and binding evaluations before timing. |
 | `HistorySidebar` | UI for 100 and 1000 sessions at 240 × 714 DIP, excluding metadata. |
 | `CategorySidebar` | Derived data and UI for 100k rows, with and without search changes, excluding records. |
+
+A warmed idle frame can create zero rows or cells. Use `mounted-rows` to measure the retained viewport, and `TestVisibleCellBuildsDoNotGrowWithTotalRows` to verify the displayed status changes under repeated patches. The optional `BenchmarkTrafficSetRows` alternates two row positions to measure structural updates including native key validation. Its workload changed in MyGo 1.0.
 
 Compare medians of matched runs. `B/op` is cumulative allocation, not retained or peak memory. Table bookkeeping, selection, UI heap, and source records are separate measurements; do not add whole-process profiles to them. Process-memory claims need real HBIN files and native idle/recovery runs; native acceptance for this work is still open in the [archived change's tasks](../../openspec/changes/archive/2026-11-27-reduce-history-table-retained-memory/tasks.md).

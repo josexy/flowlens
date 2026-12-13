@@ -350,6 +350,7 @@ func (s *HistoryService) readHistory(ctx context.Context, key string, summaries 
 		decode = proxyservice.DecodeTrafficEntrySummaryWithVersion
 	}
 	var lastErr error
+	var cache summaryCache
 	idxMap.ForEachValue(func(value historyIndex) bool {
 		if lastErr = ctx.Err(); lastErr != nil {
 			return false
@@ -362,6 +363,9 @@ func (s *HistoryService) readHistory(ctx context.Context, key string, summaries 
 		entry, lastErr = decode(reader, fileIndex.formatVersion)
 		if lastErr != nil {
 			return false
+		}
+		if summaries {
+			cache.compact(entry)
 		}
 		entries = append(entries, entry)
 		return true
@@ -380,12 +384,13 @@ type HistoryDetail struct {
 	Body  *proxyservice.TrafficBodyView
 }
 
+// GetHistoryDetail reads full metadata and payloads for a record action.
+// If only the body read fails, the returned detail still contains Entry.
 func (s *HistoryService) GetHistoryDetail(ctx context.Context, key string, id uint64) (HistoryDetail, error) {
 	return s.readHistoryDetail(ctx, key, id, true)
 }
 
 // GetHistoryEntry reads complete metadata without decoding the body record.
-// Inspection can publish headers before requesting a potentially large body.
 func (s *HistoryService) GetHistoryEntry(ctx context.Context, key string, id uint64) (*proxyservice.TrafficEntry, error) {
 	detail, err := s.readHistoryDetail(ctx, key, id, false)
 	return detail.Entry, err
@@ -444,36 +449,53 @@ func (s *HistoryService) GetHistoryTrafficBodyView(key string, id uint64) (*prox
 	return s.GetHistoryBody(context.Background(), key, id)
 }
 
-// GetHistoryBody loads an inspection payload independently of its metadata.
+// GetHistoryBody reads both HTTP bodies and all WebSocket payloads.
 func (s *HistoryService) GetHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error) {
+	return readHistoryBody(s, ctx, key, id, proxyservice.DecodeTrafficBodyWithVersion)
+}
+
+// InspectHistoryBody defers large WebSocket payloads. Opening a message
+// reopens the history by key, so previews retain neither the file nor its index.
+func (s *HistoryService) InspectHistoryBody(ctx context.Context, key string, id uint64) (*proxyservice.TrafficBodyView, error) {
+	load := func(ctx context.Context, index int) (string, error) {
+		return readHistoryBody(s, ctx, key, id, func(r io.Reader, v uint16) (string, error) {
+			return proxyservice.DecodeWebSocketPayload(ctx, r, v, index)
+		})
+	}
+	return readHistoryBody(s, ctx, key, id, func(r io.Reader, version uint16) (*proxyservice.TrafficBodyView, error) {
+		return proxyservice.DecodeTrafficPreview(ctx, r, version, load)
+	})
+}
+
+func readHistoryBody[T any](s *HistoryService, ctx context.Context, key string, id uint64, decode func(io.Reader, uint16) (T, error)) (T, error) {
+	var zero T
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return zero, err
 	}
 	s.storageMu.RLock()
 	defer s.storageMu.RUnlock()
 	fileIndex, err := s.historyIndexContext(ctx, key)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
-	idxMap := fileIndex.entries
-	idx, ok := idxMap.Get(id)
+	idx, ok := fileIndex.entries.Get(id)
 	if !ok {
-		return nil, fmt.Errorf("traffic entry not found: %d", id)
+		return zero, fmt.Errorf("traffic entry not found: %d", id)
 	}
-	historyStorageDir, err := getHistoryStoragePath()
+	dir, err := getHistoryStoragePath()
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
-	hbinFile, err := os.Open(filepath.Join(historyStorageDir, fs.GetHBinFileName(key)))
+	file, err := os.Open(filepath.Join(dir, fs.GetHBinFileName(key)))
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
-	defer hbinFile.Close()
-	if _, err := hbinFile.Seek(int64(idx.bodyIndex), io.SeekStart); err != nil {
-		return nil, err
+	defer file.Close()
+	if _, err := file.Seek(int64(idx.bodyIndex), io.SeekStart); err != nil {
+		return zero, err
 	}
-	reader := bufio.NewReader(historyContextReader{ctx: ctx, reader: hbinFile})
-	body, err := proxyservice.DecodeTrafficBodyWithVersion(reader, fileIndex.formatVersion)
+	reader := bufio.NewReader(historyContextReader{ctx: ctx, reader: file})
+	body, err := decode(reader, fileIndex.formatVersion)
 	if err == nil {
 		err = ctx.Err()
 	}

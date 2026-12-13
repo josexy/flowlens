@@ -1,11 +1,10 @@
 # macOS Native Verification
 
-Run these checks in a repository checkout on macOS. Record the macOS version, hardware, process architecture, command, exit status, and any failures. Both `arm64` and `amd64` must execute natively (label Rosetta runs explicitly). Never treat a cross-compiled test binary, an unavailable feature, or a skipped fixture as a native pass.
+Run these checks from the repository root on macOS. Record the OS version, hardware, process architecture, commands, exit status, and failures. Verify `arm64` and `amd64` on native hardware. Record Rosetta runs, cross-builds, and skipped checks separately.
 
 ## Ordinary Checks
 
 ```sh
-export CGO_ENABLED=0
 go env GOOS GOARCH GOVERSION
 sw_vers
 FLOWLENS_APPKIT_TEST=1 task verify
@@ -13,14 +12,14 @@ go mod tidy
 git diff --exit-code -- go.mod go.sum
 ```
 
-- **Graphical session:** Running `FLOWLENS_APPKIT_TEST=1 go test ./...` exercises the AppKit main-loop fixture. The `process_attribution` test binary pumps the main run loop while reading a temporary bundle's name, identifier, and icons.
-- **Headless session:** Omit `FLOWLENS_APPKIT_TEST=1`. The GUI test skips while `libproc`, socket, and provider tests still execute.
-- **AppKit adapter invariants:** The adapter retains only opaque callback IDs in `libdispatch`. Cancellation releases waiting workers and Go requests immediately; a canceled ID stays as a bounded tombstone until its callback fires and cannot publish a stale result. A 2-second fallback deadline bounds calls without a caller deadline. Autorelease pools and image representations are released on the thread that used them, and process start tokens are revalidated after enrichment and icon loading.
+- **Graphical session** — `FLOWLENS_APPKIT_TEST=1` enables the AppKit fixture in `task verify`. It runs the main loop while reading a temporary bundle's name, identifier, and icons.
+- **Headless session** — Omit `FLOWLENS_APPKIT_TEST=1`. The GUI test skips while `libproc`, socket, and provider tests still run.
+- **AppKit adapter** — Only opaque IDs enter `libdispatch`. Cancellation releases workers and Go requests immediately. A canceled ID stays in a bounded set until its callback fires and cannot publish a result. Calls without a deadline time out after two seconds. Check that pools and image representations are released on their owning thread and that process start tokens are revalidated after enrichment and icon loading.
 
-On Apple Silicon with Rosetta installed, also compile and run the Intel (`amd64`) tests separately (in addition to the `arm64` run above):
+On Apple Silicon with Rosetta installed, also run the Intel tests. If `GOFLAGS` already contains build tags, [merge the native tag](building.md#direct-go-and-mygo-commands) into that list and omit the explicit `-tags` below.
 
 ```sh
-GOARCH=amd64 FLOWLENS_APPKIT_TEST=1 go test -count=1 \
+CGO_ENABLED=0 GOARCH=amd64 FLOWLENS_APPKIT_TEST=1 go test -tags=mygo_nowebview -count=1 \
   ./internal/pkg/process_attribution ./internal/pkg/systemproxy ./internal/services/mem_stats_service
 ```
 
@@ -38,8 +37,7 @@ Run these manual checks in a disposable macOS VM or disposable network configura
 ## Packages and Minimum OS
 
 ```sh
-export CGO_ENABLED=0 MYGO_LDFLAGS=-macos=13.0
-go tool mygo build -platform darwin/arm64,darwin/universal
+task package -- -platform darwin/arm64,darwin/universal
 lipo -archs build/darwin-universal/FlowLens.app/Contents/MacOS/FlowLens
 otool -arch all -l build/darwin-universal/FlowLens.app/Contents/MacOS/FlowLens
 /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' build/darwin-universal/FlowLens.app/Contents/Info.plist

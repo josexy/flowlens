@@ -18,25 +18,25 @@ import (
 
 func TestCaptureResetReleasesHiddenViewsBeforeAnotherFrame(t *testing.T) {
 	f := newFixture(t, entry(1, "old.test"), entry(2, "other.test"))
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.settle()
 	if f.workspace.category.entryCount == 0 || len(f.workspace.Table.rows) == 0 {
 		t.Fatal("views were not populated")
 	}
-	f.showCategories = false
+	f.showCategories.Set(false)
 	f.settle()
-	f.workspace.category.expanded["old.test/old/path"] = true
+	f.workspace.category.expanded.Add("old.test/old/path")
 	f.data.Traffic.Select(f.data.Traffic.Entries[0])
 	f.data.Traffic.SetShowDetailPanel(true)
 	f.settle()
 	var released int
 	f.workspace.ReleaseDetail = func() { released++ }
 	f.data.Traffic.ResetState()
-	if released != 1 || len(f.workspace.Table.rows) != 0 || f.workspace.Table.state.Len() != 0 {
+	if released != 1 || len(f.workspace.Table.rows) != 0 || len(f.workspace.Table.items.Peek()) != 0 {
 		t.Fatal("reset retained a table or failed to release its hidden detail")
 	}
 	view := &f.workspace.category
-	if view.entryCount != 0 || view.roots != nil || view.treeItems != nil || view.visible != nil || len(view.expanded) != 0 {
+	if view.entryCount != 0 || view.roots != nil || view.tree != nil || view.filteredRoots != nil || view.expanded.PeekLen() != 0 {
 		t.Fatal("hidden categories kept the discarded capture")
 	}
 	if len(f.data.Filter.Filtered()) != 0 {
@@ -74,7 +74,7 @@ func TestDeletingSelectedCaptureReleasesDetailBeforeAnotherFrame(t *testing.T) {
 func TestHistoryResetReleasesHiddenViewsBeforeAnotherFrame(t *testing.T) {
 	f := newHistoryFixture(t, entry(1, "live.test"))
 	f.click("session one")
-	f.showCategories = true
+	f.showCategories.Set(true)
 	f.settle()
 	if f.workspace.category.entryCount == 0 || len(f.workspace.HistoryTable.rows) == 0 {
 		t.Fatal("history views were not populated")
@@ -128,7 +128,7 @@ func TestRepeatedHistoryCloseReleasesRowsAndDrawing(t *testing.T) {
 		if oldRow.Value() != nil || oldBody.Value() != nil {
 			t.Fatalf("cycle %d: closed history retained row=%t body=%t through UI callbacks", cycle+1, oldRow.Value() != nil, oldBody.Value() != nil)
 		}
-		if len(f.workspace.HistoryTable.rows) != 0 || f.workspace.HistoryTable.state.Len() != 0 {
+		if len(f.workspace.HistoryTable.rows) != 0 || len(f.workspace.HistoryTable.items.Peek()) != 0 {
 			t.Fatalf("cycle %d: closed table still owns rows", cycle+1)
 		}
 	}

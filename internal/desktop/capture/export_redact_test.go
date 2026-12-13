@@ -1,9 +1,14 @@
 package capture
 
 import (
+	"context"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
+	nui "github.com/josexy/nuxt-ui-go/ui"
 
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
@@ -112,5 +117,142 @@ func TestRedactedHARNoticeKeepsTheWarningRule(t *testing.T) {
 	}
 	if _, warn := harExportNotice(proxyservice.HARWriteResult{Exported: 1, Redacted: true}); warn {
 		t.Fatal("a complete redacted export is a warning")
+	}
+}
+
+func menuCommand(t *testing.T, items []nui.MenuItem, path ...string) func() {
+	t.Helper()
+	for _, item := range items {
+		if item.ID != path[0] {
+			continue
+		}
+		if len(path) > 1 {
+			return menuCommand(t, item.Children, path[1:]...)
+		}
+		if item.Disabled || item.OnSelect == nil {
+			t.Fatalf("command %q disabled", path)
+		}
+		return item.OnSelect
+	}
+	t.Fatalf("missing command %q", path)
+	return nil
+}
+
+func TestExportRejectsEmptyAndInvalidatedGroups(t *testing.T) {
+	f := newFixture(t, entry(1, "one.test"), entry(2, "two.test"))
+	e := f.workspace.exporter
+	if e.Export(logic.ExportHAR, ExportOptions{IDs: []uint64{}}) {
+		t.Fatal("an empty selection opened a chooser")
+	}
+	f.clickRow(0, "one.test")
+	f.clickRow(ui.Shift, "two.test")
+	openRowMenu(t, f, "one.test")
+	stale := menuCommand(t, f.workspace.Table.menuItems(), "export", "export-har")
+	f.data.Filter.SetSearch("one.test")
+	f.settle()
+	stale()
+	f.requireSelection([]uint64{1}, 1, false)
+	f.data.Filter.SetSearch("absent")
+	f.settle()
+	stale()
+	f.requireSelection(nil, 0, false)
+	if f.pickedName != "" || len(f.exported) > 0 || e.Busy() || f.data.Traffic.SelectedCount != 0 {
+		t.Fatal("invalidated selection reached the chooser")
+	}
+	var whole bool
+	e.Host.ExportLiveHAR = func(req proxyservice.HARExportRequest) (proxyservice.HARWriteResult, error) {
+		whole = req.TrafficIDs == nil
+		return proxyservice.HARWriteResult{Exported: 2}, nil
+	}
+	if !e.Export(logic.ExportHAR, ExportOptions{}) {
+		t.Fatal("whole capture was rejected")
+	}
+	f.settle()
+	if !whole {
+		t.Fatal("explicit whole capture lost nil scope")
+	}
+}
+
+func TestExportChooserDoesNotCrossGeneration(t *testing.T) {
+	for _, format := range []logic.TrafficExportFormat{logic.ExportHAR, logic.ExportCSV} {
+		t.Run(string(format), func(t *testing.T) {
+			f := newFixture(t, entry(1, "one.test"))
+			e := f.workspace.exporter
+			var generation atomic.Uint64
+			started, release := make(chan struct{}), make(chan struct{})
+			e.Host.Generation = generation.Load
+			e.Host.PickSavePath = func(string, string, string) (string, error) { close(started); <-release; return "/existing", nil }
+			if !e.Export(format, ExportOptions{IDs: []uint64{1}}) {
+				t.Fatal("export rejected")
+			}
+			<-started
+			generation.Add(1)
+			f.data.Traffic.ResetState()
+			close(release)
+			f.settle()
+			if len(f.exported) != 0 || e.Busy() {
+				t.Fatal("replaced capture reached a writer")
+			}
+		})
+	}
+}
+
+func TestHistoryReplacementRejectsOldMenuActions(t *testing.T) {
+	h := newHistoryFixture(t)
+	h.history.entries["k1"] = []*logic.TrafficEntry{entry(1, "old.test")}
+	h.history.entries["k2"] = []*logic.TrafficEntry{entry(1, "new.test")}
+	f := h.fixture
+	f.workspace.openHistory("k1")
+	f.settle()
+	openRowMenu(t, f, "old.test")
+	table := f.workspace.HistoryTable
+	items := table.menuItems()
+	remove := menuCommand(t, items, "delete")
+	inspect := menuCommand(t, items, "show-details")
+	export := menuCommand(t, items, "export", "export-har")
+	f.workspace.openHistory("k2")
+	f.settle()
+	f.clickRow(0, "new.test")
+	remove()
+	inspect()
+	export()
+	f.settle()
+	if table.menu.Peek() || len(table.rows) != 1 || table.rows[0].Host != "new.test" || f.pickedName != "" || table.source.ShowDetail() {
+		t.Fatal("old actions escaped their history")
+	}
+}
+
+func TestIdlePatchUpdatesVisibleValueAndSortedOrder(t *testing.T) {
+	f := newFixture(t, entry(1, "z.test"), entry(2, "b.test"))
+	table := f.workspace.Table
+	f.clickRow(0, "z.test")
+	before := table.items.Peek()
+	updated := entry(1, "c.test")
+	updated.Revision = 2
+	updated.StatusCode = 418
+	f.deliver(updated)
+	f.requireText("418")
+	f.requireText("c.test")
+	f.requireNoText("z.test")
+	f.requireSelection([]uint64{1}, 1, false)
+	if &before[0] != &table.items.Peek()[0] || table.source.SelectedEntry() != updated {
+		t.Fatal("patch replaced order or left stale detail")
+	}
+	table.sort.Set(ui.SortOrder{Column: string(logic.ColumnHost)})
+	f.settle()
+	if &before[0] == &table.items.Peek()[0] || !slices.Equal(rowIDs(table), []uint64{2, 1}) {
+		t.Fatal("reorder did not replace membership")
+	}
+	f.requireSelection([]uint64{1}, 1, false)
+	var ids []uint64
+	f.workspace.exporter.Host.ExportLive = func(_ context.Context, r proxyservice.TrafficExportRequest) (proxyservice.TrafficExportResult, error) {
+		ids = r.TrafficIDs
+		return proxyservice.TrafficExportResult{Exported: len(ids)}, nil
+	}
+	f.clickRow(ui.Shift, "b.test")
+	f.workspace.Table.exportSelection(logic.ExportCSV, table.selectedEntries())
+	f.settle()
+	if !slices.Equal(ids, []uint64{2, 1}) {
+		t.Fatalf("display order became %v", ids)
 	}
 }

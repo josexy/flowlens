@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/josexy/flowlens/internal/desktop/runtime"
 	apicollectionservice "github.com/josexy/flowlens/internal/services/api_collection_service"
 )
@@ -56,6 +58,7 @@ type CollectionFolderOption struct {
 
 // CollectionStore holds the saved request tree.
 type CollectionStore struct {
+	changes
 	rt        Runtime
 	backend   CollectionBackend
 	workspace *WorkspaceStore
@@ -67,7 +70,7 @@ type CollectionStore struct {
 	Loaded   bool
 	// Version changes whenever the tree does.
 	Version              uint64
-	Expanded             map[string]bool
+	Expanded             *ui.Set[string]
 	SelectedNodeID       string
 	LastSelectedFolderID string
 
@@ -78,7 +81,7 @@ type CollectionStore struct {
 
 // NewCollectionStore returns an unloaded store.
 func NewCollectionStore(rt Runtime, backend CollectionBackend, workspace *WorkspaceStore) *CollectionStore {
-	s := &CollectionStore{rt: rt, backend: backend, workspace: workspace, Expanded: map[string]bool{}}
+	s := &CollectionStore{rt: rt, backend: backend, workspace: workspace, Expanded: ui.NewSet[string]()}
 	s.setTree(nil)
 	return s
 }
@@ -127,9 +130,9 @@ func (s *CollectionStore) setTree(tree *CollectionTree) {
 	for _, folder := range sortedFolders(tree.Folders) {
 		visit(folder, "")
 	}
-	for id := range s.Expanded {
+	for _, id := range s.Expanded.PeekKeys() {
 		if s.folders[id] == nil {
-			delete(s.Expanded, id)
+			s.Expanded.Delete(id)
 		}
 	}
 	if !s.Exists(s.SelectedNodeID) {
@@ -208,7 +211,7 @@ func (s *CollectionStore) rows(includeCollapsed bool) []CollectionRow {
 	var visit func(folder *CollectionFolder, parent string, depth int)
 	visit = func(folder *CollectionFolder, parent string, depth int) {
 		folders, requests := sortedFolders(folder.Folders), sortedRequests(folder.Requests)
-		expanded := s.Expanded[folder.ID]
+		expanded := s.Expanded.Has(folder.ID)
 		rows = append(rows, CollectionRow{ID: folder.ID, ParentID: parent, Name: folder.Name, Folder: true, Depth: depth, Expanded: expanded, HasChildren: len(folders)+len(requests) > 0, Children: len(folders) + len(requests)})
 		if !expanded && !includeCollapsed {
 			return
@@ -259,41 +262,36 @@ func (s *CollectionStore) HasExpandableFolders() bool { return len(s.expandableI
 // AllExpanded reports whether every folder with children is open.
 func (s *CollectionStore) AllExpanded() bool {
 	ids := s.expandableIDs()
-	return len(ids) > 0 && !slices.ContainsFunc(ids, func(id string) bool { return !s.Expanded[id] })
+	return len(ids) > 0 && !slices.ContainsFunc(ids, func(id string) bool { return !s.Expanded.Has(id) })
 }
 
 // ToggleAllExpanded opens every folder, or closes them all.
 func (s *CollectionStore) ToggleAllExpanded() {
-	all := s.AllExpanded()
-	s.Expanded = map[string]bool{}
-	if !all {
-		for _, id := range s.expandableIDs() {
-			s.Expanded[id] = true
-		}
+	if s.AllExpanded() {
+		s.Expanded.Clear()
+	} else {
+		s.Expanded.Replace(s.expandableIDs()...)
 	}
 }
 
 // ToggleExpanded opens or closes a folder.
 func (s *CollectionStore) ToggleExpanded(id string) {
-	if s.folders[id] == nil {
-		return
+	if s.IsFolder(id) {
+		s.Expanded.Toggle(id)
 	}
-	if s.Expanded[id] {
-		delete(s.Expanded, id)
-		return
-	}
-	s.Expanded[id] = true
 }
 
 // SelectNode selects a node and reveals it.
 func (s *CollectionStore) SelectNode(id string) {
+	defer s.publish()
 	s.SelectedNodeID = id
 	if !s.Exists(id) {
 		return
 	}
 	seen := map[string]bool{}
 	for parent := s.parents[id]; parent != "" && !seen[parent]; parent = s.parents[parent] {
-		s.Expanded[parent], seen[parent] = true, true
+		s.Expanded.Add(parent)
+		seen[parent] = true
 	}
 	if s.folders[id] != nil {
 		s.LastSelectedFolderID = id
@@ -304,10 +302,12 @@ func (s *CollectionStore) SelectNode(id string) {
 
 // Load reads the tree. done, when set, hears the outcome.
 func (s *CollectionStore) Load(done func(error)) {
+	defer s.publish()
 	s.Loading, s.Error = true, ""
 	runtime.Run(s.rt.Jobs, jobCollectionLoad, func(context.Context) (*CollectionTree, error) {
 		return s.backend.ListCollection()
 	}, func(tree *CollectionTree, err error) {
+		defer s.publish()
 		s.Loading = false
 		if err != nil {
 			s.Error = err.Error()
@@ -336,6 +336,7 @@ type mutationResult[T any] struct {
 }
 
 func mutateCollection[T any](s *CollectionStore, work func() (T, error), selected func(T) string, done func(T, error)) {
+	defer s.publish()
 	s.Mutating = true
 	runtime.Run(s.rt.Jobs, jobCollectionMutate, func(context.Context) (mutationResult[T], error) {
 		value, err := work()
@@ -345,6 +346,7 @@ func mutateCollection[T any](s *CollectionStore, work func() (T, error), selecte
 		tree, err := s.backend.ListCollection()
 		return mutationResult[T]{value, tree}, err
 	}, func(result mutationResult[T], err error) {
+		defer s.publish()
 		s.Mutating = false
 		if err != nil {
 			done(result.value, err)

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
@@ -118,15 +120,15 @@ func TestSSEBodyViewerAppendsWithoutCopyingTheSnapshot(t *testing.T) {
 
 func TestSSEBodyViewerBuildKeepsRawAndHexCurrent(t *testing.T) {
 	f := sseFixture(t, "data: first\n\n")
-	f.tester.SetSize(800, 500)
+	f.tester.Resize(800, 500)
 	viewer := f.panel.responseBody
 	for _, dark := range []bool{false, true} {
 		f.setDark(dark)
-		viewer.tabChoice = string(logic.BodyTabRaw)
+		viewer.choice.Set(string(logic.BodyTabRaw))
 		f.settle()
 		buffer := viewer.raw.State().Buffer
 		f.data.body.ResponseBody += "data: 中文😀\r\n\r\n"
-		f.data.version++
+		f.data.publish()
 		f.settle()
 		if viewer.raw.State().Buffer != buffer || viewer.raw.State().Buffer.CanUndo() {
 			t.Fatal("a streamed update replaced the raw editor or added undo history")
@@ -134,12 +136,12 @@ func TestSSEBodyViewerBuildKeepsRawAndHexCurrent(t *testing.T) {
 		if got := viewer.raw.Text(); got != strings.ReplaceAll(f.data.body.ResponseBody, "\r\n", "\n") {
 			t.Fatal("rendered raw content missed a chunk")
 		}
-		viewer.tabChoice = string(logic.BodyTabHex)
+		viewer.choice.Set(string(logic.BodyTabHex))
 		f.settle()
 		if viewer.hex.body != f.data.body.ResponseBody {
 			t.Fatal("Hex missed the streamed bytes")
 		}
-		viewer.tabChoice = string(logic.BodyTabSSE)
+		viewer.choice.Set(string(logic.BodyTabSSE))
 		f.settle()
 		if viewer.sse.body != f.data.body.ResponseBody || len(viewer.sse.events) == 0 {
 			t.Fatal("SSE view missed the streamed bytes")
@@ -189,10 +191,12 @@ func TestRenderBodyModes(t *testing.T) {
 				f := bodyFixture(t, "text/plain", "readable text", false)
 				viewer := f.panel.responseBody
 				content := viewer.content
+				input := ui.NewSignal(content)
 				i18n.SetLocaleFunc(func() string { return language })
-				f.tester = ui.NewTester(func(c *ui.Context) {
-					palette := nui.App(c, f.settings.Theme().Config)
-					viewer.Build(c, palette, content)
+				f.tester.Close()
+				f.tester = rendertest.New(t, func() {
+					palette := apptheme.Begin(func() nui.AppConfig { return f.settings.Theme().Config })
+					viewer.Build(palette, input.Get)
 				}, 800, 400)
 				f.tester.SetLocale(language)
 				f.setDark(dark)
@@ -201,6 +205,7 @@ func TestRenderBodyModes(t *testing.T) {
 
 				// A new image replaces an active Raw view, including its buffer.
 				content = BodyContent{Identity: 2, ContentType: "image/avif", Binary: true, Body: string(avifFixture(t, "alpha"))}
+				input.Set(content)
 				f.settle()
 				f.lacks(locales.DetailBodyRaw())
 				f.lacks(locales.DetailFormatted())
@@ -214,6 +219,8 @@ func TestRenderBodyModes(t *testing.T) {
 				}
 
 				content = BodyContent{Identity: 3, ContentType: "text/plain", Binary: true, Body: "caf\xe9 \xff"}
+
+				input.Set(content)
 				f.settle()
 				f.lacks(locales.DetailBodyRaw())
 				f.has("63 61 66 E9 20 FF")
@@ -221,6 +228,7 @@ func TestRenderBodyModes(t *testing.T) {
 
 				// Text restores its modes without overriding the valid Hex choice.
 				content = BodyContent{Identity: 4, ContentType: "application/json", Body: `{"restored":true}`}
+				input.Set(content)
 				f.settle()
 				if viewer.Active() != logic.BodyTabHex {
 					t.Fatal("restoring text discarded the applicable Hex choice")
@@ -231,6 +239,7 @@ func TestRenderBodyModes(t *testing.T) {
 				}
 				f.click(locales.DetailFormatted())
 				content.Binary, content.Body = true, "\xff"
+				input.Set(content)
 				f.settle()
 				f.lacks(locales.DetailBodyRaw())
 				f.lacks(locales.DetailFormatted())
@@ -239,6 +248,8 @@ func TestRenderBodyModes(t *testing.T) {
 				}
 
 				content = BodyContent{Identity: 5, ContentType: "image/svg+xml", Body: `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="orange"/></svg>`}
+
+				input.Set(content)
 				f.settle()
 				f.has(locales.DetailPreview())
 				f.has(locales.DetailFormatted())
@@ -249,10 +260,13 @@ func TestRenderBodyModes(t *testing.T) {
 				rendertest.Shoot(t, f.tester, fmt.Sprintf("body-svg-raw-%s-dark-%v", language, dark))
 
 				content = BodyContent{Identity: 6, ContentType: "text/event-stream", Binary: true, Body: "data: caf\xc3"}
+
+				input.Set(content)
 				f.settle()
 				f.lacks(locales.DetailBodyRaw())
 				f.has(locales.DetailSseUnavailable())
 				content.Binary, content.Body = false, "data: café\n\n"
+				input.Set(content)
 				f.settle()
 				f.click(locales.DetailBodyRaw())
 				if viewer.raw.Text() != content.Body {

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	stdruntime "runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/josexy/flowlens/internal/desktop/runtime"
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
@@ -18,6 +20,28 @@ func setup() (*runtime.Dispatcher, *runtime.Jobs, *runtimetest.Window) {
 	window := &runtimetest.Window{}
 	dispatcher.SetMain(window)
 	return dispatcher, runtime.NewJobs(dispatcher), window
+}
+
+func TestCancelReleasesPostedResultBeforeDispatch(t *testing.T) {
+	_, jobs, window := setup()
+	defer jobs.Close()
+	type payload [1 << 20]byte
+	var ref weak.Pointer[payload]
+	runtime.Run(jobs, "body", func(context.Context) (*payload, error) {
+		data := new(payload)
+		ref = weak.Make(data)
+		return data, nil
+	}, func(data *payload, err error) {
+		t.Fatalf("delivered canceled result %p, %v", data, err)
+	})
+	jobs.Wait()
+	jobs.Cancel("body")
+	stdruntime.GC()
+	stdruntime.GC()
+	if ref.Value() != nil {
+		t.Fatal("dispatcher retained the canceled result")
+	}
+	window.Drain()
 }
 
 func TestPostRunsInOrderOnTheMainWindow(t *testing.T) {
@@ -313,5 +337,56 @@ func TestConcurrentPostsAndRuns(t *testing.T) {
 	deliver(jobs, window)
 	if ran.Load() != 32 {
 		t.Fatalf("ran %d posts", ran.Load())
+	}
+}
+
+type postingWindow struct {
+	runtimetest.Window
+	once sync.Once
+	post func()
+}
+
+func (w *postingWindow) Update(fn func()) {
+	w.once.Do(w.post)
+	w.Window.Update(fn)
+}
+
+func TestPostDuringMainHandoffStaysBehindBacklog(t *testing.T) {
+	d := runtime.NewDispatcher()
+	var order []int
+	post := func(i int) { d.Post(func() { order = append(order, i) }) }
+	post(1)
+	post(2)
+	w := &postingWindow{post: func() { post(3) }}
+	d.SetMain(w)
+	w.Drain()
+	if !reflect.DeepEqual(order, []int{1, 2, 3}) {
+		t.Fatalf("handoff order %v", order)
+	}
+}
+
+func TestReplacingWindowBeforeQueuedJobCompletes(t *testing.T) {
+	d, jobs, main := setup()
+	defer jobs.Close()
+	previous, next := &runtimetest.Window{}, &runtimetest.Window{}
+	d.Register("settings", previous)
+	runtime.Run(jobs, "settings/logs", func(context.Context) (string, error) { return "obsolete", nil }, func(string, error) { t.Fatal("delivered result to a reopened window") })
+	jobs.Wait()
+	jobs.CancelPrefix("settings/")
+	d.Unregister("settings")
+	d.Register("settings", next)
+	main.Drain()
+	if previous.Invalidated() != 0 {
+		t.Fatal("closed instance received a repaint")
+	}
+	if w, ok := d.Window("settings"); !ok || w != next {
+		t.Fatal("new instance missing")
+	}
+	d.Post(func() { t.Fatal("delivery after close") })
+	d.Close()
+	d.Register("settings", previous)
+	main.Drain()
+	if _, ok := d.Window("settings"); ok {
+		t.Fatal("closed registry accepted a window")
 	}
 }

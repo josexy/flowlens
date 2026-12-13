@@ -27,12 +27,11 @@ func helpLayoutTester(t *testing.T, locale, scope, mode string, width, height, f
 	notifier := &widgets.Notifier{}
 	help := NewHelp(workbench, notifier, func() string { return locale })
 	config := apptheme.Resolve(apptheme.Appearance{Mode: mode, AppFontSize: fontSize}).Config
-	tester := ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, config)
-		help.Build(c, theme)
-		notifier.Show(c, theme)
-		nui.ToastViewport(c, theme, nui.ToastViewportOptions{})
-	}, width, height)
+	tester := rendertest.New(t, func() {
+		theme := apptheme.Begin(func() nui.AppConfig { return config })
+		help.Build(theme)
+		notifier.Show(theme)
+	}, float32(width), float32(height))
 	tester.SetLocale(locale)
 	tester.Advance(time.Second)
 	return help, tester
@@ -98,18 +97,22 @@ func TestHelpTemplateCopiesAndHeaderStaysVisibleWhenScrolling(t *testing.T) {
 			if copyButton.X < 250 || copyButton.Y+copyButton.H > script.Y {
 				t.Fatalf("template toolbar %v overlaps or is not right-aligned above code %v", copyButton, script)
 			}
-			tester.SetSize(340, 500)
+			tester.Resize(340, 500)
 			titleBefore, ok := tester.AccessByRole(ui.RoleHeading, messages.Title)
 			if !ok {
 				t.Fatal("missing help heading")
 			}
-			tester.Scroll(40, 220, 0, 1500)
+			tester.Wheel(ui.Point{X: 40, Y: 220}, 0, 1500, false, 0)
 			tester.Frame()
 			titleAfter, ok := tester.AccessByRole(ui.RoleHeading, messages.Title)
 			bottom := helpBounds(t, tester, messages.RuntimeDetails)
 			if !ok || titleBefore.Bounds != titleAfter.Bounds || bottom.Y+bottom.H > 500 {
 				t.Fatalf("header moved or bottom content is unreachable: before %v, after %v, bottom %v", titleBefore.Bounds, titleAfter.Bounds, bottom)
 			}
+			// A top-center copy toast temporarily overlaps the close
+			// button at 340 DIPs. Check it after the toast exits.
+			rendertest.Shoot(t, tester, "python-help-copy-narrow-"+scope)
+			tester.Advance(3 * time.Second)
 			if err := tester.Click(messages.Close); err != nil {
 				t.Fatal(err)
 			}
@@ -121,13 +124,41 @@ func TestHelpTemplateCopiesAndHeaderStaysVisibleWhenScrolling(t *testing.T) {
 	}
 }
 
+func TestHelpSearchSurvivesLanguageChange(t *testing.T) {
+	help, tester := helpLayoutTester(t, "en", pythonapi.ScopeInline, apptheme.ModeLight, 680, 900, 16)
+	messages := pythonapi.MessagesFor("en")
+	if err := tester.Click(messages.Reference); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click(messages.Search); err != nil {
+		t.Fatal(err)
+	}
+	tester.Type("write_file")
+	tester.Key(ui.Cmd, ui.KeyA)
+	help.Locale = func() string { return "zh-Hans" }
+	tester.SetLocale("zh-Hans")
+	tester.Advance(time.Second)
+	zh := pythonapi.MessagesFor("zh-Hans")
+	if !tester.HasText(zh.ProvidedHint) || !tester.Focused(zh.Search) || help.query.Peek() != "write_file" {
+		t.Fatal("translation lost the reference tab, focus or query")
+	}
+	tester.Type("onRequest")
+	if help.query.Peek() != "onRequest" {
+		t.Fatal("translation lost the text selection", help.query.Peek())
+	}
+	tester.Key(ui.Cmd, ui.KeyZ)
+	if help.query.Peek() != "write_file" {
+		t.Fatal("undo lost the previous search", help.query.Peek())
+	}
+}
+
 func TestHelpReferenceLongSignaturesFitPanel(t *testing.T) {
 	help, tester := helpLayoutTester(t, "en", pythonapi.ScopeInline, apptheme.ModeDark, 340, 900, 16)
 	messages := pythonapi.MessagesFor("en")
 	if err := tester.Click(messages.Reference); err != nil {
 		t.Fatal(err)
 	}
-	help.query = "onRequest"
+	help.query.Set("onRequest")
 	tester.Frame()
 	tester.Advance(time.Second)
 	signature := helpBounds(t, tester, "def onRequest(context: Context, request: Request) -> Request | None")
@@ -143,7 +174,7 @@ func TestHelpReferenceLongSignaturesFitPanel(t *testing.T) {
 
 func TestHelpTemplateScrollsHorizontallyAtLargerFonts(t *testing.T) {
 	help, tester := helpLayoutTester(t, "zh-Hans", pythonapi.ScopeGlobal, apptheme.ModeLight, 340, 1800, 24)
-	help.details = []string{"template"}
+	help.details.Set([]string{"template"})
 	tester.Frame()
 	tester.Advance(time.Second)
 	script := strings.TrimRight(pythonapi.MinimalScript(), "\n")
@@ -153,7 +184,7 @@ func TestHelpTemplateScrollsHorizontallyAtLargerFonts(t *testing.T) {
 	}
 	beforeImage := tester.Image()
 	pixels := bytes.Clone(beforeImage.Pix)
-	tester.Scroll(180, before.Y+60, 180, 0)
+	tester.Wheel(ui.Point{X: 180, Y: before.Y + 60}, 180, 0, false, 0)
 	tester.Frame()
 	after := helpBounds(t, tester, script)
 	// Find reports the clipped viewport, so compare the code pixels inside it,
@@ -176,11 +207,12 @@ func TestRenderPythonHelpLayout(t *testing.T) {
 	for _, locale := range []string{"zh-Hans", "en"} {
 		for _, mode := range []string{apptheme.ModeLight, apptheme.ModeDark} {
 			help, tester := helpLayoutTester(t, locale, pythonapi.ScopeGlobal, mode, 460, 1050, 16)
-			help.details = []string{"template"}
+			help.details.Set([]string{"template"})
 			tester.Frame()
 			tester.Advance(time.Second)
 			rendertest.Shoot(t, tester, "python-help-"+locale+"-"+mode)
-			help.tab, help.query = "reference", "write_file"
+			help.tab.Set("reference")
+			help.query.Set("write_file")
 			tester.Frame()
 			tester.Advance(time.Second)
 			rendertest.Shoot(t, tester, "python-help-reference-"+locale+"-"+mode)

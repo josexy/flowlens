@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
@@ -41,7 +42,7 @@ const (
 // gives them.
 var consoleColumnIDs = []string{consoleColumnTime, consoleColumnType, consoleColumnSource, consoleColumnOutput}
 
-func (v *consoleView) columns() []nui.TableColumn[logic.PluginLogEntry] {
+func (v *consoleView) columns(theme nui.Theme) []nui.TableColumn[logic.PluginLogEntry] {
 	columns := []nui.TableColumn[logic.PluginLogEntry]{
 		{ID: consoleColumnTime, Title: locales.WorkspaceHttpRequestConsoleColumnTime(), Width: 152, MinWidth: 120, MaxWidth: 360},
 		{ID: consoleColumnType, Title: locales.WorkspaceHttpRequestConsoleColumnType(), Width: 96, MinWidth: 80, MaxWidth: 260},
@@ -49,34 +50,35 @@ func (v *consoleView) columns() []nui.TableColumn[logic.PluginLogEntry] {
 		{ID: consoleColumnOutput, Title: locales.WorkspaceHttpRequestConsoleColumnOutput(), MinWidth: 240, MaxWidth: 900},
 	}
 	for index := range columns {
-		columns[index].Cell = func(c *ui.Context, theme nui.Theme, entry logic.PluginLogEntry, _ bool) {
-			v.cell(c, theme, &entry, index)
+		columns[index].Cell = func(entry logic.PluginLogEntry) {
+			v.cellBuilds++
+			v.cell(theme, &entry, index)
 		}
 	}
 	return columns
 }
 
 type consoleView struct {
-	editor *Editor
-	key    string
-	state  *logic.HTTPEditorState
-	// table keeps the column widths while the tab is open; they are not
-	// saved, as in 1.0.5.
-	table nui.TableState[logic.PluginLogEntry]
-	// rows opens an entry on a click or Enter, as 1.0.5's row buttons did.
-	rows   *widgets.RowActivator
-	detail *logic.PluginLogEntry
-	open   bool
-	wrap   widgets.DetailWrap
-	view   *widgets.CodeView
-	saving bool
+	editor       *Editor
+	key          string
+	state        *logic.HTTPEditorState
+	layout       *ui.Signal[ui.TableLayout]
+	rows         *ui.ListElement[logic.PluginLogEntry, string]
+	cellBuilds   int
+	detail       *logic.PluginLogEntry
+	open, saving *ui.Signal[bool]
+	wrap         widgets.DetailWrap
+	view         *widgets.CodeView
 }
 
 func newConsoleView(e *Editor, key string, state *logic.HTTPEditorState) *consoleView {
-	view := &consoleView{editor: e, key: key, state: state, view: widgets.NewCodeView("plaintext", true)}
-	view.table.List.FollowEnd = true
-	view.rows = widgets.NewRowActivator(&view.table.List, &view.table.Selection)
-	return view
+	return &consoleView{editor: e, key: key, state: state, view: widgets.NewCodeView("plaintext", true),
+		open: ui.NewSignal(false), saving: ui.NewSignal(false), layout: ui.NewSignalFunc(ui.TableLayout{}, ui.TableLayout.Equal)}
+}
+
+func (v *consoleView) observe() {
+	v.editor.Data.Workspace.ObserveTab(v.key)
+	v.editor.Data.Workspace.ObserveDraft(v.key)
 }
 
 func consoleSource(entry *logic.PluginLogEntry) string {
@@ -136,11 +138,11 @@ func consoleTone(tone string) nui.Color {
 
 // consolePill is an entry's level, or its stream and level, in a round
 // pill of its tone.
-func consolePill(c *ui.Context, theme nui.Theme, entry *logic.PluginLogEntry, label string, icon *ui.SVG) ui.Element {
-	return nui.Badge(c, theme, label, nui.BadgeOptions{
+func consolePill(theme nui.Theme, entry *logic.PluginLogEntry, label string, icon *ui.SVG) ui.Element {
+	return nui.Badge(theme, label, nui.BadgeOptions{
 		Color: consoleTone(logic.PythonLogTone(entry.Stream, entry.Level)), Variant: nui.Soft, Size: nui.SM, Leading: icon,
-		Style: func(_ nui.Slot, element ui.Element) { element.Radius(999) },
-	}).MinWidth(0)
+		Decoration: nui.Decoration{Slots: nui.Slots{nui.Root: s.Radius(999)}},
+	}).Style(s.MinWidth(0))
 }
 
 func (v *consoleView) allText() string {
@@ -149,10 +151,10 @@ func (v *consoleView) allText() string {
 
 func (v *consoleView) save(filename, text string) {
 	deps := v.editor.Host.Inspect
-	if deps.PickSavePath == nil || deps.SaveBody == nil || v.saving || text == "" {
+	if deps.PickSavePath == nil || deps.SaveBody == nil || v.saving.Peek() || text == "" {
 		return
 	}
-	v.saving = true
+	v.saving.Set(true)
 	runtime.Run(deps.Runtime.Jobs, "editor:console-save:"+v.key, func(context.Context) (struct{}, error) {
 		path, err := deps.PickSavePath(filename)
 		if err != nil || strings.TrimSpace(path) == "" {
@@ -160,7 +162,7 @@ func (v *consoleView) save(filename, text string) {
 		}
 		return struct{}{}, deps.SaveBody(proxyservice.SaveBodyToFileRequest{Path: path, Body: text, ContentType: "text/plain; charset=utf-8"})
 	}, func(_ struct{}, err error) {
-		v.saving = false
+		v.saving.Set(false)
 		if err != nil {
 			v.editor.Notifier.Error(locales.WorkspaceHttpRequestConsoleSaveFailed(err.Error()))
 		}
@@ -169,7 +171,7 @@ func (v *consoleView) save(filename, text string) {
 
 // clear empties the console and closes the entry detail.
 func (v *consoleView) clear() {
-	v.open, v.detail = false, nil
+	v.closeDetail()
 	v.editor.Data.Workspace.ClearScriptConsole(v.key)
 }
 
@@ -180,90 +182,113 @@ func (v *consoleView) closeGoneDetail(entries []logic.PluginLogEntry) {
 		return
 	}
 	for index := range entries {
-		if entries[index].EventID == v.detail.EventID {
+		if entries[index].EventID == v.detail.EventID && entries[index].ExecutionID == v.detail.ExecutionID {
 			return
 		}
 	}
-	v.open, v.detail = false, nil
+	v.closeDetail()
 }
 
-func (v *consoleView) build(c *ui.Context, theme nui.Theme) {
-	entries := v.state.ScriptConsoleEntries
-	// Console events are immutable. Count and endpoint IDs also detect a
-	// bounded console replacing its oldest entries without changing length.
-	if len(entries) != v.table.Len() || len(entries) > 0 && (entries[0].EventID != v.table.Row(0).EventID || entries[len(entries)-1].EventID != v.table.Row(v.table.Len()-1).EventID) {
-		v.table.SetRows(entries, func(entry logic.PluginLogEntry) string { return strconv.FormatUint(entry.EventID, 10) })
+func (v *consoleView) closeDetail() {
+	v.open.Set(false)
+	v.detail = nil
+	if v.view.Text() != "" {
+		v.view = widgets.NewCodeView("plaintext", true)
 	}
-	running := v.state.IsSending
-	v.closeGoneDetail(entries)
-	ui.Column(c.Key("console")).Fill().MinHeight(0).Children(func() {
-		widgets.PaneToolbar(c.Key("console-head"), func() {
-			v.status(c, theme, running, len(entries))
+}
+
+func (v *consoleView) build(theme nui.Theme) {
+	entries := func() []logic.PluginLogEntry { v.observe(); return v.state.ScriptConsoleEntries }
+	empty := func() bool { return len(entries()) == 0 }
+	running := func() bool { v.observe(); return v.state.IsSending }
+	ui.WatchFunc(entries, func(current, _ []logic.PluginLogEntry) { v.closeGoneDetail(current) }, nil)
+	ui.Column().Key("console").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+		widgets.PaneToolbar(func() {
+			v.status(theme, running, func() int { return len(entries()) })
 		}, func() {
-			empty := len(entries) == 0
-			iconAction(c, theme, "copy-all", lucide.Copy(), locales.WorkspaceHttpRequestConsoleCopyAll(), empty, func() { v.editor.copy(v.allText(), locales.WorkspaceHttpRequestConsoleCopied()) })
-			iconAction(c, theme, "save-all", lucide.Download(), locales.WorkspaceHttpRequestConsoleSave(), empty, func() { v.save(consoleFilename, v.allText()) })
-			iconAction(c, theme, "clear", lucide.Trash(), locales.WorkspaceHttpRequestConsoleClear(), empty, v.clear)
+			iconAction(theme, "copy-all", lucide.Copy(), locales.WorkspaceHttpRequestConsoleCopyAll, empty, func() { v.editor.copy(v.allText(), locales.WorkspaceHttpRequestConsoleCopied()) })
+			iconAction(theme, "save-all", lucide.Download(), locales.WorkspaceHttpRequestConsoleSave, func() bool { return empty() || v.saving.Get() }, func() { v.save(consoleFilename, v.allText()) })
+			iconAction(theme, "clear", lucide.Trash(), locales.WorkspaceHttpRequestConsoleClear, empty, v.clear)
 		})
-		if len(entries) == 0 {
-			title := locales.WorkspaceHttpRequestConsoleEmpty()
-			if running {
-				title = locales.WorkspaceHttpRequestConsoleWaitingOutput()
-			}
-			emptyPane(c, theme, lucide.Terminal(), title, "")
-			return
-		}
-		widgets.PaneContent(c, func() {
-			table := widgets.Table(c.Key("console-table"), theme, &v.table, v.columns(), nui.TableOptions{
-				Label: locales.WorkspaceHttpRequestConsole(),
-			}).Border(1, theme.Border)
-			v.rows.Attach(table)
-			if row, ok := v.rows.Activated(table, len(entries)); ok {
-				chosen := entries[row]
-				v.detail, v.open = &chosen, true
-			}
+		ui.Show(empty, func() {
+			ui.Dynamic(func() {
+				title := locales.WorkspaceHttpRequestConsoleEmpty()
+				if running() {
+					title = locales.WorkspaceHttpRequestConsoleWaitingOutput()
+				}
+				emptyPane(theme, lucide.Terminal(), title, "")
+			})
+		}, func() {
+			widgets.PaneContent(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.BorderWidth(1), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
+					ui.Dynamic(func() {
+						id := func(entry logic.PluginLogEntry) string { return strconv.FormatUint(entry.EventID, 10) }
+						table := widgets.ActionTable(theme, entries, id, v.columns(theme), func() nui.TableOptions {
+							return nui.TableOptions{Label: locales.WorkspaceHttpRequestConsole(), Columns: v.layout}
+						}, func(key string) {
+							for _, entry := range v.state.ScriptConsoleEntries {
+								if id(entry) == key {
+									v.detail = &entry
+									v.view.SetText(entry.Message)
+									v.open.Set(true)
+									return
+								}
+							}
+						})
+						v.rows = table.Rows.FollowEnd()
+						ui.OnCleanup(func() {
+							if v.rows == table.Rows {
+								v.rows = nil
+							}
+						})
+					})
+				})
+			})
 		})
 	})
-	v.detailDialog(c, theme)
+	v.detailDialog(theme)
 }
 
-// status shows a dot, pulsing in the accent color while a send runs, and the
-// console's state.
-func (v *consoleView) status(c *ui.Context, theme nui.Theme, running bool, count int) {
-	ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
-		dot := ui.Box(c.Key("status-dot")).Size(8, 8).Shrink(0).Radius(4).Role(ui.RoleNone)
-		text := locales.WorkspaceHttpRequestConsoleEntries(strconv.Itoa(count))
-		if running {
-			text = locales.WorkspaceHttpRequestConsoleRunning()
-			dot.Background(theme.Primary)
-			if !theme.Motion.Disabled {
-				// Tailwind's animate-pulse: half opacity halfway through 2 s.
-				ease := ui.CubicBezier(0.4, 0, 0.6, 1)
-				opacity := dot.Keyframes("pulse", []ui.Keyframe{{At: 0, Value: 1}, {At: time.Second, Value: 0.5, Ease: ease}, {At: 2 * time.Second, Value: 1, Ease: ease}}, ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true})
-				dot.Opacity(opacity)
+func (v *consoleView) status(theme nui.Theme, running func() bool, count func() int) {
+	ui.Row().Style(s.MinWidth(0), s.Align(s.Center), s.Gap(8)).Children(func() {
+		// Scope the repeating animation to the running operation. Incoming
+		// batches can change the count without restarting the pulse.
+		ui.Show(func() bool { return running() && !theme.Get().Motion.Disabled }, func() {
+			ease := ui.CubicBezier(.4, 0, .6, 1)
+			pulse := ui.Keyframes([]ui.Keyframe{{At: 0, Value: 1}, {At: time.Second, Value: .5, Ease: ease}, {At: 2 * time.Second, Value: 1, Ease: ease}}, ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true})
+			ui.Box().Style(s.Width(8), s.Height(8), s.NoShrink(true), s.Radius(4), s.Background(func() s.Color { return theme.Get().Primary }), s.Opacity(pulse.Get)).Role(ui.RoleNone)
+		}, func() {
+			ui.Box().Style(s.Width(8), s.Height(8), s.NoShrink(true), s.Radius(4), s.Background(func() s.Color {
+				if running() {
+					return theme.Get().Primary
+				}
+				return theme.Get().Muted
+			})).Role(ui.RoleNone)
+		})
+		ui.Text(func() string {
+			if running() {
+				return locales.WorkspaceHttpRequestConsoleRunning()
 			}
-		} else {
-			dot.Background(theme.Muted)
-		}
-		ui.Text(c, text).SingleLine().Shrink(1).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Muted)
+			return locales.WorkspaceHttpRequestConsoleEntries(strconv.Itoa(count()))
+		}).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
 	})
 }
 
 // cell builds a console row's column on one line within the shared table row.
-func (v *consoleView) cell(c *ui.Context, theme nui.Theme, entry *logic.PluginLogEntry, col int) {
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
+func (v *consoleView) cell(theme nui.Theme, entry *logic.PluginLogEntry, col int) {
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(6)).Children(func() {
 		switch consoleColumnIDs[col] {
 		case consoleColumnTime:
-			ui.Text(c, logic.FormatUnixMicrosLocal(entry.Timestamp)).SingleLine().MinWidth(0).FontSize(apptheme.TextSize(c, 14)).FontFeatures("tnum").TextColor(theme.Toned)
+			ui.Text(logic.FormatUnixMicrosLocal(entry.Timestamp)).Style(s.SingleLine(true), s.MinWidth(0), apptheme.FontSize(14), s.FontFeatures("tnum"), s.TextColor(func() s.Color { return theme.Get().Toned }))
 		case consoleColumnType:
-			ui.Icon(c, consoleStreamIcon(entry.Stream)).Size(14, 14).Shrink(0).TextColor(theme.Text).Label(consoleStreamLabel(entry.Stream))
-			consolePill(c, theme, entry, consoleLevelLabel(entry.Level), nil)
+			ui.Icon(consoleStreamIcon(entry.Stream)).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(func() s.Color { return theme.Get().Text })).Label(consoleStreamLabel(entry.Stream))
+			consolePill(theme, entry, consoleLevelLabel(entry.Level), nil)
 		case consoleColumnSource:
-			ui.Text(c, consoleSource(entry)).SingleLine().MinWidth(0).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Toned)
+			ui.Text(consoleSource(entry)).Style(s.SingleLine(true), s.MinWidth(0), apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Toned }))
 		default:
-			ui.Text(c, logic.PythonLogPreview(entry.Message, consolePreviewLength)).SingleLine().Shrink(1).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).TextColor(theme.Text)
+			ui.Text(logic.PythonLogPreview(entry.Message, consolePreviewLength)).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Text }))
 			if count := logic.PythonLogLineCount(entry.Message); count > 1 {
-				ui.Text(c, locales.WorkspaceHttpRequestConsoleLines(strconv.Itoa(count))).SingleLine().Shrink(0).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted)
+				ui.Text(locales.WorkspaceHttpRequestConsoleLines(strconv.Itoa(count))).Style(s.SingleLine(true), s.NoShrink(true), apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
 			}
 		}
 	})
@@ -271,35 +296,41 @@ func (v *consoleView) cell(c *ui.Context, theme nui.Theme, entry *logic.PluginLo
 
 // detailDialog shows an entry as 1.0.5 did: its time, a pill of its stream
 // and level, and its source, above its message.
-func (v *consoleView) detailDialog(c *ui.Context, theme nui.Theme) {
-	if v.detail == nil {
-		v.open = false
-	}
-	entry := v.detail
-	widgets.DetailDialog(c.Key("console-detail"), theme, &v.open, widgets.DetailDialogOptions{
-		Title: locales.WorkspaceHttpRequestConsoleEntryDetail(),
-		Header: func(c *ui.Context, palette nui.Theme) {
-			ui.Text(c, logic.FormatUnixMicrosLocal(entry.Timestamp)).Shrink(0).FontSize(apptheme.TextSize(c, 14)).FontWeight(500).TextColor(palette.Toned)
-			consolePill(c, palette, entry, consoleStreamLabel(entry.Stream)+" · "+consoleLevelLabel(entry.Level), consoleStreamIcon(entry.Stream)).Shrink(0)
-			ui.Text(c, consoleSource(entry)).SingleLine().MinWidth(0).FontSize(apptheme.TextSize(c, 14)).TextColor(palette.Muted)
-		},
-		Actions: []widgets.DetailAction{
-			v.wrap.Action(locales.WorkspaceHttpRequestConsoleWrap()),
-			{Key: "copy", Icon: lucide.Copy(), Label: locales.WorkspaceHttpRequestConsoleCopyEntry(), Run: func() {
-				v.editor.copy(entry.Message, locales.WorkspaceHttpRequestConsoleEntryCopied())
-			}},
-			{Key: "save", Icon: lucide.Download(), Label: locales.WorkspaceHttpRequestConsoleSaveEntry(), Disabled: v.saving, Run: func() { v.save(consoleEntryFilename, entry.Message) }},
-		},
-		Wrap: &v.wrap,
-		Content: func(c *ui.Context, palette nui.Theme) {
-			if v.view.Text() != entry.Message {
-				v.view.SetText(entry.Message)
-			}
-			v.view.SetWordWrap(v.wrap.On())
-			v.view.BuildUnframed(c, ui.Font{Family: palette.Font, Size: apptheme.TextSize(c, 14)})
-		},
+func (v *consoleView) detailDialog(theme nui.Theme) {
+	ui.Watch(v.open.Get, func(on, was bool) {
+		if !on && was {
+			v.closeDetail()
+		}
 	})
-	if !v.open {
-		v.detail = nil
-	}
+	widgets.DetailDialog(theme, v.open, func() widgets.DetailDialogOptions {
+		v.open.Get()
+		entry := v.detail
+		if entry == nil {
+			return widgets.DetailDialogOptions{Title: locales.WorkspaceHttpRequestConsoleEntryDetail(), Wrap: &v.wrap}
+		}
+		return widgets.DetailDialogOptions{
+			Title: locales.WorkspaceHttpRequestConsoleEntryDetail(),
+			Header: func(palette nui.Theme) {
+				ui.Dynamic(func() {
+					ui.Text(logic.FormatUnixMicrosLocal(entry.Timestamp)).Style(s.NoShrink(true), apptheme.FontSize(14), s.FontWeight(500), s.TextColor(func() s.Color { return palette.Get().Toned }))
+					consolePill(palette, entry, consoleStreamLabel(entry.Stream)+" · "+consoleLevelLabel(entry.Level), consoleStreamIcon(entry.Stream)).Style(s.NoShrink(true))
+					ui.Text(consoleSource(entry)).Style(s.SingleLine(true), s.MinWidth(0), apptheme.FontSize(14), s.TextColor(func() s.Color { return palette.Get().Muted }))
+				})
+			},
+			Actions: []widgets.DetailAction{
+				v.wrap.Action(locales.WorkspaceHttpRequestConsoleWrap()),
+				{Key: "copy", Icon: lucide.Copy(), Label: locales.WorkspaceHttpRequestConsoleCopyEntry(), Run: func() {
+					v.editor.copy(entry.Message, locales.WorkspaceHttpRequestConsoleEntryCopied())
+				}},
+				{Key: "save", Icon: lucide.Download(), Label: locales.WorkspaceHttpRequestConsoleSaveEntry(), Disabled: v.saving.Get(), Run: func() { v.save(consoleEntryFilename, entry.Message) }},
+			},
+			Wrap: &v.wrap,
+			Content: func(palette nui.Theme) {
+				view := v.view
+				ui.Watch(v.wrap.On, func(on, _ bool) { view.SetWordWrap(on) })
+				c := ui.Current()
+				view.BuildUnframed(func() ui.Font { return ui.Font{Family: palette.Get().Font, Size: apptheme.TextSize(c, 14)} })
+			},
+		}
+	})
 }

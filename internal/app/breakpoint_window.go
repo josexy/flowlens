@@ -50,9 +50,9 @@ func (s *breakpointWindowController) open(id uint64) {
 		s.updateTicker()
 		return
 	}
-	options := mygo.WindowOptions{Title: locales.BreakpointsExecutor(), Width: 1180, Height: 780, MinWidth: 960, MinHeight: 600}
+	options := mygo.WindowOptions{Width: 1180, Height: 780, MinWidth: 960, MinHeight: 600}
 	s.view = breakpointwindow.New(s.data)
-	s.view.Frame = secondaryFrame(&options, s.data.Settings.UsesCustomFrame(), locales.BreakpointsExecutor(), func() *mygo.Window { return s.window })
+	s.view.Frame = secondaryFrame(&options, s.data.Settings.UsesCustomFrame(), locales.BreakpointsExecutor, func() *mygo.Window { return s.window })
 	s.view.Close = func() {
 		if s.window != nil {
 			s.window.Destroy()
@@ -75,7 +75,7 @@ func (s *breakpointWindowController) open(id uint64) {
 		}
 		return paths[0], nil
 	}
-	s.data.Runtime.Dispatcher.Register(breakpointWindowName, window)
+	registerSecondary(s.data, breakpointWindowName, window, s.view.Frame)
 	window.OnClose(func(event *mygo.CloseEvent) {
 		if s.canClose != nil && s.canClose() {
 			return
@@ -89,7 +89,6 @@ func (s *breakpointWindowController) open(id uint64) {
 	})
 	window.OnClosed(func() {
 		s.view.Cleanup()
-		s.data.Runtime.Dispatcher.Unregister(breakpointWindowName)
 		s.window = nil
 		s.view = nil
 		s.asking = false

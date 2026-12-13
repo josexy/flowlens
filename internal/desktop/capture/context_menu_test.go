@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/locales"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -98,7 +101,7 @@ func openHighlightSubmenu(t *testing.T, f *fixture) {
 	f.settle()
 }
 
-func TestHighlightSwatchesUse105Colors(t *testing.T) {
+func TestRenderHighlightSwatchesUse105Colors(t *testing.T) {
 	want := []string{"#ef4444", "#f97316", "#eab308", "#22c55e", "#3b82f6", "#a855f7"}
 	var got []string
 	for _, option := range highlightColors {
@@ -112,12 +115,16 @@ func TestHighlightSwatchesUse105Colors(t *testing.T) {
 	openHighlightSubmenu(t, f)
 	image := f.tester.Image()
 	for _, option := range highlightColors {
-		if _, ok := menutest.Item(f.tester, option.label()); !ok {
+		item, ok := menutest.Item(f.tester, option.label())
+		if !ok {
 			t.Fatalf("no %q in %v", option.label(), f.tester.Texts())
 		}
 		swatch, ok := f.tester.Find("swatch " + option.color)
 		if !ok || swatch.W != 12 || swatch.H != 12 {
 			t.Fatalf("swatch of %s at %v", option.color, swatch)
+		}
+		if dy := item.Bounds.Center().Y - swatch.Center().Y; dy < -1 || dy > 1 {
+			t.Errorf("swatch %v is not centered on item %v", swatch, item.Bounds)
 		}
 		var r, g, b uint8
 		if _, err := fmt.Sscanf(option.color, "#%02x%02x%02x", &r, &g, &b); err != nil {
@@ -132,6 +139,7 @@ func TestHighlightSwatchesUse105Colors(t *testing.T) {
 	if _, ok := menutest.Item(f.tester, locales.CommonClear()); !ok {
 		t.Fatal("no Clear")
 	}
+	rendertest.ShootThemes(t, f.tester, "highlight-menu", f.setDark)
 }
 
 func sameRGB(a, b color.RGBA) bool {
@@ -157,11 +165,11 @@ func TestRowMenuTargetsAsIn105(t *testing.T) {
 	}
 	menutest.Close(f.tester, f.settle)
 
-	table, ok := f.tester.Access(locales.TrafficColumns())
+	table, ok := f.tester.AccessNamed(locales.TrafficColumns())
 	if !ok {
 		t.Fatal("no table")
 	}
-	f.tester.RightClickAt(table.Bounds.X+table.Bounds.W/2, table.Bounds.Y+table.Bounds.H-20)
+	f.tester.RightClickAt(ui.Point{X: table.Bounds.X + table.Bounds.W/2, Y: table.Bounds.Y + table.Bounds.H - 20})
 	f.settle()
 	if menutest.Shown(f.tester) {
 		t.Fatal("a right-click past the rows opened a menu")
@@ -183,22 +191,28 @@ func TestRowMenuOpensFromTheKeyboard(t *testing.T) {
 	}
 }
 
+func scrolledColumnMenuFixture(t *testing.T, source string) (*fixture, *Table) {
+	t.Helper()
+	f := newHistoryFixture(t, manyEntries(200)...)
+	table := f.workspace.Table
+	if source == "history" {
+		f.history.entries["k1"] = manyEntries(200)
+		f.click("session one")
+		table = f.workspace.HistoryTable
+	}
+	table.list.ScrollTo(40, s.Start)
+	f.settle()
+	f.click("host41.test")
+	return f.fixture, table
+}
+
 func TestHeaderMenuAfterScrollingKeepsSelection(t *testing.T) {
 	for _, source := range []string{"capture", "history"} {
 		t.Run(source, func(t *testing.T) {
-			f := newHistoryFixture(t, manyEntries(200)...)
-			table := f.workspace.Table
-			if source == "history" {
-				f.history.entries["k1"] = manyEntries(200)
-				f.click("session one")
-				table = f.workspace.HistoryTable
-			}
-			table.state.List.ScrollTo(40, ui.Start)
-			f.settle()
-			f.click("host41.test")
+			f, table := scrolledColumnMenuFixture(t, source)
 			for _, title := range []string{locales.TrafficHost(), locales.TrafficPath()} {
-				header := headerRect(t, f.fixture, title)
-				f.tester.RightClickAt(header.X+20, header.Y+header.H/2)
+				header := headerRect(t, f, title)
+				f.tester.RightClickAt(ui.Point{X: header.X + 20, Y: header.Y + header.H/2})
 				f.settle()
 				if !table.menuTarget.header || !menutest.Shown(f.tester) {
 					t.Fatalf("header %q opened target %+v", title, table.menuTarget)
@@ -215,18 +229,115 @@ func TestHeaderMenuAfterScrollingKeepsSelection(t *testing.T) {
 	}
 }
 
+func TestRenderColumnMenuUpdatesTableDuringSave(t *testing.T) {
+	for _, source := range []string{"capture", "history"} {
+		t.Run(source, func(t *testing.T) {
+			f, table := scrolledColumnMenuFixture(t, source)
+			if source == "capture" {
+				f.tester.SetLocale("zh-Hans")
+				f.settle()
+			}
+			if err := menutest.Open(f.tester, f.settle, locales.TrafficHost()); err != nil {
+				t.Fatal(err)
+			}
+			f.tester.Advance(time.Second)
+			stable, ok := menutest.Item(f.tester, locales.TrafficSize())
+			if !ok {
+				t.Fatal("missing Size item")
+			}
+			before := f.tester.Image()
+			// Do not drain the save completion between clicks.
+			choose := func(label string) {
+				t.Helper()
+				if err := menutest.Choose(f.tester, func() { f.tester.Frame() }, label); err != nil {
+					t.Fatal(err)
+				}
+				item, ok := menutest.Item(f.tester, stable.Name)
+				if !ok || item.Bounds != stable.Bounds || item.Disabled {
+					t.Fatalf("menu moved or dimmed after choosing %q: %+v", label, item)
+				}
+				rendertest.RequireSamePixels(t, before, f.tester.Image(), stable.Bounds, stable.Name)
+			}
+			choose(locales.TrafficHost())
+			if _, ok := f.tester.AccessByRole(ui.RoleColumnHeader, locales.TrafficHost()); ok {
+				t.Fatal("hidden trigger is still a table column")
+			}
+			f.requireNoText("host41.test")
+			choose(locales.TrafficPath())
+			if _, ok := f.tester.AccessByRole(ui.RoleColumnHeader, locales.TrafficPath()); ok {
+				t.Fatal("second column is still visible")
+			}
+			f.settle()
+			snapshot, err := f.service.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(snapshot.TrafficTableConfig.HiddenColumns, []string{"host", "path"}) {
+				t.Fatalf("saved columns: %v", snapshot.TrafficTableConfig)
+			}
+			rendertest.ShootThemes(t, f.tester, "column-menu-"+source, f.setDark)
+			choose(locales.TrafficShowAllColumns())
+			f.requireText("host41.test")
+			if !slices.Equal(table.selectedIDs(), []uint64{41}) {
+				t.Fatal("column changes lost the selection")
+			}
+			menutest.Close(f.tester, f.settle)
+			if menutest.Shown(f.tester) || len(f.data.Settings.HiddenTrafficColumns()) != 0 {
+				t.Fatal("Show All or dismissal failed")
+			}
+		})
+	}
+}
+
+func TestColumnMenuKeyboardOnEmptyTable(t *testing.T) {
+	f := newFixture(t)
+	id := locales.TrafficId()
+	if err := f.tester.Focus(id); err != nil {
+		t.Fatal(err)
+	}
+	f.tester.Key(0, ui.KeyContextMenu)
+	f.settle()
+	if !menutest.Shown(f.tester) {
+		t.Fatal("the menu key did not open the column menu")
+	}
+	f.tester.Key(0, ui.KeyEscape)
+	f.settle()
+	if !f.tester.Focused(id) {
+		t.Fatal("closing without changing columns lost the trigger")
+	}
+	f.tester.Key(ui.Shift, ui.KeyF10)
+	f.settle()
+	for _, visible := range []bool{false, true} {
+		f.tester.Key(0, ui.KeyEnter)
+		f.settle()
+		item, ok := menutest.Item(f.tester, id)
+		_, shown := f.tester.AccessByRole(ui.RoleColumnHeader, id)
+		if !ok || item.Checked != visible || shown != visible {
+			t.Fatalf("ID menu and column disagree: %+v, shown=%t", item, shown)
+		}
+	}
+	f.tester.Key(0, ui.KeyEscape)
+	f.settle()
+	if menutest.Shown(f.tester) {
+		t.Fatal("Escape did not dismiss the column menu")
+	}
+	if !f.tester.Focused(id) && !f.tester.Focused(locales.TrafficColumns()) {
+		t.Fatal("closing the column menu lost keyboard focus")
+	}
+}
+
 func TestRowMenuAfterColumnChangesAndScrolling(t *testing.T) {
 	f := newFixtureSized(t, manyEntries(200), 2400, 800)
 	table := f.workspace.Table
 	for _, layout := range []string{"default", "reordered-hidden", "fixed-path"} {
 		if layout == "reordered-hidden" {
 			f.data.Settings.SetTrafficColumnVisible(logic.ColumnID, false, nil)
-			table.state.List.Columns.Order = append([]string{"host"}, slices.DeleteFunc(slices.Clone(table.fullOrder), func(key string) bool { return key == "host" })...)
+			table.layout.Set(ui.TableLayout{Order: append([]string{"host"}, slices.DeleteFunc(slices.Clone(table.fullOrder), func(key string) bool { return key == "host" })...), Widths: table.layout.Peek().Widths})
 		}
 		if layout == "fixed-path" {
-			table.state.List.Columns.Widths = map[string]float32{"path": 150}
+			table.layout.Set(ui.TableLayout{Widths: map[string]float32{"path": 150}, Order: table.layout.Peek().Order})
 		}
-		table.state.List.ScrollTo(40, ui.Start)
+		table.list.ScrollTo(40, s.Start)
 		f.settle()
 		f.clickRow(0, "host41.test")
 		f.clickRow(ui.Shift, "host42.test")
@@ -236,7 +347,7 @@ func TestRowMenuAfterColumnChangesAndScrolling(t *testing.T) {
 			t.Fatal("scrolled row missing")
 		}
 		// Include the trailing fill cell when Path has a saved width.
-		f.tester.RightClickAt(viewport.Bounds.X+viewport.Bounds.W-8, row.Bounds.Y+row.Bounds.H/2)
+		f.tester.RightClickAt(ui.Point{X: viewport.Bounds.X + viewport.Bounds.W - 8, Y: row.Bounds.Y + row.Bounds.H/2})
 		f.settle()
 		if !menutest.Shown(f.tester) || !slices.Equal(table.menuTarget.ids, []uint64{41, 42}) {
 			t.Fatalf("%s: menu lost the selected group: %+v", layout, table.menuTarget)
@@ -246,7 +357,7 @@ func TestRowMenuAfterColumnChangesAndScrolling(t *testing.T) {
 	f.data.Traffic.ResetState()
 	f.settle()
 	viewport, _ := f.tester.AccessByRole(ui.RoleTable, locales.TrafficColumns())
-	f.tester.RightClickAt(viewport.Bounds.X+viewport.Bounds.W-8, viewport.Bounds.Y+100)
+	f.tester.RightClickAt(ui.Point{X: viewport.Bounds.X + viewport.Bounds.W - 8, Y: viewport.Bounds.Y + 100})
 	f.settle()
 	if menutest.Shown(f.tester) {
 		t.Fatal("empty table reused an old row's committed bounds")

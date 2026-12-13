@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -8,13 +9,17 @@ import (
 
 // EmptyState is the borderless, small empty state the panes share: an icon,
 // a title and an optional description, centered where nothing is to show.
-func EmptyState(c *ui.Context, theme nui.Theme, options nui.EmptyOptions) ui.Element {
-	options.Variant, options.Size = nui.None, nui.SM
-	options.UI = nui.Styles{
-		nui.Root:        {PaddingX: nui.Set[float32](16), PaddingY: nui.Set[float32](16), Gap: nui.Set[float32](12)},
-		nui.Header:      {Gap: nui.Set[float32](6)},
-		nui.Label:       {FontSize: nui.Set(apptheme.TextSize(c, 14)), LineHeight: nui.Set[float32](20.0 / 14.0)},
-		nui.Description: {FontSize: nui.Set(apptheme.TextSize(c, 14)), LineHeight: nui.Set[float32](20.0 / 14.0)},
+func EmptyState(theme nui.Theme, options func() nui.EmptyOptions) ui.Element {
+	text := s.Of(apptheme.FontSize(14), s.LineHeight(20.0/14))
+	slots := nui.Slots{
+		nui.Root:        s.Of(s.Padding(16), s.Gap(12)),
+		nui.Header:      s.Gap(6),
+		nui.Label:       text,
+		nui.Description: text,
 	}
-	return nui.Empty(c, theme, options)
+	return nui.Empty(theme, func() nui.EmptyOptions {
+		o := options()
+		o.Variant, o.Size, o.Slots = nui.None, nui.SM, slots
+		return o
+	})
 }

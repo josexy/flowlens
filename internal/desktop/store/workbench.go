@@ -42,6 +42,7 @@ const CaptureItemHistoryPrefix = "history:"
 
 // WorkbenchStore holds which page the main window shows.
 type WorkbenchStore struct {
+	changes
 	ActiveSection           WorkspaceSection
 	ActiveContent           ContentSurface
 	SecondarySidebarVisible bool
@@ -81,9 +82,16 @@ func contentForSection(section WorkspaceSection) ContentSurface {
 	}
 }
 
+func (w *WorkbenchStore) publishChange(before WorkbenchStore) {
+	if *w != before {
+		w.publish()
+	}
+}
+
 // ActivateSection opens a section. Activating the open section toggles its
 // secondary sidebar.
 func (w *WorkbenchStore) ActivateSection(section WorkspaceSection) {
+	defer w.publishChange(*w)
 	next := contentForSection(section)
 	if w.ActiveSection == section {
 		if w.ActiveContent != next {
@@ -101,6 +109,7 @@ func (w *WorkbenchStore) ActivateSection(section WorkspaceSection) {
 
 // ShowSection opens a section and its sidebar, never toggling it.
 func (w *WorkbenchStore) ShowSection(section WorkspaceSection) {
+	defer w.publishChange(*w)
 	w.ActiveSection = section
 	w.ActiveContent = contentForSection(section)
 	w.SecondarySidebarVisible = true
@@ -108,6 +117,7 @@ func (w *WorkbenchStore) ShowSection(section WorkspaceSection) {
 
 // SelectCaptureItem shows an item of the Capture section.
 func (w *WorkbenchStore) SelectCaptureItem(item string) {
+	defer w.publishChange(*w)
 	w.ActiveSection = WorkspaceCapture
 	w.SecondarySidebarVisible = true
 	w.CaptureSelection = item
@@ -118,12 +128,33 @@ func (w *WorkbenchStore) SelectCaptureItem(item string) {
 // saved histories were removed. The active section stays.
 func (w *WorkbenchStore) LeaveHistory() {
 	if strings.HasPrefix(w.CaptureSelection, CaptureItemHistoryPrefix) {
-		w.CaptureSelection = CaptureItemLive
+		w.SetCaptureSelection(CaptureItemLive)
 	}
 }
 
 // OpenPythonHelp shows the API help for a scope.
-func (w *WorkbenchStore) OpenPythonHelp(scope string) { w.PythonHelpScope = scope }
+func (w *WorkbenchStore) OpenPythonHelp(scope string) {
+	if w.PythonHelpScope != scope {
+		w.PythonHelpScope = scope
+		w.publish()
+	}
+}
 
 // ClosePythonHelp hides the API help.
-func (w *WorkbenchStore) ClosePythonHelp() { w.PythonHelpScope = "" }
+func (w *WorkbenchStore) ClosePythonHelp() { w.OpenPythonHelp("") }
+
+// SetCaptureSelection follows the active tab without changing the sidebar.
+func (w *WorkbenchStore) SetCaptureSelection(item string) {
+	if w.CaptureSelection != item {
+		w.CaptureSelection = item
+		w.publish()
+	}
+}
+
+// ResizeSidebar remembers the last expanded width.
+func (w *WorkbenchStore) ResizeSidebar(percent float32) {
+	if w.SecondarySidebarPercent != percent {
+		w.SecondarySidebarPercent = percent
+		w.publish()
+	}
+}

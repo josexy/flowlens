@@ -144,6 +144,7 @@ type SaveResult struct {
 
 // SettingsStore holds saved settings and the Settings window's draft.
 type SettingsStore struct {
+	changes
 	rt   Runtime
 	deps SettingsDependencies
 
@@ -160,9 +161,10 @@ type SettingsStore struct {
 	dirtySections  map[SettingsSection]bool
 	clock          Clock
 	stopDetailSave func()
-	// columnLayoutDirty asks for another save of the column layout after the
-	// one running.
-	columnLayoutDirty bool
+	// The table previews the latest layout while Current stays at the last
+	// successful write. Changes during a write share the next save.
+	pendingTable *settingservice.TrafficTableConfig
+	tableWaiters []func(error)
 
 	Saving                    bool
 	SavingTrafficTableConfig  bool
@@ -174,13 +176,17 @@ type SettingsStore struct {
 	PythonStatus         *pythonpluginservice.RuntimeStatus
 	ShortcutRuntime      shortcutservice.ShortcutRuntimeState
 
-	preview  *theme.Appearance
-	resolved theme.Resolved
+	preview         *theme.Appearance
+	resolved        *ui.Signal[theme.Resolved]
+	shortcutChanges changes
+	languageChanges changes
+	detailChanges   changes
+	tableChanges    changes
 }
 
 // NewSettingsStore returns an unloaded settings store.
 func NewSettingsStore(rt Runtime, deps SettingsDependencies) *SettingsStore {
-	return &SettingsStore{rt: rt, deps: deps, dirtySections: map[SettingsSection]bool{}, clock: dispatcherClock{dispatcher: rt.Dispatcher}}
+	return &SettingsStore{resolved: ui.NewSignalFunc(theme.Resolved{}, nil), rt: rt, deps: deps, dirtySections: map[SettingsSection]bool{}, clock: dispatcherClock{dispatcher: rt.Dispatcher}}
 }
 
 // Load reads the saved settings. It runs before the first window opens.
@@ -191,6 +197,8 @@ func (s *SettingsStore) Load() error {
 	}
 	NormalizeSettings(current)
 	s.Current = current
+	defer s.publish()
+	s.tableChanges.publish()
 	s.ActiveFrameMode = sanitizeFrameMode(s.deps.Backend.GetActiveWindowFrameMode())
 	if s.deps.Shortcuts != nil {
 		s.ShortcutRuntime = s.deps.Shortcuts.GetShortcutRuntimeState()
@@ -201,18 +209,30 @@ func (s *SettingsStore) Load() error {
 		}
 	}
 	s.refreshTheme()
+	s.shortcutChanges.publish()
+	s.languageChanges.publish()
+	s.detailChanges.publish()
 	return nil
 }
 
 // Theme returns the appearance every window currently shows.
-func (s *SettingsStore) Theme() theme.Resolved { return s.resolved }
+func (s *SettingsStore) Theme() theme.Resolved { return s.resolved.Get() }
+
+// Shortcuts follows the saved bindings, independently of edits in Settings.
+func (s *SettingsStore) Shortcuts() *settingservice.ShortcutConfig {
+	s.shortcutChanges.Observe()
+	if s.Current == nil {
+		return nil
+	}
+	return s.Current.Shortcuts
+}
 
 // CodeFont is the current preview or saved code font, including its size.
 func (s *SettingsStore) CodeFont() ui.Font {
-	resolved := theme.Resolve(theme.Appearance{})
-	if s != nil {
-		resolved = s.resolved
+	if s == nil {
+		return ui.Font{Family: theme.DefaultCodeFamily, Size: theme.DefaultCodeFontSize}
 	}
+	resolved := s.Theme()
 	return ui.Font{Family: resolved.CodeFont, Size: float32(theme.NormalizeCodeFontSize(resolved.CodeFontSize))}
 }
 
@@ -224,15 +244,17 @@ func (s *SettingsStore) refreshTheme() {
 	if s.preview != nil {
 		appearance = *s.preview
 	}
-	previousMode := s.resolved.Mode
-	s.resolved = theme.Resolve(appearance)
-	if s.resolved.Mode != previousMode && s.deps.ApplyThemeMode != nil {
-		s.deps.ApplyThemeMode(s.resolved.Mode)
+	previousMode := s.resolved.Peek().Mode
+	next := theme.Resolve(appearance)
+	s.resolved.Set(next)
+	if next.Mode != previousMode && s.deps.ApplyThemeMode != nil {
+		s.deps.ApplyThemeMode(next.Mode)
 	}
 }
 
 // Language returns the saved language.
 func (s *SettingsStore) Language() string {
+	s.languageChanges.Observe()
 	if s.Current == nil || s.Current.CommonConfig == nil {
 		return locale.Chinese
 	}
@@ -246,18 +268,31 @@ func (s *SettingsStore) UsesCustomFrame() bool {
 
 // TrafficDetailLayout returns the saved detail panel layout.
 func (s *SettingsStore) TrafficDetailLayout() settingservice.TrafficDetailLayout {
+	s.detailChanges.Observe()
 	if s.Current == nil || s.Current.TrafficDetailConfig == nil {
 		return settingservice.TrafficDetailLayoutVertical
 	}
 	return normalizeDetailLayout(s.Current.TrafficDetailConfig.Layout)
 }
 
-// HiddenTrafficColumns returns the saved hidden column keys.
-func (s *SettingsStore) HiddenTrafficColumns() []string {
-	if s.Current == nil || s.Current.TrafficTableConfig == nil {
+func (s *SettingsStore) trafficTableConfig() *settingservice.TrafficTableConfig {
+	s.tableChanges.Observe()
+	if s.pendingTable != nil {
+		return s.pendingTable
+	}
+	if s.Current == nil {
 		return nil
 	}
-	return logic.NormalizeHiddenTrafficColumns(s.Current.TrafficTableConfig.HiddenColumns)
+	return s.Current.TrafficTableConfig
+}
+
+// HiddenTrafficColumns includes visibility changes still being saved.
+func (s *SettingsStore) HiddenTrafficColumns() []string {
+	config := s.trafficTableConfig()
+	if config == nil {
+		return nil
+	}
+	return logic.NormalizeHiddenTrafficColumns(config.HiddenColumns)
 }
 
 // RedactHARExports reports whether HAR exports redact sensitive values. It
@@ -268,6 +303,7 @@ func (s *SettingsStore) RedactHARExports() bool {
 
 // BeginEdit gives the Settings window a private copy of the saved settings.
 func (s *SettingsStore) BeginEdit() {
+	defer s.publish()
 	s.Draft = s.Current.Clone()
 	if s.Draft != nil {
 		NormalizeSettings(s.Draft)
@@ -280,6 +316,7 @@ func (s *SettingsStore) BeginEdit() {
 
 // EndEdit discards the draft and any appearance preview.
 func (s *SettingsStore) EndEdit() {
+	defer s.publish()
 	s.Draft = nil
 	s.baseline = nil
 	s.dirtySections = map[SettingsSection]bool{}
@@ -390,12 +427,14 @@ func (s *SettingsStore) Save(done func(SaveResult, error)) bool {
 		return false
 	}
 	s.Saving = true
+	s.publish()
 	draft := s.Draft.Clone()
 	sections := s.DirtySections()
 	runtime.Run(s.rt.Jobs, settingsSaveJob, func(context.Context) (saveOutcome, error) {
 		return s.persist(draft, sections)
 	}, func(outcome saveOutcome, err error) {
 		s.Saving = false
+		defer s.publish()
 		s.applySaveOutcome(outcome, err)
 		if done != nil {
 			done(SaveResult{Complete: outcome.complete}, err)
@@ -542,6 +581,7 @@ func (s *SettingsStore) applySaveOutcome(outcome saveOutcome, err error) {
 		s.dirtySections = map[SettingsSection]bool{SectionShortcuts: true}
 	}
 	s.Current = outcome.persisted
+	s.tableChanges.publish()
 	if s.Draft != nil {
 		NormalizeSettings(s.Draft)
 		s.baseline = s.Current.Clone()
@@ -549,6 +589,9 @@ func (s *SettingsStore) applySaveOutcome(outcome saveOutcome, err error) {
 	}
 	s.preview = nil
 	s.refreshTheme()
+	s.shortcutChanges.publish()
+	s.languageChanges.publish()
+	s.detailChanges.publish()
 	s.rt.Dispatcher.InvalidateAll()
 }
 
@@ -584,6 +627,7 @@ func (s *SettingsStore) SetLanguage(language string) error {
 	if s.deps.ApplyLocale != nil {
 		s.deps.ApplyLocale(language)
 	}
+	s.languageChanges.publish()
 	s.rt.Dispatcher.InvalidateAll()
 	return nil
 }
@@ -602,6 +646,7 @@ func (s *SettingsStore) ToggleTrafficDetailLayout(done func(error)) bool {
 	splits := s.trafficDetailSplits()
 	s.Current.TrafficDetailConfig = &settingservice.TrafficDetailConfig{Layout: next, Splits: splits}
 	s.SavingTrafficDetailConfig = true
+	s.detailChanges.publish()
 	runtime.Run(s.rt.Jobs, trafficDetailJob, func(context.Context) (struct{}, error) {
 		return struct{}{}, s.deps.Backend.SaveTrafficDetailConfig(&settingservice.TrafficDetailConfig{Layout: next, Splits: splits})
 	}, func(_ struct{}, err error) {
@@ -609,6 +654,7 @@ func (s *SettingsStore) ToggleTrafficDetailLayout(done func(error)) bool {
 		if err != nil {
 			s.Current.TrafficDetailConfig = &settingservice.TrafficDetailConfig{Layout: previous, Splits: splits}
 		}
+		s.detailChanges.publish()
 		if done != nil {
 			done(err)
 		}
@@ -638,33 +684,24 @@ func (s *SettingsStore) ShowAllTrafficColumns(done func(error)) bool {
 }
 
 func (s *SettingsStore) replaceHiddenColumns(values []string, done func(error)) bool {
-	if s.Current == nil || s.SavingTrafficTableConfig {
+	if s.Current == nil {
 		return false
 	}
-	previous := s.HiddenTrafficColumns()
 	next := logic.NormalizeHiddenTrafficColumns(values)
-	if slices.Equal(previous, next) {
+	if slices.Equal(s.HiddenTrafficColumns(), next) {
 		return true
 	}
 	order, widths := s.TrafficColumnLayout()
-	s.Current.TrafficTableConfig = &settingservice.TrafficTableConfig{HiddenColumns: next, ColumnOrder: order, ColumnWidths: widths}
-	s.saveTrafficTableConfig(func(err error) {
-		if err != nil {
-			s.Current.TrafficTableConfig = &settingservice.TrafficTableConfig{HiddenColumns: previous, ColumnOrder: order, ColumnWidths: widths}
-		}
-		if done != nil {
-			done(err)
-		}
-	})
+	s.saveTrafficTableConfig(&settingservice.TrafficTableConfig{HiddenColumns: next, ColumnOrder: order, ColumnWidths: widths}, done)
 	return true
 }
 
-// TrafficColumnLayout returns the saved column order and widths.
+// TrafficColumnLayout returns the displayed column order and widths.
 func (s *SettingsStore) TrafficColumnLayout() ([]string, map[string]float32) {
-	if s.Current == nil || s.Current.TrafficTableConfig == nil {
+	config := s.trafficTableConfig()
+	if config == nil {
 		return nil, nil
 	}
-	config := s.Current.TrafficTableConfig
 	return slices.Clone(config.ColumnOrder), maps.Clone(config.ColumnWidths)
 }
 
@@ -679,32 +716,42 @@ func (s *SettingsStore) SetTrafficColumnLayout(order []string, widths map[string
 	if slices.Equal(current, order) && maps.Equal(currentWidths, widths) {
 		return
 	}
-	s.Current.TrafficTableConfig = &settingservice.TrafficTableConfig{
+	s.saveTrafficTableConfig(&settingservice.TrafficTableConfig{
 		HiddenColumns: s.HiddenTrafficColumns(), ColumnOrder: slices.Clone(order), ColumnWidths: maps.Clone(widths),
-	}
-	if s.SavingTrafficTableConfig {
-		s.columnLayoutDirty = true
-		return
-	}
-	s.saveTrafficTableConfig(nil)
+	}, nil)
 }
 
-func (s *SettingsStore) saveTrafficTableConfig(done func(error)) {
-	config := *s.Current.TrafficTableConfig
-	config.HiddenColumns = slices.Clone(config.HiddenColumns)
-	config.ColumnOrder = slices.Clone(config.ColumnOrder)
-	config.ColumnWidths = maps.Clone(config.ColumnWidths)
+func (s *SettingsStore) saveTrafficTableConfig(next *settingservice.TrafficTableConfig, done func(error)) {
+	s.pendingTable = next
+	if done != nil {
+		s.tableWaiters = append(s.tableWaiters, done)
+	}
+	if !s.SavingTrafficTableConfig {
+		s.persistTrafficTable()
+	}
+	s.tableChanges.publish()
+}
+
+func (s *SettingsStore) persistTrafficTable() {
+	// Each gesture supplies a fresh immutable config, including order and widths.
+	config, waiters := s.pendingTable, s.tableWaiters
+	s.tableWaiters = nil
 	s.SavingTrafficTableConfig = true
-	s.columnLayoutDirty = false
 	runtime.Run(s.rt.Jobs, trafficTableJob, func(context.Context) (struct{}, error) {
-		return struct{}{}, s.deps.Backend.SaveTrafficTableConfig(&config)
+		return struct{}{}, s.deps.Backend.SaveTrafficTableConfig(config)
 	}, func(_ struct{}, err error) {
-		s.SavingTrafficTableConfig = false
-		if done != nil {
-			done(err)
+		if err == nil {
+			s.Current.TrafficTableConfig = config
 		}
-		if s.columnLayoutDirty && s.Current != nil {
-			s.saveTrafficTableConfig(nil)
+		if s.pendingTable != config {
+			s.persistTrafficTable()
+		} else {
+			s.pendingTable = nil
+			s.SavingTrafficTableConfig = false
+			s.tableChanges.publish()
+		}
+		for _, done := range waiters {
+			done(err)
 		}
 	})
 }
@@ -720,13 +767,17 @@ func (s *SettingsStore) UpdateProxyConfig(mutate func(*settingservice.ProxyConfi
 	NormalizeSettings(draft)
 	mutate(draft.ProxyConfig)
 	s.Saving = true
+	s.publish()
 	runtime.Run(s.rt.Jobs, settingsSaveJob, func(context.Context) (saveOutcome, error) {
 		return s.persist(draft, []SettingsSection{SectionProxy})
 	}, func(outcome saveOutcome, err error) {
 		s.Saving = false
+		defer s.publish()
 		if err == nil {
 			s.LastProxyApplyResult = outcome.proxyResult
 			s.Current = outcome.persisted
+			s.tableChanges.publish()
+			s.shortcutChanges.publish()
 			if s.unedited(SectionProxy) {
 				s.Draft.ProxyConfig = outcome.persisted.ProxyConfig.Clone()
 				s.baseline.ProxyConfig = outcome.persisted.ProxyConfig.Clone()
@@ -787,9 +838,10 @@ func (s *SettingsStore) scheduleDetailSave() {
 		}
 		config := settingservice.TrafficDetailConfig{Layout: s.TrafficDetailLayout(), Splits: s.trafficDetailSplits()}
 		s.SavingTrafficDetailConfig = true
+		s.detailChanges.publish()
 		runtime.Run(s.rt.Jobs, trafficDetailJob, func(context.Context) (struct{}, error) {
 			return struct{}{}, s.deps.Backend.SaveTrafficDetailConfig(&config)
-		}, func(_ struct{}, _ error) { s.SavingTrafficDetailConfig = false })
+		}, func(_ struct{}, _ error) { s.SavingTrafficDetailConfig = false; s.detailChanges.publish() })
 	})
 }
 
@@ -971,9 +1023,11 @@ func resolveUpstreamMode(config *settingservice.ProxyConfig) settingservice.Upst
 
 // ShortcutsChanged records system-wide shortcut registration results.
 func (s *SettingsStore) ShortcutsChanged(result shortcutservice.ShortcutApplyResult) {
+	defer s.publish()
 	s.ShortcutRuntime = result.RuntimeState
 	if result.Config != nil && s.Current != nil {
 		s.Current.Shortcuts = result.Config.Clone()
+		s.shortcutChanges.publish()
 	}
 }
 

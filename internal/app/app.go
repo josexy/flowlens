@@ -458,6 +458,7 @@ func openMainWindow(started *launched, shown func()) {
 			return paths[0], nil
 		},
 		PythonEnabled: func() bool {
+			data.Settings.Observe()
 			current := data.Settings.Current
 			return current != nil && current.PythonPluginConfig != nil && current.PythonPluginConfig.Enabled
 		},
@@ -478,6 +479,7 @@ func openMainWindow(started *launched, shown func()) {
 	}, app.Dispatcher, &app.Notifier)
 	helpPanel := plugins.NewHelp(data.Workbench, &app.Notifier, func() string { return locale.Tag(data.Settings.Language()) })
 	helpPanel.Context = func() string {
+		data.Workspace.Observe()
 		return string(data.Workbench.ActiveSection) + "|" + string(data.Workbench.ActiveContent) + "|" + data.Workspace.ActiveKey
 	}
 	app.SidePanel = helpPanel
@@ -537,7 +539,16 @@ func openMainWindow(started *launched, shown func()) {
 			breakpointWindow.view.Cleanup()
 		}
 	})
-	data.Events.Connect(&all.proxy.Events.Live, data.Runtime.Dispatcher.Post)
+	disconnect := data.Events.Connect(&all.proxy.Events.Live, data.Runtime.Dispatcher.Post)
+	mygo.App.OnQuit(func() {
+		disconnect()
+		data.Proxy.Cleanup()
+		data.Updater.Cleanup()
+		data.MemStats.Cleanup()
+		data.Plugins.Cleanup()
+		data.Traffic.Cleanup()
+		data.Workspace.Cleanup()
+	})
 	mygo.App.OnQuit(data.Workspace.ConnectPluginLogs(&all.python.Events.Log))
 	data.Proxy.Initialize(&all.proxy.Events)
 	data.Traffic.Initialize(func(err error) {
@@ -571,7 +582,7 @@ func openMainWindow(started *launched, shown func()) {
 		minimumVisible: shutdownMinimumVisible,
 		showLoading: func() {
 			data.Runtime.Dispatcher.Post(func() {
-				data.ShuttingDown = true
+				data.BeginShutdown()
 				show()
 			})
 		},
@@ -653,9 +664,14 @@ func activeTrafficCounts(data *store.Store) (total, selected int) {
 		}
 	}
 	if !fromHistory {
+		data.Traffic.ObserveStatistics()
+		data.Traffic.ObserveCounts()
 		return int(data.Traffic.Statistics.Total), data.Traffic.SelectedCount
 	}
+	history.Observe()
 	traffic := history.Traffic
+	traffic.ObserveEntries()
+	traffic.ObserveCounts()
 	if history.LoadingHistory || history.SelectedKey != traffic.Key {
 		return len(traffic.Entries), 0
 	}

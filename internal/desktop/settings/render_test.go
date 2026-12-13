@@ -12,6 +12,7 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/desktop/theme"
+	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/internal/pkg/logger"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	"github.com/josexy/flowlens/locales"
@@ -30,6 +31,7 @@ func TestSettingsSelectTextMatchesAcrossPages(t *testing.T) {
 	for _, size := range []int{14, 20} {
 		f.open(locales.SettingsTabGeneral())
 		f.draft().CommonConfig.AppFontSize = size
+		f.view.syncDirty()
 		f.settle()
 		want := textHeight(locales.SettingsFontDefault())
 		f.clickControl(locales.SettingsWindowFrameModeLabel())
@@ -65,6 +67,25 @@ func setRenderTheme(t *testing.T, data *store.Store, dark bool) {
 	if err := data.Settings.SetThemeMode(mode); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestRenderLogsAfterViewRemount(t *testing.T) {
+	f := newFixture(t, widgets.WindowFrame{Custom: true, Title: locales.MenuSettings})
+	f.view.selectTab(tabLogs)
+	f.tester.Frame()
+	// Leave the log status queued for the main thread. Recreate the view
+	// without closing the Settings window or starting a new edit session.
+	f.data.Runtime.Jobs.Wait()
+	f.tester.Close()
+	f.tester = rendertest.New(t, f.view.Build, 900, 680)
+	f.setLanguage("zh")
+	if f.view.Dirty() || !f.has(locales.SettingsLogLevelInfo()) || !f.has(locales.SettingsLogClearLogs()) {
+		t.Fatalf("remount lost the pending log status: %v", f.tester.Texts())
+	}
+	rendertest.ShootThemes(t, f.tester, "settings-logs-zh-Hans", func(dark bool) {
+		setRenderTheme(t, f.data, dark)
+		f.settle()
+	})
 }
 
 func TestRenderRootCAAddMenu(t *testing.T) {
@@ -126,6 +147,7 @@ func TestRenderGeneralUpdates(t *testing.T) {
 			f.tester.SetLocale(language)
 			for _, enabled := range []bool{false, true} {
 				f.draft().UpdateConfig.AutoCheckEnabled = enabled
+				f.view.syncDirty()
 				f.settle()
 				name := "settings-updates-" + language + "-off"
 				if enabled {
@@ -142,20 +164,22 @@ func TestRenderCertificateStates(t *testing.T) {
 	for _, state := range []struct {
 		name  string
 		setup func(f *fixture)
-		texts []string
+		texts []func() string
 	}{
-		{"not-installed", func(*fixture) {}, []string{locales.SettingsCaStatusReady(), locales.SettingsCaTrustNotInstalled()}},
-		{"installed", func(f *fixture) { f.trust = installed; f.view.loadCA() }, []string{locales.SettingsCaTrustInstalled(), locales.SettingsCaTrustUninstallFirst()}},
-		{"unsaved", func(f *fixture) { f.draft().ProxyConfig.CACertPath = "/certs/other.crt" }, []string{locales.SettingsCaTrustNotInstalled(), locales.SettingsCaActionsSaveFirst()}},
-		{"unknown", func(f *fixture) { f.trustFail = errors.New("no store"); f.view.loadCA() }, []string{locales.SettingsCaTrustStatusUnavailable()}},
+		{"not-installed", func(*fixture) {}, []func() string{locales.SettingsCaStatusReady, locales.SettingsCaTrustNotInstalled}},
+		{"installed", func(f *fixture) { f.trust = installed; f.view.loadCA() }, []func() string{locales.SettingsCaTrustInstalled, locales.SettingsCaTrustUninstallFirst}},
+		{"unsaved", func(f *fixture) { f.draft().ProxyConfig.CACertPath = "/certs/other.crt" }, []func() string{locales.SettingsCaTrustNotInstalled, locales.SettingsCaActionsSaveFirst}},
+		{"unknown", func(f *fixture) { f.trustFail = errors.New("no store"); f.view.loadCA() }, []func() string{locales.SettingsCaTrustStatusUnavailable}},
 	} {
 		t.Run(state.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.open(locales.SettingsTabProxy())
 			state.setup(f)
+			f.view.syncDirty()
 			f.settle()
 			f.dismissToasts()
-			for _, text := range state.texts {
+			for _, read := range state.texts {
+				text := read()
 				if !f.has(text) {
 					t.Fatalf("no %q in %v", text, f.tester.Texts())
 				}
@@ -181,17 +205,19 @@ func TestSaveKeepsGeneralControlsStable(t *testing.T) {
 		f := newFixture(t)
 		setRenderTheme(t, f.data, dark)
 		f.draft().CommonConfig.AppFontSize++
+		f.view.syncDirty()
 		f.settle()
 		f.tester.Advance(time.Second)
 		before := f.tester.Image()
 		f.view.committing, f.data.Settings.Saving = true, true
+		f.view.notify()
 		for range 3 {
 			f.tester.Frame()
 			f.tester.Advance(100 * time.Millisecond)
 			rendertest.RequireSamePixels(t, before, f.tester.Image(), ui.Rect{X: 160, Y: 0, W: 1140, H: 1300}, "settings page")
 			for _, control := range []struct {
 				label string
-				role  ui.Role
+				role  ui.AccessRole
 			}{
 				{locales.SettingsThemeColorsPrimary(), ui.RolePopUpButton},
 				{locales.SettingsThemeColorsNeutral(), ui.RolePopUpButton},
@@ -233,7 +259,7 @@ func TestLogSwitchKeepsRequestedValueUntilSaveCompletes(t *testing.T) {
 		if !ok || !info.Checked {
 			t.Fatalf("initial log switch: %+v", info)
 		}
-		f.tester.ClickAt(info.Bounds.X+10, info.Bounds.Y+info.Bounds.H/2)
+		f.tester.ClickAt(ui.Point{X: info.Bounds.X + 10, Y: info.Bounds.Y + info.Bounds.H/2})
 		for range 3 {
 			f.tester.Frame()
 			f.tester.Advance(100 * time.Millisecond)
@@ -275,7 +301,7 @@ func TestShortcutRowActionsShowTooltips(t *testing.T) {
 	f := newFixture(t)
 	f.open(locales.SettingsTabShortcuts())
 	label := locales.ShortcutsCommandsAppSave()
-	f.view.shortcuts.search = "save"
+	f.view.shortcuts.search.Set("save")
 	f.settle()
 	rendertest.RequireTooltip(t, f.tester, locales.ShortcutsClearFor(label), locales.ShortcutsClearFor(label))
 	f.click(locales.ShortcutsClearFor(label))

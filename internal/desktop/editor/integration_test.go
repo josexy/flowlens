@@ -81,6 +81,7 @@ func TestSendCompletesAgainstLocalServer(t *testing.T) {
 	state.URL, state.Method = server.URL+"/path?x=1", "POST"
 	state.Headers = []logic.EditableRow{{Key: "X-Custom", Value: "v", Enabled: true}}
 	state.RequestBodyType, state.RequestBodyText = logic.BodyTypeJSON, `{"a":1}`
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	f.waitFor("response", func() bool { return state.Response != nil && !state.IsSending })
@@ -97,11 +98,13 @@ func TestSendCompletesAgainstLocalServer(t *testing.T) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	state.ActiveResponseTab = logic.ResponseTabBody
+	f.publish()
 	f.settle()
 	if !f.tester.HasText(`{"ok":true}`) && !strings.Contains(strings.Join(f.tester.Texts(), " "), "ok") {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	state.ActiveResponseTab = logic.ResponseTabCookies
+	f.publish()
 	f.settle()
 	if !f.tester.HasText("sid") {
 		t.Fatalf("%v", f.tester.Texts())
@@ -123,6 +126,7 @@ func TestStopCancelsAgainstLocalServer(t *testing.T) {
 	tab := f.newHTTP()
 	state := tab.HTTP
 	state.URL = server.URL
+	f.publish()
 	f.settle()
 	if err := f.tester.Click(locales.WorkspaceHttpRequestSend()); err != nil {
 		t.Fatal(err)
@@ -212,6 +216,7 @@ func TestTransportErrorIsShownAndCopied(t *testing.T) {
 	f := newServiceFixture(t)
 	state := f.newHTTP().HTTP
 	state.URL = "http://" + address + "/"
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	f.waitFor("failure", func() bool { return state.Response != nil && !state.IsSending })
@@ -242,6 +247,7 @@ func TestRedirectLimitShowsLastResponse(t *testing.T) {
 	f := newServiceFixture(t)
 	state := f.newHTTP().HTTP
 	state.URL = server.URL + "/start"
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	f.waitFor("response", func() bool { return state.Response != nil && !state.IsSending })
@@ -249,6 +255,7 @@ func TestRedirectLimitShowsLastResponse(t *testing.T) {
 		t.Fatalf("%+v", state.Response)
 	}
 	state.Response, state.Settings.MaxRedirects = nil, 1
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceHttpRequestSend())
 	f.waitFor("followed", func() bool { return state.Response != nil && !state.IsSending })
@@ -292,6 +299,7 @@ func TestWebSocketAgainstLocalServer(t *testing.T) {
 	state.URL = "ws" + strings.TrimPrefix(server.URL, "http") + "/socket"
 	state.Headers = []logic.EditableRow{{Key: "X-Token", Value: "abc", Enabled: true}}
 	state.ActiveRightTab = socketTabResponse
+	f.publish()
 	f.settle()
 	f.click(locales.WorkspaceWebsocketClientConnect())
 	f.waitFor("connected", func() bool { return state.ConnectionStatus == socketStatusConnected })
@@ -301,6 +309,7 @@ func TestWebSocketAgainstLocalServer(t *testing.T) {
 	for _, text := range []string{"first", "second"} {
 		state.DraftText = text
 		f.settle2()
+		f.publish()
 		if err := f.tester.Click(locales.WorkspaceWebsocketClientSendMessage()); err != nil {
 			t.Fatal(err)
 		}
@@ -328,11 +337,12 @@ func TestWebSocketAgainstLocalServer(t *testing.T) {
 	if state.SessionID != session || state.ConnectionStatus != socketStatusConnected {
 		t.Fatal("clearing messages changed the connection")
 	}
-	if button, ok := f.tester.Access(locales.WorkspaceWebsocketClientClearMessages()); !ok || !button.Disabled {
+	if button, ok := f.tester.AccessNamed(locales.WorkspaceWebsocketClientClearMessages()); !ok || !button.Disabled {
 		t.Fatalf("clear button should be disabled when empty: %+v", button)
 	}
 	state.DraftText = "after clear"
 	f.settle2()
+	f.publish()
 	f.click(locales.WorkspaceWebsocketClientSendMessage())
 	f.waitFor("echo after clearing", func() bool { return f.tester.HasText("echo:after clear") })
 	if len(state.Messages) != 2 || state.Messages[0].Data != "after clear" || state.Messages[1].Data != "echo:after clear" {

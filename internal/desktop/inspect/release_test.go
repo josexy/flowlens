@@ -5,6 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
+	nui "github.com/josexy/nuxt-ui-go/ui"
+
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
@@ -22,7 +26,7 @@ func viewerHoldsPayload(v *BodyViewer) bool {
 // or an open part's bytes, image, or hex source.
 func formHoldsPayload(f *formView) bool {
 	d := f.detail
-	return f.key.body != "" || f.result != nil || f.rows != nil || f.kinds != nil || d.open || d.value != "" || d.textReady || d.text.Text() != "" ||
+	return f.key.body != "" || f.result != nil || f.rows != nil || f.kinds != nil || d.open.Peek() || d.value != "" || d.textReady || d.text.Text() != "" ||
 		d.image.body != "" || d.image.image.bitmap != nil || d.image.image.svg != nil || d.hex.source != nil
 }
 
@@ -58,7 +62,7 @@ func TestLiveDetailInvalidationReleasesPayloadsWithoutRendering(t *testing.T) {
 			f.panel.messages.SetMessages([]logic.WebSocketDisplayMessage{{Data: body}})
 			openFormPart(t, f.panel.requestBody)
 			f.panel.responseTab = tabResponseBody
-			f.panel.responseBody.active, f.panel.responseBody.tabChoice = logic.BodyTabHex, string(logic.BodyTabHex)
+			f.panel.responseBody.active = logic.BodyTabHex
 			f.panel.responseBody.raw.SetWordWrap(true)
 			switch action {
 			case "reset":
@@ -77,8 +81,10 @@ func TestLiveDetailInvalidationReleasesPayloadsWithoutRendering(t *testing.T) {
 			if f.panel.responseTab != tabResponseBody || f.panel.responseBody.active != logic.BodyTabHex || !f.panel.responseBody.raw.WordWrap() {
 				t.Fatal("release discarded view preferences")
 			}
-			traffic.Selected, traffic.ShowDetailPanel = entry, true
+			traffic.Select(entry)
 			traffic.BodyView = &proxyservice.TrafficBodyView{ResponseBody: "reopened body"}
+			traffic.SetShowDetailPanel(true)
+			f.remount(t)
 			f.settle()
 			if f.panel.responseBody.content.Body != "reopened body" {
 				t.Fatal("details did not reopen")
@@ -159,7 +165,7 @@ func openFormPart(t *testing.T, v *BodyViewer) {
 	v.form.multipartRows(body)
 	v.form.detail.show(v.form.result.multipart.Parts[1], body)
 	v.form.detail.hex.load(1, v.form.detail.value, false)
-	if !formHoldsPayload(v.form) || !v.form.detail.open || v.form.detail.text.Text() != "kept notes" {
+	if !formHoldsPayload(v.form) || !v.form.detail.open.Peek() || v.form.detail.text.Text() != "kept notes" {
 		t.Fatal("the form view holds no payload to release")
 	}
 }
@@ -209,7 +215,7 @@ func TestClosingMessageDetailsDropsPayloadCaches(t *testing.T) {
 	ws.open_(message)
 	ws.view.SetText(message.Data)
 	ws.SetMessages(nil)
-	if ws.open || ws.active != nil || ws.view.Text() != "" {
+	if ws.open.Peek() || ws.active != nil || ws.view.Text() != "" {
 		t.Fatal("cleared messages kept an open detail")
 	}
 }
@@ -226,6 +232,7 @@ func TestHistoryDetailReleaseDropsRenderedCachesAndReopens(t *testing.T) {
 		history.Traffic.Selected, history.Traffic.BodyView, history.Traffic.ShowDetailPanel = entry, body, true
 		history.Traffic.DetailEntry = entry
 		f.panel.responseTab = tabResponseBody
+		f.remount(t)
 		f.tester.Frame()
 	}
 	open()
@@ -285,4 +292,13 @@ func TestPanelReleaseDiscardsPendingViewerResults(t *testing.T) {
 	if f.panel.responseBody.content.Body != "" || len(f.panel.responseBody.sse.events) != 0 {
 		t.Fatal("pending work repopulated the replacement panel")
 	}
+}
+
+func (f *fixture) remount(t *testing.T) {
+	t.Helper()
+	f.tester.Close()
+	f.tester = rendertest.New(t, func() {
+		palette := apptheme.Begin(func() nui.AppConfig { return f.settings.Theme().Config })
+		f.panel.Build(palette)
+	}, 1400, 900)
 }

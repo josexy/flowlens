@@ -5,12 +5,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
 type reorderFixture struct {
-	state    ReorderListState
+	state    *ui.Signal[ReorderRows]
 	tester   *ui.Tester
 	ids      []string
 	revision string
@@ -19,29 +22,30 @@ type reorderFixture struct {
 	clicks   int
 }
 
-func newReorderFixture() *reorderFixture {
+func newReorderFixture(t *testing.T) *reorderFixture {
 	f := &reorderFixture{ids: []string{"a", "b", "c"}, revision: "1", enabled: true}
-	config := nui.DefaultApp()
-	f.tester = ui.NewTester(func(c *ui.Context) {
-		nui.App(c, config)
-		ids := slices.Clone(f.ids)
-		f.state.Build(c.Key("list"), ids, f.revision, f.enabled, len(ids), func(ids []string) {
-			f.ids = ids
-			f.writes++
-		}).Size(280, 180).ItemKey(func(i int) any { return ids[i] }).Rows(func(item ui.ListRow) {
-			id := ids[item.Index]
-			// Unequal rows exercise measured insertion positions.
+	f.state = ui.NewSignalFunc(ReorderRows{}, nil)
+	f.publish()
+	f.tester = rendertest.New(t, func() {
+		nui.App(nui.DefaultApp())
+		ReorderList(f.state.Get, func(id string, item ui.ListRow) {
 			height := float32(44)
 			if id == "b" {
 				height = 80
 			}
-			ui.ButtonBase(item.Context).Role(ui.RoleGroup).Label(id).FillWidth().Height(height).Gap(8).
-				OnClick(func() { f.clicks++ }).Children(func() {
-				ui.Text(item.Context, id)
-			})
-		})
+			ui.ButtonBase().Role(ui.RoleGroup).Label(id).Style(s.Width(s.Fill), s.Height(height), s.Gap(8)).
+				OnClick(func() { f.clicks++ }).Children(func() { ui.Text(id) })
+		}, func(ids []string) { f.ids = ids; f.writes++; f.publish() }, s.Width(280), s.Height(180))
 	}, 400, 300)
 	return f
+}
+
+func (f *reorderFixture) publish() {
+	n := 0
+	if f.enabled {
+		n = len(f.ids)
+	}
+	f.state.Set(ReorderRows{Keys: f.ids, Revision: f.revision, Movable: n})
 }
 
 func (f *reorderFixture) start(t *testing.T) (float32, float32) {
@@ -51,23 +55,23 @@ func (f *reorderFixture) start(t *testing.T) (float32, float32) {
 		t.Fatal("missing row")
 	}
 	x, y := row.X+row.W/2, row.Y+row.H/2
-	f.tester.Press(x, y)
-	f.tester.Move(x, y+8)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
+	f.tester.MoveTo(ui.Point{X: x, Y: y + 8})
 	f.tester.Frame()
 	return x, y
 }
 
 func TestNativeReorderUsesMeasuredRowsAndCommitsOnce(t *testing.T) {
-	f := newReorderFixture()
+	f := newReorderFixture(t)
 	x, _ := f.start(t)
 	b, _ := f.tester.Find("b")
 	y := b.Y + b.H - 4
-	f.tester.Move(x, y)
+	f.tester.MoveTo(ui.Point{X: x, Y: y})
 	f.tester.Frame()
 	if f.writes != 0 || !slices.Equal(f.ids, []string{"a", "b", "c"}) {
 		t.Fatal("drag changed data before drop")
 	}
-	f.tester.Release(x, y)
+	f.tester.Release(ui.Point{X: x, Y: y})
 	for range 3 {
 		f.tester.Frame()
 	}
@@ -79,9 +83,9 @@ func TestNativeReorderUsesMeasuredRowsAndCommitsOnce(t *testing.T) {
 func TestNativeReorderRejectsCanceledAndStaleDrags(t *testing.T) {
 	for _, reason := range []string{"escape", "cancel", "outside", "revision", "order", "removed", "disabled"} {
 		t.Run(reason, func(t *testing.T) {
-			f := newReorderFixture()
+			f := newReorderFixture(t)
 			x, _ := f.start(t)
-			f.tester.Move(x, 160)
+			f.tester.MoveTo(ui.Point{X: x, Y: 160})
 			f.tester.Frame()
 			switch reason {
 			case "escape":
@@ -98,12 +102,14 @@ func TestNativeReorderRejectsCanceledAndStaleDrags(t *testing.T) {
 				f.ids = []string{"b", "c"}
 			case "disabled":
 				f.enabled = false
+				f.publish()
 				f.tester.Frame()
 				f.enabled = true
 			}
+			f.publish()
 			f.tester.Frame()
 			before := slices.Clone(f.ids)
-			f.tester.Release(x, 160)
+			f.tester.Release(ui.Point{X: x, Y: 160})
 			for range 3 {
 				f.tester.Frame()
 			}
@@ -115,15 +121,16 @@ func TestNativeReorderRejectsCanceledAndStaleDrags(t *testing.T) {
 }
 
 func TestNativeReorderScrollsAtTheListEdge(t *testing.T) {
-	f := newReorderFixture()
+	f := newReorderFixture(t)
 	f.ids = []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
+	f.publish()
 	f.tester.Frame()
 	x, _ := f.start(t)
-	f.tester.Move(x, 176)
+	f.tester.MoveTo(ui.Point{X: x, Y: 176})
 	for range 40 {
 		f.tester.Advance(time.Second / 60)
 	}
-	f.tester.Release(x, 176)
+	f.tester.Release(ui.Point{X: x, Y: 176})
 	f.tester.Frame()
 	if slices.Index(f.ids, "a") < 4 || f.writes != 1 {
 		t.Fatalf("edge drag did not reach hidden rows: %v, writes %d", f.ids, f.writes)

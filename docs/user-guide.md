@@ -95,16 +95,21 @@ Capture, Request Editor, resend, and WebSocket connections share up to 1,024 suc
 
 ### Traffic Tables
 
-- **Columns:** Click a header, or `Tab` to it and press `Enter`/`Space`, to sort ascending, descending, then unsorted. Drag dividers to resize. Widths, order, and visibility save automatically. Path initially fills available space; manually resized columns keep their widths, with horizontal scrolling when needed.
+- **Show or hide columns** by right-clicking a header or pressing `Shift+F10` on a focused header. The table updates after each choice and the menu stays open. Choose **Show all columns** to restore them.
+- **Sort** by clicking a header or pressing `Enter` or `Space` on a focused header. Repeat to cycle through ascending, descending, and unsorted.
+- **Resize columns** by dragging dividers. Widths, order, and visibility save automatically. Path initially fills available space. Manually resized columns keep their widths, with horizontal scrolling when needed.
 - **Selection:** Click selects a row; `Ctrl`-click (`Cmd` on macOS) toggles it; `Shift`-click selects a range. With table focus, use arrows to move, `Shift`+arrows to extend, and `Primary+A` to select all.
-- **Details:** Double-click without modifiers to toggle details, or use `Enter` / **View** to open them. Changing selection updates an open panel. **Close details** preserves selection and returns focus to the table; deselecting the last row closes details.
+- **Details** open with `Enter` or **View**. Double-click without modifiers to toggle the panel. **Close details** keeps the selection and returns focus to the table. Deselecting the last row closes the panel.
+- **Browse quickly** with `↑` and `↓`, including with `Shift`. Selection moves immediately. An open panel waits 120 ms after the last move before loading the row. Click a row, press `Enter`, or choose **View** to skip the wait.
 - **Long values:** Shortened cells end in `…`. Copy or inspect the record for full values; search, sorting, and exports use the complete record.
-- **Cleanup:** Clearing/restarting capture releases its view caches. Closing details or changing records releases the previous viewer; reopening reloads it. Stopping the proxy keeps captured records. See [memory use](#check-flowlens-memory-use) for delayed OS memory recovery.
+- **Stop Proxy** keeps captured records. Clearing or restarting capture releases its [view caches](#check-flowlens-memory-use).
 - **Exports:** Capture/history menus export all or selected entries as CSV/HAR. Row menus also save individual requests, responses, headers, bodies, or combined exchanges.
+
+While a new row loads, the previous details may stay visible with only **Close details** enabled. Slow loads show a progress indicator after 180 ms. History counts the keyboard wait toward that limit. Live capture starts counting when loading begins. Further moves do not restart the timer.
 
 ### Categories
 
-Filter traffic by domain, process, or URL structure. Multiple filters can remain active, including filters hidden by sidebar search.
+Filter traffic by domain, process, or URL structure. Click a group header to expand or collapse it independently. Multiple filters can remain active, including filters hidden by sidebar search.
 
 Use `Tab` to enter lists, `Up`/`Down` to move, and `Enter`/`Space` to toggle filters. In the URL tree, `Left`/`Right` collapses or expands branches. Right-click or use `Menu` / `Shift+F10` for request actions.
 
@@ -112,17 +117,20 @@ Search text, filters, and expanded nodes are kept when you switch pages or colla
 
 ### Bodies
 
-- **Text and Raw:** Show the full body with search, selection, copy, save, and optional wrapping. At 512 Ki characters total or 128 Ki characters on one line, syntax highlighting and bracket matching are disabled.
-- **Binary:** Raw and Fmt are hidden. Images open in Image and multipart forms in [Multipart](#forms); other binary content opens in Hex. Unavailable tabs switch automatically; text-based formats such as SVG retain Raw.
-- **Images:** Preview PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, and ICO. Animation shows a still frame; ICO previews one stored image up to 256×256 px. Undecodable images remain available in Hex (and Raw for text). Saving preserves original bytes.
-- **Hex:** Renders visible rows only, supporting large bodies without pagination.
+In live capture and history, **Raw**, **Body**, and **WebSocket** load the payload on demand. With only **Overview** and **Headers** visible, FlowLens skips the body read. Leaving live capture stops panel updates. Returning refreshes the visible tabs.
+
+- **Text** — Open **Body > Raw** to search, wrap, copy, or save the original text. **Fmt** copies and saves formatted text for supported bodies under 512 KiB. [Large documents and long lines](technical/memory-diagnostics.md#application-owned-ui-resources) lose syntax highlighting.
+- **Binary** — Binary bodies omit **Raw** and **Fmt**. Images open in **Image**, multipart forms in [Multipart](#forms), and other binary data in **Hex**. Text formats such as SVG keep **Raw**.
+- **Images** — Preview PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, and ICO. Raster previews fit within 2,048 × 2,048 pixels. The info bar reports the original raster dimensions, and saving preserves the original file. Animations show one frame and ICO shows one stored size up to 256 × 256 pixels. If decoding fails, use **Hex**.
+- **Hex** — Select bytes in either column, then right-click to copy or **Export** the range. Resizing the pane keeps the same bytes selected.
+- **WebSocket** — Click a message to open its full text or inspect binary bytes in **Hex**. Use **Copy body** for text or **Save body** for either type.
 
 #### Forms
 
 URL-encoded (`application/x-www-form-urlencoded`) request and response bodies open on the **Form** tab, and `multipart/form-data` bodies on the **Multipart** tab, in capture/history details and in the Request Editor response. **Hex** stays available, as does **Raw** for text bodies. The toolbar saves the original body; **Form** also copies it.
 
 - **Fields:** Rows keep the body's order, duplicates, casing, and empty values. **Form** decodes fields as the **Query** tab does: `+` becomes a space, and malformed escapes stay as written.
-- **Multipart values:** Text fields show their text; click one to read the whole value. File uploads show only an icon and their file name, with an image icon for images (an image type, or a generic type with an image extension such as `.png`). Click one to open its details, which show its type and size.
+- **Multipart values** — Click a text field to inspect its value, subject to the 8 KiB limit below. File rows show a name and icon. Click a file to see its type and size. An image type or a generic type with an image extension such as `.png` gets an image icon.
 - **Part details:** Text files open in **Text**, showing the whole file with **Wrap** and **Copy text**. Images open in **Image**, which works like the body image preview (`Ctrl`+wheel to zoom, drag to pan, right-click to zoom or save). Both have **Hex** beside them, and other binary files open in **Hex**. **Save part** writes the part's exact bytes, suggesting its file name.
 - **Incomplete bodies:** When a body ends before its closing boundary, or reading stops at a malformed part, the parts read so far are listed with a notice. A body without a usable boundary shows a message instead; inspect it in **Hex** or save it.
 - **Limits:** Up to 10,000 rows are listed, with a notice when there are more. Values longer than 8 KiB are shortened with `…`, with a notice; text files show in full in their details, and saving still writes the complete body. Large bodies are read in the background.
@@ -168,9 +176,7 @@ The live **Capture** sidebar item also offers **Rename**. Its name carries into 
 
 Right-click the **Capture** workspace tab and choose **Save** at the top of its menu to save the current session to History and immediately begin a new capture session. After **Save** or **Save and Restart** succeeds, the History list refreshes automatically while live capture stays selected. Save is unavailable when the session is empty or a capture restart is in progress.
 
-Only the open history stays in memory. Opening another history replaces it, and closing the history tab releases it and returns to live capture. If a history fails to load, the previous one stays open. Compact indexes of the four most recently opened histories are kept so reopening them is fast.
-
-Details show headers and metadata first; bodies load only when you open **Raw**, **Body**, or **WebSocket**. When you switch rows, the previous view stays for up to 180 ms, with its content actions disabled, so fast reads do not flash a spinner. Slower reads show a loading indicator.
+You can open one saved history at a time. If another history fails to load, the current one stays open. Closing the tab releases its rows and returns you to live capture. If a [body](#bodies) fails to load, you can still inspect the headers. Close and reopen details to retry.
 
 ### Importing HAR Files
 
@@ -211,15 +217,18 @@ Open a new **HTTP Request Editor** or **WebSocket Client** tab using the **+** b
 
 - **Header order:** Headers are sent in the exact order shown. The URL controls routing, while FlowLens manages pseudo-headers, `Host`, body framing, generated `Content-Type`, and fallback `User-Agent`. A header layout that the selected protocol cannot emit losslessly is rejected rather than silently reordered.
 - **Key/value grid editing:** Press `Tab` to move between editable cells and `Enter` or `Space` to start editing with text selected. `Enter` commits without inserting a newline, `Tab`/`Shift+Tab` commits and advances, `Esc` reverts, and clicking outside commits. Confirming an IME composition keeps the cell editor open.
+- Canceling input method composition restores the selected text in an editable cell, request URL or code editor. Confirming a candidate replaces the selection. In a grid, press `Esc` after composition ends to revert the entire cell edit.
 - **WebSocket Client:** Lists sent and received frames; click the direction button to cycle between all, sent, and received messages. **Clear Messages** empties the list without closing the connection.
 - **Python scripting:** The HTTP Request Editor supports global plugins and per-request scripts; see [Python Plugins](#python-plugins).
 
 ## API Collections
 
-Use a request tab’s menu to save it into an API Collection folder. The dialog remembers the last folder; saving a linked tab updates its existing entry. Saved requests preserve transport settings, ordered headers, body, and Python script source. Script enable switches default to off when reopened.
+Use a request tab’s menu to save it into an API Collection folder. The dialog reveals the last chosen folder. Click a folder to choose it, or use its arrow to browse subfolders without changing the destination. Check the path below the tree before saving.
+
+Saving a linked tab updates its existing entry. Saved requests preserve transport settings, ordered headers, body, and Python script source. Script enable switches default to off when reopened.
 
 - **Request types:** HTTP entries show a braces (`{}`) icon and their method (such as `GET` or `POST`). WebSocket entries show a chat icon and `WS`.
-- **Organize:** **New Folder** (toolbar) and **New Child Folder** (folder menu) open a name dialog (`Enter` or **Create** saves). Drag a row onto a folder to move it (hovering over a collapsed folder expands it; dragging near the edges scrolls). Move nested folders to the top level with **Move to Root** via the menu or root drop zone (requests must live inside a folder). Press `Esc` to cancel a drag.
+- **Organize:** **New Folder** (toolbar) and **New Child Folder** (folder menu) open a name dialog (`Enter` or **Create** saves). Drag a request or folder directly from its row onto a folder to move it. Exit multi-select mode before dragging. Hold over a collapsed folder to expand it or drag near the edges to scroll. Move nested folders to the top level with **Move to Root** via the menu or root drop zone (requests must live inside a folder). Press `Esc` to cancel a drag.
 - **Keyboard navigation:** Press `Tab` to enter the tree, `Up`/`Down` to move focus, `Left`/`Right` to collapse/expand folders, and `Enter`/`Space` to select a folder or open a request. Clicking a folder toggles it, while its chevron only expands/collapses. In multi-select mode, click or `Space` toggles a row and `Shift` selects a range (selecting a folder does not select its children). Right-click or press `Menu` / `Shift+F10` for row actions.
 
 ## Rewrite Rules
@@ -296,6 +305,7 @@ In the **Python Plugins** workbench, the file toolbar creates, renames, and dele
 - New files never overwrite existing ones; renaming keeps unsaved edits; deleting discards them after confirmation.
 - `main.py` and `manifest.json` can be edited but cannot be renamed or deleted.
 - File dialogs close on success and stay open on failure so you can retry.
+- Select a plugin to return to its last open file and unsaved drafts. While the next plugin loads, the previous workspace stays visible with editing disabled.
 - Drag plugins to reorder them (as with rewrite rules), and use the sidebar toolbar to open the managed plugins directory.
 
 ## Keyboard Shortcuts
@@ -378,10 +388,12 @@ Open **Memory** from the sidebar (`Primary+6`). Opening it for the first time in
 | **Linux** | `RES` in `top`/`htop` (`RSS` in `ps`) |
 
 - **Memory** never includes Python Workers, which run as separate processes. If the OS metric cannot be read, it shows `-` as unavailable.
-- **Heap in use** tracks live Go objects (such as captured traffic and caches), rising between garbage collections and falling after each cycle.
-- Process memory can stay elevated after clearing traffic or closing a history because Go retains freed pages for reuse and returns them to the OS gradually. Expand **Go runtime details** to inspect total runtime memory, **Kept for reuse**, and **Returned to the OS**. Process memory also includes the native renderer, fonts, and system libraries outside Go's heap. For deep profiling, see [Memory Diagnostics](technical/memory-diagnostics.md).
+- **Heap in use** includes Go objects awaiting collection. Process memory also includes the renderer, fonts, and system libraries.
+- **Go runtime details** shows how much memory Go has **Kept for reuse** or **Returned to the OS**. FlowLens checks for reclaimable memory after you clear a large capture or close a large history or body. Process memory can take time to fall. See [Memory Diagnostics](technical/memory-diagnostics.md) for profiling steps and cache limits.
 
 ## Update FlowLens
+
+On Linux, [check the GTK 4.14 requirement](technical/building.md#linux-runtime-transition) before moving from the GTK 3 release to a newer build. Older clients can skip the installer check. If your system lacks a compatible runtime, keep your current version.
 
 Open **Software Update** from the status bar and click **Check for updates**. Review the new version and release notes, then click **Install and restart**.
 

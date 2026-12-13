@@ -60,6 +60,7 @@ func Attach(view *widgets.CodeView) {
 		}
 		ShowSignatureHelp(state, text)
 	}
+	state.Refresh()
 }
 
 // ShowSignatureHelp shows the signature of the call being typed.

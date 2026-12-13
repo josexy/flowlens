@@ -1,6 +1,9 @@
 package widgets
 
 import (
+	"slices"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -38,24 +41,21 @@ type DetailAction struct {
 
 // DetailWrap is the Wrap of a detail dialog. It is off each time the dialog
 // opens, as each 1.0.5 dialog's wrap flag was.
-type DetailWrap struct {
-	on, shown bool
+type DetailWrap struct{ on *ui.Signal[bool] }
+
+func (w *DetailWrap) value() *ui.Signal[bool] {
+	if w.on == nil {
+		w.on = ui.NewSignal(false)
+	}
+	return w.on
 }
 
 // On reports whether the dialog wraps its text.
-func (w *DetailWrap) On() bool { return w.on }
+func (w *DetailWrap) On() bool { return w.value().Get() }
 
-// Action returns the Wrap action, named label.
+// Action returns the Wrap action for the current dialog.
 func (w *DetailWrap) Action(label string) DetailAction {
-	return DetailAction{Key: "wrap", Icon: lucide.TextWrap(), Label: label, Toggle: true, Pressed: w.on, Run: func() { w.on = !w.on }}
-}
-
-// track turns wrap off when the dialog opens.
-func (w *DetailWrap) track(open bool) {
-	if open && !w.shown {
-		w.on = false
-	}
-	w.shown = open
+	return DetailAction{Key: "wrap", Icon: lucide.TextWrap(), Label: label, Toggle: true, Pressed: w.On(), Run: func() { w.on.Set(!w.on.Peek()) }}
 }
 
 // DetailDialogOptions describe a detail dialog.
@@ -63,63 +63,90 @@ type DetailDialogOptions struct {
 	Title string
 	// Lead, when set, builds a row above the header row, as the badges of an
 	// SSE message.
-	Lead func(c *ui.Context, theme nui.Theme)
+	Lead func(theme nui.Theme)
 	// Header builds the start of the header row, before the actions.
-	Header func(c *ui.Context, theme nui.Theme)
+	Header func(theme nui.Theme)
 	// Actions end the header row.
 	Actions []DetailAction
 	// Wrap, when set, is turned off as the dialog opens.
 	Wrap *DetailWrap
 	// Content fills the content area.
-	Content func(c *ui.Context, theme nui.Theme)
+	Content func(theme nui.Theme)
 }
 
-// DetailDialog builds a detail dialog. Call it on every build, open or not,
-// so that Wrap starts off each time it opens.
-func DetailDialog(c *ui.Context, theme nui.Theme, open *bool, o DetailDialogOptions) ui.Element {
-	if o.Wrap != nil {
-		o.Wrap.track(*open)
-	}
-	windowWidth, windowHeight := c.Size()
-	width, height := DetailDialogSize(windowWidth, windowHeight)
-	return nui.ModalWithOptions(c, theme, open, nui.ModalOptions{Title: o.Title, Width: nui.Set(width)}, func(palette nui.Theme) {
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			if o.Lead != nil {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() { o.Lead(c, palette) })
+// DetailDialog mounts content once per opening. Size, action availability
+// and labels follow changes while an editor or selection stays mounted.
+func DetailDialog(theme nui.Theme, open *ui.Signal[bool], options func() DetailDialogOptions) {
+	size := ui.Current().Size()
+	o := ui.NewMemoFunc(options, nil)
+	ui.Watch(open.Get, func(on, _ bool) {
+		if wrap := o.Peek().Wrap; on && wrap != nil {
+			wrap.value().Set(false)
+		}
+	})
+	nui.Modal(theme, open, func() nui.ModalOptions {
+		window := size.Get()
+		width, _ := DetailDialogSize(window.Width, window.Height)
+		return nui.ModalOptions{Title: o.Get().Title, Width: nui.Set(width)}
+	}, func(palette nui.Theme) {
+		content := o.Peek()
+		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+			if content.Lead != nil {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() { content.Lead(palette) })
 			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
-				ui.Row(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
-					if o.Header != nil {
-						o.Header(c, palette)
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
+				ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(8)).Children(func() {
+					if content.Header != nil {
+						content.Header(palette)
 					}
 				})
-				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-					for _, action := range o.Actions {
-						detailActionButton(c, palette, action)
-					}
+				ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(4)).Children(func() {
+					ids := ui.NewMemoFunc(func() []string {
+						var keys []string
+						for _, a := range o.Get().Actions {
+							keys = append(keys, a.Key)
+						}
+						return keys
+					}, slices.Equal)
+					ui.For(ids, func(key string) string { return key }, func(key string) {
+						detailActionButton(palette, func() DetailAction {
+							for _, a := range o.Get().Actions {
+								if a.Key == key {
+									return a
+								}
+							}
+							return DetailAction{Disabled: true}
+						})
+					})
 				})
 			})
-			ui.Column(c.Key("detail-content")).FillWidth().Height(height).Shrink(0).MinHeight(0).
-				Border(1, palette.Border).Background(palette.Elevated).Clip().Children(func() {
-				if o.Content != nil {
-					o.Content(c, palette)
+			ui.Column().Style(s.Width(s.Fill), s.Height(func() float32 {
+				window := size.Get()
+				_, height := DetailDialogSize(window.Width, window.Height)
+				return height
+			}), s.NoShrink(true), s.MinHeight(0), s.Overflow(s.Clip), s.BorderWidth(1),
+				palette.Style(func(t nui.Tokens) s.Attr { return s.Of(s.BorderColor(t.Border), s.Background(t.Elevated)) })).Children(func() {
+				if content.Content != nil {
+					content.Content(palette)
 				}
 			})
 		})
 	})
 }
 
-func detailActionButton(c *ui.Context, theme nui.Theme, action DetailAction) {
-	color := nui.Neutral
-	if action.Pressed {
-		color = nui.Primary
-	}
-	button := nui.Button(c.Key(action.Key), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: color, Size: nui.SM, Square: true, Leading: action.Icon, AccessibleLabel: action.Label, Disabled: action.Disabled})
-	if action.Toggle {
-		button.Checked(action.Pressed)
-	}
-	if !action.Disabled && action.Run != nil {
-		button.OnClick(action.Run)
-	}
-	nui.Tooltip(c, theme, button, action.Label, nui.TooltipOptions{})
+func detailActionButton(theme nui.Theme, action func() DetailAction) {
+	button := nui.Button(theme, "", func() nui.ButtonOptions {
+		a := action()
+		color := nui.Neutral
+		if a.Pressed {
+			color = nui.Primary
+		}
+		return nui.ButtonOptions{Variant: nui.Ghost, Color: color, Size: nui.SM, Square: true, Leading: a.Icon, AccessibleLabel: a.Label, Disabled: a.Disabled, Active: a.Toggle && a.Pressed}
+	})
+	button.OnClick(func() {
+		if a := action(); !a.Disabled && a.Run != nil {
+			a.Run()
+		}
+	})
+	nui.Tooltip(theme, button, func() string { return action().Label }, nui.TooltipOptions{})
 }

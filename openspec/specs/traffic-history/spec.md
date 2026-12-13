@@ -310,11 +310,12 @@ A redacted HAR SHALL carry a log-level `_redacted: true` extension and a `log.co
 - **THEN** the import succeeds and the history shows `[REDACTED]` wherever a value was replaced
 
 ### Requirement: Category section headers
-Each category section header, such as Hosts, Processes, and Structure, SHALL be a full-width 32 px band on the sidebar header tint, with semibold muted text, a bottom border, and a top border after the first section. Its chevron SHALL sit at the end of the row.
+Host, Process, and Structure SHALL have full-width headers on the normal sidebar background, with a single divider between groups. At the default text size each header SHALL be 32 px tall. Its end-aligned chevron SHALL point down when collapsed and up when expanded.
 
 #### Scenario: Collapsing a section
-- **WHEN** the user clicks the Hosts section header
-- **THEN** the section collapses, and its end-aligned chevron points right
+- **WHEN** the user clicks the Host header or its chevron
+- **THEN** the host list disappears and the Process header immediately follows the divider
+- **AND** the other groups keep their expansion state and remain clickable at their displayed positions
 
 ### Requirement: Category filter check marks
 A selected host or process filter SHALL show an accent check mark at the end of its row, beside its 20 px globe or process icon. Rows SHALL NOT show entry counts.
@@ -324,14 +325,14 @@ A selected host or process filter SHALL show an accent check mark at the end of 
 - **THEN** both rows show an accent check mark, and the traffic list shows entries for either host
 
 ### Requirement: Structure tree rows
-Structure folders SHALL show a 20 px folder icon and an end-aligned chevron that rotates when the folder opens. Rows SHALL be rounded and SHALL show a hover background.
+Structure folders SHALL show a 20 px folder icon and an end-aligned chevron that rotates when the folder opens. Nested rows SHALL show ancestor guides. Rows SHALL be rounded and SHALL show a hover background.
 
 #### Scenario: Expanding a folder
 - **WHEN** the user expands a path segment in the structure tree
 - **THEN** its chevron rotates, its icon becomes an open folder, and its children appear below it
 
 ### Requirement: History memory release
-Decoded history entries and bodies SHALL be retained only for the open history. Closing or replacing it SHALL release its details, viewer caches, filters, table rows, and categories. The service MAY cache compact entry indexes for at most four recently accessed histories; listing, refreshing, and startup cleanup SHALL NOT load additional entry indexes.
+FlowLens SHALL retain decoded entries and bodies only for the open history. Closing or replacing it SHALL release its details, viewer caches, filters, rows, and categories. The service MAY cache up to four recently used indexes. Listing, refreshing, and startup cleanup SHALL NOT load additional indexes.
 
 #### Scenario: Closing the history tab
 - **WHEN** the user closes the history tab of a history with 100000 entries
@@ -398,12 +399,12 @@ Opening a history SHALL skip details not needed by its rows without allocations 
 - **THEN** the read stops through the existing cancellation path and obsolete results cannot repopulate the list
 
 ### Requirement: Staged history inspection
-History inspection SHALL display complete metadata without waiting for body decoding. Bodies SHALL load when Raw, Body, or WebSocket inspection requires them. Complete request/action inputs, HBIN v1-v3 compatibility, exact content, cancellation, and selection cleanup SHALL remain intact.
+History inspection SHALL read complete metadata first. Only Raw, Body, or WebSocket panes SHALL request the body record. Metadata-only views SHALL remain independent of body decoding. When switching rows, the visible panes follow the [detail loading rules](../traffic-inspection/spec.md#requirement-stable-detail-loading-transitions).
 
 #### Scenario: Inspecting headers with a large body
-- **WHEN** the user opens a history entry in Overview or Headers
+- **WHEN** the user opens a history entry with only Overview and Headers visible
 - **THEN** complete metadata is available without loading its body
-- **AND** switching to a body-dependent view starts at most one payload read for the selection
+- **AND** switching between body-dependent panes starts at most one body-record read for the selection
 
 #### Scenario: Body read fails
 - **WHEN** body decoding fails after metadata is available
@@ -514,3 +515,14 @@ Saved history name overrides SHALL persist across restarts without modifying HBI
 #### Scenario: Orphan override cleanup after external file removal
 - **WHEN** a saved history's files are removed outside FlowLens and a clean history refresh runs without recovery errors
 - **THEN** the orphaned name override is removed while overrides for existing histories and the active capture key are preserved
+
+### Requirement: Releasing large session storage
+The desktop SHALL combine pending heap checks after bulk releases. Ordinary row changes SHALL NOT force collection. When the index cache exceeds an estimated 16 MiB, the history service SHALL evict least recently used indexes first and always keep the most recently used one.
+
+#### Scenario: Close a large session
+- **WHEN** closing or replacing a history releases at least 4,096 rows or 8 MiB of selected HTTP bodies
+- **THEN** a background check can return unused pages to the operating system without blocking navigation
+
+#### Scenario: Large index
+- **WHEN** the most recently used index alone exceeds the budget
+- **THEN** it remains cached and all older indexes are evicted

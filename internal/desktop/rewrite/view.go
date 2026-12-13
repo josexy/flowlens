@@ -35,15 +35,13 @@ type View struct {
 	Host     Host
 	Notifier *widgets.Notifier
 
-	forms     map[string]*ruleForm
-	clipboard *string
+	forms map[string]*ruleForm
 }
 
 // New returns the section of a window.
 func New(data *store.Store, host Host, dispatcher *shortcuts.Dispatcher, notifier *widgets.Notifier) *View {
 	v := &View{Data: data, Host: host, Notifier: notifier, forms: map[string]*ruleForm{}}
 	v.View = ruleview.New(ruleview.Kind[store.RewriteRule]{
-		Key:       "rewrite",
 		Icon:      lucide.Repeat2,
 		Title:     locales.MenuRewriteRules,
 		EnableAll: locales.RewriteRulesEnableAll,
@@ -80,19 +78,21 @@ func actionColor(rule *store.RewriteRule) nui.Color {
 	return nui.Primary
 }
 
-func badges(c *ui.Context, theme nui.Theme, rule *store.RewriteRule) {
-	nui.Badge(c.Key("method"), theme, rule.Method, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Subtle, Size: nui.SM})
-	nui.Badge(c.Key("action"), theme, actionLabel(rule), nui.BadgeOptions{Color: actionColor(rule), Variant: nui.Subtle, Size: nui.SM})
+func badges(theme nui.Theme, rule func() *store.RewriteRule) {
+	nui.Badge(theme, func() string { return rule().Method }, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Subtle, Size: nui.SM})
+	nui.Badge(theme, func() string { return actionLabel(rule()) }, func() nui.BadgeOptions {
+		return nui.BadgeOptions{Color: actionColor(rule()), Variant: nui.Subtle, Size: nui.SM}
+	})
 }
 
-// form builds a draft's editor, which keeps its state per editor key.
-func (v *View) form(c *ui.Context, theme nui.Theme, draft *store.RewriteDraft) {
+// Keep the editor buffers with the draft even if its saved ID changes.
+func (v *View) form(theme nui.Theme, draft *store.RewriteDraft) {
 	form := v.forms[draft.EditorKey]
 	if form == nil {
 		form = newRuleForm(v)
 		v.forms[draft.EditorKey] = form
 	}
-	form.build(c, theme, draft)
+	form.build(theme, draft)
 }
 
 // prune closes the editors of drafts that are gone.
@@ -100,8 +100,17 @@ func (v *View) prune() {
 	rewrite := v.Data.Rewrite
 	live := map[string]bool{}
 	for _, row := range rewrite.Rows() {
-		if draft := rewrite.Draft(row.Key); draft != nil {
-			live[draft.EditorKey] = true
+		draft := rewrite.Draft(row.Key)
+		if draft == nil {
+			continue
+		}
+		live[draft.EditorKey] = true
+		// Revert can reuse the key but remove the replacement altogether.
+		// Drop the buffer including its version log, even for a hidden rule.
+		mode := draft.Rule.Action.Body.Mode
+		form := v.forms[draft.EditorKey]
+		if form != nil && (mode == "" || mode == "none") && form.replacement.State().Buffer.Version() != 0 {
+			form.replacement = widgets.NewCodeView("plaintext", false)
 		}
 	}
 	for key, form := range v.forms {
@@ -112,12 +121,9 @@ func (v *View) prune() {
 	}
 }
 
-// Content builds the page of the selected rule.
-func (v *View) Content(c *ui.Context, theme nui.Theme) {
-	if v.clipboard != nil {
-		c.WriteClipboard(*v.clipboard)
-		v.clipboard = nil
-	}
-	v.prune()
-	v.View.Content(c, theme)
+// Overlay stays mounted when another section is active. An external
+// deletion can therefore retire an old buffer without reopening its page.
+func (v *View) Overlay(theme nui.Theme) {
+	ui.Watch(v.Data.Rewrite.Observe, func(_, _ uint64) { v.prune() })
+	v.View.Overlay(theme)
 }

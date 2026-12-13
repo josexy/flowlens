@@ -4,13 +4,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -30,7 +33,7 @@ func rangeOfEntries(count int) []*logic.TrafficEntry {
 // patchVisibleRow changes the status of a row on screen, as a live update does.
 func patchVisibleRow(f *fixture, revision uint64) {
 	table := f.workspace.Table
-	first, _ := table.state.List.Visible()
+	first, _ := table.list.Visible()
 	current := table.rows[first]
 	updated := *current
 	updated.Revision, updated.StatusCode = revision, 200+int(revision%300)
@@ -49,21 +52,29 @@ func cellsPerFrame(t *testing.T, rows int) int {
 		f.tester.Frame()
 		revision++
 	}
+	if len(table.mounted) == 0 || len(table.mounted) > 40 {
+		t.Fatalf("mounted %d rows", len(table.mounted))
+	}
+	ids := table.items.Peek()
 	table.CellBuilds = 0
 	const frames = 20
 	for range frames {
 		patchVisibleRow(f, revision)
 		f.tester.Frame()
+		if !f.tester.HasText(strconv.Itoa(200+int(revision%300))) || &table.items.Peek()[0] != &ids[0] {
+			t.Fatalf("stale status or republished row order on revision %d", revision)
+		}
 		revision++
+	}
+	if table.CellBuilds != 0 {
+		t.Fatalf("stable patches created %d cells", table.CellBuilds)
 	}
 	return table.CellBuilds / frames
 }
 
 func TestVisibleCellBuildsDoNotGrowWithTotalRows(t *testing.T) {
 	small, large := cellsPerFrame(t, 500), cellsPerFrame(t, 5000)
-	if small == 0 {
-		t.Fatal("no cells built")
-	}
+	t.Logf("new cells per visible patch: 500=%d, 5000=%d", small, large)
 	if large > small+small/10 {
 		t.Fatalf("cells per frame grew from %d at 500 rows to %d at 5000 rows", small, large)
 	}
@@ -102,14 +113,14 @@ func BenchmarkTrafficTableLive(b *testing.B) {
 				f := newFixtureSized(b, rangeOfEntries(count), 1400, 800)
 				table := f.workspace.Table
 				if mode == "SortedPatch100" {
-					table.state.Sort = ui.SortOrder{Column: string(logic.ColumnStatusCode)}
+					table.sort.Set(ui.SortOrder{Column: string(logic.ColumnStatusCode)})
 					f.settle()
 				}
 				if mode == "SelectedPatch1" || mode == "AllSelectedPatch1" {
 					table.replaceSelection(count - 1)
 					if mode == "AllSelectedPatch1" {
 						for _, entry := range table.rows {
-							table.state.Selection.Add(entry.ID)
+							table.selection.Add(entry.ID)
 						}
 					}
 					f.settle()
@@ -246,11 +257,11 @@ func BenchmarkTrafficTableStress(b *testing.B) {
 				}
 				table.loadLayout()
 				if strings.HasSuffix(mode, "FixedPath") {
-					table.state.List.Columns.Widths = map[string]float32{"path": 160}
+					table.layout.Set(ui.TableLayout{Widths: map[string]float32{"path": 160}, Order: table.layout.Peek().Order})
 				}
 				if strings.HasSuffix(mode, "ReorderedHidden") {
 					order := slices.DeleteFunc(slices.Clone(table.fullOrder), func(key string) bool { return key == "path" })
-					table.state.List.Columns.Order = append(order, "path")
+					table.layout.Set(ui.TableLayout{Order: append(order, "path"), Widths: table.layout.Peek().Widths})
 				}
 				// Persist/warm layout and data before measuring UI retention. The
 				// baseline already owns every record, sorted index and Nuxt row ID.
@@ -258,9 +269,9 @@ func BenchmarkTrafficTableStress(b *testing.B) {
 				f.settle()
 				table.refreshRows()
 				before := collectedHeap()
-				tester := ui.NewTester(func(c *ui.Context) {
-					theme := nui.App(c, f.data.Settings.Theme().Config)
-					table.Build(c, theme)
+				tester := rendertest.New(b, func() {
+					theme := apptheme.Begin(func() nui.AppConfig { return f.data.Settings.Theme().Config })
+					table.Build(theme)
 				}, 1160, 714)
 				tester.SetLocale("en")
 				tester.SetDark(false)
@@ -270,6 +281,7 @@ func BenchmarkTrafficTableStress(b *testing.B) {
 						updated := *entries[len(entries)-1]
 						updated.Revision, updated.StatusCode = version, 200+int(version%300)
 						entries[len(entries)-1] = &updated
+						table.refreshRows()
 					}
 					tester.Frame()
 				}
@@ -305,38 +317,28 @@ func BenchmarkTrafficTableStress(b *testing.B) {
 	}
 }
 
-// BenchmarkTrafficSetRows is a dependency microbenchmark of Nuxt's record copy,
-// ID validation, and the former string/index adapter. The production traffic
-// table now binds numeric IDs directly; FullAdapter does not measure that path.
+// BenchmarkTrafficSetRows measures an explicit structural update and
+// complete key validation. A stable patch never uses this path.
 func BenchmarkTrafficSetRows(b *testing.B) {
 	for _, count := range []int{500, 5000, 50000, 100000} {
-		for _, mode := range []string{"CachedIDs", "FormatIDs", "FullAdapter"} {
-			b.Run(fmt.Sprintf("Rows%d/%s", count, mode), func(b *testing.B) {
-				indices, ids := make([]int, count), make([]string, count)
-				for index := range indices {
-					indices[index], ids[index] = index, strconv.FormatUint(uint64(index+1), 10)
-				}
-				key := func(index int) string { return ids[index] }
-				if mode != "CachedIDs" {
-					key = func(index int) string { return strconv.FormatUint(uint64(index+1), 10) }
-				}
-				var state nui.TableState[int]
-				state.SetRows(indices, key)
-				b.ReportAllocs()
-				b.ResetTimer()
-				for b.Loop() {
-					if mode == "FullAdapter" {
-						indices = make([]int, count)
-						for index := range indices {
-							indices[index] = index
-						}
-					}
-					state.SetRows(indices, key)
-				}
-				b.StopTimer()
-				runtime.KeepAlive(&state)
-			})
-		}
+		b.Run(fmt.Sprintf("Rows%d", count), func(b *testing.B) {
+			f := newFixtureSized(b, nil, 1400, 800)
+			entries, version := rangeOfEntries(count), uint64(1)
+			filter := benchmarkFilter(func() ([]*logic.TrafficEntry, uint64) { return entries, version }, "Snapshot")
+			table := NewTable(benchmarkUncappedSource{Source: f.workspace.Table.source, filter: filter}, f.workspace.Table.deps)
+			tester := rendertest.New(b, func() { table.Build(apptheme.Begin(func() nui.AppConfig { return f.data.Settings.Theme().Config })) }, 1160, 714)
+			tester.Frame()
+			b.ReportAllocs()
+			for b.Loop() {
+				entries[0], entries[1] = entries[1], entries[0]
+				version++
+				table.refreshRows()
+				tester.Frame()
+			}
+			if table.items.Peek()[0] != entries[0].ID {
+				b.Fatal("stale order")
+			}
+		})
 	}
 }
 
@@ -357,34 +359,34 @@ func BenchmarkTrafficTableStorage(b *testing.B) {
 					}
 					table := NewTable(benchmarkUncappedSource{Source: f.workspace.Table.source, filter: filter}, f.workspace.Table.deps)
 					if mode == "Sorted" || mode == "FilteredSorted" {
-						table.state.Sort = ui.SortOrder{Column: string(logic.ColumnStatusCode)}
+						table.sort.Set(ui.SortOrder{Column: string(logic.ColumnStatusCode)})
 					}
 					table.refreshRows()
 					var selectedBytes int64
 					if mode == "SelectionClear" || mode == "Shrink" {
 						unselected := collectedHeap()
 						for _, row := range table.rows {
-							table.state.Selection.Add(row.ID)
+							table.selection.Add(row.ID)
 						}
 						selectedBytes = int64(collectedHeap().HeapAlloc) - int64(unselected.HeapAlloc)
-						if table.state.Selection.Len() != count {
+						if table.selection.Len() != count {
 							b.Fatal("Select All did not select the entire source")
 						}
 						if mode == "SelectionClear" {
-							table.state.ClearSelection()
-							table.pruneSelection()
+							table.selection.Replace()
+							table.pruneSelection(table.items.Peek())
 						} else {
 							entries, version = entries[:2], version+1
 							table.refreshRows()
-							table.state.ClearSelection()
-							table.pruneSelection()
+							table.selection.Replace()
+							table.pruneSelection(table.items.Peek())
 						}
 					}
 					want := count
 					if mode == "Shrink" {
 						want = 2
 					}
-					if len(table.rows) != want || len(records) != count || table.state.Selection.Len() != 0 {
+					if len(table.rows) != want || len(records) != count || table.selection.Len() != 0 {
 						b.Fatal("storage sample changed source count or retained selected rows")
 					}
 					after := collectedHeap()
@@ -419,13 +421,6 @@ func benchmarkFilter(source store.TrafficSource, policy string) *store.FilterSto
 	}
 }
 
-// Read only scalar counts from the pinned Tester's engine. This diagnostic
-// never accesses renderer pointers or changes framework state.
-func benchmarkNodeCounts(tester *ui.Tester) (nodes, states int) {
-	rt := reflect.ValueOf(tester).Elem().FieldByName("rt").Elem()
-	return int(rt.FieldByName("c").FieldByName("used").Int()), rt.FieldByName("states").Len()
-}
-
 func BenchmarkTrafficTableViewport(b *testing.B) {
 	for _, count := range []int{5000, 50000, 100000} {
 		for _, height := range []int{714, 1414, 2114} {
@@ -436,16 +431,16 @@ func BenchmarkTrafficTableViewport(b *testing.B) {
 				table := NewTable(benchmarkUncappedSource{Source: f.workspace.Table.source, filter: filter}, f.workspace.Table.deps)
 				table.refreshRows()
 				before := collectedHeap()
-				tester := ui.NewTester(func(c *ui.Context) {
-					table.Build(c, nui.App(c, f.data.Settings.Theme().Config))
-				}, 1160, height)
+				tester := rendertest.New(b, func() {
+					table.Build(apptheme.Begin(func() nui.AppConfig { return f.data.Settings.Theme().Config }))
+				}, 1160, float32(height))
 				tester.SetLocale("en")
 				tester.SetDark(false)
 				for range 8 {
 					tester.Frame()
 				}
 				after := collectedHeap()
-				nodes, states := benchmarkNodeCounts(tester)
+				stats := tester.Stats()
 				table.CellBuilds = 0
 				b.ReportAllocs()
 				b.ResetTimer()
@@ -454,13 +449,13 @@ func BenchmarkTrafficTableViewport(b *testing.B) {
 				}
 				b.StopTimer()
 				cells := float64(table.CellBuilds) / float64(b.N)
-				if len(table.rows) != count || cells == 0 || cells > float64((height/28+4)*11) {
+				if len(table.rows) != count || len(table.mounted) == 0 || len(table.mounted) > height/28+5 || cells != 0 {
 					b.Fatalf("source/viewport changed: rows=%d cells=%g", len(table.rows), cells)
 				}
 				b.ReportMetric(cells, "cells/op")
-				b.ReportMetric(cells/11, "rows/op")
-				b.ReportMetric(float64(nodes), "nodes")
-				b.ReportMetric(float64(states), "states")
+				b.ReportMetric(float64(len(table.mounted)), "mounted-rows")
+				b.ReportMetric(float64(stats.Made), "made-before-loop")
+				b.ReportMetric(float64(stats.Bindings), "bindings-before-loop")
 				b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc)), "ui-retained-B")
 				runtime.KeepAlive(entries)
 				runtime.KeepAlive(tester)
@@ -480,9 +475,9 @@ func BenchmarkHistorySidebar(b *testing.B) {
 			}
 			f.data.History.Metadata = metadata
 			before := collectedHeap()
-			tester := ui.NewTester(func(c *ui.Context) {
-				theme := nui.App(c, f.data.Settings.Theme().Config)
-				ui.Column(c).Fill().Children(func() { f.workspace.historySidebar(c, theme) })
+			tester := rendertest.New(b, func() {
+				theme := apptheme.Begin(func() nui.AppConfig { return f.data.Settings.Theme().Config })
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { f.workspace.historySidebar(theme) })
 			}, 240, 714)
 			tester.SetLocale("en")
 			tester.SetDark(false)
@@ -490,7 +485,7 @@ func BenchmarkHistorySidebar(b *testing.B) {
 				tester.Frame()
 			}
 			after := collectedHeap()
-			nodes, states := benchmarkNodeCounts(tester)
+			stats := tester.Stats()
 			f.workspace.historyRowBuilds = 0
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -501,12 +496,12 @@ func BenchmarkHistorySidebar(b *testing.B) {
 			if len(f.data.History.Metadata) != count || len(f.data.History.Traffic.Entries) != 0 {
 				b.Fatal("sidebar changed metadata or loaded unopened history entries")
 			}
-			if rows := float64(f.workspace.historyRowBuilds) / float64(b.N); rows == 0 || rows > 25 {
+			if rows := float64(f.workspace.historyRowBuilds) / float64(b.N); rows != 0 || !tester.HasText("Session 0") {
 				b.Fatalf("sidebar built %g rows per frame", rows)
 			}
 			b.ReportMetric(float64(f.workspace.historyRowBuilds)/float64(b.N), "rows/op")
-			b.ReportMetric(float64(nodes), "nodes")
-			b.ReportMetric(float64(states), "states")
+			b.ReportMetric(float64(stats.Made), "made-before-loop")
+			b.ReportMetric(float64(stats.Bindings), "bindings-before-loop")
 			b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc)), "ui-retained-B")
 			runtime.KeepAlive(tester)
 			runtime.KeepAlive(f)
@@ -522,8 +517,8 @@ func BenchmarkCategorySidebar(b *testing.B) {
 			f.data.History.Traffic.Load("benchmark", entries)
 			f.data.Workbench.SelectCaptureItem(historyItemPrefix + "benchmark")
 			before := collectedHeap()
-			tester := ui.NewTester(func(c *ui.Context) {
-				f.workspace.CategorySidebar(c, nui.App(c, f.data.Settings.Theme().Config))
+			tester := rendertest.New(b, func() {
+				f.workspace.CategorySidebar(apptheme.Begin(func() nui.AppConfig { return f.data.Settings.Theme().Config }))
 			}, 240, 714)
 			tester.SetLocale("en")
 			tester.SetDark(false)
@@ -538,7 +533,7 @@ func BenchmarkCategorySidebar(b *testing.B) {
 			b.ResetTimer()
 			for b.Loop() {
 				if mode == "Search" {
-					v.search = fmt.Sprintf("h%d", iteration%50)
+					v.search.Set(fmt.Sprintf("h%d", iteration%50))
 					iteration++
 				}
 				tester.Frame()

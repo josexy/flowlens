@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/theme"
@@ -36,7 +38,7 @@ func newFixture(t *testing.T) *fixture {
 		Post:  func(run func()) { run() },
 	}
 	f.view.Fail(Failure{Stage: StageDatabase, Error: "database is locked"})
-	f.tester = ui.NewTester(f.view.Build, 560, 400)
+	f.tester = rendertest.New(t, f.view.Build, 560, 400)
 	f.tester.SetLocale("en")
 	i18n.SetLocaleFunc(func() string { return "en" })
 	f.tester.Frame()

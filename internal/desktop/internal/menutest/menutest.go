@@ -10,7 +10,7 @@ import (
 )
 
 // itemRoles are the roles of a menu's items.
-var itemRoles = []ui.Role{ui.RoleMenuItem, ui.RoleMenuItemCheckBox, ui.RoleMenuItemRadio}
+var itemRoles = []ui.AccessRole{ui.RoleMenuItem, ui.RoleMenuItemCheckBox, ui.RoleMenuItemRadio}
 
 // Item returns the first item labeled label of the menus on show.
 func Item(tester *ui.Tester, label string) (ui.AccessInfo, bool) {
@@ -56,7 +56,7 @@ func Choose(tester *ui.Tester, settle func(), path ...string) error {
 		case item.Disabled:
 			return fmt.Errorf("menutest: the item %q is disabled", strings.Join(path[:index+1], " > "))
 		}
-		tester.ClickAt(item.Bounds.X+item.Bounds.W/2, item.Bounds.Y+item.Bounds.H/2)
+		tester.ClickAt(item.Bounds.Center())
 		settle()
 	}
 	return nil

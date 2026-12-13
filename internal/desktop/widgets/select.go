@@ -1,22 +1,24 @@
 package widgets
 
-import nui "github.com/josexy/nuxt-ui-go/ui"
+import "github.com/egoist/mygo/ui"
 
-// SelectState owns one control's options and popup for one window. Prepare
-// identifies the submitted data by a locale or another explicit revision;
-// unchanged frames neither allocate options nor scan the existing data.
-type SelectState[T comparable] struct {
-	state nui.SelectState[T]
-	key   string
-	ready bool
-}
-
-// Prepare submits options on initialization or a data/locale change. build is
-// called immediately, never retained. The key must cover every input to build.
-func (s *SelectState[T]) Prepare(key string, build func() []nui.Option[T]) *nui.SelectState[T] {
-	if !s.ready || s.key != key {
-		s.state.SetOptions(build())
-		s.key, s.ready = key, true
-	}
-	return &s.state
+// EditValue lends a control a stable signal for a field of a larger draft.
+// read follows the draft's owner. Both a native edit and undo/redo update the
+// owner, while initial values and model replacements are silent. Actions
+// such as Send, Save and toggling the proxy belong in explicit handlers.
+func EditValue[T comparable](read func() T, commit func(T)) *ui.Signal[T] {
+	current := ui.NewMemo(read)
+	last := current.Peek()
+	value := ui.NewSignal(last)
+	ui.Watch(current.Get, func(next, _ T) {
+		last = next
+		value.Set(next)
+	})
+	ui.Watch(value.Get, func(next, _ T) {
+		if next != last {
+			last = next
+			commit(next)
+		}
+	})
+	return value
 }

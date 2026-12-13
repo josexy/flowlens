@@ -1,6 +1,7 @@
 package widgets
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -13,30 +14,23 @@ type KeyValue struct {
 
 // KeyValueTable shows rows in the order given, keeping duplicates, casing, and
 // empty values. Text can be selected and copied.
-func KeyValueTable(c *ui.Context, theme nui.Theme, rows []KeyValue) ui.Element {
-	return ui.Column(c).FillWidth().Border(1, theme.Border).Background(theme.Background).Clip().Children(func() {
+func KeyValueTable(theme nui.Theme, rows []KeyValue) ui.Element {
+	border := s.BorderColor(func() s.Color { return theme.Get().Border })
+	body := s.Of(s.Grow(1), s.Basis(0), s.MinWidth(0), apptheme.FontSize(14), s.LineHeight(1.45), s.TextColor(func() s.Color { return theme.Get().Text }))
+	return ui.Column().Style(s.Width(s.Fill), s.BorderWidth(1), border, s.Background(func() s.Color { return theme.Get().Background }), s.Overflow(s.Clip)).Children(func() {
 		for index, row := range rows {
-			c.Key(index)
-			line := ui.Row(c).FillWidth().MinHeight(32).AlignItems(ui.Stretch)
-			if line.Hovered() {
-				line.Background(theme.Elevated)
-			}
+			line := ui.Row().Style(s.Width(s.Fill), s.MinHeight(32), s.Align(s.Stretch),
+				theme.Style(func(t nui.Tokens) s.Attr { return s.Hover(s.Background(t.Elevated)) }))
 			line.Children(func() {
-				keyCell := ui.Row(c).BasisPercent(50).Grow(0).Shrink(0).MinWidth(0).AlignItems(ui.Center).Padding(4, 8)
-				valueCell := ui.Row(c).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Padding(4, 8)
+				var top float32
 				if index > 0 {
-					keyCell.BorderWidth(1, 1, 0, 0)
-					valueCell.BorderWidth(1, 0, 0, 0)
-				} else {
-					keyCell.BorderWidth(0, 1, 0, 0)
+					top = 1
 				}
-				keyCell.BorderColor(theme.Border)
-				valueCell.BorderColor(theme.Border)
-				keyCell.Children(func() {
-					ui.Text(c, row.Key).Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).LineHeight(1.45).FontWeight(500).TextColor(theme.Text).Selectable()
+				ui.Row().Style(s.Basis(s.Percent(50)), s.Grow(0), s.NoShrink(true), s.MinWidth(0), s.Align(s.Center), s.Padding(4, 8), border, s.BorderWidth(top, 1, 0, 0)).Children(func() {
+					ui.Text(row.Key).Style(body, s.FontWeight(500)).Selectable()
 				})
-				valueCell.Children(func() {
-					ui.Text(c, row.Value).Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).LineHeight(1.45).TextColor(theme.Text).Selectable()
+				ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Padding(4, 8), border, s.BorderWidth(top, 0, 0, 0)).Children(func() {
+					ui.Text(row.Value).Style(body).Selectable()
 				})
 			})
 		}

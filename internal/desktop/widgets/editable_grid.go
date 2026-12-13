@@ -1,6 +1,9 @@
 package widgets
 
 import (
+	"slices"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -15,15 +18,6 @@ const (
 	editableGridCellPadding   float32 = 4
 )
 
-// EditableGridField names a text cell of a row.
-type EditableGridField int
-
-// The text cells of a row.
-const (
-	EditableGridKey EditableGridField = iota
-	EditableGridValue
-)
-
 // EditableGridOptions describes the rows of an EditableGrid. The grid reads
 // and writes rows through the pointers these functions return, so it works
 // for any row type.
@@ -32,7 +26,7 @@ type EditableGridOptions struct {
 	Label string
 	// Rows is how many rows there are.
 	Rows int
-	// RowKey identifies row i across frames; nil uses its key field pointer.
+	// RowKey identifies row i across changes; nil uses its key field pointer.
 	// Callers replacing or removing rows must change that pointer or RowKey.
 	RowKey func(i int) any
 	// Enabled, Key, and Value return row i's fields. Value returning nil
@@ -56,84 +50,56 @@ type EditableGridOptions struct {
 	// Row, when set, receives each row's element, for row-wide input such
 	// as dropped files.
 	Row func(i int, row ui.Element)
+	// Changed publishes an edit, including undo and Escape restoration.
+	Changed func(i int)
 }
 
-type editableGridCell struct {
-	row      any
-	index    int
-	field    EditableGridField
-	text     *string
-	original string
-	focus    *ui.Handle
+type editableItem struct {
+	id         any
+	index      int
+	enabled    *bool
+	key, value *string
 }
 
-type editableGridState struct {
-	list        ui.ListState
-	keyWidth    float32
-	width       float32
-	open        *editableGridCell
-	select_     bool
-	focused     bool
-	committed   bool
-	canceled    bool
-	composing   bool
-	returnFocus bool
-}
-
-// EditableGrid builds a compact, virtualized key/value grid. Its text cells
-// use native button activation and an anchored inline editor with native Tab order.
-// Enter or blur commits; Escape restores the value from when editing began.
-func EditableGrid(c *ui.Context, theme nui.Theme, o EditableGridOptions) ui.Element {
-	area := ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Clip()
-	state := ui.Local(area, "flowlens-editable-grid", func() editableGridState { return editableGridState{} })
-	if state == nil {
-		return area
-	}
-	if open := state.open; open != nil && (open.index >= o.Rows || editableGridRowKey(o, open.index) != open.row || editableGridField(o, open.index, open.field) != open.text) {
-		state.open = nil
-		area.Focusable().TabStop(false).Focus()
-	}
-	// Fields are updated in place; scrolling their row out of view commits
-	// the edit without restoring focus and scrolling back to the old cell.
-	if open := state.open; open != nil {
-		if first, last := state.list.Visible(); open.index < first || open.index > last {
-			state.open = nil
-		}
-	}
-	area.Children(func() {
-		list := ui.List(c.Key("rows"), &state.list, o.Rows, func(index int) {
-			if index < o.Rows {
-				editableGridRow(c, theme, state, o, index, area)
+// EditableGrid keeps drafts with their document. Only structural changes
+// submit new row identities to the native virtual list.
+func EditableGrid(theme nui.Theme, options func() EditableGridOptions) ui.Element {
+	area := gridArea()
+	scroll := ui.NewScrollState()
+	keyWidth := ui.NewSignal(float32(0))
+	model := ui.NewMemoFunc(options, nil)
+	rows := ui.NewMemoFunc(func() []editableItem {
+		o := model.Get()
+		rows := make([]editableItem, o.Rows)
+		for i := range rows {
+			key := o.Key(i)
+			var id any = key
+			if o.RowKey != nil {
+				id = o.RowKey(i)
 			}
-		}).Fill().Label(o.Label)
-		if bounds := list.Bounds(); bounds.W > 0 {
-			state.width = bounds.W
+			rows[i] = editableItem{id, i, o.Enabled(i), key, o.Value(i)}
 		}
+		return rows
+	}, slices.Equal)
+	area.Children(func() {
+		list := ui.List(rows, func(r editableItem) any { return r.id }, func(r editableItem, _ ui.ListRow) {
+			// A removed row's bindings may run once before the virtual list
+			// lays out its replacement. Never index that replacement.
+			current := func() bool {
+				items := rows.Get()
+				return r.index < len(items) && items[r.index] == r
+			}
+			read := model.Get
+			changed := func() {
+				if fn := model.Peek().Changed; fn != nil {
+					fn(r.index)
+				}
+			}
+			editableGridRow(theme, area, scroll, keyWidth, r, read, current, changed)
+		})
+		list.Style(s.Width(s.Fill), s.Height(s.Fill)).Label(func() string { return model.Get().Label }).TrackScroll(scroll)
 	})
 	return area
-}
-
-func editableGridField(o EditableGridOptions, index int, field EditableGridField) *string {
-	if field == EditableGridValue {
-		return o.Value(index)
-	}
-	return o.Key(index)
-}
-
-func editableGridRowKey(o EditableGridOptions, index int) any {
-	if o.RowKey == nil {
-		return o.Key(index)
-	}
-	return o.RowKey(index)
-}
-
-// keyColumnWidth returns the key column's width, or 0 to share the room
-// with the value column.
-func (s *editableGridState) keyColumnWidth() float32 {
-	if s.keyWidth <= 0 {
-		return 0
-	}
-	return clampEditableGridKey(s.keyWidth, s.width)
 }
 
 func clampEditableGridKey(key, width float32) float32 {
@@ -141,182 +107,119 @@ func clampEditableGridKey(key, width float32) float32 {
 	return min(max(key, EditableGridKeyMinWidth), limit)
 }
 
-func editableGridRow(c *ui.Context, theme nui.Theme, state *editableGridState, o EditableGridOptions, index int, area ui.Element) {
-	top := float32(0)
-	if index == 0 {
-		top = 1
-	}
-	row := ui.Row(c.Key(editableGridRowKey(o, index))).FillWidth().Height(max(EditableGridRowHeight, apptheme.TextSize(c, 14)*1.45+11)).AlignItems(ui.Stretch).Background(theme.Background)
-	row.BorderWidth(top, 1, 1, 1).BorderColor(theme.Border)
-	if row.Hovered() {
-		row.Background(theme.Elevated)
-	}
+func editableGridRow(theme nui.Theme, area ui.Element, scroll *ui.ScrollState, keyWidth *ui.Signal[float32], r editableItem, read func() EditableGridOptions, current func() bool, changed func()) {
+	i := r.index
+	o := ui.Untrack(read)
+	row := gridRowBox(theme, i, EditableGridRowHeight)
 	if o.Row != nil {
-		o.Row(index, row)
+		o.Row(i, row)
 	}
-	row.Children(func() {
-		enable := ui.Row(c.Key("enabled")).Width(EditableGridSideColumn).Shrink(0).Center().BorderWidth(0, 1, 0, 0).BorderColor(theme.Border)
-		enable.Children(func() {
-			box := nui.Checkbox(c.Key("enabled"), theme, o.Enabled(index), nui.CheckboxOptions{})
-			if o.EnabledLabel != nil {
-				box.Label(o.EnabledLabel(index))
+	enabled := EditValue(func() bool { read(); return *r.enabled }, func(v bool) {
+		if current() {
+			*r.enabled = v
+			changed()
+		}
+	})
+	cellText := func(target *string) *ui.Signal[string] {
+		return EditValue(func() string { read(); return *target }, func(v string) {
+			if current() {
+				*target = v
+				changed()
 			}
 		})
-		key := ui.ButtonBase(c.Key("key-cell")).Justify(ui.Start).FocusRing(true).MinWidth(0).Gap(6).Padding(editableGridCellPadding).Cursor(ui.CursorText).BorderWidth(0, 1, 0, 0).BorderColor(theme.Border)
-		if width := state.keyColumnWidth(); width > 0 {
-			key.Width(width).Shrink(0)
-		} else {
-			key.Grow(1).Basis(0)
+	}
+	border := s.Of(s.BorderWidth(0, 1, 0, 0), s.BorderColor(func() s.Color { return theme.Get().Border }))
+	side := s.Of(s.Width(EditableGridSideColumn), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
+	row.Children(func() {
+		ui.Row().Style(side, border).Children(func() {
+			box := nui.Checkbox(theme, enabled, nui.CheckboxOptions{})
+			if o.EnabledLabel != nil {
+				box.Label(func() string {
+					if !current() {
+						return ""
+					}
+					return read().EnabledLabel(i)
+				})
+			}
+		})
+		key := ui.ButtonBase().FocusRing(true).Style(s.Justify(s.Start), s.MinWidth(0), s.Gap(6), s.Padding(editableGridCellPadding), s.Cursor(s.CursorText), border)
+		width := area.Size()
+		key.Style(s.Dynamic(func() s.Attr {
+			if w := keyWidth.Get(); w > 0 {
+				return s.Of(s.Width(clampEditableGridKey(w, width.Get().Width)), s.NoShrink(true))
+			}
+			return s.Of(s.Grow(1), s.Basis(0))
+		}))
+		if o.KeyLabel != nil {
+			key.Label(func() string {
+				if !current() {
+					return ""
+				}
+				return read().KeyLabel(i)
+			})
 		}
+		name := cellText(r.key)
+		open := gridEditor(theme, key, area, scroll, gridCellEditorOptions{text: name, padX: editableGridCellPadding, extraW: 1})
 		key.Children(func() {
-			editableGridTextCell(c, theme, state, o, key, index, EditableGridKey, area)
-			if !state.editing(index, EditableGridKey) {
-				editableGridText(c, theme, *o.Key(index), o.KeyPlaceholder)
-			}
-			if o.KeyTrailing != nil && !state.editing(index, EditableGridKey) {
-				o.KeyTrailing(index)
-			}
+			ui.Show(func() bool { return !open.Get() }, func() {
+				editableGridText(theme, name, func() string { return read().KeyPlaceholder })
+				if o.KeyTrailing != nil {
+					ui.Dynamic(func() {
+						name.Get()
+						enabled.Get()
+						if current() {
+							if fn := read().KeyTrailing; fn != nil {
+								fn(i)
+							}
+						}
+					})
+				}
+			})
 			if o.Resizable {
-				editableGridResizer(c, state, key)
+				gridResizer("resize-key-column", key, func(w float32) { keyWidth.Set(clampEditableGridKey(w, area.Bounds().W)) })
 			}
 		})
 		var value ui.Element
-		if o.Value(index) != nil {
-			value = ui.ButtonBase(c.Key("value-cell")).Justify(ui.Start).FocusRing(true)
-		} else {
-			value = ui.Row(c.Key("value-cell"))
-		}
-		value.Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Padding(editableGridCellPadding).BorderWidth(0, 1, 0, 0).BorderColor(theme.Border)
-		if text := o.Value(index); text != nil {
-			value.Cursor(ui.CursorText)
+		if r.value != nil {
+			value = ui.ButtonBase().FocusRing(true).Style(s.Justify(s.Start), s.Cursor(s.CursorText))
+			if o.ValueLabel != nil {
+				value.Label(func() string {
+					if !current() {
+						return ""
+					}
+					return read().ValueLabel(i)
+				})
+			}
+			text := cellText(r.value)
+			editing := gridEditor(theme, value, area, scroll, gridCellEditorOptions{text: text, padX: editableGridCellPadding, extraW: 1})
 			value.Children(func() {
-				editableGridTextCell(c, theme, state, o, value, index, EditableGridValue, area)
-				if !state.editing(index, EditableGridValue) {
-					editableGridText(c, theme, *text, o.ValuePlaceholder)
-				}
+				ui.Show(func() bool { return !editing.Get() }, func() { editableGridText(theme, text, func() string { return read().ValuePlaceholder }) })
 			})
-		} else if o.ValueCell != nil {
-			value.Children(func() { o.ValueCell(index) })
+		} else {
+			value = ui.Row()
+			if o.ValueCell != nil {
+				value.Children(func() { o.ValueCell(i) })
+			}
 		}
-		ui.Row(c.Key("actions")).Width(EditableGridSideColumn).Shrink(0).Center().Children(func() {
+		value.Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Padding(editableGridCellPadding), border)
+		ui.Row().Style(side).Children(func() {
 			if o.Actions != nil {
-				o.Actions(index)
+				o.Actions(i)
 			}
 		})
 	})
 }
 
-func (s *editableGridState) editing(index int, field EditableGridField) bool {
-	return s.open != nil && s.open.index == index && s.open.field == field
-}
-
-func editableGridText(c *ui.Context, theme nui.Theme, text, placeholder string) {
-	color := theme.Text
-	if text == "" {
-		text, color = placeholder, theme.Muted
-	}
-	ui.Text(c, text).SingleLine().Grow(1).Basis(0).MinWidth(0).FontSize(apptheme.TextSize(c, 14)).LineHeight(1.45).TextColor(color)
-}
-
-func editableGridTextCell(c *ui.Context, theme nui.Theme, state *editableGridState, o EditableGridOptions, cell ui.Element, index int, field EditableGridField, area ui.Element) {
-	label := o.KeyLabel
-	if field == EditableGridValue {
-		label = o.ValueLabel
-	}
-	if label != nil {
-		cell.Label(label(index))
-	}
-	focus := ui.Local(cell, "cell-focus", func() ui.Handle { return ui.Handle{} })
-	cell.Bind(focus)
-	cell.OnClick(func() {
-		text := editableGridField(o, index, field)
-		state.open = &editableGridCell{row: editableGridRowKey(o, index), index: index, field: field, text: text, original: *text, focus: focus}
-		state.select_, state.focused, state.committed, state.canceled, state.returnFocus = true, false, false, false, false
-		state.composing = false
-	})
-	if state.editing(index, field) {
-		// Keep the anchor in the native focus order, but skip its Tab stop
-		// while its editor occupies that position.
-		cell.TabStop(false)
-		area.Children(func() { editableGridEditor(c, theme, state, cell, area) })
-	}
-}
-
-// editableGridResizer handles dragging the key column's edge within its limits.
-func editableGridResizer(c *ui.Context, state *editableGridState, key ui.Element) {
-	handle := ui.Box(c.Key("resize")).Absolute().Top(0).Bottom(0).Right(-3).Width(6).ZIndex(2).Cursor(ui.CursorResizeEW).Label("resize-key-column")
-	if dx, _, held := handle.Dragged(); held && dx != 0 {
-		width := state.keyWidth
-		if width <= 0 {
-			width = key.Bounds().W
+func editableGridText(theme nui.Theme, text *ui.Signal[string], placeholder func() string) {
+	ui.Text(func() string {
+		if v := text.Get(); v != "" {
+			return v
 		}
-		state.keyWidth = clampEditableGridKey(width+dx, state.width)
-	}
-}
-
-// editableGridEditor grows past the row within the grid's clip. It edits
-// the row's field in place flush with the cell's border and follows the cell
-// through the current layout.
-func editableGridEditor(c *ui.Context, theme nui.Theme, state *editableGridState, cell, area ui.Element) {
-	open := state.open
-	text := open.text
-	// AttachTo keeps native Tab order next to the source cell and also
-	// keeps a long editor inside the window when the grid is near an edge.
-	// Both key and value cells carry their own 1px right divider inside Bounds.
-	box, editor := buildGridCellEditor(c, theme, cell, area, gridCellEditorOptions{
-		key:       open,
-		text:      text,
-		padX:      editableGridCellPadding,
-		extraW:    1,
-		minHeight: EditableGridRowHeight,
-	})
-	// Composition confirmation must not become a grid command
-	// even on platforms forwarding its final key to the input.
-	editor.OnTextKey(func(k ui.TextKey) bool {
-		if state.composing && (k.Key == ui.KeyEnter || k.Key == ui.KeyEscape) {
-			return true
+		return placeholder()
+	}).Style(s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0), apptheme.FontSize(14), s.LineHeight(1.45), s.TextColor(func() s.Color {
+		if text.Get() == "" {
+			return theme.Get().Muted
 		}
-		if k.Mods&^ui.Shift != 0 {
-			return false
-		}
-		switch k.Key {
-		case ui.KeyEnter:
-			state.committed, state.returnFocus = true, true
-			return true
-		case ui.KeyEscape:
-			state.committed, state.canceled, state.returnFocus = true, true, true
-			return true
-		}
-		return false // Tab follows the native focus order.
-	})
-	focused := editor.Focused()
-	if focused && state.select_ {
-		editor.SetTextSelection(0, len([]rune(*text)))
-		state.select_ = false
-	}
-	if state.focused && !focused {
-		state.committed = true
-	}
-	state.focused = focused
-	box.ObserveInput(func(ev ui.InputEvent) {
-		switch ev.Kind {
-		case ui.InputCompose:
-			state.composing = ev.Text != ""
-		case ui.InputText:
-			state.composing = false
-		}
-	})
-	// Blur is observed while building the editor. Hide this pass's
-	// editor immediately: an idle native window may not build another
-	// frame just because state.open is cleared below.
-	if state.committed {
-		box.Hidden(true)
-		if state.canceled {
-			*text = open.original
-		}
-		if state.returnFocus {
-			open.focus.Focus(c)
-		}
-		state.open = nil
-	}
+		return theme.Get().Text
+	}))
 }

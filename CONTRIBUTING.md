@@ -11,13 +11,13 @@ Read [AGENTS.md](AGENTS.md) for package ownership, engineering contracts, and re
 
 ## Development Setup
 
-Use the Go version in [go.mod](go.mod) or newer and install [Task](https://taskfile.dev) and `golangci-lint` to run the full checks. Python integration tests need an external Python 3 interpreter. See [Building and Packaging](docs/technical/building.md) for platform requirements.
+Use the Go version in [go.mod](go.mod) or newer and install [Task](https://taskfile.dev). Full verification also requires `golangci-lint` and an external Python 3 interpreter for integration tests.
 
 ```shell
 task dev
 ```
 
-The Taskfile sets `CGO_ENABLED=0` for ordinary builds and tests. Direct MyGo commands and macOS linker flags are documented in [Building and Packaging](docs/technical/building.md).
+Task runs ordinary builds and tests with `CGO_ENABLED=0` and the `mygo_nowebview` tag. For direct commands and platform requirements, see [Building and Packaging](docs/technical/building.md#direct-go-and-mygo-commands).
 
 ### Common Commands
 

@@ -6,7 +6,6 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/ruleview"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	"github.com/josexy/flowlens/internal/desktop/store"
-	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/locales"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -17,16 +16,12 @@ import (
 type View struct {
 	*ruleview.View[store.BreakpointRule, *store.BreakpointRule]
 	Data *store.Store
-
-	editorKey    string
-	methodChoice widgets.SelectState[string]
 }
 
 // New returns the section of a window.
 func New(data *store.Store, host ruleview.Host, dispatcher *shortcuts.Dispatcher) *View {
 	v := &View{Data: data}
 	v.View = ruleview.New(ruleview.Kind[store.BreakpointRule]{
-		Key:       "breakpoint",
 		Icon:      lucide.CirclePause,
 		Title:     locales.MenuBreakpoints,
 		EnableAll: locales.BreakpointRulesEnableAll,
@@ -48,23 +43,29 @@ func New(data *store.Store, host ruleview.Host, dispatcher *shortcuts.Dispatcher
 	return v
 }
 
-func badges(c *ui.Context, theme nui.Theme, rule *store.BreakpointRule) {
-	if rule.Method != "" {
-		nui.Badge(c.Key("method"), theme, rule.Method, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Subtle, Size: nui.SM})
-	}
-	if rule.BreakRequest {
-		nui.Badge(c.Key("request"), theme, locales.BreakpointsPhaseRequest(), nui.BadgeOptions{Color: nui.Primary, Variant: nui.Subtle, Size: nui.SM})
-	}
-	if rule.BreakResponse {
-		nui.Badge(c.Key("response"), theme, locales.BreakpointsPhaseResponse(), nui.BadgeOptions{Color: nui.Info, Variant: nui.Subtle, Size: nui.SM})
-	}
+func badges(theme nui.Theme, rule func() *store.BreakpointRule) {
+	ui.Show(func() bool { return rule().Method != "" }, func() {
+		nui.Badge(theme, func() string { return rule().Method }, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Subtle, Size: nui.SM})
+	})
+	ui.Show(func() bool { return rule().BreakRequest }, func() {
+		nui.Badge(theme, locales.BreakpointsPhaseRequest, nui.BadgeOptions{Color: nui.Primary, Variant: nui.Subtle, Size: nui.SM})
+	})
+	ui.Show(func() bool { return rule().BreakResponse }, func() {
+		nui.Badge(theme, locales.BreakpointsPhaseResponse, nui.BadgeOptions{Color: nui.Info, Variant: nui.Subtle, Size: nui.SM})
+	})
 }
 
 // tools offers Disable & Execute All while exchanges wait.
-func (v *View) tools(c *ui.Context, theme nui.Theme) {
-	if v.Data.BreakpointQueue == nil || len(v.Data.BreakpointQueue.Items) == 0 {
+func (v *View) tools(theme nui.Theme) {
+	queue := v.Data.BreakpointQueue
+	if queue == nil {
 		return
 	}
 	rules := v.Data.Breakpoint
-	nui.Button(c.Key("disable-execute-all"), theme, locales.BreakpointsDisableExecuteAll(), nui.ButtonOptions{Size: nui.SM, Color: nui.Warning, Variant: nui.Outline, Disabled: rules.Busy()}).OnClick(func() { rules.DisableAndExecuteAll(func(bool) {}) })
+	ui.Show(func() bool { queue.Observe(); return len(queue.Items) > 0 }, func() {
+		nui.Button(theme, locales.BreakpointsDisableExecuteAll, func() nui.ButtonOptions {
+			rules.Observe()
+			return nui.ButtonOptions{Size: nui.SM, Color: nui.Warning, Variant: nui.Outline, Disabled: rules.Busy()}
+		}).OnClick(func() { rules.DisableAndExecuteAll(func(bool) {}) })
+	})
 }

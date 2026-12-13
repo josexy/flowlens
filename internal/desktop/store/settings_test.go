@@ -623,6 +623,54 @@ func TestLastVisibleColumnCannotBeHidden(t *testing.T) {
 	}
 }
 
+type tableSaveBackend struct {
+	SettingsBackend
+	writes, fail int
+}
+
+func (b *tableSaveBackend) SaveTrafficTableConfig(config *settingservice.TrafficTableConfig) error {
+	b.writes++
+	if b.writes == b.fail {
+		return errors.New("table save failed")
+	}
+	return b.SettingsBackend.SaveTrafficTableConfig(config)
+}
+
+func TestColumnChangesDuringSaveRollBackToLastSuccessfulLayout(t *testing.T) {
+	for _, fail := range []int{1, 2} {
+		h := newHarness(t, nil, nil)
+		s := h.store
+		backend := &tableSaveBackend{SettingsBackend: h.service, fail: fail}
+		s.deps.Backend = backend
+		var results []error
+		done := func(err error) { results = append(results, err) }
+		s.SetTrafficColumnVisible(logic.ColumnHost, false, done)
+		s.SetTrafficColumnLayout([]string{"method", "id"}, map[string]float32{"method": 140})
+		s.SetTrafficColumnVisible(logic.ColumnPath, false, done)
+		if !slices.Equal(s.HiddenTrafficColumns(), []string{"host", "path"}) || len(s.Current.TrafficTableConfig.HiddenColumns) != 0 {
+			t.Fatal("pending settings were not isolated from the saved snapshot")
+		}
+		h.settle()
+		h.settle()
+		if backend.writes != 2 || s.SavingTrafficTableConfig || len(results) != 2 || results[fail-1] == nil || results[2-fail] != nil {
+			t.Fatalf("failed save %d: writes=%d results=%v", fail, backend.writes, results)
+		}
+		want, width := []string{"host", "path"}, float32(140)
+		if fail == 2 {
+			want, width = []string{"host"}, 0
+		}
+		saved, err := h.service.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, widths := s.TrafficColumnLayout()
+		if !slices.Equal(s.HiddenTrafficColumns(), want) || widths["method"] != width ||
+			!slices.Equal(saved.TrafficTableConfig.HiddenColumns, want) || saved.TrafficTableConfig.ColumnWidths["method"] != width {
+			t.Fatalf("failed save %d: displayed=%v, saved=%v", fail, s.trafficTableConfig(), saved.TrafficTableConfig)
+		}
+	}
+}
+
 func TestDetailLayoutTogglesAndReloads(t *testing.T) {
 	h := newHarness(t, nil, nil)
 	if h.store.TrafficDetailLayout() != settingservice.TrafficDetailLayoutVertical {

@@ -311,6 +311,47 @@ func TestRequestSnapshotIgnoresRowsThatAreNotSaved(t *testing.T) {
 	}
 }
 
+func TestManagedFilesFollowUnchangedReferencesAcrossDraftEdits(t *testing.T) {
+	file := func(path string) *RequestFileValue { return &RequestFileValue{Path: path} }
+	state := BuildEmptyHTTPEditorState(DraftNew)
+	state.RequestBodyFile = file("body")
+	state.RequestBodyFormData = []FormDataItem{
+		{ID: "keep", File: file("a")},
+		{ID: "change", File: file("b")},
+		{ID: "remove", File: file("c")},
+	}
+	files := RequestFilesOf(httpTab(state))
+	saved := BuildEmptyHTTPEditorState(DraftNew)
+	saved.RequestBodyFile = file("managed-body")
+	saved.RequestBodyFormData = []FormDataItem{
+		{ID: "keep", File: file("managed-a")},
+		{ID: "change", File: file("managed-b")},
+		{ID: "remove", File: file("managed-c")},
+	}
+	state.RequestBodyFile = nil
+	state.RequestBodyFormData[1].File.Path = "another"
+	state.RequestBodyFormData = []FormDataItem{state.RequestBodyFormData[1], state.RequestBodyFormData[0]}
+	files.MergeSaved(httpTab(state), httpTab(saved))
+	rows := state.RequestBodyFormData
+	if state.RequestBodyFile != nil || len(rows) != 2 || rows[0].File.Path != "another" || rows[1].File.Path != "managed-a" {
+		t.Fatalf("unexpected merged body or rows: %+v, %+v", state.RequestBodyFile, rows)
+	}
+	socket := BuildEmptyWebSocketClientState(DraftNew)
+	socket.DraftFile = file("frame")
+	savedSocket := BuildEmptyWebSocketClientState(DraftNew)
+	savedSocket.DraftFile = file("managed-frame")
+	files = RequestFilesOf(wsTab(socket))
+	files.MergeSaved(wsTab(socket), wsTab(savedSocket))
+	if socket.DraftFile.Path != "managed-frame" {
+		t.Fatal("socket draft did not adopt the managed file")
+	}
+	socket.DraftFile = file("new")
+	files.MergeSaved(wsTab(socket), wsTab(savedSocket))
+	if socket.DraftFile.Path != "new" {
+		t.Fatal("socket draft replaced a newer file")
+	}
+}
+
 func TestWebSocketSnapshotOwnsItsDraftFile(t *testing.T) {
 	state := BuildEmptyWebSocketClientState(DraftNew)
 	state.URL, state.DraftType = "ws://example.test/", "binary-file"

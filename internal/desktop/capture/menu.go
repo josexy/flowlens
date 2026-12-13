@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
@@ -39,9 +40,9 @@ var errRequestBodyUnavailable = errors.New("request body unavailable")
 
 // selectedEntries returns the chosen rows in table order.
 func (t *Table) selectedEntries() []*logic.TrafficEntry {
-	entries := make([]*logic.TrafficEntry, 0, t.state.Selection.Len())
+	entries := make([]*logic.TrafficEntry, 0, t.selection.PeekLen())
 	for _, entry := range t.rows {
-		if t.state.Selection.Has(entry.ID) {
+		if t.selection.PeekHas(entry.ID) {
 			entries = append(entries, entry)
 		}
 	}
@@ -63,38 +64,96 @@ type tableMenuTarget struct {
 	ids    []uint64
 }
 
-// resolveMenu finds what a right-click pressed, once the table has built,
-// as 1.0.5 did: a row not selected becomes the selection, and its entry the
-// focus, a row selected keeps the selection, the header has the column menu,
-// and the space past the rows has none. The Menu key and Shift+F10 open the
-// menu of the selection.
-func (t *Table) resolveMenu(table ui.Element) {
-	opened := t.menu.Open && !t.menuShown
-	t.menuShown = t.menu.Open
-	if press := t.menuPress; press != nil {
-		t.menuRevision++
-		t.menuPress = nil
-		top := table.Bounds().Y
-		switch id := t.rowAt(top, *press); {
-		case t.headerBottom > 0 && top+*press < t.headerBottom:
-			// Virtualized rows can extend behind the clipped, fixed header.
-			// The header takes precedence over those offscreen row bounds.
-			t.menuTarget = tableMenuTarget{header: true}
-		case id != 0:
-			if index := t.rowIndex(id); index >= 0 && !t.state.Selection.Has(id) {
-				t.replaceSelection(index)
-				t.focusEntry(t.rows[index])
+// Keep the popup on the pane. A visibility change replaces the native table,
+// including the header that received the original menu request.
+func (t *Table) columnMenu(theme nui.Theme, pane ui.Element) func(ui.Element) {
+	point := ui.NewSignal(ui.Point{})
+	anchor := ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Width(0), s.Height(0),
+		s.Left(func() float32 { return point.Get().X }), s.Top(func() float32 { return point.Get().Y }))
+	widgets.ContextMenu(theme, anchor, t.headerOpen, t.columnMenuItems, func() nui.MenuOptions {
+		return nui.MenuOptions{Label: locales.TrafficColumns(), Offset: nui.Set(float32(2))}
+	})
+	var keyboard bool
+	ui.Watch(t.headerOpen.Get, func(open, was bool) {
+		if !was || open || !t.menuTarget.header {
+			return
+		}
+		t.menuTarget = tableMenuTarget{}
+		if !keyboard {
+			return
+		}
+		// Let the popup restore focus first. The header may have gone
+		// away, or the user may have clicked another control.
+		c := ui.Current()
+		c.Post(func() {
+			if pane.Valid() && !t.headerOpen.Peek() && !c.Root().FocusWithin() && t.list != nil && t.list.Valid() {
+				t.list.Focus(ui.FocusOptions{PreventScroll: true, FocusVisible: true})
 			}
+		})
+	})
+	return func(cell ui.Element) {
+		var press *ui.Point
+		cell.OnMenuPress(func(at ui.Point) { press = &at })
+		requested := ui.NewSignal(false)
+		ui.ContextMenuBase(cell, requested)
+		ui.Watch(requested.Get, func(open, _ bool) {
+			if !open {
+				return
+			}
+			requested.Set(false)
+			// Keyboard requests have no pointer press. Open below the header.
+			r := cell.Bounds()
+			at := ui.Point{X: r.X, Y: r.Y + r.H}
+			keyboard = press == nil
+			if !keyboard {
+				at, press = *press, nil
+			}
+			x, y, ok := pane.WindowToLocal(at.X, at.Y)
+			if ok {
+				point.Set(ui.Point{X: x, Y: y})
+				t.menuTarget = tableMenuTarget{header: true}
+				t.headerOpen.Set(true)
+			}
+		})
+	}
+}
+
+// The list chooses a right-clicked row before the context trigger runs.
+// A secondary press on empty space has no row. The keyboard acts directly
+// on the selection, regardless of pointer position.
+func (t *Table) bindMenu(theme nui.Theme, list ui.Element, keyboard *ui.Signal[bool]) {
+	pointer := false
+	blank := ui.NewSignal(false)
+	ui.Watch(keyboard.Get, func(active, _ bool) {
+		if active {
+			blank.Set(false)
+			pointer = false
+		}
+	})
+	list.OnMenuPress(func(at ui.Point) {
+		pointer = true
+		y := at.Y - list.LayoutBounds().Y + ui.Untrack(t.scroll.Y)
+		h := widgets.TableRowHeight(theme.Peek())
+		t.menuTarget = tableMenuTarget{}
+		blank.Set(y < 0 || y >= float32(len(t.rows))*h)
+		if !blank.Peek() {
+			t.menuTarget.ids = t.selectedIDs()
+		}
+		if t.menu.Peek() {
+			pointer = false
+			t.revision.Set(t.revision.Peek() + 1)
+		}
+	})
+	ui.Watch(t.menu.Get, func(open, was bool) {
+		if open && !pointer {
 			t.menuTarget = tableMenuTarget{ids: t.selectedIDs()}
-		default:
+		}
+		if was && !open {
 			t.menuTarget = tableMenuTarget{}
 		}
-		return
-	}
-	if opened {
-		t.menuRevision++
-		t.menuTarget = tableMenuTarget{ids: t.selectedIDs()}
-	}
+		pointer = false
+	})
+	widgets.ContextMenu(theme, list, t.menu, t.menuItems, func() nui.MenuOptions { return nui.MenuOptions{Disabled: blank.Get()} })
 }
 
 // selectedIDs returns the IDs of the rows selected, in table order.
@@ -112,21 +171,59 @@ func (t *Table) menuItems() []nui.MenuItem {
 	if t.menuTarget.header {
 		return t.columnMenuItems()
 	}
-	entries := make([]*logic.TrafficEntry, 0, len(t.menuTarget.ids))
-	for _, id := range t.menuTarget.ids {
-		if index := t.rowIndex(id); index >= 0 {
-			entries = append(entries, t.rows[index])
-		}
+	t.revision.Get()
+	t.selection.Len()
+	entries := t.selectedEntries()
+	if !sameTargets(entries, t.menuTarget.ids) {
+		return nil
 	}
-	return t.entryMenuItems(entries)
+	return t.guardActions(t.entryMenuItems(entries), entries, true)
 }
 
-// menuLabel names the column menu; the rows' menu, as 1.0.5's, has no name.
-func (t *Table) menuLabel() string {
-	if t.menuTarget.header {
-		return locales.TrafficColumns()
+func sameTargets(entries []*logic.TrafficEntry, ids []uint64) bool {
+	if len(entries) != len(ids) {
+		return false
 	}
-	return ""
+	for i, entry := range entries {
+		if entry.ID != ids[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// A menu callback can outlive its popup. Re-check the source, selection
+// and record pointers at invocation, including nested menu actions.
+func (t *Table) guardActions(items []nui.MenuItem, entries []*logic.TrafficEntry, requireSelection bool) []nui.MenuItem {
+	generation := t.source.Generation()
+	key := t.historyKey()
+	var protect func([]nui.MenuItem)
+	protect = func(items []nui.MenuItem) {
+		for i := range items {
+			item := &items[i]
+			if run := item.OnSelect; run != nil {
+				item.OnSelect = func() {
+					if generation != t.source.Generation() || key != t.historyKey() {
+						return
+					}
+					t.refreshRows()
+					if !requireSelection {
+						for _, row := range entries {
+							if index := t.rowIndex(row.ID); index < 0 || t.rows[index] != row {
+								return
+							}
+						}
+					}
+					if !requireSelection || slices.Equal(entries, t.selectedEntries()) {
+						run()
+					}
+				}
+			}
+			protect(item.Children)
+		}
+	}
+	protect(items)
+	return items
 }
 
 // entryMenuItems returns the actions on entries, as 1.0.5's traffic menu
@@ -175,6 +272,9 @@ func (t *Table) historyKey() string {
 }
 
 func (t *Table) exportSelection(format logic.TrafficExportFormat, entries []*logic.TrafficEntry) {
+	if len(entries) == 0 {
+		return
+	}
 	ids := make([]uint64, len(entries))
 	for index, entry := range entries {
 		ids[index] = entry.ID
@@ -192,7 +292,7 @@ func (t *Table) exportSelection(format logic.TrafficExportFormat, entries []*log
 }
 
 func (t *Table) exportMenuItem(entries []*logic.TrafficEntry) nui.MenuItem {
-	exporting := t.deps.Exporter.Exporting
+	exporting := t.deps.Exporter.Busy()
 	var children []nui.MenuItem
 	for index, group := range logic.TrafficExportGroups {
 		if index > 0 {
@@ -212,7 +312,7 @@ func (t *Table) exportMenuItem(entries []*logic.TrafficEntry) nui.MenuItem {
 func (t *Table) copyMenuItem(entries []*logic.TrafficEntry) nui.MenuItem {
 	copyValues := func(values []string) {
 		text := strings.Join(values, "\n")
-		t.clipboard = &text
+		t.clipboard.Set(&text)
 		t.deps.Notifier.Success(locales.ContextMenuTrafficTableCopied())
 	}
 	field := func(id, label string, name logic.CopyField) nui.MenuItem {
@@ -318,6 +418,7 @@ func (t *Table) processText(entry *logic.TrafficEntry) string {
 // collectBodies loads the bodies of entries one after another, stopping at the
 // first failure.
 func (t *Table) collectBodies(entries []*logic.TrafficEntry, done func([]*proxyservice.TrafficBodyView, error)) {
+	generation := t.source.Generation()
 	bodies := make([]*proxyservice.TrafficBodyView, 0, len(entries))
 	var next func(int)
 	next = func(index int) {
@@ -326,6 +427,9 @@ func (t *Table) collectBodies(entries []*logic.TrafficEntry, done func([]*proxys
 			return
 		}
 		t.source.LoadEntry(entries[index], func(entry *logic.TrafficEntry, view *proxyservice.TrafficBodyView) {
+			if generation != t.source.Generation() {
+				return
+			}
 			if entry == nil || view == nil || view.RequestBodyUnavailable {
 				done(nil, errRequestBodyUnavailable)
 				return
@@ -356,7 +460,7 @@ func (t *Table) copyCurl(entries []*logic.TrafficEntry) {
 			commands[index] = logic.BuildCurl(entry, bodies[index].RequestBody, bodies[index].RequestBodyBinary)
 		}
 		text := strings.Join(commands, "\n\n")
-		t.clipboard = &text
+		t.clipboard.Set(&text)
 		if skipped > 0 {
 			t.deps.Notifier.Success(locales.ContextMenuTrafficTableCurlCopiedSkipped(strconv.Itoa(len(commands)), strconv.Itoa(skipped)))
 			return
@@ -373,17 +477,24 @@ func (t *Table) editEntries(entries []*logic.TrafficEntry) {
 		t.deps.Notifier.Warning(locales.ContextMenuTrafficTableEditLimit(strconv.Itoa(maxEditEntries)))
 		return
 	}
+	generation := t.source.Generation()
 	historyKey := ""
 	if t.HistoryKey != nil {
 		historyKey = t.HistoryKey()
 	}
 	var open func(int)
 	open = func(index int) {
+		if generation != t.source.Generation() {
+			return
+		}
 		if index == len(entries) {
 			return
 		}
 		entry := entries[index]
 		t.source.LoadEntry(entry, func(entry *logic.TrafficEntry, view *proxyservice.TrafficBodyView) {
+			if generation != t.source.Generation() {
+				return
+			}
 			if entry == nil || view != nil && view.RequestBodyUnavailable {
 				t.deps.Notifier.Error(locales.DetailRequestBodyUnavailable())
 				open(index + 1)
@@ -417,7 +528,11 @@ func (t *Table) quickResend(entry *logic.TrafficEntry, count int) {
 	if t.deps.Resend == nil {
 		return
 	}
+	generation := t.source.Generation()
 	t.source.LoadEntry(entry, func(entry *logic.TrafficEntry, view *proxyservice.TrafficBodyView) {
+		if generation != t.source.Generation() {
+			return
+		}
 		if entry == nil || view != nil && view.RequestBodyUnavailable {
 			t.deps.Notifier.Error(locales.DetailRequestBodyUnavailable())
 			return
@@ -450,10 +565,15 @@ func (t *Table) requestDelete(entries []*logic.TrafficEntry) {
 		t.source.Delete(ids)
 		return
 	}
+	generation := t.source.Generation()
 	t.deps.Confirm.Ask(widgets.ConfirmRequest{
-		Title:       locales.CommonDelete(),
-		Message:     locales.ContextMenuTrafficTableDeleteMultiConfirm(strconv.Itoa(len(ids))),
-		Confirm:     widgets.ConfirmAction{Label: locales.CommonDelete(), Color: nui.Error, Run: func() { t.deleteConfirmed(ids) }},
+		Title:   locales.CommonDelete(),
+		Message: locales.ContextMenuTrafficTableDeleteMultiConfirm(strconv.Itoa(len(ids))),
+		Confirm: widgets.ConfirmAction{Label: locales.CommonDelete(), Color: nui.Error, Run: func() {
+			if generation == t.source.Generation() && sameTargets(t.selectedEntries(), ids) {
+				t.deleteConfirmed(ids)
+			}
+		}},
 		CancelLabel: locales.CommonCancel(),
 	})
 }

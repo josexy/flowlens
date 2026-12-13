@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
@@ -16,18 +18,19 @@ import (
 )
 
 type ruleDraft struct {
-	id, method, pattern string
-	enabled             bool
-	focused             bool
-	dirty               bool
+	id              string
+	method, pattern *ui.Signal[string]
+	enabled         *ui.Signal[bool]
+	dirty           bool
 }
 
-// rulesPane edits a plugin's ordered rules.
 type rulesPane struct {
-	signature string
-	drafts    []*ruleDraft
-	err       string
-	list      widgets.ReorderListState
+	drafts map[string]*ruleDraft
+	err    *ui.Signal[string]
+}
+
+func newRulesPane() *rulesPane {
+	return &rulesPane{drafts: map[string]*ruleDraft{}, err: ui.NewSignal("")}
 }
 
 func rulesSignature(plugin *store.Plugin) string {
@@ -40,113 +43,117 @@ func rulesSignature(plugin *store.Plugin) string {
 }
 
 func (r *rulesPane) sync(plugin *store.Plugin) {
-	signature := rulesSignature(plugin)
-	if signature == r.signature {
-		return
-	}
-	r.signature, r.err = signature, ""
-	r.drafts = make([]*ruleDraft, 0, len(plugin.Rules))
+	live := make(map[string]*ruleDraft, len(plugin.Rules))
 	for _, rule := range plugin.Rules {
-		r.drafts = append(r.drafts, &ruleDraft{id: rule.ID, method: rule.Method, pattern: rule.URLPattern, enabled: rule.Enabled})
-	}
-}
-
-func (r *rulesPane) save(v *View, plugin *store.Plugin, draft *ruleDraft) {
-	r.err = ""
-	draft.dirty = false
-	v.Data.Plugins.UpdateRule(plugin.ID, draft.id, pythonpluginservice.UpdateRuleInput{Enabled: draft.enabled, Method: draft.method, URLPattern: draft.pattern}, func(_ *store.PluginRule, err error) {
-		if err != nil {
-			r.err = err.Error()
+		draft := r.drafts[rule.ID]
+		if draft == nil {
+			draft = &ruleDraft{id: rule.ID, method: ui.NewSignal(rule.Method), pattern: ui.NewSignal(rule.URLPattern), enabled: ui.NewSignal(rule.Enabled)}
+		} else if !draft.dirty {
+			draft.method.Set(rule.Method)
+			draft.pattern.Set(rule.URLPattern)
+			draft.enabled.Set(rule.Enabled)
 		}
-	})
+		live[rule.ID] = draft
+	}
+	r.drafts = live
 }
 
-func (r *rulesPane) build(c *ui.Context, theme nui.Theme, v *View, plugin *store.Plugin) {
+func (r *rulesPane) report(err error) {
+	if err != nil {
+		r.err.Set(err.Error())
+	}
+}
+
+func (r *rulesPane) build(theme nui.Theme, v *View, id string, read func() *store.Plugin) {
 	plugins := v.Data.Plugins
-	r.sync(plugin)
-	ui.Row(c.Key("rules-head")).FillWidth().Shrink(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(6, 10).Gap(8).Children(func() {
-		ui.Text(c, locales.PythonPluginsRulesHint()).FontSize(apptheme.TextSize(c, 12)).TextColor(theme.Muted).Grow(1).Basis(0).MinWidth(0)
-		nui.Button(c.Key("add"), theme, locales.PythonPluginsAddRule(), nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Size: nui.XS, Leading: lucide.Plus(), Loading: plugins.IsMutating("rule:create:" + plugin.ID)}).OnClick(func() {
-			r.err = ""
-			plugins.CreateRule(plugin.ID, func(_ *store.PluginRule, err error) {
-				if err != nil {
-					r.err = err.Error()
-				}
-			})
+	ui.Watch(read, func(plugin, _ *store.Plugin) { r.sync(plugin) })
+	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Padding(6, 10), s.Gap(8)).Children(func() {
+		ui.Text(locales.PythonPluginsRulesHint).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }), s.Grow(1), s.Basis(0), s.MinWidth(0))
+		nui.Button(theme, locales.PythonPluginsAddRule, func() nui.ButtonOptions {
+			return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Size: nui.XS, Leading: lucide.Plus(), Loading: plugins.IsMutating("rule:create:" + id)}
+		}).OnClick(func() {
+			r.err.Set("")
+			plugins.CreateRule(id, func(_ *store.PluginRule, err error) { r.report(err) })
 		})
 	})
-	if r.err != "" {
-		ui.Box(c.Key("rules-error")).FillWidth().Shrink(0).Padding(0, 10, 6, 10).Children(func() {
-			nui.Alert(c, theme, nui.AlertOptions{Description: r.err, Color: nui.Error, Variant: nui.Soft})
+	message(theme, r.err.Get)
+	ui.Show(func() bool { return len(read().Rules) == 0 }, func() {
+		widgets.EmptyState(theme, func() nui.EmptyOptions {
+			return nui.EmptyOptions{Icon: lucide.Route(), Title: locales.PythonPluginsNoRules()}
 		})
-	}
-	if len(r.drafts) == 0 {
-		ui.Column(c.Key("no-rules")).Fill().Center().Children(func() {
-			widgets.EmptyState(c, theme, nui.EmptyOptions{Icon: lucide.Route(), Title: locales.PythonPluginsNoRules()})
-		})
-		return
-	}
-	drafts := r.drafts
-	ids := make([]string, len(drafts))
-	for index, draft := range drafts {
-		ids[index] = draft.id
-	}
-	usable := !plugins.IsMutating("rule:reorder:" + plugin.ID)
-	r.list.Build(c.Key("rule-list"), ids, r.signature, usable, len(drafts), func(ids []string) {
-		r.err = ""
-		plugins.ReorderRules(plugin.ID, ids, func(err error) {
+	})
+	widgets.ReorderList(func() widgets.ReorderRows {
+		plugin := read()
+		rows := widgets.ReorderRows{Revision: rulesSignature(plugin)}
+		for _, rule := range plugin.Rules {
+			rows.Keys = append(rows.Keys, rule.ID)
+		}
+		if !plugins.IsMutating("rule:reorder:" + id) {
+			rows.Movable = len(rows.Keys)
+		}
+		return rows
+	}, func(key string, item ui.ListRow) {
+		if d := r.drafts[key]; d != nil {
+			r.row(theme, v, id, item, d)
+		}
+	}, func(ids []string) {
+		r.err.Set("")
+		plugins.ReorderRules(id, ids, r.report)
+	}, s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0))
+}
+
+func (r *rulesPane) row(theme nui.Theme, v *View, id string, item ui.ListRow, d *ruleDraft) {
+	plugins := v.Data.Plugins
+	number := func() string { return strconv.Itoa(item.Index() + 1) }
+	busy := func() bool { return plugins.IsMutating("rule:update:" + id + ":" + d.id) }
+	save := func() {
+		if busy() || plugins.SelectedPluginID != id || r.drafts[d.id] != d {
+			return
+		}
+		r.err.Set("")
+		d.dirty = false
+		input := pythonpluginservice.UpdateRuleInput{Enabled: d.enabled.Peek(), Method: d.method.Peek(), URLPattern: d.pattern.Peek()}
+		plugins.UpdateRule(id, d.id, input, func(_ *store.PluginRule, err error) {
 			if err != nil {
-				r.err = err.Error()
-				r.signature = ""
+				d.dirty = true
+				r.report(err)
 			}
 		})
-	}).FillWidth().Grow(1).Basis(0).MinHeight(0).
-		ItemKey(func(index int) any { return drafts[index].id }).Rows(func(item ui.ListRow) {
-		r.row(item.Context, theme, v, plugin, item.Index, drafts[item.Index])
-	})
-}
-
-func (r *rulesPane) row(c *ui.Context, theme nui.Theme, v *View, plugin *store.Plugin, index int, draft *ruleDraft) {
-	plugins := v.Data.Plugins
-	number := strconv.Itoa(index + 1)
-	busy := plugins.IsMutating("rule:update:" + plugin.ID + ":" + draft.id)
-	line := ui.Row(c.Key(draft.id)).FillWidth().Height(ruleRowHeight).AlignItems(ui.Center).Gap(6).PaddingX(10).BorderWidth(0, 0, 1, 0).BorderColor(theme.BorderMuted)
-	line.Background(theme.Background)
-	line.Children(func() {
-		method := draft.method
-		methodBox := ui.Box(c.Key("method")).Width(100).Shrink(0).Children(func() {
-			nui.Input(c, theme, &draft.method, nui.InputOptions{Label: "Method " + number, Size: nui.SM, Disabled: busy, OnSubmit: func(string) { r.save(v, plugin, draft) }}).DimDisabled(false).FillWidth()
-		})
-		if upper := strings.ToUpper(draft.method); upper != draft.method {
-			draft.method = upper
-		}
-		pattern := draft.pattern
-		patternBox := ui.Box(c.Key("pattern")).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			nui.Input(c, theme, &draft.pattern, nui.InputOptions{Label: "URL pattern " + number, Placeholder: locales.PythonPluginsRulePatternPlaceholder(), Size: nui.SM, Disabled: busy, OnSubmit: func(string) { r.save(v, plugin, draft) }}).DimDisabled(false).FillWidth()
-		})
-		if method != draft.method || pattern != draft.pattern {
-			draft.dirty = true
-		}
-		focused := methodBox.FocusWithin() || patternBox.FocusWithin()
-		if draft.focused && !focused && draft.dirty {
-			r.save(v, plugin, draft)
-		}
-		draft.focused = focused
-		enabled := draft.enabled
-		nui.Switch(c.Key("enabled"), theme, &enabled, nui.SwitchOptions{Size: nui.SM, Disabled: busy, Loading: busy}).DimDisabled(false).Label(locales.CommonEnabled() + " rule " + number)
-		if enabled != draft.enabled {
-			draft.enabled = enabled
-			r.save(v, plugin, draft)
-		}
-		remove := nui.Button(c.Key("delete"), theme, "", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Error, Size: nui.XS, Square: true, Leading: lucide.Trash(), AccessibleLabel: locales.PythonPluginsDeleteRule() + " " + number, Loading: plugins.IsMutating("rule:delete:" + plugin.ID + ":" + draft.id)})
-		remove.OnClick(func() {
-			r.err = ""
-			plugins.DeleteRule(plugin.ID, draft.id, func(err error) {
-				if err != nil {
-					r.err = err.Error()
-				}
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Height(ruleRowHeight), s.Align(s.Center), s.Gap(6), s.Padding(0, 10), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().BorderMuted }), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+		edit := func(value *ui.Signal[string], method bool, attrs ...s.Attr) ui.Element {
+			return ui.Box().Style(attrs...).Children(func() {
+				draft := widgets.EditValue(value.Get, func(next string) {
+					if method {
+						next = strings.ToUpper(next)
+					}
+					d.dirty = true
+					value.Set(next)
+				})
+				nui.Input(theme, draft, func() nui.InputOptions {
+					o := nui.InputOptions{Size: nui.SM, Disabled: busy(), OnSubmit: func(string) { save() }}
+					if method {
+						o.Label = "Method " + number()
+					} else {
+						o.Label = "URL pattern " + number()
+						o.Placeholder = locales.PythonPluginsRulePatternPlaceholder()
+					}
+					return o
+				}).DimDisabled(false).Style(s.Width(s.Fill))
 			})
+		}
+		method := edit(d.method, true, s.Width(100), s.NoShrink(true))
+		pattern := edit(d.pattern, false, s.Grow(1), s.Basis(0), s.MinWidth(0))
+		ui.Watch(func() bool { return method.FocusWithin() || pattern.FocusWithin() }, func(focused, was bool) {
+			if was && !focused && d.dirty {
+				save()
+			}
 		})
-		nui.Tooltip(c, theme, remove, locales.PythonPluginsDeleteRule(), nui.TooltipOptions{})
+		toggle := widgets.EditValue(d.enabled.Get, func(next bool) { d.enabled.Set(next); save() })
+		nui.Switch(theme, toggle, func() nui.SwitchOptions { return nui.SwitchOptions{Size: nui.SM, Disabled: busy(), Loading: busy()} }).DimDisabled(false).Label(func() string { return locales.CommonEnabled() + " rule " + number() })
+		remove := nui.Button(theme, "", func() nui.ButtonOptions {
+			return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Error, Size: nui.XS, Square: true, Leading: lucide.Trash(), AccessibleLabel: locales.PythonPluginsDeleteRule() + " " + number(), Loading: plugins.IsMutating("rule:delete:" + id + ":" + d.id)}
+		}).OnClick(func() { r.err.Set(""); plugins.DeleteRule(id, d.id, r.report) })
+		nui.Tooltip(theme, remove, locales.PythonPluginsDeleteRule, nui.TooltipOptions{})
 	})
 }

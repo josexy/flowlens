@@ -5,11 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"weak"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
@@ -231,6 +237,11 @@ type fixture struct {
 
 func newFixture(t *testing.T, initial ...store.RewriteState) *fixture {
 	t.Helper()
+	return newFixtureWithBackend(t, false, initial...)
+}
+
+func newFixtureWithBackend(t *testing.T, fail bool, initial ...store.RewriteState) *fixture {
+	t.Helper()
 	state := store.RewriteState{Revision: 1, Rules: []store.RewriteRule{testRule("a"), testRule("b")}}
 	if len(initial) > 0 {
 		state = initial[0]
@@ -258,7 +269,12 @@ func newFixture(t *testing.T, initial ...store.RewriteState) *fixture {
 	t.Cleanup(rt.Close)
 	backend := &fakeBackend{server: cloneState(state)}
 	f := &fixture{t: t, backend: backend, window: window, notifier: &widgets.Notifier{}, changes: &changesTopic{}}
-	f.data = store.New(rt, store.Dependencies{Settings: store.SettingsDependencies{Backend: settings}, Rewrite: backend, RewriteChanges: f.changes})
+	var service store.RuleBackend[store.RewriteRule] = backend
+	if fail {
+		service = failingBackend{backend}
+	}
+	f.data = store.New(rt, store.Dependencies{Settings: store.SettingsDependencies{Backend: settings}, Rewrite: service, RewriteChanges: f.changes})
+	t.Cleanup(f.data.Rewrite.Cleanup)
 	if err := f.data.Settings.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -287,17 +303,16 @@ func newFixture(t *testing.T, initial ...store.RewriteState) *fixture {
 		},
 		Select: func() { f.selected++ },
 	}, f.dispatch, f.notifier)
-	f.tester = ui.NewTester(func(c *ui.Context) {
-		theme := nui.App(c, f.data.Settings.Theme().Config)
-		f.dispatch.Begin()
-		ui.Row(c).Fill().Children(func() {
-			ui.Box(c).Width(320).FillHeight().Shrink(0).Children(func() { f.view.Sidebar(c, theme) })
-			ui.Box(c).Grow(1).Basis(0).MinWidth(0).FillHeight().Children(func() { f.view.Content(c, theme) })
+	f.tester = rendertest.New(t, func() {
+		theme := apptheme.Begin(func() nui.AppConfig { return f.data.Settings.Theme().Config })
+		root := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill))
+		root.Children(func() {
+			ui.Box().Style(s.Width(320), s.Height(s.Fill), s.NoShrink(true)).Children(func() { f.view.Sidebar(theme) })
+			ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() { f.view.Content(theme) })
 		})
-		f.notifier.Show(c, theme)
-		nui.ToastViewport(c, theme, nui.ToastViewportOptions{Limit: 5})
-		f.view.Overlay(c, theme)
-		f.dispatch.Install(c)
+		f.notifier.Show(theme)
+		f.view.Overlay(theme)
+		f.dispatch.Install(root)
 	}, 1400, 1500)
 	f.tester.SetLocale("en")
 	f.pump()
@@ -351,6 +366,7 @@ func (f *fixture) emit(revision int64) {
 
 func (f *fixture) edit(name string) {
 	f.data.Rewrite.SelectedRule().Name = name
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 }
 
@@ -449,14 +465,14 @@ func TestSidebarReordersByDragWithoutArrows(t *testing.T) {
 func dragRow(f *fixture, name string, dy float32) {
 	f.t.Helper()
 	x, y := f.center(name)
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
 	const steps = 10
 	for step := 1; step <= steps; step++ {
-		f.tester.Move(x, y+dy*float32(step)/steps)
+		f.tester.MoveTo(ui.Point{X: x, Y: y + dy*float32(step)/steps})
 		f.tester.Frame()
 	}
-	f.tester.Release(x, y+dy)
+	f.tester.Release(ui.Point{X: x, Y: y + dy})
 	f.tester.Frame()
 }
 
@@ -527,18 +543,18 @@ func TestDragRestoresOnFailureAndIgnoresFilteredOrStale(t *testing.T) {
 	}
 	f.search("")
 	x, y := f.center("Alpha")
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
-	f.tester.Move(x, y+60)
+	f.tester.MoveTo(ui.Point{X: x, Y: y + 60})
 	f.tester.Frame()
 	next := f.backend.snapshot()
 	next.Revision, next.Enabled = next.Revision+1, true
 	f.backend.setServer(next)
 	f.emit(next.Revision)
 	f.await("snapshot", func() bool { return f.data.Rewrite.State.Enabled })
-	f.tester.Move(x, y+ruleview.RowHeight*1.6)
+	f.tester.MoveTo(ui.Point{X: x, Y: y + ruleview.RowHeight*1.6})
 	f.tester.Frame()
-	f.tester.Release(x, y+ruleview.RowHeight*1.6)
+	f.tester.Release(ui.Point{X: x, Y: y + ruleview.RowHeight*1.6})
 	f.tester.Frame()
 	f.settle()
 	if rows := f.view.Rows(); writes != 0 || rows[0].Key != "a" {
@@ -549,6 +565,7 @@ func TestDragRestoresOnFailureAndIgnoresFilteredOrStale(t *testing.T) {
 func TestInvalidFieldsShowMessagesAndAreNotSaved(t *testing.T) {
 	f := newFixture(t)
 	f.data.Rewrite.SelectedRule().Name, f.data.Rewrite.SelectedRule().URLPattern = " ", ""
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	f.click(locales.CommonSave())
 	f.idle()
@@ -584,6 +601,7 @@ func TestFormEditsRedirectAndOperationsInOrder(t *testing.T) {
 	draft := f.data.Rewrite.SelectedRule()
 	changeAction(draft, rewriteservice.ActionRedirect)
 	draft.Action.TargetURL = "https://target.example/${1}"
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	if !f.has(locales.RewriteRulesHostPolicy()) || f.has(locales.RewriteRulesRequestHeaders()) {
 		t.Fatalf("%v", f.tester.Texts())
@@ -597,12 +615,14 @@ func TestMatchTestValidatesBeforeCallingBackend(t *testing.T) {
 	f := newFixture(t)
 	rule := f.data.Rewrite.SelectedRule()
 	rule.URLPattern = ""
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	f.click(locales.RewriteRulesTestMatch())
 	if f.matches != 0 || !f.has(locales.RewriteRulesValidationFixFields()) || !f.has(locales.RewriteRulesValidationUrlRequired()) {
 		t.Fatalf("%d %v", f.matches, f.tester.Texts())
 	}
 	rule.URLPattern = "https://example.com/*"
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	if f.has(locales.RewriteRulesValidationFixFields()) {
 		t.Fatal("clears with the edit")
@@ -613,6 +633,7 @@ func TestMatchTestValidatesBeforeCallingBackend(t *testing.T) {
 		t.Fatalf("%d %v", f.matches, f.tester.Texts())
 	}
 	rule.Name = "changed"
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	if f.has(locales.RewriteRulesMatched()) {
 		t.Fatal("result resets when the rule changes")
@@ -765,6 +786,7 @@ func TestSavingNewRuleKeepsEditorIdentity(t *testing.T) {
 	f.data.Rewrite.Create("new body rule")
 	rule := f.data.Rewrite.SelectedRule()
 	rule.Action.Body = rewriteservice.BodyAction{Mode: "replace", Text: "replacement"}
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	key := f.data.Rewrite.SelectedDraft().EditorKey
 	form := f.view.forms[key]
@@ -923,6 +945,7 @@ func regexFixture(t *testing.T) (*fixture, *store.RewriteRule) {
 	f := newFixture(t)
 	rule := f.data.Rewrite.SelectedRule()
 	rule.Action.Body = rewriteservice.BodyAction{Mode: "regex", Text: "unused replacement body", Pattern: "(foo)", Replacement: "1"}
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	return f, rule
 }
@@ -944,13 +967,14 @@ func TestBodyPreviewKeepsSampleAndCopiesActualOutput(t *testing.T) {
 	f, _ := regexFixture(t)
 	preview := f.form().preview
 	preview.sample = "foo"
+	preview.changed.Notify()
 	f.pump()
 	f.click(locales.RewriteRulesRegexTestCopyInput())
 	f.pump()
 	if f.tester.Clipboard() != "foo" || preview.previewing {
 		t.Fatal(f.tester.Clipboard())
 	}
-	for _, testCase := range []struct {
+	for i, testCase := range []struct {
 		count  int
 		output string
 	}{{2, "bar\nbaz"}, {1, "foo"}, {0, "foo"}, {1, ""}} {
@@ -958,7 +982,7 @@ func TestBodyPreviewKeepsSampleAndCopiesActualOutput(t *testing.T) {
 		if !preview.busy || preview.canCopy() {
 			t.Fatal("pending results cannot be copied")
 		}
-		call := f.preview(f.previewCount() - 1)
+		call := f.preview(i)
 		if call.action.Text != "" || call.action.Pattern != "(foo)" || call.input != "foo" {
 			t.Fatalf("%+v", call)
 		}
@@ -986,12 +1010,38 @@ func TestBodyPreviewKeepsSampleAndCopiesActualOutput(t *testing.T) {
 	}
 }
 
+func TestLanguageChangeKeepsRewritePreviews(t *testing.T) {
+	f, _ := regexFixture(t)
+	f.click(locales.RewriteRulesTestMatch())
+	f.settle()
+	p := f.form().preview
+	p.sample = "foo"
+	p.changed.Notify()
+	f.pump()
+	f.click(locales.RewriteRulesRegexTestPreview())
+	f.preview(0).respond(1, "bar")
+	f.waitIdle()
+	diff := p.diff
+	for _, lang := range []string{"zh-Hans", "en"} {
+		f.tester.SetLocale(lang)
+		f.pump()
+		if p.sample != "foo" || diff == nil || p.diff != diff || !f.has(locales.RewriteRulesRegexTestMatches("1")) {
+			t.Fatalf("%s lost the sample or its diff", lang)
+		}
+		if !f.has(locales.RewriteRulesMatched()) || f.matches != 1 || f.previewCount() != 1 {
+			t.Fatalf("%s lost the match or ran a preview again", lang)
+		}
+	}
+}
+
 func TestBodyPreviewDebouncesAndCancelsObsolete(t *testing.T) {
 	f, rule := regexFixture(t)
 	preview := f.form().preview
 	preview.sample = "foo"
+	preview.changed.Notify()
 	f.pump()
 	rule.Action.Body.Replacement = "bar"
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	f.tester.Advance(bodyPreviewDelay)
 	f.pump()
@@ -1006,23 +1056,27 @@ func TestBodyPreviewDebouncesAndCancelsObsolete(t *testing.T) {
 		t.Fatal("equivalent body keeps the result")
 	}
 	rule.Action.Body.Pattern = "(f)"
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	f.tester.Advance(200 * time.Millisecond)
 	f.pump()
 	rule.Action.Body.Replacement = "new"
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
-	f.tester.Advance(299 * time.Millisecond)
-	f.pump()
+	// Advance includes a 16 ms paint and pump also advances a frame.
+	// Stay inside the second edit's delay but past the original deadline.
+	f.tester.Advance(250 * time.Millisecond)
 	if f.previewCount() != 1 || !preview.busy || preview.canCopy() {
 		t.Fatal("debounced")
 	}
-	f.tester.Advance(time.Millisecond)
+	f.tester.Advance(50 * time.Millisecond)
 	f.pump()
 	second := f.preview(1)
 	if second.input != "foo" {
 		t.Fatal(second.input)
 	}
 	rule.Action.Body.Pattern = "bar"
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	f.await("cancel", second.wasCanceled)
 	f.tester.Advance(bodyPreviewDelay)
@@ -1033,6 +1087,7 @@ func TestBodyPreviewDebouncesAndCancelsObsolete(t *testing.T) {
 		t.Fatal(preview.result.Output)
 	}
 	rule.Action.Body.Replacement = "again"
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	f.tester.Advance(bodyPreviewDelay)
 	f.pump()
@@ -1062,6 +1117,7 @@ func TestReturningToEditingCancelsScheduledPreview(t *testing.T) {
 	f.preview(0).respond(0, "")
 	f.waitIdle()
 	rule.Action.Body.Pattern = "changed"
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	preview.editSample()
 	f.pump()
@@ -1079,6 +1135,7 @@ func TestBodyPreviewErrorClearsResultAndRecovers(t *testing.T) {
 	f.preview(0).respond(1, "empty")
 	f.waitIdle()
 	rule.Action.Body.Pattern = "("
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	f.tester.Advance(bodyPreviewDelay)
 	f.pump()
@@ -1091,6 +1148,7 @@ func TestBodyPreviewErrorClearsResultAndRecovers(t *testing.T) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 	rule.Action.Body.Pattern = "^$"
+	f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 	f.pump()
 	f.tester.Advance(bodyPreviewDelay)
 	f.pump()
@@ -1105,6 +1163,7 @@ func TestBodyPreviewErrorClearsResultAndRecovers(t *testing.T) {
 	}
 	preview.editSample()
 	preview.sample = strings.Repeat("中", 8*1024*1024/3+1)
+	preview.changed.Notify()
 	f.pump()
 	f.click(locales.RewriteRulesRegexTestPreview())
 	if f.previewCount() != 3 || preview.err != locales.RewriteRulesRegexTestTooLarge() || preview.busy {
@@ -1120,12 +1179,13 @@ func TestLargeBodySkipsDiffAndWrapping(t *testing.T) {
 		{strings.Repeat("x", 128*1024), "small"},
 		{strings.Repeat(strings.Repeat("x", 1023)+"\n", 512), ""},
 	}
-	for _, testCase := range cases {
+	for i, testCase := range cases {
 		preview.editSample()
 		preview.sample = testCase[0]
+		preview.changed.Notify()
 		f.pump()
 		f.click(locales.RewriteRulesRegexTestPreview())
-		f.preview(f.previewCount()-1).respond(1, testCase[1])
+		f.preview(i).respond(1, testCase[1])
 		f.waitIdle()
 		if !preview.largeResult() || preview.showDiff() || preview.diff != nil || preview.effectiveWrap() {
 			t.Fatalf("%d: %v %v %v", len(testCase[0]), preview.largeResult(), preview.showDiff(), preview.effectiveWrap())
@@ -1141,9 +1201,10 @@ func TestLargeBodySkipsDiffAndWrapping(t *testing.T) {
 	}
 	preview.editSample()
 	preview.sample = " foo "
+	preview.changed.Notify()
 	f.pump()
 	f.click(locales.RewriteRulesRegexTestPreview())
-	f.preview(f.previewCount()-1).respond(1, "foo")
+	f.preview(len(cases)).respond(1, "foo")
 	f.waitIdle()
 	if !preview.showDiff() || !preview.effectiveWrap() || preview.diff == nil {
 		t.Fatal("small text diffs")
@@ -1152,6 +1213,7 @@ func TestLargeBodySkipsDiffAndWrapping(t *testing.T) {
 		t.Fatal("inline diff")
 	}
 	preview.wrap = false
+	preview.changed.Notify()
 	f.pump()
 	if preview.diff.Wrap {
 		t.Fatal("wrap follows the switch")
@@ -1165,6 +1227,7 @@ func TestRegexTestOnlyForRegexEdits(t *testing.T) {
 		for _, mode := range []string{"none", "replace", "regex"} {
 			rule.Action.Type = kind
 			rule.Action.Body.Mode = mode
+			f.data.Rewrite.DraftChanged(f.data.Rewrite.SelectedRule())
 			f.pump()
 			if !f.has(locales.RewriteRulesPreview()) {
 				t.Fatal("match test always shows")
@@ -1177,8 +1240,7 @@ func TestRegexTestOnlyForRegexEdits(t *testing.T) {
 }
 
 func TestLoadFailureBlocksEditing(t *testing.T) {
-	f := newFixture(t)
-	f.data.Rewrite = store.NewRewriteStore(f.data.Runtime, failingBackend{f.backend}, nil)
+	f := newFixtureWithBackend(t, true)
 	f.pump()
 	f.await("failure", func() bool { return f.data.Rewrite.Error != "" })
 	if !f.has("load rewrite rules: database read failed") || f.data.Rewrite.Ready() {
@@ -1224,9 +1286,9 @@ func TestNativeDragCommitsAtTheInsertionLine(t *testing.T) {
 	f := newFixture(t, store.RewriteState{Revision: 1, Rules: []store.RewriteRule{testRule("a"), testRule("b"), testRule("c")}})
 	x, y := f.center("a")
 	start, _ := f.tester.Find("a")
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
-	f.tester.Move(x, y+ruleview.RowHeight*4)
+	f.tester.MoveTo(ui.Point{X: x, Y: y + ruleview.RowHeight*4})
 	f.tester.Frame()
 	if keys := rowKeys(f.view.Rows()); keys != "a,b,c" || f.backend.count("reorder") != 0 {
 		t.Fatalf("drag changed the saved order: %s", keys)
@@ -1236,9 +1298,9 @@ func TestNativeDragCommitsAtTheInsertionLine(t *testing.T) {
 	}
 	c, _ := f.tester.Find("c")
 	dropY := c.Y + c.H/4
-	f.tester.Move(x, dropY)
+	f.tester.MoveTo(ui.Point{X: x, Y: dropY})
 	f.tester.Frame()
-	f.tester.Release(x, dropY)
+	f.tester.Release(ui.Point{X: x, Y: dropY})
 	f.tester.Frame()
 	f.idle()
 	if f.ids() != "b,a,c" || f.backend.count("reorder") != 1 {
@@ -1255,10 +1317,10 @@ func TestCanceledDragRestoresTheRows(t *testing.T) {
 		return f.backend.applyOrder(ids)
 	}
 	x, y := f.center("a")
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
 	for step := 1; step <= 6; step++ {
-		f.tester.Move(x, y+ruleview.RowHeight*float32(step)/6)
+		f.tester.MoveTo(ui.Point{X: x, Y: y + ruleview.RowHeight*float32(step)/6})
 		f.tester.Frame()
 	}
 	if keys := rowKeys(f.view.Rows()); keys != "a,b" {
@@ -1305,5 +1367,92 @@ func TestKeyboardRuleNavigationPreservesDraft(t *testing.T) {
 	f.settle()
 	if f.backend.count("rule-enabled") != 1 || f.data.Rewrite.SelectedID != "a" {
 		t.Fatal("enable switch also activated the rule", f.backend.log())
+	}
+}
+
+func TestLeavingARegexDraftCancelsPreviewAndRestoresReplacement(t *testing.T) {
+	f, rule := regexFixture(t)
+	form := f.form()
+	form.preview.sample = "sample"
+	form.preview.changed.Notify()
+	f.pump()
+	f.click(locales.RewriteRulesRegexTestPreview())
+	job := f.preview(0)
+	f.data.Rewrite.Select("b")
+	f.await("cancel on switch", job.wasCanceled)
+	job.respond(4, "stale")
+	if form.preview.sample != "" || form.preview.sampleView.State().Buffer.Len() != 0 {
+		t.Fatal("unmounted preview retained its sample")
+	}
+	f.data.Rewrite.Select("a")
+	f.pump()
+	if form != f.form() || form.preview.previewing || form.preview.result != nil || form.replacement.Text() != rule.Action.Body.Replacement {
+		t.Fatal("obsolete preview or replacement leaked across the switch")
+	}
+	f.data.Rewrite.Revert("")
+	f.pump()
+	if f.has(locales.RewriteRulesRegexTest()) {
+		t.Fatal("revert left the old regex editor mounted")
+	}
+}
+
+func TestRevertReleasesDiscardedBodyEditors(t *testing.T) {
+	f := newFixture(t)
+	rules := f.data.Rewrite
+	var old []weak.Pointer[store.RewriteRule]
+	for _, id := range []string{"a", "b"} {
+		rules.Select(id)
+		f.settle()
+		rule := rules.SelectedRule()
+		rule.Action.Body.Mode = "replace"
+		rule.Action.Body.Text = strings.Repeat("discard "+id+"\n", 65536)
+		rules.DraftChanged(rule)
+		f.settle()
+		if f.form().replacement.State().Buffer.Len() == 0 {
+			t.Fatal("missing replacement")
+		}
+		old = append(old, weak.Make(rule))
+		rules.Revert(id)
+		f.settle()
+	}
+	f.tester.Advance(time.Second)
+	f.settle()
+	runtime.GC()
+	runtime.GC()
+	for i, id := range []string{"a", "b"} {
+		view := f.view.forms[id].replacement
+		if old[i].Value() != nil || view.State().Buffer.Len() != 0 || view.OnChange != nil {
+			t.Fatalf("discarded body or callback retained for %s", id)
+		}
+	}
+	runtime.KeepAlive(f)
+}
+
+func TestEditingWhileSavingRetainsTheLaterName(t *testing.T) {
+	f := newFixture(t)
+	wait := make(chan struct{})
+	release := sync.OnceFunc(func() { close(wait) })
+	t.Cleanup(release)
+	f.backend.save = func(r store.RewriteRule, rev int64) (store.RewriteState, error) {
+		<-wait
+		return f.backend.defaultSave(r, rev)
+	}
+	f.edit("submitted")
+	f.click(locales.CommonSave())
+	if !f.data.Rewrite.Busy() {
+		t.Fatal("save not started")
+	}
+	input, ok := f.tester.AccessByRole(ui.RoleTextField, locales.CommonName())
+	if !ok || input.Disabled {
+		t.Fatal("save disabled editor")
+	}
+	f.tester.ClickAt(input.Bounds.Center())
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type("typed later")
+	release()
+	f.idle()
+	d := f.data.Rewrite.SelectedDraft()
+	if d.Rule.Name != "typed later" || d.Baseline.Name != "submitted" || !f.data.Rewrite.IsDirty("a") || d.Conflict {
+		t.Fatalf("draft after save = %+v", d)
 	}
 }

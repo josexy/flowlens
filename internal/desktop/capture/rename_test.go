@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
@@ -48,11 +50,11 @@ func TestSavedHistoryRenameWorkflow(t *testing.T) {
 	table.replaceSelection(105)
 	traffic.Select(table.rows[105])
 	traffic.SetShowDetailPanel(true)
-	f.workspace.HistoryDetail = func(c *ui.Context, _ nui.Theme) { ui.Text(c, "kept detail") }
+	f.workspace.HistoryDetail = func(_ nui.Theme) { ui.Text("kept detail") }
 	f.settle()
-	table.state.List.ScrollTo(100, ui.Start)
+	table.list.ScrollTo(100, s.Start)
 	f.settle()
-	first, _ := table.state.List.Visible()
+	first, _ := table.list.Visible()
 	entries, version, selected, detail := traffic.Entries, traffic.EntriesVersion, traffic.Selected, traffic.DetailEntry
 	staleMeta := f.data.History.MetadataFor("k1")
 
@@ -60,13 +62,13 @@ func TestSavedHistoryRenameWorkflow(t *testing.T) {
 	f.tester.Key(ui.Shift, ui.KeyF10)
 	f.settle()
 	f.choose(locales.HistoryRename())
-	if !f.tester.Focused(locales.HistoryRename()) || f.workspace.alias.draft != "session one" || f.workspace.alias.historyKey != "k1" {
+	if !f.tester.Focused(locales.HistoryRename()) || f.workspace.alias.draft.Peek() != "session one" || f.workspace.alias.historyKey != "k1" {
 		t.Fatal("rename dialog did not autofocus or bind to k1")
 	}
 	f.typeRename("  checkout-debug  ")
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
-	if f.workspace.alias.open || f.workspace.alias.saving {
+	if f.workspace.alias.open.Peek() || f.workspace.alias.saving.Peek() {
 		t.Fatal("successful rename stayed open")
 	}
 	f.requireText("checkout-debug")
@@ -79,7 +81,7 @@ func TestSavedHistoryRenameWorkflow(t *testing.T) {
 	if traffic.Selected != selected || traffic.DetailEntry != detail || traffic.EntriesVersion != version || &traffic.Entries[0] != &entries[0] {
 		t.Fatal("rename replaced open history state")
 	}
-	if after, _ := table.state.List.Visible(); after != first {
+	if after, _ := table.list.Visible(); after != first {
 		t.Fatalf("scroll moved: %d -> %d", first, after)
 	}
 	f.workspace.historyMenuItems(staleMeta)[0].Children[1].OnSelect()
@@ -153,18 +155,18 @@ func TestSavedHistoryRenameGuardsAndErrors(t *testing.T) {
 	if err := menutest.Open(f.tester, f.settle, "session one"); err != nil {
 		t.Fatal(err)
 	}
-	f.workspace.clearingHistory = true
+	f.workspace.clearingHistory.Set(true)
 	f.settle()
 	if item, ok := menutest.Item(f.tester, locales.HistoryRename()); !ok || !item.Disabled {
 		t.Fatal("Rename remained enabled during Clear All")
 	}
-	f.workspace.clearingHistory = false
+	f.workspace.clearingHistory.Set(false)
 	f.settle()
 	f.choose(locales.HistoryRename())
 
 	// Input enforces 120-rune limit; pending save disables controls and blocks re-entry/dismissal.
 	f.typeRename(strings.Repeat("界", 121))
-	if utf8.RuneCountInString(f.workspace.alias.draft) != maxAliasLength {
+	if utf8.RuneCountInString(f.workspace.alias.draft.Peek()) != maxAliasLength {
 		t.Fatal("input did not enforce 120 characters")
 	}
 	f.typeRename("retry me")
@@ -172,7 +174,7 @@ func TestSavedHistoryRenameGuardsAndErrors(t *testing.T) {
 	for range 3 {
 		f.tester.Frame()
 	}
-	if !f.workspace.alias.saving {
+	if !f.workspace.alias.saving.Peek() {
 		t.Fatal("save did not start")
 	}
 	for _, label := range []string{locales.HistoryRename(), locales.CommonSave(), locales.CommonCancel()} {
@@ -187,7 +189,7 @@ func TestSavedHistoryRenameGuardsAndErrors(t *testing.T) {
 	f.tester.Key(0, ui.KeyEscape)
 	f.workspace.showHistoryAliasDialog("k2")
 	f.workspace.alias.save(f.workspace)
-	if !f.workspace.alias.open || f.workspace.alias.historyKey != "k1" {
+	if !f.workspace.alias.open.Peek() || f.workspace.alias.historyKey != "k1" {
 		t.Fatal("saving dialog dismissed or switched target")
 	}
 
@@ -195,13 +197,13 @@ func TestSavedHistoryRenameGuardsAndErrors(t *testing.T) {
 	close(gate)
 	f.settle()
 	gate = nil
-	if calls.Load() != 1 || !f.workspace.alias.open || f.workspace.alias.draft != "retry me" {
+	if calls.Load() != 1 || !f.workspace.alias.open.Peek() || f.workspace.alias.draft.Peek() != "retry me" {
 		t.Fatal("failure lost draft or allowed duplicate saves")
 	}
 	f.requireText(locales.HistoryRenameFailed("disk unavailable"))
 	f.history.rename = nil
 	f.click(locales.CommonSave())
-	if f.workspace.alias.open || f.data.History.MetadataFor("k1").Alias != "retry me" {
+	if f.workspace.alias.open.Peek() || f.data.History.MetadataFor("k1").Alias != "retry me" {
 		t.Fatal("retry failed")
 	}
 
@@ -211,12 +213,12 @@ func TestSavedHistoryRenameGuardsAndErrors(t *testing.T) {
 	f.data.History.LoadList()
 	f.settle()
 	f.click(locales.CommonSave())
-	if !f.workspace.alias.open {
+	if !f.workspace.alias.open.Peek() {
 		t.Fatal("missing-history failure closed dialog")
 	}
 	f.tester.Key(0, ui.KeyEscape)
 	f.settle()
-	if f.workspace.alias.open {
+	if f.workspace.alias.open.Peek() {
 		t.Fatal("Escape did not dismiss idle dialog")
 	}
 }
@@ -255,17 +257,17 @@ func TestSavedHistoryRenameDuringExport(t *testing.T) {
 	}
 	f.typeRename("during-export")
 	f.tester.Key(0, ui.KeyEnter)
-	for deadline := time.Now().Add(5 * time.Second); f.workspace.alias.open && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(5 * time.Second); f.workspace.alias.open.Peek() && time.Now().Before(deadline); {
 		pump()
 		time.Sleep(time.Millisecond)
 	}
-	if f.workspace.alias.open || f.data.History.MetadataFor("k1").Alias != "during-export" || !exporter.Exporting || request.Key != "k1" {
+	if f.workspace.alias.open.Peek() || f.data.History.MetadataFor("k1").Alias != "during-export" || !exporter.Busy() || request.Key != "k1" {
 		t.Fatal("rename failed or disturbed active export")
 	}
 	close(gate)
 	f.settle()
 	gate = nil
-	if exporter.Exporting || f.data.History.MetadataFor("k1").Alias != "during-export" {
+	if exporter.Busy() || f.data.History.MetadataFor("k1").Alias != "during-export" {
 		t.Fatal("export completion disturbed renamed metadata")
 	}
 }

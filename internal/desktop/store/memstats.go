@@ -74,6 +74,7 @@ func growSampleSlice(samples []memstatsservice.MemSnapshot, minCap int) []memsta
 
 // MemStatsStore holds the samples of the Memory Statistics section.
 type MemStatsStore struct {
+	changes
 	Samples    []memstatsservice.MemSnapshot
 	Latest     *memstatsservice.MemSnapshot
 	Monitoring bool
@@ -111,12 +112,16 @@ func NewMemStatsStore(rt Runtime, backend MemStatsBackend) *MemStatsStore {
 // While inactive, incoming samples are buffered without posting UI redraws;
 // becoming active flushes any buffered samples synchronously on the main thread.
 func (s *MemStatsStore) SetActive(active bool) {
+	version := s.Version
 	s.pendingMu.Lock()
 	s.active = active
 	if active {
 		s.drainPendingLocked()
 	}
 	s.pendingMu.Unlock()
+	if s.Version != version {
+		s.publish()
+	}
 }
 
 // Add records a sample, dropping the oldest beyond the limit while reusing the
@@ -127,6 +132,7 @@ func (s *MemStatsStore) Add(sample memstatsservice.MemSnapshot) {
 	s.pendingMu.Unlock()
 	buf := [1]memstatsservice.MemSnapshot{sample}
 	s.appendTwo(buf[:], nil)
+	s.publish()
 }
 
 func (s *MemStatsStore) appendTwo(first, second []memstatsservice.MemSnapshot) {
@@ -206,20 +212,30 @@ func (s *MemStatsStore) onSample(sample memstatsservice.MemSnapshot) {
 }
 
 func (s *MemStatsStore) flush() {
+	version := s.Version
 	s.pendingMu.Lock()
 	s.flushPosted = false
-	s.drainPendingLocked()
+	if s.active {
+		s.drainPendingLocked()
+	}
 	s.pendingMu.Unlock()
+	if s.Version != version {
+		s.publish()
+	}
 }
 
 // Clear empties the samples and discards any buffered incoming samples.
 func (s *MemStatsStore) Clear() {
+	if s.rt.Jobs != nil {
+		s.rt.Jobs.Cancel("memstats:fetch")
+	}
 	s.pendingMu.Lock()
 	s.pending.clear()
 	s.pendingMu.Unlock()
 	s.Samples, s.Latest = nil, nil
 	s.latest = memstatsservice.MemSnapshot{}
 	s.Version++
+	s.publish()
 }
 
 // Initialize reads the service's state and subscribes to its samples.
@@ -241,11 +257,15 @@ func (s *MemStatsStore) Initialize(samples Topic[memstatsservice.MemSnapshot], p
 		if status.IntervalMs > 0 {
 			s.IntervalMs = status.IntervalMs
 		}
+		s.publish()
 	})
 }
 
 // Cleanup stops listening for samples.
 func (s *MemStatsStore) Cleanup() {
+	if s.rt.Jobs != nil {
+		s.rt.Jobs.CancelPrefix("memstats:")
+	}
 	if s.off != nil {
 		s.off()
 		s.off = nil
@@ -267,13 +287,17 @@ func (s *MemStatsStore) run(key string, work func()) {
 // Start begins monitoring at the current interval.
 func (s *MemStatsStore) Start() {
 	interval := s.IntervalMs
+	s.rt.Jobs.Cancel("memstats:status")
 	s.Monitoring = true
+	s.publish()
 	s.run("monitor", func() { s.backend.StartMonitoring(interval) })
 }
 
 // Stop pauses monitoring.
 func (s *MemStatsStore) Stop() {
+	s.rt.Jobs.Cancel("memstats:status")
 	s.Monitoring = false
+	s.publish()
 	s.run("monitor", s.backend.StopMonitoring)
 }
 
@@ -285,6 +309,8 @@ func (s *MemStatsStore) SetInterval(intervalMs int64) {
 	s.IntervalMs = intervalMs
 	if s.Monitoring {
 		s.Start()
+	} else {
+		s.publish()
 	}
 }
 

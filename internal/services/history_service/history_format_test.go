@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -125,7 +126,7 @@ func binaryWebSocketBodyRecord(stored []byte, dataSize int32) []byte {
 
 func TestHistoryBinaryWebSocketMessageMatchesAcrossV2AndV3(t *testing.T) {
 	historyDir := setupHistoryTestStorage(t)
-	payload := make([]byte, 256)
+	payload := make([]byte, 32<<10)
 	for index := range payload {
 		payload[index] = byte(index)
 	}
@@ -155,6 +156,22 @@ func TestHistoryBinaryWebSocketMessageMatchesAcrossV2AndV3(t *testing.T) {
 		staged, err := service.GetHistoryBody(context.Background(), key, 9001)
 		if err != nil || !reflect.DeepEqual(staged, view) {
 			t.Fatalf("staged %s body differs: %v", key, err)
+		}
+		preview, err := service.InspectHistoryBody(t.Context(), key, 9001)
+		if err != nil {
+			t.Fatal(err)
+		}
+		message := preview.WebSocketMessages[0]
+		if message.Data != "" || message.Payload == nil || message.DataSize != len(payload) {
+			t.Fatalf("expected deferred binary data for %s", key)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := message.Payload.Read(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled message read: %v", err)
+		}
+		if got, err := message.Payload.Read(t.Context()); err != nil || got != string(payload) {
+			t.Fatalf("%s deferred payload returned %d bytes, %v", key, len(got), err)
 		}
 	}
 	v2, v3 := views["ws-v2"].WebSocketMessages[0], views["ws-v3"].WebSocketMessages[0]

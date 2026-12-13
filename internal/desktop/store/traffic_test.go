@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -99,6 +101,10 @@ func (f *fakeTrafficBackend) DeleteTraffic(ids []uint64) {
 }
 
 func (f *fakeTrafficBackend) SetLiveTrafficDetail(id uint64) { f.live = append(f.live, id) }
+
+func (f *fakeTrafficBackend) InspectTrafficBody(ctx context.Context, id uint64) (*proxyservice.TrafficBodyView, error) {
+	return f.GetTrafficBodyView(id)
+}
 
 func (f *fakeTrafficBackend) GetTrafficBodyView(id uint64) (*proxyservice.TrafficBodyView, error) {
 	f.mu.Lock()
@@ -314,11 +320,15 @@ func TestEventsBufferedDuringLoadMergeInOrder(t *testing.T) {
 	gate := make(chan struct{})
 	h.backend.gate = gate
 	h.store.Initialize(nil)
+	buffer := h.store.initial
 	h.emit(proxyservice.TrafficEntryEvent{Entry: trafficEntry(112)})
 	h.emit(proxyservice.TrafficEntryEvent{Entry: trafficEntry(109)})
 	close(gate)
 	h.settle()
 	requireIDs(t, h.store.Entries, []uint64{108, 109, 110, 111, 112})
+	if buffer.entries.Len() != 0 || buffer.patches.Len() != 0 || buffer.deletedIDs.Len() != 0 {
+		t.Fatal("listeners retained the initial batch")
+	}
 }
 
 func TestPatchesBufferedDuringLoadApplyToSnapshot(t *testing.T) {
@@ -465,6 +475,7 @@ func TestDeleteClearsSelectionAndCallsBackend(t *testing.T) {
 	h := newTrafficHarness(t, entryRange(1, 3))
 	h.store.Select(h.store.Entries[1])
 	h.store.SetShowDetailPanel(true)
+	h.store.SetBodyDemand(true)
 	h.settle()
 	h.store.SetHighlight(2, "#fff")
 	h.store.Delete([]uint64{2})
@@ -561,6 +572,7 @@ func openDetail(t *testing.T, view *proxyservice.TrafficBodyView) *trafficHarnes
 	h.backend.bodies[1] = view
 	h.store.Select(h.store.Entries[0])
 	h.store.SetShowDetailPanel(true)
+	h.store.SetBodyDemand(true)
 	h.settle()
 	if h.store.BodyView == nil {
 		t.Fatal("body not loaded")
@@ -678,6 +690,7 @@ func TestLiveSubscriptionFollowsThePanel(t *testing.T) {
 		t.Fatalf("live %v", h.backend.live)
 	}
 	h.store.SetShowDetailPanel(true)
+	h.store.SetBodyDemand(true)
 	h.settle()
 	if !slices.Equal(h.backend.live, []uint64{1}) {
 		t.Fatalf("live %v", h.backend.live)
@@ -694,6 +707,7 @@ func TestRawTCPDoesNotSubscribeOrLoad(t *testing.T) {
 	h := newTrafficHarness(t, []*logic.TrafficEntry{entry})
 	h.store.Select(h.store.Entries[0])
 	h.store.SetShowDetailPanel(true)
+	h.store.SetBodyDemand(true)
 	h.settle()
 	if len(h.backend.live) != 0 || h.backend.bodyCalls != 0 {
 		t.Fatalf("live %v calls %d", h.backend.live, h.backend.bodyCalls)
@@ -705,12 +719,102 @@ func TestRawTCPDoesNotSubscribeOrLoad(t *testing.T) {
 	}
 }
 
+func TestDeferredLiveDetailIgnoresOldReadsAndRefreshes(t *testing.T) {
+	entries := entryRange(1, 3)
+	entries[1].Response = &proxyservice.HTTPMessage{Metrics: &proxyservice.HTTPMessageMetrics{State: proxyservice.HTTPMessageStatePending}}
+	h := newTrafficHarness(t, entries)
+	s := h.store
+	s.Select(entries[0])
+	s.SetShowDetailPanel(true)
+	s.SetBodyDemand(true)
+	h.rt.Jobs.Wait() // The old body result is still queued on the main thread.
+	s.DeferDetail(entries[1])
+	previous := s.RetainedDetail()
+	h.settle()
+	if previous == nil || previous.Entry != entries[0] || !previous.Loading || s.BodyView != nil || s.BodyViewLoading {
+		t.Fatal("a late result replaced the disabled snapshot")
+	}
+	h.emit(proxyservice.TrafficPatchEvent{Patch: logic.TrafficPatch{TrafficID: 2, Revision: 2, Metrics: &proxyservice.TrafficMetricsPatch{Response: &proxyservice.HTTPMessageMetrics{State: proxyservice.HTTPMessageStateCompleted}}}})
+	h.tick()
+	h.drop(proxyservice.LiveTrafficLiveUpdate)
+	s.reconcileSelected()
+	if s.Selected.ID != 2 || s.Selected.Revision != 2 || !s.DetailDeferred() {
+		t.Fatal("a patch or recovery lost the pending selection")
+	}
+	s.DeferDetail(entries[2])
+	s.DeferDetail(entries[0])
+	h.settle()
+	if s.RetainedDetail() != previous || h.backend.bodyCalls != 1 || !slices.Equal(h.backend.live, []uint64{1, 0}) {
+		t.Fatalf("intermediate work: reads %d, subscriptions %v", h.backend.bodyCalls, h.backend.live)
+	}
+	s.Select(s.Selected)
+	s.SetBodyDemand(true)
+	h.settle()
+	if s.DetailDeferred() || s.RetainedDetail() != nil || s.BodyView == nil || h.backend.bodyCalls != 2 || !slices.Equal(h.backend.live, []uint64{1, 0, 1}) {
+		t.Fatalf("return to starting row: reads %d, subscriptions %v", h.backend.bodyCalls, h.backend.live)
+	}
+}
+
+func TestLiveDetailHandoffDeadlineAndCleanup(t *testing.T) {
+	for _, action := range []string{"expire", "commit", "close", "hide", "delete", "failure"} {
+		t.Run(action, func(t *testing.T) {
+			entries := entryRange(1, 3)
+			h := newTrafficHarness(t, entries)
+			defer h.rt.Close()
+			s := h.store
+			s.Select(entries[0])
+			s.SetShowDetailPanel(true)
+			s.SetBodyDemand(true)
+			h.settle()
+			original := s.BodyView
+			var resets int
+			s.OnDetailReset = func() { resets++ }
+			s.Select(entries[1])
+			h.clock.tick(100 * time.Millisecond)
+			s.Select(entries[2])
+			h.clock.tick(DetailTransitionDelay - 100*time.Millisecond - time.Nanosecond)
+			if previous := s.RetainedDetail(); previous == nil || previous.Body != original || previous.Entry.ID != 1 ||
+				s.BodyView != nil || s.Selected.ID != 3 || !slices.Equal(h.backend.live, []uint64{1, 0}) || resets != 0 {
+				t.Fatal("rapid navigation lost the previous view or retained its subscription")
+			}
+			want := 1
+			switch action {
+			case "expire":
+				h.clock.tick(time.Nanosecond)
+			case "commit":
+				s.SetBodyDemand(true)
+				h.settle()
+				s.CommitDetail()
+				want = 0
+			case "close":
+				s.SetShowDetailPanel(false)
+			case "hide":
+				s.SetSurfaceActive(false)
+			case "delete":
+				s.Delete([]uint64{3})
+			case "failure":
+				h.backend.bodyErr = errors.New("failed read")
+				s.SetBodyDemand(true)
+				h.settle()
+			}
+			if s.RetainedDetail() != nil || s.stopRetention != nil || resets != want {
+				t.Fatalf("retained=%t resets=%d", s.RetainedDetail() != nil, resets)
+			}
+			h.clock.tick(time.Second)
+			if resets != want {
+				t.Fatal("obsolete timer reset the new detail")
+			}
+		})
+	}
+}
+
 func TestTerminalPatchRefreshesBody(t *testing.T) {
 	entry := trafficEntry(1)
 	entry.Response = &proxyservice.HTTPMessage{Metrics: &proxyservice.HTTPMessageMetrics{State: proxyservice.HTTPMessageStatePending}}
 	h := newTrafficHarness(t, []*logic.TrafficEntry{entry})
 	h.store.Select(h.store.Entries[0])
 	h.store.SetShowDetailPanel(true)
+	h.store.SetBodyDemand(true)
 	h.settle()
 	before := h.backend.bodyCalls
 	h.emit(proxyservice.TrafficPatchEvent{Patch: logic.TrafficPatch{TrafficID: 1, Revision: 2, Metrics: &proxyservice.TrafficMetricsPatch{Response: &proxyservice.HTTPMessageMetrics{State: proxyservice.HTTPMessageStateCompleted}}}})
@@ -725,9 +829,110 @@ func TestFailedBodyLoadClearsView(t *testing.T) {
 	h.backend.bodyErr = errors.New("gone")
 	h.store.Select(h.store.Entries[0])
 	h.store.SetShowDetailPanel(true)
+	h.store.SetBodyDemand(true)
 	h.settle()
 	if h.store.BodyView != nil || h.store.BodyViewLoading {
 		t.Fatal("failed load")
+	}
+	h.emit(proxyservice.TrafficLiveUpdateEvent{Update: sseChunk(1, 0, "ignored")})
+	if h.store.desiredLive != 0 || len(h.store.pendingLive) != 0 || h.store.stopLive != nil {
+		t.Fatal("failed snapshot kept the stream active")
+	}
+	h.backend.bodyErr = nil
+	h.store.SetBodyDemand(false)
+	h.store.SetBodyDemand(true)
+	h.settle()
+	if h.store.BodyView == nil || h.store.appliedLive != 1 {
+		t.Fatal("reopening the body did not restore live delivery")
+	}
+}
+
+func TestSlowBodyReadBoundsPendingUpdatesAndCoalescesRecovery(t *testing.T) {
+	for _, limit := range []string{"bytes", "count"} {
+		t.Run(limit, func(t *testing.T) {
+			h := newTrafficHarness(t, entryRange(1, 1))
+			defer h.rt.Close()
+			h.store.Select(h.store.Entries[0])
+			h.store.SetShowDetailPanel(true)
+			h.store.SetBodyDemand(true)
+			h.rt.Jobs.Wait() // Keep the first result queued on the main thread.
+			h.backend.bodies[1] = &proxyservice.TrafficBodyView{ResponseBody: "latest"}
+			if limit == "bytes" {
+				h.emit(proxyservice.TrafficLiveUpdateEvent{Update: sseChunk(1, 0, strings.Repeat("x", maxPendingLiveBytes))})
+			} else {
+				for i := range maxPendingLive {
+					h.emit(proxyservice.TrafficLiveUpdateEvent{Update: sseChunk(1, int64(i), "x")})
+				}
+			}
+			if h.store.resnapshot || len(h.store.pendingLive) == 0 {
+				t.Fatal("updates within the limit were lost")
+			}
+			for range 10 {
+				h.emit(proxyservice.TrafficLiveUpdateEvent{Update: sseChunk(1, 0, "overflow")})
+				h.router.Dispatch(proxyservice.LiveBatch{Dropped: map[proxyservice.LiveEventKind]uint64{proxyservice.LiveTrafficLiveUpdate: 1}})
+			}
+			if !h.store.resnapshot || h.store.pendingLive != nil || h.store.pendingLiveBytes != 0 {
+				t.Fatal("overflow did not release queued updates")
+			}
+			h.settle()
+			h.emit(proxyservice.TrafficLiveUpdateEvent{Update: sseChunk(1, 5, "t!")})
+			h.tick()
+			if h.backend.bodyCalls != 2 || h.store.BodyView.ResponseBody != "latest!" {
+				t.Fatalf("calls = %d, body = %q", h.backend.bodyCalls, h.store.BodyView.ResponseBody)
+			}
+		})
+	}
+}
+
+type delayedInspectionBackend struct {
+	*fakeTrafficBackend
+	started chan uint64
+	release chan struct{}
+}
+
+func (b *delayedInspectionBackend) InspectTrafficBody(_ context.Context, id uint64) (*proxyservice.TrafficBodyView, error) {
+	b.started <- id
+	<-b.release // Simulate an operation that cannot immediately stop.
+	return b.GetTrafficBodyView(id)
+}
+
+func TestRapidSelectionSerializesSlowReadsAndSkipsObsoleteRows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTrafficHarness(t, entryRange(1, 20))
+		defer h.rt.Close()
+		backend := &delayedInspectionBackend{h.backend, make(chan uint64, 20), make(chan struct{})}
+		h.store.backend = backend
+		for _, row := range h.store.Entries {
+			h.store.Select(row)
+			h.store.SetShowDetailPanel(true)
+			h.store.SetBodyDemand(true)
+			synctest.Wait()
+		}
+		concurrent := len(backend.started)
+		close(backend.release)
+		h.settle()
+		if concurrent != 1 || len(backend.started) != 2 || <-backend.started != 1 || <-backend.started != 20 || h.store.loadedBodyEntry != 20 {
+			t.Fatalf("concurrent reads = %d, total = %d, accepted = %d", concurrent, h.backend.bodyCalls, h.store.loadedBodyEntry)
+		}
+	})
+}
+
+func TestHiddenSurfaceDropsLiveBodyAndResumesOnDemand(t *testing.T) {
+	h := openDetail(t, &proxyservice.TrafficBodyView{ResponseBody: "first"})
+	defer h.rt.Close()
+	h.emit(proxyservice.TrafficLiveUpdateEvent{Update: sseChunk(1, 5, " second")})
+	h.store.SetSurfaceActive(false)
+	h.emit(proxyservice.TrafficLiveUpdateEvent{Update: sseChunk(1, 12, " third")})
+	h.tick()
+	if h.store.BodyView != nil || h.store.appliedLive != 0 || len(h.store.pendingLive) != 0 {
+		t.Fatal("hidden surface kept live data")
+	}
+	h.backend.bodies[1] = &proxyservice.TrafficBodyView{ResponseBody: "first second third"}
+	h.store.SetSurfaceActive(true)
+	h.store.SetBodyDemand(true)
+	h.settle()
+	if h.store.BodyView.ResponseBody != "first second third" || h.backend.bodyCalls != 2 {
+		t.Fatalf("body = %q, calls = %d", h.store.BodyView.ResponseBody, h.backend.bodyCalls)
 	}
 }
 

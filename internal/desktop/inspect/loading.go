@@ -1,8 +1,10 @@
 package inspect
 
 import (
+	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -11,13 +13,7 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
-const loadingIndicatorDelay = store.HistoryDetailTransitionDelay
-
-type transitionData interface {
-	deferredData
-	RetainedDetail() *store.HistoryDetailSnapshot
-	ReleaseRetainedDetail()
-}
+const loadingIndicatorDelay = store.DetailTransitionDelay
 
 func (p *Panel) displayData() Data {
 	if p.retained != nil {
@@ -26,66 +22,220 @@ func (p *Panel) displayData() Data {
 	return p.data
 }
 
-func (p *Panel) prepareTransition(c *ui.Context) {
-	p.retained = nil
-	data, ok := p.data.(transitionData)
-	if !ok || data.RetainedDetail() == nil {
+func (p *Panel) prepareTransition() {
+	p.retained = p.data.RetainedDetail()
+	prev := p.payload.Peek()
+	// A first read or a slow replacement may already be showing the
+	// loading pane. Keep it through the initial decode or parse as well.
+	reading := prev.loading && !prev.ready
+	if p.retained == nil && !reading && p.preparing.Peek() == (preparedPanes{}) {
 		return
+	}
+	if p.retained != nil {
+		if !p.retaining.Peek() {
+			p.freezeContent()
+		}
+		p.detailWait.start()
+		p.bodyWait.start()
 	}
 	entry := p.data.SelectedEntry()
-	if entry != nil && p.needsBody(entry) {
-		data.RequestBody()
-	}
-	if data.PendingEntry() == nil && !p.data.BodyLoading() {
-		data.ReleaseRetainedDetail()
+	if entry == nil {
+		p.cancelPreparation()
 		return
-	}
-	p.retained = data.RetainedDetail()
-	p.clipboard = nil
-	// Editors keep their own copy commands even under a disabled ancestor.
-	// Move focus only when it is still inside the previous detail; row
-	// selection normally already focused the table, which must keep its keys.
-	if p.OnClose != nil && p.detailHandle.FocusWithin(c) {
-		p.closeHandle.Focus(c)
-	}
-	if pending := data.PendingEntry(); pending != nil {
-		// Keep the original deadline across rapid selections of pending rows.
-		p.pendingID = pending.ID
-	}
-	p.detailWait.visible(c)
-	p.bodyWait.visible(c)
-}
-
-func (p *Panel) needsBody(entry *logic.TrafficEntry) bool {
-	if logic.IsRawTCP(entry) {
-		return false
 	}
 	// Resolve the incoming tabs without changing those of the retained view.
 	next := *p
 	next.reconcileTabs(entry, entry.ID != p.entryID)
-	return next.requestTab == tabRequestRaw || next.requestTab == tabRequestBody ||
-		next.responseTab == tabResponseRaw || next.responseTab == tabResponseBody || next.responseTab == tabWebSocket
+	want := !logic.IsRawTCP(entry) && next.bodyTabActive()
+	if p.retained != nil {
+		p.data.SetBodyDemand(want)
+	}
+	if want && p.data.BodyLoading() && p.data.BodyView() == nil {
+		p.cancelPreparation()
+		return
+	}
+	if p.prepareBodies(entry, want && next.requestTab == tabRequestBody, want && next.responseTab == tabResponseBody) {
+		return
+	}
+	if p.retained != nil {
+		p.data.CommitDetail()
+		p.retained = nil
+	}
+}
+
+func (p *Panel) freezeContent() {
+	// Menus and dialogs are hosted outside the disabled pane. Retire their
+	// actions before a shortcut or a click could copy the previous record.
+	p.messages.closeDetail()
+	for _, viewer := range []*BodyViewer{p.requestBody, p.responseBody} {
+		viewer.release()
+		viewer.sse.closeDetail()
+		viewer.form.detail.release()
+		viewer.hex.menu.Set(false)
+		if menu := viewer.image.menu; menu != nil {
+			menu.Set(false)
+		}
+	}
+}
+
+// Only modes that need asynchronous work get a separate incoming viewer.
+// Its existing parser or decoder and its result move together on handoff.
+type preparedPanes struct {
+	request, response *BodyViewer
+}
+
+func (v preparedPanes) waiting() bool {
+	for _, b := range []*BodyViewer{v.request, v.response} {
+		if b != nil {
+			switch b.active {
+			case logic.BodyTabImage:
+				b.image.changed.Get()
+			case logic.BodyTabSSE:
+				b.sse.changed.Get()
+			default:
+				b.form.changed.Get()
+			}
+		}
+	}
+	return v.busy()
+}
+
+func (v preparedPanes) busy() bool {
+	for _, b := range []*BodyViewer{v.request, v.response} {
+		if b != nil && (b.image.loading || b.sse.parsing || b.form.parsing) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Panel) cancelPreparation() {
+	pending := p.preparing.Peek()
+	for _, b := range []*BodyViewer{pending.request, pending.response} {
+		if b != nil {
+			b.release()
+		}
+	}
+	p.preparing.Set(preparedPanes{})
+}
+
+func (p *Panel) prepareBodies(entry *logic.TrafficEntry, request, response bool) bool {
+	body := p.data.BodyView()
+	if body == nil || !request && !response {
+		p.cancelPreparation()
+		return false
+	}
+	v := p.preparing.Peek()
+	v.request = p.requestBody.prepare(v.request, paneContent(entry, body, false), request)
+	v.response = p.responseBody.prepare(v.response, paneContent(entry, body, true), response)
+	if v.busy() {
+		p.preparing.Set(v)
+		return true
+	}
+	if v.request != nil {
+		p.requestBody = v.request
+	}
+	if v.response != nil {
+		p.responseBody = v.response
+	}
+	p.preparing.Set(preparedPanes{})
+	return false
+}
+
+func (b *BodyViewer) prepare(pending *BodyViewer, content BodyContent, visible bool) *BodyViewer {
+	if pending != nil {
+		if visible && pending.content == content {
+			return pending
+		}
+		if visible && pending.active == logic.BodyTabSSE && pending.content.Identity == content.Identity &&
+			pending.content.ContentType == content.ContentType && !content.Binary && !content.Unavailable &&
+			strings.HasPrefix(content.Body, pending.content.Body) {
+			pending.set(content)
+			pending.sse.update(content)
+			return pending
+		}
+		pending.release()
+	}
+	if !visible || content.Body == "" || content.Unavailable {
+		return nil
+	}
+	tabs := logic.BodyTabs(content.ContentType, content.Binary, content.Body, b.enableSSE)
+	mode := logic.NextBodyTab(b.active, tabs, b.tabs)
+	switch mode {
+	case logic.BodyTabImage:
+	case logic.BodyTabForm, logic.BodyTabMultipart, logic.BodyTabSSE:
+		if len(content.Body) < asyncParseThreshold || mode == logic.BodyTabSSE && content.Binary {
+			return nil
+		}
+	default:
+		return nil
+	}
+	next := NewBodyViewer(b.deps, b.enableSSE)
+	next.copyPreferences(b)
+	next.exporting = b.exporting
+	next.set(content)
+	switch mode {
+	case logic.BodyTabImage:
+		next.image.changed = ui.NewSignal(uint64(0))
+		next.image.ensure(b.deps.Runtime.Jobs, next.imageSource())
+	case logic.BodyTabSSE:
+		next.sse.update(content)
+	default:
+		next.form.ensure(content, mode)
+	}
+	return next
+}
+
+// Mounted viewers replace their own documents. Hidden panes have no binding
+// that can release payloads left over from a different record.
+func (p *Panel) dropHiddenContent(entry *logic.TrafficEntry, ready bool) {
+	p.overview = overviewState{}
+	tcp := logic.IsRawTCP(entry)
+	if tcp || p.requestTab != tabRequestRaw {
+		p.requestRaw.set("")
+	}
+	if tcp || p.responseTab != tabResponseRaw || !hasRawResponse(entry) {
+		p.responseRaw.set("")
+	}
+	if (tcp || !ready || p.requestTab != tabRequestBody) && p.requestBody.shown {
+		p.requestBody.Reset()
+	}
+	if (tcp || !ready || p.responseTab != tabResponseBody) && p.responseBody.shown {
+		p.responseBody.Reset()
+	}
+	if tcp || p.responseTab != tabWebSocket {
+		p.messages.closeDetail()
+		p.messages.source, p.messages.filtered = nil, nil
+	}
+}
+
+func (p *Panel) bodyTabActive() bool {
+	return p.requestTab == tabRequestRaw || p.requestTab == tabRequestBody ||
+		p.responseTab == tabResponseRaw || p.responseTab == tabResponseBody || p.responseTab == tabWebSocket
 }
 
 type loadingDelay struct{ started time.Time }
 
-func (d *loadingDelay) visible(c *ui.Context) bool {
+func (d *loadingDelay) start() time.Duration {
+	now := ui.Current().Now()
 	if d.started.IsZero() {
-		d.started = c.Now()
+		d.started = now
 	}
-	remaining := loadingIndicatorDelay - c.Now().Sub(d.started)
-	if remaining > 0 {
-		c.After(remaining)
-		return false
-	}
-	return true
+	return loadingIndicatorDelay - now.Sub(d.started)
 }
 
-func (d *loadingDelay) spinner(c *ui.Context, theme nui.Theme) {
-	if d.visible(c) {
-		widgets.Spinner(c, theme).Size(24, 24).TextColor(theme.Muted).
-			Role(ui.RoleStatus).Label(locales.AppLoading()).Busy(true)
+func (d *loadingDelay) spinner(theme nui.Theme) { d.indicator(theme, 24) }
+
+func (d *loadingDelay) indicator(theme nui.Theme, size float32) {
+	remaining := d.start()
+	ready := ui.NewSignal(remaining <= 0)
+	if remaining > 0 {
+		ui.OnCleanup(ui.Current().After(remaining, func() { ready.Set(true) }))
 	}
+	ui.Show(ready, func() {
+		widgets.Spinner(theme).Style(s.Width(size), s.Height(size), s.TextColor(func() s.Color { return theme.Get().Muted })).
+			Role(ui.RoleStatus).Label(locales.AppLoading).Busy(true)
+	})
 }
 
 func rememberTabIDs(ids []string, items []nui.TabItem) []string {
@@ -125,29 +275,29 @@ func pendingTabLabel(id string) string {
 	}
 }
 
-func (p *Panel) pendingDetail(c *ui.Context, theme nui.Theme, entry *logic.TrafficEntry) {
+func (p *Panel) pendingDetail(theme nui.Theme, entry *logic.TrafficEntry) {
 	if p.pendingID != entry.ID {
 		p.pendingID, p.detailWait = entry.ID, loadingDelay{}
 	}
 	if logic.IsRawTCP(entry) {
-		ui.Column(c).Fill().Children(func() {
-			widgets.PaneToolbar(c, nil, func() { p.closeButton(c, theme) })
-			ui.Column(c).Fill().Center().Children(func() { p.detailWait.spinner(c, theme) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			widgets.PaneToolbar(nil, func() { p.closeButton(theme) })
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { p.detailWait.spinner(theme) })
 		})
 		return
 	}
-	p.splitPanes(c, theme,
-		func() { p.pendingPane(c, theme, false) },
-		func() { p.pendingPane(c, theme, true) },
+	p.splitPanes(theme,
+		func() { p.pendingPane(theme, false) },
+		func() { p.pendingPane(theme, true) },
 	)
 }
 
-func (p *Panel) pendingPane(c *ui.Context, theme nui.Theme, response bool) {
+func (p *Panel) pendingPane(theme nui.Theme, response bool) {
 	key, selected, ids := "request-tabs", p.requestTab, p.requestTabIDs
 	var trailing func()
 	if response {
 		key, selected, ids = "response-tabs", p.responseTab, p.responseTabIDs
-		trailing = func() { p.closeButton(c, theme) }
+		trailing = func() { p.closeButton(theme) }
 	}
 	if len(ids) == 0 {
 		ids = []string{tabOverview, tabRequestRaw, tabRequestHeaders, tabRequestBody}
@@ -159,20 +309,18 @@ func (p *Panel) pendingPane(c *ui.Context, theme nui.Theme, response bool) {
 	for _, id := range ids {
 		items = append(items, nui.TabItem{ID: id, Label: pendingTabLabel(id), Disabled: true})
 	}
-	ui.Column(c).Fill().MinHeight(0).Background(theme.Background).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
 		// Bind a local selection: disabled pending tabs cannot alter preferences.
-		p.tabBar(c, theme, key, &selected, items, trailing)
-		ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Center().Children(func() {
-			p.detailWait.spinner(c, theme)
+		p.tabBar(theme, key, ui.NewSignal(selected), func() []nui.TabItem { return items }, trailing)
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			p.detailWait.spinner(theme)
 		})
 	})
 }
 
-func (p *Panel) requestBodyIfNeeded() {
+func (p *Panel) syncBodyDemand(entry *logic.TrafficEntry) {
 	if p.retained != nil {
 		return
 	}
-	if deferred, ok := p.data.(deferredData); ok {
-		deferred.RequestBody()
-	}
+	p.data.SetBodyDemand(!logic.IsRawTCP(entry) && p.bodyTabActive())
 }

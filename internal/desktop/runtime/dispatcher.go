@@ -7,9 +7,9 @@ import "sync"
 
 // Window is the part of a native window that the Dispatcher uses.
 type Window interface {
-	// Update runs fn on the main thread, then redraws the window.
+	// Update batches main-thread state changes in the window event loop.
 	Update(fn func())
-	// Invalidate redraws the window.
+	// Invalidate requests paint. Mounted builders do not run again.
 	Invalidate()
 }
 
@@ -18,8 +18,8 @@ type queuedPost struct {
 	redrawSecondary bool
 }
 
-// Dispatcher runs functions on the main thread and redraws every open window
-// afterwards, because all windows show the same application state.
+// Dispatcher delivers work to the main thread. Shared signal bindings update
+// their own windows. Explicit invalidations also refresh custom painting.
 type Dispatcher struct {
 	mu      sync.Mutex
 	main    Window
@@ -38,17 +38,21 @@ func NewDispatcher() *Dispatcher {
 // window stays open for the whole process.
 func (d *Dispatcher) SetMain(window Window) {
 	d.mu.Lock()
-	d.main = window
-	queued := d.queued
-	d.queued = nil
-	closed := d.closed
+	// Keep main unset until the backlog is posted. A concurrent post while
+	// handing off to the native queue must follow earlier pre-main work.
+	for !d.closed && len(d.queued) > 0 {
+		queued := d.queued
+		d.queued = nil
+		d.mu.Unlock()
+		for _, item := range queued {
+			d.deliver(window, item.fn, item.redrawSecondary)
+		}
+		d.mu.Lock()
+	}
+	if !d.closed {
+		d.main = window
+	}
 	d.mu.Unlock()
-	if closed {
-		return
-	}
-	for _, item := range queued {
-		d.deliver(window, item.fn, item.redrawSecondary)
-	}
 }
 
 // Post runs fn on the main thread and redraws every open window. It is safe
@@ -132,7 +136,9 @@ func (d *Dispatcher) InvalidateAll() {
 func (d *Dispatcher) Register(name string, window Window) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.windows[name] = window
+	if !d.closed {
+		d.windows[name] = window
+	}
 }
 
 // Unregister forgets a closed secondary window, so it is no longer redrawn.
@@ -156,6 +162,7 @@ func (d *Dispatcher) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.closed = true
+	d.main = nil
 	d.queued = nil
 	d.windows = make(map[string]Window)
 }

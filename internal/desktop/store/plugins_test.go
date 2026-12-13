@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
@@ -55,10 +56,14 @@ func TestPluginEnabledPendingValueSurvivesJoinedCompletion(t *testing.T) {
 
 type pluginFilesBackend struct {
 	PluginBackend
-	files []string
+	files   []string
+	listErr error
 }
 
-func (b *pluginFilesBackend) ListPluginFiles(string) ([]string, error) { return b.files, nil }
+func (b *pluginFilesBackend) GetPlugin(id string) (*Plugin, error) {
+	return &Plugin{ID: id, ParamsJSON: "{}"}, nil
+}
+func (b *pluginFilesBackend) ListPluginFiles(string) ([]string, error) { return b.files, b.listErr }
 func (b *pluginFilesBackend) ReadPluginFile(_, path string) (*PluginFile, error) {
 	return &PluginFile{Path: path, Content: "saved"}, nil
 }
@@ -80,6 +85,54 @@ func pluginFilesStore(t *testing.T) (*PluginsStore, *runtimetest.Window) {
 	s.selectedFiles["first"] = "extra.py"
 	s.EditorContent, s.SavedEditor = "draft", "saved"
 	return s, window
+}
+
+func TestPluginNavigationCommitsOnlyTheLatestWorkspace(t *testing.T) {
+	s, window := pluginFilesStore(t)
+	s.Plugins = []*Plugin{{ID: "first"}, {ID: "second"}, {ID: "third"}}
+	s.EditParams("first", "params draft", "")
+	var finished int
+	done := func(err error) {
+		if err != nil {
+			t.Error(err)
+		}
+		finished++
+	}
+	settle := func() {
+		for range 3 {
+			s.rt.Jobs.Wait()
+			window.Drain()
+		}
+	}
+	s.SelectPlugin("second", done)
+	if s.HighlightedPluginID() != "second" || !s.LoadingWorkspace || s.EditorContent != "draft" || s.SelectedPluginID != "first" {
+		t.Fatal("the previous workspace was cleared before the next one was ready")
+	}
+	s.SelectPlugin("first", done)
+	settle()
+	if finished != 2 || s.LoadingWorkspace || s.SelectedPluginID != "first" || s.EditorContent != "draft" {
+		t.Fatal("returning to the visible plugin did not cancel the pending switch")
+	}
+	s.SelectPlugin("second", done)
+	s.SelectPlugin("third", done)
+	settle()
+	if finished != 4 || s.SelectedPluginID != "third" || s.SelectedFilePath != "main.py" || s.EditorContent != "saved" {
+		t.Fatal("an obsolete plugin replaced the latest selection")
+	}
+	backend := s.backend.(*pluginFilesBackend)
+	backend.listErr = errors.New("files unavailable")
+	var failure error
+	s.SelectPlugin("second", func(err error) { failure = err })
+	settle()
+	if failure == nil || s.LoadingWorkspace || s.HighlightedPluginID() != "third" || s.EditorContent != "saved" {
+		t.Fatal("failed navigation left a stale or empty workspace")
+	}
+	backend.listErr = nil
+	s.SelectPlugin("first", done)
+	settle()
+	if s.SelectedFilePath != "extra.py" || s.EditorContent != "draft" || s.ParamsDraft != "params draft" {
+		t.Fatal("navigation lost the previous file or parameter draft")
+	}
 }
 
 func TestPluginFileRefreshFinishesSupersededCallbacksAndKeepsDraft(t *testing.T) {
@@ -169,5 +222,25 @@ func TestPluginFileDeleteDoesNotRestoreDeletedDraft(t *testing.T) {
 	}
 	if _, ok := s.editorDrafts[pluginDraftKey("first", "extra.py")]; ok {
 		t.Fatal("deleted file draft survived")
+	}
+}
+
+func TestPluginFileSwitchStashesTypingUntilReadCompletes(t *testing.T) {
+	s, window := pluginFilesStore(t)
+	done := func(err error) {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	s.SelectFile("main.py", done)
+	s.EditFile("first", "extra.py", "edited during navigation")
+	s.rt.Jobs.Wait()
+	window.Drain()
+	if s.SelectedFilePath != "main.py" || s.EditorContent != "saved" {
+		t.Fatal("wrong destination", s.SelectedFilePath)
+	}
+	s.SelectFile("extra.py", done)
+	if s.EditorContent != "edited during navigation" || !s.EditorDirty() {
+		t.Fatal("latest edit was lost", s.EditorContent)
 	}
 }

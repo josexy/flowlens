@@ -336,11 +336,16 @@ type WebSocketMessage struct {
 	// spooled, when set, locates a captured payload held in the entry's
 	// WebSocket cache file instead of Data. Its size is DataSize.
 	spooled *spooledWebSocketPayload
+	// Payload is set only for deferred inspection rows. In that case Data
+	// holds a text preview or is empty for binary messages. DataSize is
+	// the full byte count. Use Payload.Read to open the original message.
+	Payload *WebSocketPayload `json:"-"`
 }
 
 type spooledWebSocketPayload struct {
-	file   *bodycache.AppendFile
-	offset int64
+	file    *bodycache.AppendFile
+	offset  int64
+	preview string
 }
 
 type TrafficLiveUpdateKind string
@@ -351,8 +356,7 @@ const (
 	TrafficLiveUpdateWebSocketTruncated TrafficLiveUpdateKind = "websocket-truncated"
 )
 
-// TrafficLiveUpdate is emitted for the traffic entry currently displayed in
-// the capture detail panel.
+// TrafficLiveUpdate targets the live entry subscribed by a visible payload pane.
 type TrafficLiveUpdate struct {
 	TrafficID    uint64                `json:"trafficId"`
 	Kind         TrafficLiveUpdateKind `json:"kind"`

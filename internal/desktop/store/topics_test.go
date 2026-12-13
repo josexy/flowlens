@@ -310,3 +310,48 @@ func testConnectKeepsAtMostOneBatchWaitingForTheMainThread(t *testing.T) {
 	h.settle()
 	requireIDs(t, h.store.Entries, idRange(1, 2000))
 }
+
+func TestReplacingLiveSourceReleasesQueuedClaim(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		router := NewEventRouter()
+		var live countingTopic[proxyservice.LiveBatch]
+		poster := &heldPoster{}
+		stale := router.Connect(&live, poster.post)
+		publisher := proxyservice.NewLivePublisher(&live.Topic)
+		defer publisher.Close()
+		var resets []uint64
+		defer router.OnTrafficReset(func(g uint64) { resets = append(resets, g) })()
+		publish := func(id uint64) {
+			if err := publisher.Publish(proxyservice.TrafficResetEvent{CaptureGeneration: id}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		publish(1)
+		poster.waitFor(t, 1)
+		off := router.Connect(&live, poster.post)
+		stale()
+		if live.count() != 1 {
+			t.Fatalf("duplicate listeners %d", live.count())
+		}
+		// A new batch must be available even before the stale post drains.
+		publish(2)
+		poster.waitFor(t, 2)
+		poster.runNext()
+		if len(resets) != 0 {
+			t.Fatal("old source delivered a queued reset")
+		}
+		poster.runNext()
+		if len(resets) != 1 || resets[0] != 2 {
+			t.Fatalf("resets %v", resets)
+		}
+		publish(3)
+		poster.waitFor(t, 1)
+		off()
+		off()
+		publisher.Close()
+		poster.runNext()
+		if live.count() != 0 || len(resets) != 1 {
+			t.Fatalf("closed source listeners %d, resets %v", live.count(), resets)
+		}
+	})
+}

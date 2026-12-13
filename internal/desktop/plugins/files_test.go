@@ -44,12 +44,12 @@ func TestFileDialogFailuresRetryAndPreserveDrafts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plugins.EditorContent = "unsaved helper"
+	plugins.EditFile(plugins.SelectedPluginID, plugins.SelectedFilePath, "unsaved helper")
 	f.settle()
 	f.click(locales.PythonPluginsNewFile())
 	f.tester.Type("helpers.py")
 	f.click(locales.PythonPluginsConfirm())
-	if !f.view.fileModal.open || f.view.fileModal.err == "" || f.view.fileModal.busy {
+	if !f.view.fileModal.open.Peek() || f.view.fileModal.err.Peek() == "" || f.view.fileModal.busy.Peek() {
 		t.Fatalf("duplicate create: %+v", f.view.fileModal)
 	}
 	saved, err := f.backend.ReadPluginFile(plugin.ID, "helpers.py")
@@ -61,7 +61,7 @@ func TestFileDialogFailuresRetryAndPreserveDrafts(t *testing.T) {
 	f.tester.Type("lib\\extra.py")
 	f.tester.Key(0, ui.KeyEnter)
 	f.settle()
-	if f.view.fileModal.open || plugins.SelectedFilePath != "lib/extra.py" {
+	if f.view.fileModal.open.Peek() || plugins.SelectedFilePath != "lib/extra.py" {
 		t.Fatalf("corrected create: %+v, selected %q", f.view.fileModal, plugins.SelectedFilePath)
 	}
 	f.click("helpers.py")
@@ -72,7 +72,7 @@ func TestFileDialogFailuresRetryAndPreserveDrafts(t *testing.T) {
 	f.tester.Key(ui.Cmd, ui.KeyA)
 	f.tester.Type("lib/extra.py")
 	f.click(locales.PythonPluginsConfirm())
-	if !f.view.fileModal.open || f.view.fileModal.err == "" || plugins.EditorContent != "unsaved helper" {
+	if !f.view.fileModal.open.Peek() || f.view.fileModal.err.Peek() == "" || plugins.EditorContent != "unsaved helper" {
 		t.Fatalf("rename collision: %+v", f.view.fileModal)
 	}
 	f.click(locales.CommonCancel())
@@ -80,12 +80,12 @@ func TestFileDialogFailuresRetryAndPreserveDrafts(t *testing.T) {
 	f.backend.deleteFile = func(string, string) (*store.Plugin, error) { return nil, errors.New("file locked") }
 	f.click(locales.PythonPluginsDeleteFile())
 	f.click(locales.CommonDelete())
-	if !f.view.deleting.file || f.view.deleting.fileBusy || !slices.Contains(plugins.Files, "lib/extra.py") || !f.has(locales.PythonPluginsDeleteFileFailed("file locked")) {
+	if !f.view.deleting.file.open.Peek() || f.view.deleting.file.busy.Peek() || !slices.Contains(plugins.Files, "lib/extra.py") || !f.has(locales.PythonPluginsDeleteFileFailed("file locked")) {
 		t.Fatal("failed deletion did not keep a retryable dialog and file")
 	}
 	f.backend.deleteFile = nil
 	f.click(locales.CommonDelete())
-	if f.view.deleting.file || slices.Contains(plugins.Files, "lib/extra.py") {
+	if f.view.deleting.file.open.Peek() || slices.Contains(plugins.Files, "lib/extra.py") {
 		t.Fatal("successful deletion did not close and refresh")
 	}
 }
@@ -133,15 +133,15 @@ func TestFileDialogsStayBusyUntilCompletion(t *testing.T) {
 			f.tester.Frame()
 			if operation == "create" {
 				f.view.fileModal.submit(f.view)
-				if !f.view.fileModal.open || !f.view.fileModal.busy {
+				if !f.view.fileModal.open.Peek() || !f.view.fileModal.busy.Peek() {
 					t.Fatal("busy create dialog was dismissed")
 				}
-			} else if !f.view.deleting.file || !f.view.deleting.fileBusy {
+			} else if !f.view.deleting.file.open.Peek() || !f.view.deleting.file.busy.Peek() {
 				t.Fatal("busy delete dialog was dismissed")
 			}
 			unblock()
 			f.settle()
-			if calls.Load() != 1 || f.view.fileModal.open || f.view.deleting.file {
+			if calls.Load() != 1 || f.view.fileModal.open.Peek() || f.view.deleting.file.open.Peek() {
 				t.Fatalf("calls = %d, file dialog = %+v, deleting = %+v", calls.Load(), f.view.fileModal, f.view.deleting)
 			}
 		})

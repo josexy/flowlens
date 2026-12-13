@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	nui "github.com/josexy/nuxt-ui-go/ui"
@@ -40,22 +43,58 @@ func TestChineseTextCountsCharacters(t *testing.T) {
 	}
 }
 
-func codeViewTester(view *CodeView) *ui.Tester {
-	return ui.NewTester(func(c *ui.Context) {
-		palette := nui.App(c, nui.DefaultApp())
-		view.Build(c, palette, ui.Font{Size: 13}).Fill().AutoFocus()
+func codeViewTester(t testing.TB, view *CodeView) *ui.Tester {
+	return rendertest.New(t, func() {
+		palette := nui.App(nui.DefaultApp())
+		view.Build(palette, func() ui.Font { return ui.Font{Size: 13} }).AutoFocus()
 	}, 400, 300)
 }
 
+func TestCodeViewCompositionReplacesOnlyTheOriginalSelection(t *testing.T) {
+	for _, end := range []string{"cancel", "commit", "clear then commit", "delayed commit"} {
+		t.Run(end, func(t *testing.T) {
+			const original = "a原值🙂z"
+			view := NewCodeView("plaintext", false)
+			view.SetText(original)
+			tt := codeViewTester(t, view)
+			tt.Frame()
+			view.State().Select(1, len(original)-1)
+			client := tt.TextInputState().Client
+			client.SetMarkedText(nil, "n", ui.TextInputRange{Start: 1, End: 1})
+			client.SetMarkedText(nil, "ni", ui.TextInputRange{Start: 2, End: 2})
+			tt.Frame()
+			if end != "commit" {
+				client.SetMarkedText(nil, "", ui.TextInputRange{})
+				client.UnmarkText()
+			}
+			if end == "delayed commit" {
+				tt.Frame()
+			}
+			if end != "cancel" {
+				client.ReplaceText(nil, "你")
+				tt.Frame()
+				if got := view.Text(); got != "a你z" {
+					t.Fatalf("committed %q", got)
+				}
+				tt.Key(ui.Cmd, ui.KeyZ)
+			}
+			tt.Frame()
+			if got := view.Text(); got != original {
+				t.Fatalf("restored %q", got)
+			}
+		})
+	}
+}
+
 func TestCodeViewFrameSurroundsTheNativeEditor(t *testing.T) {
-	for _, theme := range []nui.Theme{nui.Light(), nui.Dark()} {
+	for _, theme := range []nui.Tokens{nui.Light(), nui.Dark()} {
 		for _, readOnly := range []bool{false, true} {
 			view := NewCodeView("json", readOnly)
 			view.SetText(`{"sample":true}`)
-			tester := ui.NewTester(func(c *ui.Context) {
-				nui.Window(c, theme)
-				ui.Box(c).Fill().Padding(10).Children(func() {
-					view.Build(c, theme, ui.Font{Size: 13})
+			tester := rendertest.New(t, func() {
+				palette := nui.App(nui.AppConfig{Light: theme, Dark: theme})
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(10)).Children(func() {
+					view.Build(palette, func() ui.Font { return ui.Font{Size: 13} })
 				})
 			}, 400, 300)
 			frame := tester.Image()
@@ -76,7 +115,7 @@ func TestCodeViewFrameSurroundsTheNativeEditor(t *testing.T) {
 func TestLargeReadOnlyTextIsPlain(t *testing.T) {
 	view := NewCodeView("json", true)
 	view.SetText(`{"a":1}`)
-	codeViewTester(view).Frame()
+	codeViewTester(t, view).Frame()
 	if view.PlainText() || view.State().Buffer.Language() == nil {
 		t.Fatal("small text should be highlighted")
 	}
@@ -107,6 +146,25 @@ func TestAppendingCanCrossTheLimit(t *testing.T) {
 	}
 }
 
+func TestStreamingTextKeepsItsGutter(t *testing.T) {
+	for _, language := range []string{"plaintext", "http"} {
+		t.Run(language, func(t *testing.T) {
+			view := NewCodeView(language, true)
+			view.SetText(strings.Repeat("data: first\n\n", 499))
+			tt := codeViewTester(t, view)
+			tt.Frame()
+			left := view.State().TextX()
+			for _, chunk := range []string{"data: next\n\n", strings.Repeat("x", LongLineThreshold), strings.Repeat("\n", 10000)} {
+				view.AppendText(chunk)
+				tt.Frame()
+				if x := view.State().TextX(); left <= 0 || x != left {
+					t.Fatalf("text moved from %v to %v", left, x)
+				}
+			}
+		})
+	}
+}
+
 func TestWordWrapToggles(t *testing.T) {
 	view := NewCodeView("", true)
 	view.SetWordWrap(true)
@@ -125,7 +183,7 @@ func TestEditingReportsChanges(t *testing.T) {
 	calls := 0
 	view.OnChange = func(text string) { got = text; calls++ }
 	view.SetText("seed")
-	tester := codeViewTester(view)
+	tester := codeViewTester(t, view)
 	tester.Frame()
 	if calls != 0 {
 		t.Fatalf("SetText reported %d changes", calls)
@@ -142,7 +200,7 @@ func TestReadOnlyTextCannotBeEdited(t *testing.T) {
 	view.SetText("seed")
 	calls := 0
 	view.OnChange = func(string) { calls++ }
-	tester := codeViewTester(view)
+	tester := codeViewTester(t, view)
 	tester.Frame()
 	tester.Type("x")
 	tester.Frame()
@@ -170,10 +228,10 @@ func TestScrollingStopsAtTheLastLine(t *testing.T) {
 			lines[index] = "line"
 		}
 		view.SetText(strings.Join(lines, "\n"))
-		tester := codeViewTester(view)
+		tester := codeViewTester(t, view)
 		tester.Frame()
 		for range 40 {
-			tester.Scroll(200, 150, 0, 400)
+			tester.Scroll(ui.Point{X: 200, Y: 150}, 0, 400)
 			tester.Frame()
 		}
 		state := view.State()
@@ -203,7 +261,7 @@ func TestReadOnlyReplacementKeepsOptionsAndCanRenderAgain(t *testing.T) {
 	v := NewCodeView("json", true)
 	v.SetWordWrap(true)
 	v.SetText(`{"before":true}`)
-	tester := codeViewTester(v)
+	tester := codeViewTester(t, v)
 	tester.Frame()
 	v.State().Select(0, 5)
 	old := v.State().Buffer
@@ -227,5 +285,87 @@ func TestReadOnlyReplacementKeepsOptionsAndCanRenderAgain(t *testing.T) {
 	editable.SetText(`{"editable":true}`)
 	if editable.State().Buffer != buffer {
 		t.Fatal("editable buffer identity changed")
+	}
+}
+
+func TestCodeViewFollowsUndoRedoAndAppearanceWithoutReloadingText(t *testing.T) {
+	view := NewCodeView("python", false)
+	view.SetText("seed")
+	var edits []string
+	view.OnChange = func(value string) { edits = append(edits, value) }
+	font := ui.NewSignal(ui.Font{Size: 13})
+	mounts := 0
+	tt := rendertest.New(t, func() {
+		mounts++
+		view.Build(nui.App(nui.DefaultApp()), font.Get).AutoFocus()
+	}, 420, 260)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("draft")
+	view.SetText("draft")
+	view.State().Select(1, 4)
+	tt.SetLocale("zh-Hans")
+	font.Set(ui.Font{Size: 22})
+	tt.SetDark(true)
+	tt.Frame()
+	if mounts != 1 || view.State().Font.Size != 22 || view.State().SelectedText() != "raf" || len(edits) != 1 {
+		t.Fatalf("mounts %d font %+v selection %q edits %v", mounts, view.State().Font, view.State().SelectedText(), edits)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	if got := strings.Join(edits, ","); got != "draft,seed,draft" {
+		t.Fatalf("edit sequence %s", got)
+	}
+	view.SetText("external")
+	view.SetWordWrap(true)
+	view.SetLanguage("json")
+	tt.Frame()
+	if len(edits) != 3 || view.Text() != "external" || !view.WordWrap() {
+		t.Fatalf("programmatic changes reported edits %v", edits)
+	}
+}
+
+func TestReplaceDocumentSeparatesIdenticalEditableBuffers(t *testing.T) {
+	view := NewCodeView("python", false)
+	tt := codeViewTester(t, view)
+	tt.Type("draft")
+	view.State().Select(0, 3)
+	if !view.State().Buffer.CanUndo() {
+		t.Fatal("the first document has no edit to undo")
+	}
+	var edits []string
+	view.OnChange = func(text string) { edits = append(edits, text) }
+	view.ReplaceDocument("draft")
+	tt.Frame()
+	if view.State().Buffer.CanUndo() || view.State().SelectedText() != "" || view.State().Buffer.Language() == nil {
+		t.Fatal("the new document inherited editor history or lost its language")
+	}
+	tt.Type("x")
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if strings.Join(edits, ",") != "xdraft,draft" {
+		t.Fatalf("unexpected edits on the new document: %q", edits)
+	}
+}
+
+func TestCodeViewCompletionAndStream(t *testing.T) {
+	v := NewCodeView("python", false)
+	tt := codeViewTester(t, v)
+	v.State().OnCompletion = func(r editor.CompletionRequest) {
+		v.State().ShowCompletions(r.Offset-len(r.Prefix), []editor.Completion{{Label: "alpha"}, {Label: "alpine"}})
+	}
+	v.State().Refresh()
+	tt.Type("al")
+	if err := tt.Click("alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if v.Text() != "alpha" {
+		t.Fatal(v.Text())
+	}
+	v.SetReadOnly(true)
+	v.SetText("part")
+	v.State().Select(1, 3)
+	v.AppendText(" two")
+	tt.Frame()
+	if v.Text() != "part two" || v.State().SelectedText() != "ar" || v.State().Buffer.CanUndo() {
+		t.Fatal("stream replaced selection or created undo history")
 	}
 }

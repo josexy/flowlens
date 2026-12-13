@@ -10,7 +10,7 @@ import (
 )
 
 func TestEditorContentEdgesStayAligned(t *testing.T) {
-	assertTop := func(t *testing.T, f *fixture, want float32, role ui.Role, right bool, border float32) float32 {
+	assertTop := func(t *testing.T, f *fixture, want float32, role ui.AccessRole, right bool, border float32) float32 {
 		t.Helper()
 		for _, node := range f.tester.AccessAll() {
 			if node.Role != role || (node.Bounds.X > 700) != right || role == ui.RoleTextField && !node.Multiline {
@@ -36,12 +36,14 @@ func TestEditorContentEdgesStayAligned(t *testing.T) {
 		}
 		state.ScriptConsoleEntries = []logic.PluginLogEntry{consoleEntry(1, "sample", "stdout", "info", "output")}
 		state.ActiveRequestTab, state.ActiveResponseTab = logic.RequestTabCookies, logic.ResponseTabBody
+		f.publish()
 		f.settle()
 		top := assertTop(t, f, 0, ui.RoleList, false, 0)
 		assertTop(t, f, top, ui.RoleTextField, true, 1)
 		rendertest.ShootThemes(t, f.tester, "http-cookie-and-response-body", f.setDark)
 		state.ActiveRequestTab, state.ActiveResponseTab = logic.RequestTabBody, logic.ResponseTabHeaders
 		state.RequestBodyType, state.RequestBodyText = logic.BodyTypeJSON, `{"request":true}`
+		f.publish()
 		f.settle()
 		assertTop(t, f, top, ui.RoleTextField, false, 1)
 		assertTop(t, f, top, ui.RoleList, true, 0)
@@ -49,11 +51,13 @@ func TestEditorContentEdgesStayAligned(t *testing.T) {
 		state.ActiveResponseTab = logic.ResponseTabConsole
 		for _, bodyType := range []string{logic.BodyTypeFormData, logic.BodyTypeURLEncoded} {
 			state.RequestBodyType = bodyType
+			f.publish()
 			f.settle()
 			assertTop(t, f, top, ui.RoleList, false, 0)
-			assertTop(t, f, top, ui.RoleTable, true, 0)
+			assertTop(t, f, top, ui.RoleTable, true, 1)
 		}
 		state.ActiveRequestTab = logic.RequestTabScript
+		f.publish()
 		f.settle()
 		assertTop(t, f, top, ui.RoleTextField, false, 1)
 	})
@@ -64,11 +68,13 @@ func TestEditorContentEdgesStayAligned(t *testing.T) {
 		state.ResponseHeaders = []logic.EditableRow{{Enabled: true, Key: "Set-Cookie", Value: "sample=one"}}
 		state.Messages = []logic.WebSocketDisplayMessage{{ID: "1", Direction: "receive", MsgType: "text", Data: "hello"}}
 		state.ActiveLeftTab, state.ActiveRightTab = socketTabMessage, socketTabResponse
+		f.publish()
 		f.settle()
 		top := assertTop(t, f, 0, ui.RoleList, true, 0)
 		assertTop(t, f, top, ui.RoleTextField, false, 1)
 		rendertest.ShootThemes(t, f.tester, "websocket-draft-and-messages", f.setDark)
 		state.ActiveLeftTab, state.ActiveRightTab = socketTabHeaders, socketTabResponseCookies
+		f.publish()
 		f.settle()
 		assertTop(t, f, top, ui.RoleList, false, 0)
 		assertTop(t, f, top, ui.RoleList, true, 0)
@@ -79,7 +85,7 @@ func TestWebSocketSendStaysInsideDraftAfterRebuildAndResize(t *testing.T) {
 	f := newFake(t)
 	f.data.Workspace.CreateWebSocketClientTab(logic.DraftNew, nil)
 	for _, width := range []int{1400, 1000, 1400} {
-		f.tester.SetSize(width, 800)
+		f.tester.Resize(float32(width), 800)
 		for range 12 {
 			f.settle()
 		}
@@ -100,6 +106,7 @@ func TestCustomProxySettingsPlacement(t *testing.T) {
 				key := f.data.Workspace.CreateWebSocketClientTab(logic.DraftNew, nil)
 				f.data.Workspace.FindTab(key).WebSocket.ActiveLeftTab = socketTabSettings
 			}
+			f.publish()
 			f.settle()
 
 			label := locales.WorkspaceHttpRequestCustomProxy()

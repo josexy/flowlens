@@ -3,39 +3,59 @@ package collection
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
+
 	"github.com/egoist/mygo/ui"
-	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/locales"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
-func (v *View) createDialog(c *ui.Context, theme nui.Theme) {
-	if !v.creating {
-		return
-	}
-	title := locales.ApiCollectionNewFolder()
-	if v.folderParent != "" {
-		title = locales.ApiCollectionNewChildFolder()
-	}
-	nui.ModalWithOptions(c.Key("create-folder"), theme, &v.creating, nui.ModalOptions{
-		Title: title, Width: nui.Set[float32](420), Dismissible: nui.Set(!v.createBusy),
-		Close: &nui.ButtonOptions{Disabled: v.createBusy}, OnClose: v.cancelCreate,
-		Footer: func(c *ui.Context, palette nui.Theme) {
-			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
-				nui.Button(c.Key("cancel"), palette, locales.CommonCancel(), nui.ButtonOptions{
-					Variant: nui.Outline, Color: nui.Neutral, Disabled: v.createBusy,
-				}).DimDisabled(false).OnClick(v.cancelCreate)
-				nui.Button(c.Key("create"), palette, locales.ApiCollectionCreate(), nui.ButtonOptions{
-					Color: nui.Primary, Disabled: strings.TrimSpace(v.folderName) == "" || v.createBusy || v.Data.Collection.Mutating,
-					Loading: v.createBusy, Leading: lucide.FolderPlus(),
-				}).DimDisabled(strings.TrimSpace(v.folderName) == "").OnClick(v.submitCreate)
-			})
-		},
-	}, func(palette nui.Theme) {
-		nui.Input(c.Key("name"), palette, &v.folderName, nui.InputOptions{
-			Label: locales.ApiCollectionFolderNamePlaceholder(), Placeholder: locales.ApiCollectionFolderNamePlaceholder(),
-			Disabled: v.createBusy, OnSubmit: func(string) { v.submitCreate() }, Style: widgets.AutoFocus(),
-		}).DimDisabled(false).FillWidth()
+type nameDialog struct {
+	open, busy *ui.Signal[bool]
+	name       *ui.Signal[string]
+}
+
+func newNameDialog() nameDialog {
+	return nameDialog{open: ui.NewSignal(false), busy: ui.NewSignal(false), name: ui.NewSignal("")}
+}
+
+func (d *nameDialog) show(name string) {
+	d.name.Set(name)
+	d.open.Set(true)
+}
+
+func (d *nameDialog) options(title string, width float32, label func() string, icon *ui.SVG, invalid func() bool, cancel, submit func()) nui.ModalOptions {
+	return nui.ModalOptions{Title: title, Width: nui.Set(width), Dismissible: nui.Set(!d.busy.Get()), Close: &nui.ButtonOptions{Disabled: d.busy.Get()}, OnClose: cancel, Footer: func(palette nui.Theme) {
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8)).Children(func() {
+			nui.Button(palette, locales.CommonCancel, func() nui.ButtonOptions {
+				return nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral, Disabled: d.busy.Get()}
+			}).DimDisabled(false).OnClick(cancel)
+			nui.Button(palette, label, func() nui.ButtonOptions {
+				return nui.ButtonOptions{Color: nui.Primary, Leading: icon, Disabled: strings.TrimSpace(d.name.Get()) == "" || d.busy.Get() || invalid != nil && invalid(), Loading: d.busy.Get()}
+			}).OnClick(submit)
+		})
+	}}
+}
+
+func (d *nameDialog) input(theme nui.Theme, label, placeholder func() string, submit func()) {
+	nui.Input(theme, d.name, func() nui.InputOptions {
+		return nui.InputOptions{Label: label(), Placeholder: placeholder(), Disabled: d.busy.Get(), OnSubmit: func(string) { submit() }}
+	}).AutoFocus().DimDisabled(false).Style(s.Width(s.Fill))
+}
+
+func (d *nameDialog) build(theme nui.Theme, title, placeholder, label func() string, icon *ui.SVG, cancel, submit func()) {
+	nui.Modal(theme, d.open, func() nui.ModalOptions { return d.options(title(), 420, label, icon, nil, cancel, submit) }, func(palette nui.Theme) {
+		d.input(palette, placeholder, placeholder, submit)
 	})
+}
+
+func (v *View) createDialog(theme nui.Theme) {
+	v.create.build(theme, func() string {
+		v.create.open.Get()
+		if v.folderParent != "" {
+			return locales.ApiCollectionNewChildFolder()
+		}
+		return locales.ApiCollectionNewFolder()
+	}, locales.ApiCollectionFolderNamePlaceholder, locales.ApiCollectionCreate, lucide.FolderPlus(), v.cancelCreate, v.submitCreate)
 }

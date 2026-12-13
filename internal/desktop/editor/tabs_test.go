@@ -24,33 +24,33 @@ import (
 func (f *fixture) dragTab(title string, dx float32, hold int) {
 	f.t.Helper()
 	x, y := f.center(title)
-	f.tester.Press(x, y)
+	f.tester.Press(ui.Point{X: x, Y: y}, 0)
 	f.tester.Frame()
 	const steps = 12
 	for step := 1; step <= steps; step++ {
-		f.tester.Move(x+dx*float32(step)/steps, y)
+		f.tester.MoveTo(ui.Point{X: x + dx*float32(step)/steps, Y: y})
 		f.tester.Frame()
 	}
 	for range hold {
 		f.tester.Advance(16 * time.Millisecond)
 		f.tester.Frame()
 	}
-	f.tester.Release(x+dx, y)
+	f.tester.Release(ui.Point{X: x + dx, Y: y})
 	f.settle()
 }
 
 func TestDraggedTabFollowsPointerAndNeighborsSlide(t *testing.T) {
 	f := newFake(t)
-	a := titled(f.newHTTP(), "A-tab")
-	titled(f.newHTTP(), "B-tab")
+	a := f.titled(f.newHTTP(), "A-tab")
+	f.titled(f.newHTTP(), "B-tab")
 	f.tester.Advance(time.Second)
 	f.settle()
 	ax, ay := f.center("A-tab")
 	bx, _ := f.center("B-tab")
-	f.tester.Press(ax, ay)
+	f.tester.Press(ui.Point{X: ax, Y: ay}, 0)
 	f.tester.Frame()
 	for step := float32(1); step <= 6; step++ {
-		f.tester.Move(ax+20*step, ay)
+		f.tester.MoveTo(ui.Point{X: ax + 20*step, Y: ay})
 		f.tester.Frame()
 	}
 	movedA, _ := f.center("A-tab")
@@ -61,7 +61,7 @@ func TestDraggedTabFollowsPointerAndNeighborsSlide(t *testing.T) {
 	if movedB >= bx {
 		t.Fatalf("neighbor at %v did not slide from %v", movedB, bx)
 	}
-	f.tester.Release(ax+120, ay)
+	f.tester.Release(ui.Point{X: ax + 120, Y: ay})
 	f.settle()
 	if keys := f.tabKeys(); keys[2] != a.Key {
 		t.Fatalf("%v", keys)
@@ -76,12 +76,12 @@ func TestDragPastHiddenTabsScrollsTheStrip(t *testing.T) {
 	f.tester.Advance(2 * time.Second)
 	f.settle()
 	first := f.data.Workspace.Tabs[1]
-	before := f.editor.tabScroll.X
+	before := f.editor.tabScroll.X()
 	// Drag to the strip's right edge and hold there while it scrolls.
 	x, _ := f.center("tab 0")
 	f.dragTab("tab 0", 1330-x, 90)
-	if f.editor.tabScroll.X <= before+100 {
-		t.Fatalf("strip scrolled from %v to %v", before, f.editor.tabScroll.X)
+	if f.editor.tabScroll.X() <= before+100 {
+		t.Fatalf("strip scrolled from %v to %v", before, f.editor.tabScroll.X())
 	}
 	at := slices.IndexFunc(f.data.Workspace.Tabs, func(tab *logic.WorkspaceTab) bool { return tab.Key == first.Key })
 	// Without scrolling, the tab could pass at most the ten tabs in view.
@@ -95,8 +95,8 @@ func TestDragPastHiddenTabsScrollsTheStrip(t *testing.T) {
 
 func TestCaptureStaysFirst(t *testing.T) {
 	f := newFake(t)
-	a := titled(f.newHTTP(), "A-tab")
-	titled(f.newHTTP(), "B-tab")
+	a := f.titled(f.newHTTP(), "A-tab")
+	f.titled(f.newHTTP(), "B-tab")
 	f.settle()
 	// Dragging Capture moves nothing.
 	f.dragTab("Capture", 300, 0)
@@ -112,8 +112,8 @@ func TestCaptureStaysFirst(t *testing.T) {
 
 func TestPressWithoutMovingActivates(t *testing.T) {
 	f := newFake(t)
-	a := titled(f.newHTTP(), "A-tab")
-	b := titled(f.newHTTP(), "B-tab")
+	a := f.titled(f.newHTTP(), "A-tab")
+	b := f.titled(f.newHTTP(), "B-tab")
 	f.settle()
 	if f.data.Workspace.ActiveKey != b.Key {
 		t.Fatal(f.data.Workspace.ActiveKey)
@@ -147,7 +147,7 @@ func (f *fixture) requireTabInView(title string) {
 func (f *fixture) manyTabs(n int) {
 	for index := range n {
 		tab := f.newHTTP()
-		titled(tab, "tab "+strconv.Itoa(index))
+		f.titled(tab, "tab "+strconv.Itoa(index))
 	}
 	f.data.Workspace.Activate(f.data.Workspace.Tabs[1].Key)
 	f.settle()
@@ -159,7 +159,7 @@ func TestOpeningSavedRequestRevealsItsTab(t *testing.T) {
 	f := newFake(t)
 	f.manyTabs(20)
 	// The first request tab is active, far from the end of the strip.
-	if f.editor.tabScroll.MaxX <= 0 || f.editor.tabScroll.X > f.editor.tabScroll.MaxX-400 {
+	if f.editor.tabScroll.MaxX() <= 0 || f.editor.tabScroll.X() > f.editor.tabScroll.MaxX()-400 {
 		t.Fatalf("%+v", f.editor.tabScroll)
 	}
 	_, err := f.data.Workspace.OpenSavedAPI(&apicollectionservice.APICollectionRequest{
@@ -205,24 +205,24 @@ func TestWheelScrollsOverflowingWorkspaceTabs(t *testing.T) {
 	// Let the strip come to rest on the Capture tab.
 	f.tester.Advance(3 * time.Second)
 	f.settle()
-	if f.editor.tabScroll.MaxX <= 0 || f.editor.tabScroll.X != 0 {
+	if f.editor.tabScroll.MaxX() <= 0 || f.editor.tabScroll.X() != 0 {
 		t.Fatalf("tabs do not overflow, or the strip is not at its start: %+v", f.editor.tabScroll)
 	}
-	f.tester.Wheel(700, tabBarHeight/2, 0, 120)
+	f.tester.Wheel(ui.Point{X: 700, Y: tabBarHeight / 2}, 0, 120, false, 0)
 	f.settle()
 	f.tester.Advance(time.Second)
 	f.settle()
-	if f.editor.tabScroll.X != 120 {
-		t.Fatalf("tab strip x = %v, want 120", f.editor.tabScroll.X)
+	if f.editor.tabScroll.X() != 120 {
+		t.Fatalf("tab strip x = %v, want 120", f.editor.tabScroll.X())
 	}
 }
 
 func TestWheelOverFewWorkspaceTabsDoesNotScroll(t *testing.T) {
 	f := newFake(t)
 	f.newHTTP()
-	f.tester.Wheel(300, tabBarHeight/2, 0, 120)
+	f.tester.Wheel(ui.Point{X: 300, Y: tabBarHeight / 2}, 0, 120, false, 0)
 	f.settle()
-	if f.editor.tabScroll.X != 0 || f.editor.tabScroll.MaxX != 0 {
+	if f.editor.tabScroll.X() != 0 || f.editor.tabScroll.MaxX() != 0 {
 		t.Fatalf("%+v", f.editor.tabScroll)
 	}
 }
@@ -297,12 +297,12 @@ func TestNewTabButtonOpensItsMenu(t *testing.T) {
 	f := newFake(t)
 	before := len(f.tabKeys())
 	f.click(locales.WorkspaceTabBarNew())
-	if !f.editor.newMenu.Open {
+	if !f.editor.newMenu.Peek() {
 		t.Fatal("one click on New leaves its menu closed")
 	}
 	f.click(locales.WorkspaceTabBarNewHttp())
-	if f.editor.newMenu.Open || len(f.tabKeys()) != before+1 {
-		t.Fatalf("menu open %v, tabs %v", f.editor.newMenu.Open, f.tabKeys())
+	if f.editor.newMenu.Peek() || len(f.tabKeys()) != before+1 {
+		t.Fatalf("menu open %v, tabs %v", f.editor.newMenu.Peek(), f.tabKeys())
 	}
 	f.click(locales.WorkspaceTabBarNew())
 	f.click(locales.WorkspaceTabBarNewWs())
@@ -313,7 +313,7 @@ func TestNewTabButtonOpensItsMenu(t *testing.T) {
 
 func TestNewTabMenuShowsBindings(t *testing.T) {
 	f := newFake(t)
-	f.editor.newMenu.Open = true
+	f.editor.newMenu.Set(true)
 	f.settle()
 	f.tester.Advance(time.Second)
 	f.settle()
