@@ -51,6 +51,10 @@ func (c *rpcList) previewJob() string { return c.pageJob + ":preview" }
 
 func (c *rpcList) watchPreview() {
 	ui.Watch(c.previewTarget, func(target, _ rpcPreviewTarget) {
+		// Mounting a prepared pane takes over its existing decode or result.
+		if p := c.preview.Peek(); c.disposed || p != nil && p.rpcPreviewTarget == target {
+			return
+		}
 		jobs := c.deps.Runtime.Jobs
 		jobs.Cancel(c.previewJob())
 		if p := c.previews[c.side]; p != nil && p.rpcPreviewTarget == target {

@@ -115,14 +115,19 @@ func (f *fixture) openLibrary(label string) *prototest.Window {
 	return prototest.Open(f.t, f.panel.deps.Library, f.settings, func() { f.click(label) }, f.settle)
 }
 
-func selectRPC(t *testing.T, f *fixture, id uint64) {
+func rpcEntry(t *testing.T, f *fixture, id uint64) *proxyservice.TrafficEntry {
 	t.Helper()
 	snap, err := f.panel.deps.OpenGRPC(id).Load(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.data.entry = snap.Entry
 	snap.Close()
+	return snap.Entry
+}
+
+func selectRPC(t *testing.T, f *fixture, id uint64) {
+	t.Helper()
+	f.data.entry = rpcEntry(t, f, id)
 	f.data.publish()
 	f.settle()
 }
@@ -515,6 +520,156 @@ func grpcTestBody() *proxyservice.TrafficBodyView {
 	}
 }
 
+// Drive live selection and its retention deadline with the tester's clock.
+func (f *fixture) mountLiveRPC(t *testing.T, subs *int) *store.TrafficStore {
+	t.Helper()
+	f.tester.Close()
+	var traffic *store.TrafficStore
+	source := f.panel.deps.OpenGRPC
+	f.panel.deps.OpenGRPC = func(id uint64) GRPCSource {
+		src := source(id)
+		src.Subscribe = func(refresh func()) func() {
+			*subs++
+			off := traffic.WatchGRPC(id, 1, refresh)
+			return func() { *subs--; off() }
+		}
+		return src
+	}
+	f.tester = rendertest.New(t, func() {
+		traffic = store.NewTrafficStore(f.rt, grpcBodyBackend{entry: f.data.entry}, nil, ui.Current())
+		traffic.Select(f.data.entry)
+		traffic.SetShowDetailPanel(true)
+		traffic.OnDetailReset = f.panel.Release
+		f.panel.data = LiveData{Traffic: traffic}
+		f.panel.Build(apptheme.Begin(func() nui.AppConfig { return f.settings.Theme().Config }))
+	}, 760, 840)
+	t.Cleanup(traffic.Cleanup)
+	f.tester.SetLocale("zh-Hans")
+	f.settle()
+	return traffic
+}
+
+func TestRenderGRPCRowTransition(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		t.Run(fmt.Sprintf("live=%t", live), func(t *testing.T) {
+			f := rpcFixture(t, "zh-Hans", live, 760)
+			selectRPC(t, f, 2)
+			var traffic *store.TrafficStore
+			var subs int
+			if live {
+				traffic = f.mountLiveRPC(t, &subs)
+			}
+			f.click(locales.DetailResponseBody())
+			f.tester.MoveTo(ui.Point{X: 1, Y: 1})
+			rendertest.SettleTheme(f.tester)
+			old := f.panel.rpc.Peek()
+			before := f.tester.Image()
+			// Both calls carry identical messages, so even a single blank
+			// frame, spinner or missing toolbar button is visible here.
+			next := rpcEntry(t, f, 3)
+			if live {
+				traffic.DeferDetail(next)
+				f.tester.Frame()
+				if subs != 0 {
+					t.Fatal("keyboard navigation retained a live subscription")
+				}
+				traffic.Select(next)
+			} else {
+				beginRetainedSwitch(f, next)
+				f.data.pending, f.data.entry = nil, next
+				f.data.publish()
+			}
+			f.tester.Frame()
+			for step := range 5 {
+				if !bytes.Equal(before.Pix, f.tester.Image().Pix) {
+					t.Fatalf("gRPC panes flashed on frame %d: %v", step, f.tester.Texts())
+				}
+				holding := f.panel.data.RetainedDetail() != nil
+				if step == 0 {
+					rendertest.Shoot(t, f.tester, fmt.Sprintf("grpc-switch-live-%t-loading", live))
+				}
+				for _, label := range []string{locales.GrpcCopyJSON(), locales.GrpcSaveFrame()} {
+					if node, ok := f.tester.AccessNamed(label); !ok || node.Disabled != holding {
+						t.Fatalf("wrong action state while retaining=%t: %q", holding, label)
+					}
+				}
+				if !holding {
+					c := f.panel.rpc.Peek()
+					if step == 0 || c == nil || c == old || !old.disposed || c.id != next.ID || c.busy() || c.previews[0] == nil || c.previews[1] == nil {
+						t.Fatal("did not switch both decoded panes together")
+					}
+					if f.panel.data.BodyView() != nil {
+						t.Fatal("loaded the full HTTP body for a gRPC transition")
+					}
+					if live && subs != 1 {
+						t.Fatalf("expected one subscription after handoff, got %d", subs)
+					}
+					rendertest.Shoot(t, f.tester, fmt.Sprintf("grpc-switch-live-%t-ready", live))
+					return
+				}
+				f.rt.Jobs.Wait()
+				f.window.Drain()
+				f.tester.Frame()
+			}
+			t.Fatal("ready previews did not replace the retained call")
+		})
+	}
+}
+
+func TestGRPCPendingRowLifecycle(t *testing.T) {
+	for _, action := range []string{"expire", "close", "hide"} {
+		t.Run(action, func(t *testing.T) {
+			f := rpcFixture(t, "zh-Hans", false, 760)
+			selectRPC(t, f, 2)
+			var subs int
+			traffic := f.mountLiveRPC(t, &subs)
+			f.click(locales.DetailResponseBody())
+			traffic.Select(rpcEntry(t, f, 3))
+			f.tester.Frame()
+			stale := f.panel.pendingRPC.Peek()
+			if stale == nil || traffic.RetainedDetail() == nil {
+				t.Fatal("clicking a gRPC row dropped the displayed panes")
+			}
+			f.rt.Jobs.Wait() // Supersede a snapshot already queued for delivery.
+			f.tester.Advance(100 * time.Millisecond)
+			traffic.Select(rpcEntry(t, f, 5))
+			f.tester.Frame()
+			next := f.panel.pendingRPC.Peek()
+			if !stale.disposed || next == nil || next.id != 5 || subs != 1 {
+				t.Fatal("the old read or subscription survived a second click")
+			}
+			f.rt.Jobs.Wait()
+			switch action {
+			case "expire":
+				f.tester.Advance(store.DetailTransitionDelay - 100*time.Millisecond)
+				if traffic.RetainedDetail() != nil || next.disposed || subs != 1 {
+					t.Fatal("the deadline was extended or restarted the selected read")
+				}
+				assertLoadingIndicator(t, f, true)
+				f.lacks(locales.GrpcCopyJSON())
+				f.settle()
+				assertLoadingIndicator(t, f, false)
+				if c := f.panel.rpc.Peek(); c != next || c.previews[0] == nil || c.lists[1].list == nil {
+					t.Fatal("expected the prepared request and streaming response")
+				}
+			case "close", "hide":
+				if action == "hide" {
+					traffic.SetSurfaceActive(false)
+				} else {
+					traffic.SetShowDetailPanel(false)
+				}
+				if !next.disposed || subs != 0 || f.panel.pendingRPC.Peek() != nil {
+					t.Fatalf("hidden details kept a reader: disposed=%t subscriptions=%d pending=%p current=%p", next.disposed, subs, f.panel.pendingRPC.Peek(), f.panel.rpc.Peek())
+				}
+				f.window.Drain()
+			}
+			if stale.snapshot.Peek() != nil {
+				t.Fatal("the superseded snapshot was published")
+			}
+		})
+	}
+}
+
 func TestGRPCPreviewSurvivesDetailTabs(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		t.Run(fmt.Sprintf("live=%t", live), func(t *testing.T) {
@@ -523,25 +678,10 @@ func TestGRPCPreviewSurvivesDetailTabs(t *testing.T) {
 			f.data.request = nil
 			f.data.body = grpcTestBody()
 			f.data.publish()
-			traffic := store.NewTrafficStore(f.rt, grpcBodyBackend{}, nil, nil)
+			var traffic *store.TrafficStore
 			subs := 0
 			if live {
-				traffic.Select(f.data.entry)
-				traffic.SetShowDetailPanel(true)
-				traffic.OnDetailReset = f.panel.Release
-				f.panel.data = LiveData{Traffic: traffic}
-				source := f.panel.deps.OpenGRPC
-				f.panel.deps.OpenGRPC = func(id uint64) GRPCSource {
-					src := source(id)
-					src.Subscribe = func(refresh func()) func() {
-						subs++
-						off := traffic.WatchGRPC(id, 1, refresh)
-						return func() { subs--; off() }
-					}
-					return src
-				}
-				f.remount(t)
-				f.tester.SetLocale("zh-Hans")
+				traffic = f.mountLiveRPC(t, &subs)
 			}
 			f.settle()
 			c := f.panel.rpc.Peek()

@@ -302,6 +302,8 @@ func (p *Panel) bodyPane(theme nui.Theme, read func() *logic.TrafficEntry, respo
 					ui.DynamicOn(pane.Get, func(v *rpcList) {
 						if v != nil {
 							v.build(theme)
+						} else {
+							p.bodyLoading(theme)
 						}
 					})
 				})
@@ -334,9 +336,13 @@ func (p *Panel) bodyReady() bool {
 	return state.ready && !state.preparing
 }
 
+func (p *Panel) bodyLoading(theme nui.Theme) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { p.bodyWait.spinner(theme) })
+}
+
 func (p *Panel) bodyPlaceholder(theme nui.Theme) {
 	ui.Show(func() bool { state := p.payload.Get(); return state.loading || state.preparing }, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { p.bodyWait.spinner(theme) })
+		p.bodyLoading(theme)
 	}, func() { ui.Dynamic(func() { emptyState(theme, lucide.FileX(), locales.DetailBodyEmpty()) }) })
 }
 

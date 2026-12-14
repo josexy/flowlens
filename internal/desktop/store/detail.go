@@ -42,6 +42,7 @@ func (t *detailTransition) startDeadline(clock Clock) {
 	retained := t.retained
 	t.stopRetention = clock.After(DetailTransitionDelay, func() {
 		if t.retained == retained {
+			retained.Expired = true
 			t.ReleaseRetainedDetail()
 			t.detailChanges.publish()
 		}
@@ -79,6 +80,10 @@ type DetailSnapshot struct {
 	Version uint64
 	// Loading keeps an unfinished body from appearing empty after cancellation.
 	Loading bool
+	// Live gRPC panes borrow a separate reader even when Body is nil.
+	grpc bool
+	// Only deadline expiry lets the incoming reader outlive the old view.
+	Expired bool
 }
 
 func (d *DetailSnapshot) SelectedEntry() *logic.TrafficEntry      { return d.Entry }

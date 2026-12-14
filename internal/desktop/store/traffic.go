@@ -258,7 +258,7 @@ func (s *TrafficStore) syncDetail() {
 		s.resetBody()
 	}
 	if s.retained != nil {
-		if !s.inspecting() || s.retained.Body == nil {
+		if !s.inspecting() || s.retained.Body == nil && !s.retained.grpc {
 			s.ReleaseRetainedDetail()
 		} else {
 			// Keyboard navigation defers the read. Once it starts, all
@@ -344,7 +344,10 @@ func (s *TrafficStore) DeferDetail(entry *logic.TrafficEntry) {
 
 func (s *TrafficStore) retainDetail() {
 	if s.retained == nil {
-		s.retained = &DetailSnapshot{Entry: s.Selected, Body: s.BodyView, Version: s.BodyViewVersion, Loading: s.BodyViewLoading}
+		s.retained = &DetailSnapshot{
+			Entry: s.Selected, Body: s.BodyView, Version: s.BodyViewVersion,
+			Loading: s.BodyViewLoading, grpc: s.grpc != nil,
+		}
 	}
 }
 
@@ -355,7 +358,9 @@ func (s *TrafficStore) Select(entry *logic.TrafficEntry) {
 	if entry != nil && previous == entry.ID && s.Selected != entry {
 		defer s.detailChanges.publish()
 	}
-	if entry != nil && previous != entry.ID && s.inspecting() && s.BodyView != nil {
+	// Native gRPC panes read frames through their own subscription. They
+	// have a displayed payload even when no full HTTP body was requested.
+	if entry != nil && previous != entry.ID && s.inspecting() && (s.BodyView != nil || s.grpc != nil) {
 		s.retainDetail()
 	}
 	s.Selected = entry

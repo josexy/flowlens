@@ -143,6 +143,7 @@ type Panel struct {
 	responseRaw  *rawPane
 	messages     *MessageStream
 	rpc          *ui.Signal[*Conversation]
+	pendingRPC   *ui.Signal[*Conversation]
 	rpcTab       [2]*ui.Signal[string]
 	rpcPositions GRPCPositions
 	// A mounted panel keeps its bindings across payload resets.
@@ -167,9 +168,10 @@ func NewPanel(data DetailSource, deps Dependencies) *Panel {
 		requestRaw: newRawPane(), responseRaw: newRawPane(), messages: NewMessageStream(deps),
 		requestChoice: ui.NewSignal(tabOverview), responseChoice: ui.NewSignal(tabResponseHeaders),
 		retaining: ui.NewSignal(false), payload: ui.NewSignal(bodyRevision{}),
-		preparing: ui.NewSignal(preparedPanes{}),
-		rpc:       ui.NewSignal[*Conversation](nil),
-		rpcTab:    [2]*ui.Signal[string]{ui.NewSignal(rpcMessages), ui.NewSignal(rpcMessages)},
+		preparing:  ui.NewSignal(preparedPanes{}),
+		rpc:        ui.NewSignal[*Conversation](nil),
+		pendingRPC: ui.NewSignal[*Conversation](nil),
+		rpcTab:     [2]*ui.Signal[string]{ui.NewSignal(rpcMessages), ui.NewSignal(rpcMessages)},
 	}
 }
 
@@ -183,7 +185,10 @@ func (p *Panel) Release() {
 	p.responseBody.release()
 	next := NewPanel(p.data, p.deps)
 	next.OnClose = p.OnClose
-	next.rpc, next.rpcTab = p.rpc, p.rpcTab
+	next.rpc, next.pendingRPC, next.rpcTab = p.rpc, p.pendingRPC, p.rpcTab
+	if p.retained == nil || !p.retained.Expired {
+		p.cancelPendingRPC()
+	}
 	// Switching workspace tabs hides live capture without closing its detail.
 	if entry := p.data.SelectedEntry(); entry != nil && entry.ID == p.entryID {
 		next.rpcPositions = p.rpcPositions
@@ -203,7 +208,7 @@ func (p *Panel) Release() {
 		if pending := p.data.PendingEntry(); pending != nil {
 			next.pendingID, next.detailWait = pending.ID, p.detailWait
 		}
-		if next.pendingID != 0 || p.data.BodyLoading() || p.preparing.Peek() != (preparedPanes{}) {
+		if next.pendingID != 0 || p.data.BodyLoading() || p.preparing.Peek() != (preparedPanes{}) || p.pendingRPC.Peek() != nil {
 			next.bodyWait = p.bodyWait
 		}
 	}
@@ -310,19 +315,7 @@ func (p *Panel) Build(theme nui.Theme) {
 	key := ui.NewSignal(detailKey{})
 	source := p.data
 	ui.OnCleanup(p.cancelPreparation)
-	type update struct {
-		revision          uint64
-		waiting           bool
-		request, response string
-	}
-	ui.Watch(func() update {
-		u := update{revision: source.ObserveDetail(), waiting: p.preparing.Get().waiting()}
-		if u.waiting {
-			// Once retention expires the tabs are interactive again.
-			u.request, u.response = p.requestChoice.Get(), p.responseChoice.Get()
-		}
-		return u
-	}, func(_, _ update) {
+	refresh := func() {
 		p.prepareTransition()
 		data := p.displayData()
 		entry := data.SelectedEntry()
@@ -367,7 +360,7 @@ func (p *Panel) Build(theme nui.Theme) {
 			// canceled decoder or parser again for the previous record.
 			preparing = p.payload.Peek().preparing
 		}
-		if !data.BodyLoading() && !preparing && p.retained == nil && next.pending == nil {
+		if !data.BodyLoading() && !preparing && p.retained == nil && next.pending == nil && p.pendingRPC.Peek() == nil {
 			p.bodyWait = loadingDelay{}
 		}
 		p.requestChoice.Set(p.requestTab)
@@ -375,7 +368,21 @@ func (p *Panel) Build(theme nui.Theme) {
 		p.retaining.Set(p.retained != nil)
 		key.Set(next)
 		p.payload.Set(bodyRevision{data.BodyVersion(), data.BodyLoading(), data.BodyView() != nil, preparing})
-	})
+	}
+	p.watchPendingRPC(refresh)
+	type update struct {
+		revision          uint64
+		waiting           bool
+		request, response string
+	}
+	ui.Watch(func() update {
+		u := update{revision: source.ObserveDetail(), waiting: p.preparing.Get().waiting()}
+		if u.waiting {
+			// Once retention expires the tabs are interactive again.
+			u.request, u.response = p.requestChoice.Get(), p.responseChoice.Get()
+		}
+		return u
+	}, func(_, _ update) { refresh() })
 	ui.Dynamic(func() {
 		current := key.Get()
 		if current.record == nil {

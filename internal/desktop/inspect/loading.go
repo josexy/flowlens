@@ -28,7 +28,7 @@ func (p *Panel) prepareTransition() {
 	// A first read or a slow replacement may already be showing the
 	// loading pane. Keep it through the initial decode or parse as well.
 	reading := prev.loading && !prev.ready
-	if p.retained == nil && !reading && p.preparing.Peek() == (preparedPanes{}) {
+	if p.retained == nil && !reading && p.preparing.Peek() == (preparedPanes{}) && p.pendingRPC.Peek() == nil {
 		return
 	}
 	if p.retained != nil {
@@ -40,6 +40,7 @@ func (p *Panel) prepareTransition() {
 	}
 	entry := p.data.SelectedEntry()
 	if entry == nil {
+		p.cancelPendingRPC()
 		p.cancelPreparation()
 		return
 	}
@@ -49,6 +50,10 @@ func (p *Panel) prepareTransition() {
 	want := next.wantHTTPBody(entry)
 	if p.retained != nil {
 		p.data.SetBodyDemand(want)
+		if !next.prepareRPC(entry) {
+			p.cancelPreparation()
+			return
+		}
 	}
 	if want && p.data.BodyLoading() && p.data.BodyView() == nil {
 		p.cancelPreparation()
@@ -67,6 +72,11 @@ func (p *Panel) freezeContent() {
 	// Menus and dialogs are hosted outside the disabled pane. Retire their
 	// actions before a shortcut or a click could copy the previous record.
 	p.messages.closeDetail()
+	if c := p.rpc.Peek(); c != nil {
+		// Retire the reader and dialog while its disabled panes stay mounted.
+		c.opened.Set(false)
+		c.Close()
+	}
 	for _, viewer := range []*BodyViewer{p.requestBody, p.responseBody} {
 		viewer.release()
 		viewer.sse.closeDetail()

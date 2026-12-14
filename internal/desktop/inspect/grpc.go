@@ -42,7 +42,7 @@ func (p *Panel) canInspectRPC(e *logic.TrafficEntry, d int) bool {
 	return grpcwire.Codec(ct) != ""
 }
 
-// A pending history selection starts in gRPC even if the retained entry is
+// A new selection starts in gRPC even if the retained entry is
 // showing Hex. It should not trigger a full body read before the handoff.
 func (p *Panel) showingRPC(e *logic.TrafficEntry, side int) bool {
 	return p.canInspectRPC(e, side) && (p.entryID != e.ID || p.rpcTab[side].Peek() == rpcMessages)
@@ -59,12 +59,104 @@ func rpcStatus(entry *logic.TrafficEntry) string {
 	return strings.TrimSpace(code.Label() + " " + proxyservice.GRPCMessage(entry))
 }
 
+func (p *Panel) rpcSides(e *logic.TrafficEntry) [2]bool {
+	return [2]bool{
+		p.requestTab == tabRequestBody && p.showingRPC(e, 0),
+		p.responseTab == tabResponseBody && p.showingRPC(e, 1),
+	}
+}
+
+func (p *Panel) cancelPendingRPC() {
+	p.pendingRPC.Peek().Close()
+	p.pendingRPC.Set(nil)
+}
+
+func (p *Panel) watchPendingRPC(refresh func()) {
+	ui.OnCleanup(p.cancelPendingRPC)
+	ui.Watch(p.pendingRPC.Get, func(c, _ *Conversation) {
+		if c == nil {
+			return
+		}
+		c.watchLibrary()
+		for _, list := range c.lists {
+			if list != nil {
+				list.watchPreview()
+			}
+		}
+		ui.Watch(c.ready, func(ready, _ bool) {
+			if ready && p.pendingRPC.Peek() == c {
+				refresh()
+			}
+		})
+	})
+}
+
+func (p *Panel) pendingRPCFor(id uint64, sides [2]bool) *Conversation {
+	c := p.pendingRPC.Peek()
+	if c != nil && (c.id != id || sides != [2]bool{c.lists[0] != nil, c.lists[1] != nil}) {
+		p.cancelPendingRPC()
+		return nil
+	}
+	return c
+}
+
+// Read only the incoming visible directions. The normal pane mounts take
+// over these same lists once their pages and inline previews are ready.
+func (p *Panel) prepareRPC(e *logic.TrafficEntry) bool {
+	sides := p.rpcSides(e)
+	c := p.pendingRPCFor(e.ID, sides)
+	if c == nil && sides != [2]bool{} {
+		c = NewConversation(p.deps, p.deps.OpenGRPC(e.ID), &GRPCPositions{})
+		c.id = e.ID
+		for side, visible := range sides {
+			if visible {
+				c.prepareList(grpcwire.Direction(side))
+			}
+		}
+		p.pendingRPC.Set(c)
+	}
+	return c.ready()
+}
+
+func (c *Conversation) ready() bool {
+	if c == nil || c.problem.Get() != "" {
+		return true
+	}
+	for _, list := range c.lists {
+		if list == nil || list.pageErr.Get() != "" {
+			continue
+		}
+		if list.page.Get() == nil {
+			return false
+		}
+		// A page can arrive one frame before its preview watcher runs.
+		if target := list.previewTarget(); target.row.Position != 0 {
+			if preview := list.preview.Get(); preview == nil || preview.rpcPreviewTarget != target || preview.loading {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (p *Panel) syncRPC(e *logic.TrafficEntry) {
+	sides := p.rpcSides(e)
+	if next := p.pendingRPCFor(e.ID, sides); next != nil {
+		// After the deadline show the shared loading pane until the same
+		// reader finishes, without restarting the snapshot or either decode.
+		if !next.ready() {
+			return
+		}
+		p.pendingRPC.Set(nil)
+		p.rpc.Peek().Close()
+		p.rpcPositions = *next.positions
+		next.positions = &p.rpcPositions
+		p.rpc.Set(next)
+		return
+	}
 	c := p.rpc.Peek()
-	same := c != nil && c.id == e.ID
-	request := p.requestTab == tabRequestBody && p.showingRPC(e, 0)
-	response := p.responseTab == tabResponseBody && p.showingRPC(e, 1)
-	if !request && !response {
+	same := c != nil && !c.disposed && c.id == e.ID
+	if sides == [2]bool{} {
 		if same && p.canInspectRPC(e, 0) && c.previews != [2]*rpcPreview{} {
 			c.suspend()
 			return
