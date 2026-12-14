@@ -13,6 +13,7 @@ const (
 	LiveTrafficReset
 	LiveHTTPStream
 	LiveWebSocket
+	LiveGRPC
 )
 
 func (k LiveEventKind) String() string {
@@ -29,6 +30,8 @@ func (k LiveEventKind) String() string {
 		return "HTTP stream"
 	case LiveWebSocket:
 		return "WebSocket"
+	case LiveGRPC:
+		return "gRPC client"
 	default:
 		return fmt.Sprintf("live event %d", uint8(k))
 	}

@@ -106,6 +106,7 @@ type ProxyService struct {
 	trafficWsMsgs           sync.Map
 	protoCatalog            ProtoCatalog
 	grpcCapture             grpcCapture
+	grpcClients             grpcOperations
 	httpRequestStreams      sync.Map
 	webSocketSessions       sync.Map
 	requestDraftCacheOpsMu  sync.RWMutex
@@ -310,6 +311,7 @@ func (s *ProxyService) Shutdown() error {
 }
 
 func (s *ProxyService) shutdown() error {
+	s.grpcClients.shutdown()
 	defer s.grpcCapture.reset()
 	logger.G().Info("Proxy service stopping")
 	if s.baseCancel != nil {
@@ -1715,7 +1717,15 @@ func removeStaleBodyCacheSessions() {
 		logger.G().Warnf("body cache: get storage dir for stale session cleanup: %v", err)
 		return
 	}
-	cacheRoot := filepath.Join(baseDir, "cache")
+	removeStaleSessions(filepath.Join(baseDir, "cache"))
+	removeStaleSessions(filepath.Join(baseDir, "grpc-client-cache"))
+}
+
+func removeStaleSessions(cacheRoot string) {
+	info, err := os.Lstat(cacheRoot)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
 	entries, err := os.ReadDir(cacheRoot)
 	if err != nil {
 		if !os.IsNotExist(err) {
