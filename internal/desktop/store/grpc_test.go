@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 
 	"github.com/josexy/flowlens/internal/desktop/logic"
@@ -43,5 +44,54 @@ func TestGRPCBurstRefresh(t *testing.T) {
 	h.tick()
 	if count != 2 || h.store.desiredLive != 0 {
 		t.Fatal(count)
+	}
+}
+
+type delayedDiscovery struct {
+	*stubRequests
+	started, release chan struct{}
+}
+
+func (d delayedDiscovery) NewGRPCCall(string, proxyservice.GRPCDraft, func(string)) *proxyservice.GRPCCall {
+	return nil
+}
+func (d delayedDiscovery) DiscoverGRPC(ctx context.Context, cfg proxyservice.GRPCDraft) ([]byte, error) {
+	close(d.started)
+	<-d.release
+	return []byte("stale response"), nil
+}
+func TestGRPCObsoleteDiscovery(t *testing.T) {
+	h := newWorkspaceHarness(t)
+	d := delayedDiscovery{h.backend, make(chan struct{}), make(chan struct{})}
+	h.store.backend = d
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint = "https://alpha.test"
+	key := h.store.CreateGRPCTab(draft)
+	accepted := false
+	h.store.DiscoverGRPC(key, func(string, []byte, error) { accepted = true })
+	<-d.started
+	tab := h.store.FindTab(key)
+	tab.GRPC.Draft.Endpoint = "https://beta.test"
+	h.store.DraftChanged(key)
+	close(d.release)
+	h.settle()
+	if accepted || tab.GRPC.Discovering || tab.GRPC.Problem != "" {
+		t.Fatal("obsolete preview applied")
+	}
+}
+func TestGRPCObsoleteOperationEvent(t *testing.T) {
+	h := newWorkspaceHarness(t)
+	key := h.store.CreateGRPCTab(proxyservice.NewGRPCDraft())
+	tab := h.store.FindTab(key)
+	tab.GRPC.Call = proxyservice.New(nil).NewGRPCCall("current", proxyservice.NewGRPCDraft(), nil)
+	tab.GRPC.State.Sequence = 7
+	h.store.refreshGRPC(tab, "obsolete")
+	if tab.GRPC.State.Sequence != 7 || tab.GRPC.State.Terminal {
+		t.Fatal("operation identity lost")
+	}
+	h.store.CloseTab(key)
+	h.store.refreshGRPC(tab, "current")
+	if h.store.FindTab(key) != nil {
+		t.Fatal("stale callback reopened a tab")
 	}
 }

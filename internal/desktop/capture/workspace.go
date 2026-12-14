@@ -291,7 +291,7 @@ func (w *Workspace) requestTab() *logic.WorkspaceTab {
 		return nil
 	}
 	tab := w.Data.Workspace.ActiveTab()
-	if tab.HTTP == nil && tab.WebSocket == nil {
+	if tab.HTTP == nil && tab.WebSocket == nil && tab.GRPC == nil {
 		return nil
 	}
 	return tab

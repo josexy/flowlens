@@ -91,6 +91,13 @@ func (f *fakeRequests) last() sentRequest {
 
 type fakeSaved struct{}
 
+func (fakeSaved) SaveGRPCRequest(_, name string, draft *proxyservice.GRPCDraft) (*apicollectionservice.APICollectionRequest, error) {
+	return &apicollectionservice.APICollectionRequest{ID: "grpc-saved", Name: name, Type: apicollectionservice.APICollectionNodeTypeGRPC, GRPC: draft}, nil
+}
+func (fakeSaved) UpdateGRPCRequest(id string, draft *proxyservice.GRPCDraft) (*apicollectionservice.APICollectionRequest, error) {
+	return &apicollectionservice.APICollectionRequest{ID: id, Name: "Chat", Type: apicollectionservice.APICollectionNodeTypeGRPC, GRPC: draft}, nil
+}
+
 func (fakeSaved) SaveHTTPRequest(_, name string, request *apicollectionservice.SavedHTTPRequest) (*apicollectionservice.APICollectionRequest, error) {
 	return &apicollectionservice.APICollectionRequest{ID: "saved", Name: name, Type: apicollectionservice.APICollectionNodeTypeHTTP, HTTP: request, UpdatedAt: 5}, nil
 }

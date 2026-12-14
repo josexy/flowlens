@@ -482,6 +482,8 @@ func (s *CollectionStore) Duplicate(id string, done func(error)) {
 			copied, err = s.backend.SaveHTTPRequest(parent, node.Name, node.HTTP)
 		case node != nil && node.Type == apicollectionservice.APICollectionNodeTypeWebSocket && node.WebSocket != nil:
 			copied, err = s.backend.SaveWebSocketRequest(parent, node.Name, node.WebSocket)
+		case node != nil && node.Type == apicollectionservice.APICollectionNodeTypeGRPC && node.GRPC != nil:
+			copied, err = s.backend.SaveGRPCRequest(parent, node.Name, node.GRPC)
 		default:
 			return "", errors.New("unsupported request type")
 		}

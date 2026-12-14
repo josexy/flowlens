@@ -152,6 +152,8 @@ func (r *EventRouter) Dispatch(batch proxyservice.LiveBatch) {
 			event.Deliver()
 		case proxyservice.WebSocketEvent:
 			event.Deliver()
+		case proxyservice.GRPCClientEvent:
+			event.Deliver()
 		}
 	}
 	kinds := slices.Sorted(maps.Keys(batch.Dropped))
