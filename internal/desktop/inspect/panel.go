@@ -654,12 +654,13 @@ func (p *Panel) closeButton(theme nui.Theme) {
 	if p.OnClose == nil {
 		return
 	}
-	label := locales.DetailClosePanel()
-	button := nui.Button(theme, "", nui.ButtonOptions{
-		Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Square: true,
-		Leading: lucide.X(), AccessibleLabel: label,
+	button := nui.Button(theme, "", func() nui.ButtonOptions {
+		return nui.ButtonOptions{
+			Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Square: true,
+			Leading: lucide.X(), AccessibleLabel: locales.DetailClosePanel(),
+		}
 	}).Key("close-details").OnClick(p.OnClose)
-	nui.Tooltip(theme, button, label, nui.TooltipOptions{})
+	nui.Tooltip(theme, button, locales.DetailClosePanel, nui.TooltipOptions{})
 }
 
 func (p *Panel) errorPane(theme nui.Theme, entry *logic.TrafficEntry) {

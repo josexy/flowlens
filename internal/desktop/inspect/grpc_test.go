@@ -783,6 +783,26 @@ func TestGRPCIndependentMessagePositions(t *testing.T) {
 	}
 }
 
+func TestGRPCMessageReopensAfterLanguageChange(t *testing.T) {
+	f := rpcFixture(t, "zh-Hans", false, 1100)
+	// Both live capture and history show the close button beside the response tabs.
+	f.panel.OnClose = func() {}
+	selectRPC(t, f, 5)
+	f.click(locales.DetailResponseBody())
+	for _, lang := range []string{"zh-Hans", "en", "zh-Hans"} {
+		f.tester.SetLocale(lang)
+		f.settle()
+		f.has(locales.DetailClosePanel())
+		f.click("#1")
+		f.has(locales.GrpcMessage() + " #1")
+		f.has("#1  text")
+		f.tester.Key(0, ui.KeyEscape)
+		f.tester.Advance(time.Second)
+		f.settle()
+		f.lacks(locales.GrpcMessage() + " #1")
+	}
+}
+
 func TestGRPCStreamRestoresPositionAndSelection(t *testing.T) {
 	f := rpcFixture(t, "zh-Hans", false, 1100)
 	selectRPC(t, f, 8)
