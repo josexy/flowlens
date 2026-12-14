@@ -6,9 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"image"
-	"net"
 	"net/netip"
-	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -251,38 +249,5 @@ func TestWindowsMetadataDeniedRetainsPID(t *testing.T) {
 }
 
 func TestWindowsProviderFindsCurrentLoopbackProcess(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
-	defer listener.Close()
-	client, err := net.Dial("tcp", listener.Addr().String())
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	defer client.Close()
-	server, err := listener.Accept()
-	if err != nil {
-		t.Fatalf("Accept: %v", err)
-	}
-	defer server.Close()
-
-	tuple := EndpointTuple{
-		Client: normalizeAddrPort(client.LocalAddr().(*net.TCPAddr).AddrPort()),
-		Proxy:  normalizeAddrPort(client.RemoteAddr().(*net.TCPAddr).AddrPort()),
-	}
-	provider := newWindowsProvider()
-	deadline := time.Now().Add(time.Second)
-	var result Result
-	for time.Now().Before(deadline) {
-		result = provider.Lookup(context.Background(), tuple)
-		if result.Status == StatusResolved && result.PID == uint32(os.Getpid()) {
-			if result.StartToken == "" || result.ProcessName == "" || result.ExecutablePath == "" || result.DisplayName == "" {
-				t.Fatalf("loopback process metadata is incomplete: %+v", result)
-			}
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("loopback lookup = %+v, want PID %d", result, os.Getpid())
+	checkLoopbackProcess(t, newWindowsProvider(), "127.0.0.1:0")
 }

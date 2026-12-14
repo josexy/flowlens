@@ -184,11 +184,11 @@ func (w *BodyCacheWriter) SnapshotReader() (io.ReadCloser, int64, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("body_cache: open snapshot %s: %w", w.tmp, err)
 	}
-	return &limitedFileReader{Reader: io.LimitReader(fp, w.written), file: fp}, w.written, nil
+	return &limitedFileReader{SectionReader: io.NewSectionReader(fp, 0, w.written), file: fp}, w.written, nil
 }
 
 type limitedFileReader struct {
-	io.Reader
+	*io.SectionReader
 	file *os.File
 }
 

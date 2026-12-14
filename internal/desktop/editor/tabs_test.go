@@ -15,6 +15,7 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
 	apicollectionservice "github.com/josexy/flowlens/internal/services/api_collection_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
+	shortcutservice "github.com/josexy/flowlens/internal/services/shortcut_service"
 	"github.com/josexy/flowlens/locales"
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
@@ -308,6 +309,47 @@ func TestNewTabButtonOpensItsMenu(t *testing.T) {
 	f.click(locales.WorkspaceTabBarNewWs())
 	if len(f.tabKeys()) != before+2 {
 		t.Fatalf("tabs %v", f.tabKeys())
+	}
+}
+
+func TestRenderNewGRPCShortcut(t *testing.T) {
+	f := newFake(t)
+	ws := f.data.Workspace
+	before := len(ws.Tabs)
+	press := func() {
+		f.tester.Key(ui.Cmd, ui.KeyG)
+		f.settle()
+	}
+	press()
+	if len(ws.Tabs) != before || f.editor.menuShortcut(shortcuts.WorkspaceNewGRPC) != "" {
+		t.Fatal("new gRPC should start unbound")
+	}
+	binding := &settingservice.ShortcutBinding{Key: "g", Modifiers: []settingservice.ShortcutModifier{settingservice.ShortcutModifierPrimary}}
+	f.data.Settings.ShortcutsChanged(shortcutservice.ShortcutApplyResult{Config: &settingservice.ShortcutConfig{
+		Overrides: map[string]settingservice.ShortcutOverride{shortcuts.WorkspaceNewGRPC: {Binding: binding, Scope: settingservice.ShortcutScopeApplication}},
+	}})
+	f.settle()
+	press()
+	g := ws.ActiveTab().GRPC
+	if len(ws.Tabs) != before+1 || g == nil || g.Call != nil || ws.IsDirty(ws.ActiveKey) {
+		t.Fatalf("expected one blank gRPC tab, got %v", f.tabKeys())
+	}
+	f.click(locales.WorkspaceTabBarNew())
+	f.tester.Advance(time.Second)
+	f.settle()
+	after := capsAfter(t, f, locales.GrpcNew())
+	for _, key := range shortcuts.KbdKeys(binding, shortcuts.IsMacOS()) {
+		if !strings.Contains(after, strings.ToLower(nui.FormatKey(key, runtime.GOOS))) {
+			t.Fatalf("missing %q after New gRPC in %q", key, after)
+		}
+	}
+	rendertest.ShootThemes(t, f.tester, "new-grpc-shortcut", f.setDark)
+	menutest.Close(f.tester, f.settle)
+	f.data.Settings.ShortcutsChanged(shortcutservice.ShortcutApplyResult{Config: &settingservice.ShortcutConfig{}})
+	f.settle()
+	press()
+	if len(ws.Tabs) != before+1 || f.editor.menuShortcut(shortcuts.WorkspaceNewGRPC) != "" {
+		t.Fatal("reset should remove the binding and menu hint")
 	}
 }
 

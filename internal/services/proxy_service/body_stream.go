@@ -36,7 +36,7 @@ func (s *ProxyService) newCaptureStreamBodyReader(
 	isRequest bool,
 	extraOnDone ...func(),
 ) io.ReadCloser {
-	return s.newCaptureObservedStreamBodyReader(body, entry, encoding, isRequest, nil, extraOnDone...)
+	return s.newCaptureObservedStreamBodyReader(body, entry, encoding, isRequest, nil, nil, extraOnDone...)
 }
 
 func (s *ProxyService) newCaptureObservedStreamBodyReader(
@@ -44,6 +44,7 @@ func (s *ProxyService) newCaptureObservedStreamBodyReader(
 	entry *TrafficEntry,
 	encoding string,
 	isRequest bool,
+	onStored func([]byte),
 	onChunk func(offset int64, data []byte),
 	extraOnDone ...func(),
 ) io.ReadCloser {
@@ -61,6 +62,17 @@ func (s *ProxyService) newCaptureObservedStreamBodyReader(
 	}
 	release := entry.lifecycle.hold()
 	bodies := s.attachTrafficBodies(entry.ID, isRequest)
+	if onStored != nil {
+		mu, side := &bodies.lockReqBody, &bodies.requestBody
+		if !isRequest {
+			mu, side = &bodies.lockRespBody, &bodies.responseBody
+		}
+		mu.Lock()
+		if *side != nil {
+			(*side).onStored = onStored
+		}
+		mu.Unlock()
+	}
 	// Deletion sets the tombstone before it removes the entry's bodies, and
 	// this side attaches its bodies before rechecking the tombstone, so one of
 	// the two always sees the other's state.

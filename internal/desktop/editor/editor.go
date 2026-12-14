@@ -53,6 +53,7 @@ type Editor struct {
 	https     map[string]*httpPane
 	previews  inspect.PreviewCache
 	sockets   map[string]*socketPane
+	grpcs     map[string]*grpcPane
 	tabScroll *ui.ScrollState
 	newMenu   *ui.Signal[bool]
 }
@@ -77,11 +78,22 @@ func (e *Editor) releaseTab(key string) {
 		delete(e.https, key)
 	}
 	delete(e.sockets, key)
+	delete(e.grpcs, key)
 }
 
 // Build shows a request tab.
 func (e *Editor) Build(theme nui.Theme, tab *logic.WorkspaceTab) {
 	switch {
+	case tab.GRPC != nil:
+		if e.grpcs == nil {
+			e.grpcs = make(map[string]*grpcPane)
+		}
+		pane := e.grpcs[tab.Key]
+		if pane == nil {
+			pane = newGRPCPane(e, tab)
+			e.grpcs[tab.Key] = pane
+		}
+		pane.build(theme)
 	case tab.HTTP != nil:
 		pane := e.https[tab.Key]
 		if pane == nil {
@@ -176,6 +188,7 @@ func (e *Editor) declareShortcuts() {
 	})
 	e.Dispatcher.Handle(shortcuts.Handler{CommandID: shortcuts.WorkspaceNewHTTPRequest, Run: func() { workspace.CreateHTTPRequestTab(logic.DraftNew, nil) }})
 	e.Dispatcher.Handle(shortcuts.Handler{CommandID: shortcuts.WorkspaceNewWebSocket, Run: func() { workspace.CreateWebSocketClientTab(logic.DraftNew, nil) }})
+	e.Dispatcher.Handle(shortcuts.Handler{CommandID: shortcuts.WorkspaceNewGRPC, Run: func() { e.OpenGRPC(nil) }})
 	e.Dispatcher.Handle(shortcuts.Handler{
 		CommandID: shortcuts.WorkspaceCloseTab,
 		When:      func() bool { return workspace.ActiveTab().Closable },
@@ -193,7 +206,7 @@ func DisplayTitle(tab *logic.WorkspaceTab) string {
 	switch tab.Type {
 	case logic.TabTypeCapture:
 		return locales.MenuCapture()
-	case logic.TabTypeHTTPRequest, logic.TabTypeWebSocketClient:
+	case logic.TabTypeHTTPRequest, logic.TabTypeWebSocketClient, logic.TabTypeGRPC:
 		if tab.Title == "" {
 			return locales.WorkspaceTabBarUntitled()
 		}
@@ -213,6 +226,8 @@ func tabIcon(kind string) *ui.SVG {
 		return lucide.Archive()
 	case logic.TabTypeHTTPRequest:
 		return lucide.Braces()
+	case logic.TabTypeGRPC:
+		return lucide.Network()
 	default:
 		return lucide.MessagesSquare()
 	}

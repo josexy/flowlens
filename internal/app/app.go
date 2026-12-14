@@ -21,6 +21,7 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/memstats"
 	"github.com/josexy/flowlens/internal/desktop/plugins"
+	"github.com/josexy/flowlens/internal/desktop/protolibrary"
 	"github.com/josexy/flowlens/internal/desktop/pythonapi"
 	"github.com/josexy/flowlens/internal/desktop/rewrite"
 	"github.com/josexy/flowlens/internal/desktop/ruleview"
@@ -39,6 +40,7 @@ import (
 	historyservice "github.com/josexy/flowlens/internal/services/history_service"
 	loggingservice "github.com/josexy/flowlens/internal/services/logging_service"
 	memstatsservice "github.com/josexy/flowlens/internal/services/mem_stats_service"
+	protoservice "github.com/josexy/flowlens/internal/services/proto_service"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 	pythonpluginservice "github.com/josexy/flowlens/internal/services/python_plugin_service"
 	rewriteservice "github.com/josexy/flowlens/internal/services/rewrite_service"
@@ -145,6 +147,7 @@ type services struct {
 	memStats      *memstatsservice.MemStatsService
 	history       *historyservice.HistoryService
 	apiCollection *apicollectionservice.APICollectionService
+	protos        *protoservice.Service
 	logging       *loggingservice.LoggingService
 	shortcut      *shortcutservice.ShortcutService
 	lifecycle     *serviceruntime.Lifecycle
@@ -182,7 +185,12 @@ func newServices(db *sql.DB, invokeShortcut func(string), shortcutsChanged func(
 
 	rewriteSvc := rewriteservice.New(db)
 	breakpointSvc := breakpointservice.New(db)
+	protos, err := protoservice.New(context.Background(), db)
+	if err != nil {
+		return nil, fmt.Errorf("load Proto Library: %w", err)
+	}
 	proxySvc := proxyservice.New(settingSvc)
+	proxySvc.SetProtoCatalog(protos)
 	proxyservice.SetRewriteService(proxySvc, rewriteSvc)
 	proxyservice.SetBreakpointService(proxySvc, breakpointSvc)
 	pythonSvc, err := pythonpluginservice.New(db, settingSvc)
@@ -206,7 +214,8 @@ func newServices(db *sql.DB, invokeShortcut func(string), shortcutsChanged func(
 	// single connection must not make them wait for rule compilation.
 	lifecycle.Register(rewriteSvc, breakpointSvc)
 	return &services{
-		app: appSvc, setting: settingSvc, rewrite: rewriteSvc, proxy: proxySvc, python: pythonSvc,
+		protos: protos,
+		app:    appSvc, setting: settingSvc, rewrite: rewriteSvc, proxy: proxySvc, python: pythonSvc,
 		breakpoint: breakpointSvc,
 		memStats:   memStatsSvc, history: historySvc, apiCollection: apiCollectionSvc, logging: loggingSvc,
 		shortcut: shortcutSvc, lifecycle: lifecycle,
@@ -416,7 +425,32 @@ func openMainWindow(started *launched, shown func()) {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Multiple: true, Filters: []mygo.FileFilter{{Name: locales.HarImportFileFilter(), Extensions: []string{"har"}}}})
 		},
 	}, app.Dispatcher, &app.Notifier, &app.Confirm, icons)
+	library := protolibrary.New(all.protos, data.Runtime.Jobs, protolibrary.Host{
+		NoteModal: app.Dispatcher.NoteModal,
+		Pick: func(kind protolibrary.InputKind) ([]string, error) {
+			opts := mygo.OpenDialogOptions{Parent: window}
+			switch kind {
+			case protolibrary.Directory:
+				opts.Directory = true
+			case protolibrary.Files:
+				opts.Multiple = true
+				opts.Filters = []mygo.FileFilter{{Name: locales.GrpcImportFiles(), Extensions: []string{"proto"}}}
+			}
+			return mygo.Dialog.Open(opts)
+		},
+	})
+	var requestEditor *editor.Editor
+	editRPC := func(edit inspect.GRPCEdit) { requestEditor.OpenGRPC(&edit) }
 	detail := inspect.NewPanel(inspect.LiveData{Traffic: data.Traffic}, inspect.Dependencies{
+		Library: library, EditGRPC: editRPC, OpenGRPC: func(id uint64) inspect.GRPCSource {
+			generation := all.proxy.GetTrafficExportGeneration()
+			return inspect.GRPCSource{
+				Load: func(ctx context.Context) (*proxyservice.GRPCSnapshot, error) {
+					return all.proxy.InspectGRPC(ctx, id, generation)
+				},
+				Subscribe: func(refresh func()) func() { return data.Traffic.WatchGRPC(id, generation, refresh) },
+			}
+		},
 		Runtime: data.Runtime, Settings: data.Settings, Notifier: &app.Notifier, Icons: icons,
 		PickSavePath: func(filename string) (string, error) {
 			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: window, DefaultPath: filename})
@@ -427,6 +461,12 @@ func openMainWindow(started *launched, shown func()) {
 	captureWorkspace.Detail = detail.Build
 	captureWorkspace.ReleaseDetail = detail.Release
 	historyDetail := inspect.NewPanel(store.HistoryDetailData{History: data.History}, inspect.Dependencies{
+		Library: library, EditGRPC: editRPC, OpenGRPC: func(id uint64) inspect.GRPCSource {
+			key := data.History.Traffic.Key
+			return inspect.GRPCSource{Load: func(ctx context.Context) (*proxyservice.GRPCSnapshot, error) {
+				return all.history.InspectGRPC(ctx, key, id)
+			}}
+		},
 		Runtime: data.Runtime, Settings: data.Settings, Notifier: &app.Notifier, Icons: icons,
 		PickSavePath: func(filename string) (string, error) {
 			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: window, DefaultPath: filename})
@@ -437,7 +477,9 @@ func openMainWindow(started *launched, shown func()) {
 	captureWorkspace.HistoryDetail = historyDetail.Build
 	captureWorkspace.ReleaseHistoryDetail = historyDetail.Release
 	collections := collection.New(data, &app.Notifier, &app.Confirm)
-	requestEditor := editor.New(data, editor.Host{
+	collections.OpenProtoLibrary = library.Open
+	app.Overlays = append(app.Overlays, library.Build)
+	requestEditor = editor.New(data, editor.Host{
 		SaveTab:        collections.SaveTab,
 		SaveCapture:    captureWorkspace.SaveCapture,
 		CanSaveCapture: captureWorkspace.CanSaveCapture,
@@ -463,6 +505,7 @@ func openMainWindow(started *launched, shown func()) {
 			return current != nil && current.PythonPluginConfig != nil && current.PythonPluginConfig.Enabled
 		},
 		Inspect: inspect.Dependencies{
+			Library: library,
 			Runtime: data.Runtime, Settings: data.Settings, Notifier: &app.Notifier, Icons: icons,
 			PickSavePath: func(filename string) (string, error) {
 				return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: window, DefaultPath: filename})
@@ -470,6 +513,7 @@ func openMainWindow(started *launched, shown func()) {
 			SaveBody: all.proxy.SaveBodyToFile,
 		},
 	}, app.Dispatcher, &app.Notifier, &app.Confirm)
+	library.Host.OpenRequest = requestEditor.OpenGRPCMethod
 	captureWorkspace.TabBar = requestEditor.TabBar
 	captureWorkspace.RequestTab = requestEditor.Build
 	rules := rewrite.New(data, rewrite.Host{
@@ -540,7 +584,9 @@ func openMainWindow(started *launched, shown func()) {
 		}
 	})
 	disconnect := data.Events.Connect(&all.proxy.Events.Live, data.Runtime.Dispatcher.Post)
+	offGRPC := data.Events.OnDropped(proxyservice.LiveGRPC, func(uint64) { data.Workspace.RecoverGRPC() })
 	mygo.App.OnQuit(func() {
+		offGRPC()
 		disconnect()
 		data.Proxy.Cleanup()
 		data.Updater.Cleanup()
@@ -586,7 +632,14 @@ func openMainWindow(started *launched, shown func()) {
 				show()
 			})
 		},
-		prepare:        func() error { return prepareShutdown(all) },
+		prepare: func() error {
+			// Release outstanding gRPC readers before history and proxy
+			// shutdown wait for storage. The normal save guard still owns saves.
+			for _, prefix := range []string{"inspect:grpc:", "workspace:grpc:", "proto-library:"} {
+				data.Runtime.Jobs.CancelPrefix(prefix)
+			}
+			return prepareShutdown(all)
+		},
 		onPrepareError: func(err error) { logger.G().Errorf("Application shutdown preparation completed with errors: %v", err) },
 		quit: func() {
 			if lifecycle.relaunch.Load() {

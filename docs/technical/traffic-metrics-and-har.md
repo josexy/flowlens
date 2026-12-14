@@ -56,7 +56,7 @@ The **Redact HAR Exports** setting (**Settings > Storage > Export**) is off by d
 - **Headers:** Matching header values become `[REDACTED]`. `Authorization`-style values keep their scheme word, as in `Bearer [REDACTED]`. `Cookie` and `Set-Cookie` keep cookie names and `Set-Cookie` attributes and replace only cookie values, so the `cookies` arrays agree with the headers. Header names, casing, order, duplicates, and empty values are unchanged.
 - **URLs:** User info becomes `%5BREDACTED%5D`. Matching query and fragment parameters with non-empty values get the value `%5BREDACTED%5D`. This applies to `request.url`, `queryString`, the HTTP/2 and HTTP/3 `:path` header, `Location` and `redirectURL`, `Referer`, `Content-Location`, and URLs inside `_error`. The rewrite works on the raw text, so encoding, order, duplicates, and URLs that do not parse stay byte-identical apart from the replaced values. `queryString` is derived from the redacted URL.
 - **Bodies:** Structured form parameters (see [Request Bodies](#request-bodies)) with matching names get the value `[REDACTED]`; a redacted binary file part also loses `_encoding`. Request and response bodies with a JSON media type (`application/json`, `text/json`, or a `+json` suffix) are rewritten when they are valid UTF-8 JSON of at most `4 MiB`: every non-null, non-empty scalar under a matching key, including inside nested objects and arrays, becomes `"[REDACTED]"`, and all other bytes, including formatting, are kept. JSON keys do not match `code`, `key`, or `sig`. Larger, malformed, Base64, binary, and other bodies, and forms that fall back to raw text, are exported unchanged.
-- **Limits:** Matching uses names only. Secrets in URL paths, under unlisted names, or in other body formats are not detected.
+- **Limits:** Matching uses names only. Secrets in URL paths, under unlisted names, or in other body formats, including binary Protobuf messages, remain visible.
 - **Local details:** `_app.path`, `_clientAddress`, `_clientAddressFamily`, and `_clientPort` are omitted. The process name, ID, and PID, the server address, and connection IDs remain.
 - **Metrics:** `headersSize`, `bodySize`, `content.size`, `compression`, `timings`, timestamps, and states keep the values an unredacted export writes, including `-1`. `content.size` therefore describes the captured body, not the redacted text. Empty and missing bodies stay distinct, and the missing-body count is unchanged.
 - **Marker:** A redacted file's `log` carries `"comment": "Sensitive values were redacted by FlowLens."` and `"_redacted": true`, and the export notification says that sensitive values were redacted. With the setting off, the output is identical to builds without it.
@@ -93,10 +93,13 @@ The [history service](../../internal/services/history_service/history_service.go
 | `ListHistoryEntries` | Row summaries for display, filtering, sorting, categories, and action availability. Summaries are never written back to HBIN. |
 | `GetHistoryEntry` | Complete metadata, including ordered headers, trailers, TLS details, and certificates. |
 | `InspectHistoryBody` | Request and response bodies plus [WebSocket previews](#websocket-payloads) on first demand from **Raw**, **Body**, or **WebSocket**. |
+| [`InspectGRPC`](../../internal/services/history_service/grpc.go) | [Paged messages](#grpc-history-and-message-paging) for one native RPC. The caller closes the snapshot. |
 | `GetHistoryBody` | Both HTTP bodies and all WebSocket payloads. |
 | `GetHistoryDetail` | Complete metadata and original payloads. If body decoding fails, the result still includes the metadata. |
 
-Summaries keep protocols, metrics, addresses, process data, connection timings, TCP ALPN, and message presence, truncation, and order flags. Each message keeps the first case-insensitive `Content-Type` match with its original casing and value, even when empty. Bounded reads skip other headers, trailers, certificates, and unused TLS fields while still detecting invalid counts, flags, and truncated data.
+Summaries keep protocols, metrics, addresses, process data, connection timings, TCP ALPN, and message presence, truncation, and order flags. Each message keeps the first case-insensitive `Content-Type` match with its original casing and value, even when empty. Bounded reads validate counts, flags, and truncation while skipping certificates, unused TLS fields, and other headers and trailers except for the gRPC status below.
+
+For native gRPC, summaries parse a single `grpc-status` from trailers or a trailers-only response. Values over ten bytes, duplicate codes, conflicting sources, and truncated fields invalidate the result. The scan keeps the parsed code and flags without retaining the status field. The [status column](../user-guide.md#grpc) combines HTTP and RPC codes. Sorting, HTTP filters, and transport completion still use HTTP semantics.
 
 Each scan shares up to 4,096 distinct strings of at most 256 bytes and reuses identical metadata across adjacent rows. The string lookup table expires with the scan. Contiguous IDs need only a starting ID and two 32-bit offsets per row in the [cached index](memory-diagnostics.md#what-flowlens-keeps-on-purpose). Gaps require an ID lookup table. The on-disk index still stores each ID.
 
@@ -109,6 +112,17 @@ Decoded HBIN bodies pass directly into immutable views and survive decoder reuse
 - **Schedule** — The first periodic check runs after 60 seconds. After each save, the next check waits `max(60s, 5 × saveDuration)`. Shutdown, restart, and cache cleanup trigger immediate saves.
 - **Writes** — The writer encodes in-memory entries, copies spilled records directly into its write buffer, and indexes their new offsets. It streams in-progress cache files up to the bytes already received. Temporary files replace the history pair atomically.
 - **Size limit** — HBIN v3 uses 32-bit offsets. A save exceeding 4 GiB of encoded data fails and is logged. The session cache remains exportable until the session ends.
+
+### gRPC History and Message Paging
+
+HBIN stores the captured bodies, including five-byte frame prefixes and per-message compression. Each direction numbers complete messages from one. A zero-length message still has a prefix. Missing bodies, empty bodies, and incomplete frames remain distinct. The history pair contains no message timestamps, cross-direction sequence, or schema selection.
+
+| Stage | Behavior |
+| --- | --- |
+| Live capture | Each direction keeps one partial page. The session journal queues up to 4 MiB of completed pages, each with 256 offsets, lengths, compression flags, a direction, and a checksum. A window reads at most two pages. Spilling preserves the live match and page locations. A failed index can be rebuilt from captured bytes. |
+| Save | Snapshot both byte counts under the call lock, then limit each reader to its captured prefix. Partial frames remain in the body. Later appends mark the next save dirty. |
+| Reopen | `InspectGRPC` scans only the selected call with bounded buffers and cancellation. It rebuilds temporary pages and uses the current Proto Library. Closing the reader releases its pages and decoder. |
+| Preview and export | A late seek may decode preceding zstd data. Forward reads reuse the decoder. The shared frame cache holds at most 512 frames and 32 MiB. Preview limits each payload to 16 MiB both before and after gzip decompression. Frame export streams the original bytes. |
 
 ## Recording Admission
 

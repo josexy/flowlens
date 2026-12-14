@@ -181,6 +181,28 @@ func (s *APICollectionService) SaveWebSocketRequest(parentID string, name string
 	return s.saveRequestNode(parentID, name, APICollectionNodeTypeWebSocket, nil, request)
 }
 
+// gRPC drafts store only their versioned JSON. They own no managed body files.
+func (s *APICollectionService) SaveGRPCRequest(parentID, name string, draft *proxyservice.GRPCDraft) (*APICollectionRequest, error) {
+	if err := s.ensureLoaded(); err != nil {
+		return nil, err
+	}
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+	return s.repository.saveRequest(context.Background(), parentID, name, APICollectionNodeTypeGRPC, nil, nil, draft)
+}
+
+func (s *APICollectionService) UpdateGRPCRequest(id string, draft *proxyservice.GRPCDraft) (*APICollectionRequest, error) {
+	if err := s.ensureLoaded(); err != nil {
+		return nil, err
+	}
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+	if _, err := s.repository.getRequest(context.Background(), id); err != nil {
+		return nil, err
+	}
+	return s.repository.updateRequest(context.Background(), id, APICollectionNodeTypeGRPC, nil, nil, draft)
+}
+
 func (s *APICollectionService) UpdateHTTPRequest(id string, request *SavedHTTPRequest) (*APICollectionRequest, error) {
 	if err := s.ensureLoaded(); err != nil {
 		return nil, err

@@ -40,6 +40,7 @@ const (
 	WorkbenchMemStats        = "workbench.memstats"
 	WorkspaceNewHTTPRequest  = "workspace.newHttpRequest"
 	WorkspaceNewWebSocket    = "workspace.newWebSocketRequest"
+	WorkspaceNewGRPC         = "workspace.newGrpcRequest"
 	WorkspaceCloseTab        = "workspace.closeTab"
 	WorkspaceNextTab         = "workspace.nextTab"
 	WorkspacePreviousTab     = "workspace.previousTab"
@@ -65,6 +66,7 @@ var Catalog = []Command{
 	{ID: WorkbenchMemStats, Category: locales.ShortcutsCategoriesWorkbench, Label: locales.ShortcutsCommandsWorkbenchMemstats, DefaultBinding: bind("6", modifierPrimary), DefaultScope: settingservice.ShortcutScopeApplication},
 	{ID: WorkspaceNewHTTPRequest, Category: locales.ShortcutsCategoriesWorkspace, Label: locales.ShortcutsCommandsWorkspaceNewHttpRequest, DefaultBinding: bind("n", modifierPrimary), DefaultScope: settingservice.ShortcutScopeApplication},
 	{ID: WorkspaceNewWebSocket, Category: locales.ShortcutsCategoriesWorkspace, Label: locales.ShortcutsCommandsWorkspaceNewWebSocketRequest, DefaultBinding: bind("n", modifierPrimary, modifierShift), DefaultScope: settingservice.ShortcutScopeApplication},
+	{ID: WorkspaceNewGRPC, Category: locales.ShortcutsCategoriesWorkspace, Label: locales.ShortcutsCommandsWorkspaceNewGrpcRequest, DefaultScope: settingservice.ShortcutScopeApplication},
 	{ID: WorkspaceCloseTab, Category: locales.ShortcutsCategoriesWorkspace, Label: locales.ShortcutsCommandsWorkspaceCloseTab, DefaultBinding: bind("w", modifierPrimary), DefaultScope: settingservice.ShortcutScopeApplication},
 	{ID: WorkspaceNextTab, Category: locales.ShortcutsCategoriesWorkspace, Label: locales.ShortcutsCommandsWorkspaceNextTab, DefaultBinding: bind("Tab", modifierControl), DefaultScope: settingservice.ShortcutScopeApplication},
 	{ID: WorkspacePreviousTab, Category: locales.ShortcutsCategoriesWorkspace, Label: locales.ShortcutsCommandsWorkspacePreviousTab, DefaultBinding: bind("Tab", modifierControl, modifierShift), DefaultScope: settingservice.ShortcutScopeApplication},

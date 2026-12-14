@@ -36,6 +36,8 @@ type RequestBackend interface {
 
 // SavedRequestBackend stores editor tabs in the API collection.
 type SavedRequestBackend interface {
+	SaveGRPCRequest(parentID, name string, draft *proxyservice.GRPCDraft) (*apicollectionservice.APICollectionRequest, error)
+	UpdateGRPCRequest(id string, draft *proxyservice.GRPCDraft) (*apicollectionservice.APICollectionRequest, error)
 	SaveHTTPRequest(parentID, name string, request *apicollectionservice.SavedHTTPRequest) (*apicollectionservice.APICollectionRequest, error)
 	SaveWebSocketRequest(parentID, name string, request *apicollectionservice.SavedWebSocketRequest) (*apicollectionservice.APICollectionRequest, error)
 	UpdateHTTPRequest(id string, request *apicollectionservice.SavedHTTPRequest) (*apicollectionservice.APICollectionRequest, error)
@@ -134,6 +136,7 @@ func (s *WorkspaceStore) ObserveTab(key string) uint64 { return s.binding(key).a
 
 // DraftChanged publishes a committed edit or programmatic replacement.
 func (s *WorkspaceStore) DraftChanged(key string) {
+	s.CancelGRPCDiscovery(key)
 	if b := s.bindings[key]; b != nil {
 		b.draft.publish()
 	}
@@ -270,7 +273,7 @@ func (s *WorkspaceStore) CreateWebSocketClientTab(source logic.RequestDraftSourc
 }
 
 func isRequestTab(tab *logic.WorkspaceTab) bool {
-	return tab.Type == logic.TabTypeHTTPRequest || tab.Type == logic.TabTypeWebSocketClient
+	return tab.Type == logic.TabTypeHTTPRequest || tab.Type == logic.TabTypeWebSocketClient || tab.Type == logic.TabTypeGRPC
 }
 
 // FindTabByAPIID returns the tab linked to a saved request.
@@ -294,6 +297,8 @@ func (s *WorkspaceStore) OpenSavedAPI(request *apicollectionservice.APICollectio
 		key = s.CreateHTTPRequestTab(logic.DraftNew, logic.BuildHTTPEditorStateFromSaved(request.HTTP, request.Name))
 	case request.Type == apicollectionservice.APICollectionNodeTypeWebSocket && request.WebSocket != nil:
 		key = s.CreateWebSocketClientTab(logic.DraftNew, logic.BuildWebSocketClientStateFromSaved(request.WebSocket, request.Name))
+	case request.Type == apicollectionservice.APICollectionNodeTypeGRPC && request.GRPC != nil:
+		key = s.CreateGRPCTab(*request.GRPC)
 	default:
 		return "", fmt.Errorf("unsupported API request type: %s", request.Type)
 	}
@@ -414,6 +419,7 @@ func (s *WorkspaceStore) CloseTab(key string) (closedHistoryKey string) {
 		return ""
 	}
 	tab := s.Tabs[index]
+	s.releaseGRPC(tab)
 	if tab.HTTP != nil {
 		if operation := s.streams[key]; operation != nil {
 			s.endHTTPOperation(operation)
@@ -561,8 +567,12 @@ func (s *WorkspaceStore) persistTab(key, parentID, name string, update bool, don
 	// must never read a draft while the user is editing it.
 	var http *apicollectionservice.SavedHTTPRequest
 	var socket *apicollectionservice.SavedWebSocketRequest
+	var rpc *proxyservice.GRPCDraft
 	if tab.HTTP != nil {
 		http = logic.BuildSavedHTTPRequest(tab.HTTP)
+	} else if tab.GRPC != nil {
+		draft := tab.GRPC.Snapshot()
+		rpc = &draft
 	} else {
 		socket = logic.BuildSavedWebSocketRequest(tab.WebSocket)
 	}
@@ -573,6 +583,10 @@ func (s *WorkspaceStore) persistTab(key, parentID, name string, update bool, don
 	backend := s.saved
 	runtime.Run(s.rt.Jobs, "workspace:save:"+key, func(context.Context) (*apicollectionservice.APICollectionRequest, error) {
 		switch {
+		case rpc != nil && update:
+			return backend.UpdateGRPCRequest(id, rpc)
+		case rpc != nil:
+			return backend.SaveGRPCRequest(parentID, name, rpc)
 		case update && http != nil:
 			return backend.UpdateHTTPRequest(id, http)
 		case update:
@@ -613,6 +627,9 @@ func (s *WorkspaceStore) persistTab(key, parentID, name string, update bool, don
 			}
 			if target.WebSocket != nil && request.WebSocket != nil {
 				logic.ApplySavedWebSocketRequest(target.WebSocket, request.WebSocket, request.Name)
+			}
+			if target != tab && request.GRPC != nil {
+				target.GRPC = logic.NewGRPCEditor(*request.GRPC)
 			}
 			if target != tab {
 				files.MergeSaved(tab, target)
@@ -1250,6 +1267,9 @@ func (s *WorkspaceStore) DisconnectWebSocket(key string, done func(error)) {
 
 // Cleanup ends every request operation and the console flush.
 func (s *WorkspaceStore) Cleanup() {
+	for _, tab := range s.Tabs {
+		s.releaseGRPC(tab)
+	}
 	for _, operation := range s.sockets {
 		if operation.connecting != nil {
 			operation.connecting()

@@ -68,10 +68,11 @@ func (d *fakeData) ReleaseRetainedDetail() {
 	}
 	d.publish()
 }
-func (d *fakeData) SetBodyDemand(want bool) {
+func (d *fakeData) SetBodyDemand(want bool) bool {
 	if want && d.request != nil {
 		d.request()
 	}
+	return false
 }
 
 type fixture struct {

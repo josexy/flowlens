@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -16,6 +17,7 @@ func TestOpenAtCreatesCurrentSchema(t *testing.T) {
 		"python_plugins", "python_plugin_rules",
 		"breakpoint_state", "breakpoint_rules",
 		"history_aliases",
+		"proto_sets", "proto_bindings",
 	} {
 		var name string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
@@ -45,6 +47,73 @@ func TestOpenAtCreatesCurrentSchema(t *testing.T) {
 		if count != 0 {
 			t.Fatalf("removed table %q still exists", table)
 		}
+	}
+}
+
+func TestGRPCCollectionUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flowlens.db")
+	db, err := sql.Open("sqlite", databaseDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	old := strings.Replace(collectionTablesSQL, ", 'grpc'", "", 1)
+	if _, err = db.Exec(old + collectionTriggersSQL + `
+ INSERT INTO api_nodes VALUES('root',NULL,'folder','Root','root',0,1,2,'');
+ INSERT INTO api_nodes VALUES('folder','root','folder','Sub','sub',0,1,2,'');
+ INSERT INTO api_nodes VALUES('ws','folder','websocket','WS','ws',9,3,4,'');
+ INSERT INTO api_nodes VALUES('http','folder','http','Fetch','fetch',2,5,6,'POST');
+ INSERT INTO api_request_payloads VALUES('http',1,'{"bodyFile":"file.bin"}'),('ws',1,'{"url":"ws://test"}');
+ CREATE TABLE previous_api_nodes (id TEXT);
+ `); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenAt(path); err == nil {
+		t.Fatal("expected interrupted migration")
+	}
+	var count int
+	if err = db.QueryRow("SELECT count(*) FROM api_request_payloads").Scan(&count); err != nil || count != 2 {
+		t.Fatal("rollback", count, err)
+	}
+	if _, err = db.Exec("DROP TABLE previous_api_nodes"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	for range 2 {
+		current, err := OpenAt(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = current.QueryRow(`SELECT count(*) FROM api_nodes n JOIN api_request_payloads p ON n.id=p.node_id WHERE parent_id='folder' AND ((n.kind='http' AND sort_order=2 AND http_method='POST' AND p.payload_json='{"bodyFile":"file.bin"}') OR (kind='websocket' AND sort_order=9 AND updated_at=4))`).Scan(&count); err != nil || count != 2 {
+			t.Fatal(count, err)
+		}
+		if err = current.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&count); err != nil || count != 0 {
+			t.Fatal(count, err)
+		}
+		current.Close()
+	}
+	current, err := OpenAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer current.Close()
+	const insert = `INSERT INTO api_nodes VALUES('rpc','folder','grpc','Chat','chat',10,3,5,'')`
+	for _, q := range []string{strings.Replace(insert, "'folder'", "'ws'", 1), strings.Replace(insert, "'chat'", "'ws'", 1)} {
+		if _, err = current.Exec(q); err == nil {
+			t.Fatal(q)
+		}
+	}
+	if _, err = current.Exec(insert); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = current.Exec("UPDATE api_nodes SET parent_id='rpc' WHERE id='ws'"); err == nil {
+		t.Fatal("parent update trigger not restored")
+	}
+	if _, err = current.Exec("DELETE FROM api_nodes WHERE id='root'"); err != nil {
+		t.Fatal(err)
+	}
+	if err = current.QueryRow("SELECT count(*) FROM api_request_payloads").Scan(&count); err != nil || count != 0 {
+		t.Fatal(count, err)
 	}
 }
 

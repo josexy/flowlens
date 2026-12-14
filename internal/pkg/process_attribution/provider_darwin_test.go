@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"image"
-	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -126,47 +125,12 @@ func TestDarwinCurrentProcessIdentity(t *testing.T) {
 
 func TestDarwinProviderFindsCurrentLoopbackProcess(t *testing.T) {
 	for _, address := range []string{"127.0.0.1:0", "[::1]:0"} {
-		t.Run(address, func(t *testing.T) { testDarwinLoopbackProcess(t, address) })
+		t.Run(address, func(t *testing.T) {
+			provider := newDarwinProvider()
+			provider.enrich = nil // Headless tests do not pump the AppKit main queue.
+			checkLoopbackProcess(t, provider, address)
+		})
 	}
-}
-
-func testDarwinLoopbackProcess(t *testing.T, address string) {
-	t.Helper()
-	listener, err := net.Listen("tcp", address)
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
-	defer listener.Close()
-	client, err := net.Dial("tcp", listener.Addr().String())
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	defer client.Close()
-	server, err := listener.Accept()
-	if err != nil {
-		t.Fatalf("Accept: %v", err)
-	}
-	defer server.Close()
-
-	tuple := EndpointTuple{
-		Client: normalizeAddrPort(client.LocalAddr().(*net.TCPAddr).AddrPort()),
-		Proxy:  normalizeAddrPort(client.RemoteAddr().(*net.TCPAddr).AddrPort()),
-	}
-	provider := newDarwinProvider()
-	provider.enrich = nil // Headless tests do not pump the AppKit main queue.
-	deadline := time.Now().Add(time.Second)
-	var result Result
-	for time.Now().Before(deadline) {
-		result = provider.Lookup(context.Background(), tuple)
-		if result.Status == StatusResolved && result.PID == uint32(os.Getpid()) {
-			if result.StartToken == "" || result.ProcessName == "" || result.ExecutablePath == "" || result.DisplayName == "" {
-				t.Fatalf("loopback process metadata is incomplete: %+v", result)
-			}
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("loopback lookup result = %+v, want current PID %d", result, os.Getpid())
 }
 
 func TestDarwinProviderRejectsPIDReuseAfterEnrichment(t *testing.T) {

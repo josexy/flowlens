@@ -4,7 +4,9 @@ This document specifies matching, the pause queue, editing contracts, body limit
 
 ## Scope and Ownership
 
-Breakpoints apply **only to decrypted live HTTP/HTTPS proxy traffic**. Request Editor sends, resends, WebSocket upgrades and frames, `CONNECT` tunnels, raw TCP tunnels, and passthrough hosts bypass them. Breakpoints still run while capture recording is paused; those pauses have no traffic-table entry.
+Breakpoints apply only to decrypted live HTTP/HTTPS proxy traffic. Native gRPC (HTTP/2 `POST` with `application/grpc` or `application/grpc+<subtype>`) bypasses both phases before queue reservation or body reads, even with a catch-all rule. This exemption excludes gRPC-Web.
+
+Request Editor sends, resends, WebSocket upgrades and frames, `CONNECT` tunnels, raw TCP tunnels, and passthrough hosts also bypass breakpoints. Pausing recording keeps breakpoints active without creating traffic rows.
 
 | Owner | Responsibility |
 | --- | --- |

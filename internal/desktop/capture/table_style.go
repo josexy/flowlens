@@ -3,7 +3,6 @@ package capture
 import (
 	"math"
 	"slices"
-	"strconv"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
@@ -287,11 +286,21 @@ func (t *Table) buildCell(theme nui.Theme, key logic.TrafficColumnKey, id uint64
 				switch {
 				case entry.BreakpointState != "":
 					return badgeValue{locales.BreakpointsPaused(), toneWarning}
+				case proxyservice.IsGRPC(entry):
+					code, open := proxyservice.GRPCResult(entry)
+					tone, _ := statusTone(entry.StatusCode)
+					switch {
+					case entry.Error != nil || !open && code.Present && !code.Invalid && code.Value != 0:
+						tone = toneError
+					case open || !code.Present || code.Invalid:
+						tone = toneWarning
+					}
+					return badgeValue{logic.TrafficStatusLabel(entry), tone}
 				case entry.Error != nil:
 					return badgeValue{"ERR", toneError}
 				case entry.StatusCode != 0:
 					tone, _ := statusTone(entry.StatusCode)
-					return badgeValue{strconv.Itoa(entry.StatusCode), tone}
+					return badgeValue{logic.TrafficStatusLabel(entry), tone}
 				}
 				return badgeValue{}
 			}

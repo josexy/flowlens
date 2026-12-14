@@ -10,9 +10,12 @@ Switching workspace tabs or closing a history tab keeps the current sidebar sect
 
 - [Set Up Capture](#set-up-capture)
 - [Inspect Traffic](#inspect-traffic)
+  - [Inspect gRPC calls](#grpc)
 - [History and HAR](#history-and-har)
 - [Request Editor and WebSocket Client](#request-editor-and-websocket-client)
+- [gRPC Client](#grpc-client)
 - [API Collections](#api-collections)
+  - [Proto Library](#proto-library)
 - [Rewrite Rules](#rewrite-rules)
 - [Breakpoints](#breakpoints)
 - [Python Plugins](#python-plugins)
@@ -87,7 +90,7 @@ FlowLens snapshots the original system proxy settings in memory and restores the
 
 Click the globe button beside the HTTP cache control, enable caching, set an expiration of `1`–`3600` seconds, and click **Apply**. Defaults are disabled and 60 seconds; settings persist across restarts.
 
-Capture, Request Editor, resend, and WebSocket connections share up to 1,024 successful domain lookups. The duration is FlowLens's expiration period, not the DNS record TTL. An upstream proxy may resolve destinations itself.
+Capture, Request Editor, resend, WebSocket, and gRPC connections share up to 1,024 successful domain lookups. The duration is FlowLens's expiration period, not the DNS record TTL. An upstream proxy may resolve destinations itself.
 
 **Clear cache**, disabling, or changing the duration evicts entries without interrupting active connections. Stopping capture keeps the cache; quitting releases it. These controls do not affect OS/upstream caches or update checks.
 
@@ -120,7 +123,7 @@ Search text, filters, and expanded nodes are kept when you switch pages or colla
 In live capture and history, **Raw**, **Body**, and **WebSocket** load the payload on demand. With only **Overview** and **Headers** visible, FlowLens skips the body read. Leaving live capture stops panel updates. Returning refreshes the visible tabs.
 
 - **Text** — Open **Body > Raw** to search, wrap, copy, or save the original text. **Fmt** copies and saves formatted text for supported bodies under 512 KiB. [Large documents and long lines](technical/memory-diagnostics.md#application-owned-ui-resources) lose syntax highlighting.
-- **Binary** — Binary bodies omit **Raw** and **Fmt**. Images open in **Image**, multipart forms in [Multipart](#forms), and other binary data in **Hex**. Text formats such as SVG keep **Raw**.
+- **Binary** — Binary bodies omit **Raw** and **Fmt**. Images open in **Image**, multipart forms in [Multipart](#forms), native gRPC messages in [gRPC](#grpc), and other binary data in **Hex**. Text formats such as SVG keep **Raw**.
 - **Images** — Preview PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, and ICO. Raster previews fit within 2,048 × 2,048 pixels. The info bar reports the original raster dimensions, and saving preserves the original file. Animations show one frame and ICO shows one stored size up to 256 × 256 pixels. If decoding fails, use **Hex**.
 - **Hex** — Select bytes in either column, then right-click to copy or **Export** the range. Resizing the pane keeps the same bytes selected.
 - **WebSocket** — Click a message to open its full text or inspect binary bytes in **Hex**. Use **Copy body** for text or **Save body** for either type.
@@ -145,6 +148,19 @@ URL-encoded (`application/x-www-form-urlencoded`) request and response bodies op
 - Incomplete events lacking a terminating blank line are omitted, even after the stream closes.
 - Encoded binary bodies cannot be parsed as SSE; save them or inspect them in **Hex**.
 - The response toolbar copies or saves the full response, whereas the message dialog copies or saves only its selected view. The event list is reconstructed from the response body and adds no per-message timestamps.
+
+#### gRPC
+
+Select **gRPC** in Capture or History to find native HTTP/2 calls. The status column shows HTTP followed by the RPC code. For example, `200/7` means HTTP 200 with `PERMISSION_DENIED`. The suffix `…` means pending and `?` means the final code is missing or unreliable. Check **Headers** for metadata and trailers. Replies received before an error remain available.
+
+Open **Body > gRPC** on either side. Requests use the method’s input type and replies use its output type. Hover over the gRPC tab or stream summary to see the method, type, and definition.
+
+| To inspect | What to do |
+| --- | --- |
+| A non-streaming input or reply | Read, wrap, or copy the inline ProtoJSON. **Message details** lets you expand **Fields** and compare the JSON with the original frame in **Hex**. Unknown fields may be absent from JSON. |
+| A stream | Even a single message appears in a list. Click a row or press `Enter` to open it and `Esc` to return. Each direction numbers messages from 1 and remembers its own page, selection, and scroll position. Scroll back to pause following, then choose **Jump to latest** to resume. |
+| An unresolved message | Choose **Configure Proto definitions** to import a definition or resolve a conflict in the [Proto Library](#proto-library). Saving a unique match updates both panes and open details in place. **View frame in Hex** works without a definition. |
+| Original bytes | **Save original frame** includes the five-byte prefix and works even for oversized or unsupported messages. For the entire request or response, use **Body > Hex** in that pane. |
 
 ### Timing and Sizes
 
@@ -177,6 +193,12 @@ The live **Capture** sidebar item also offers **Rename**. Its name carries into 
 Right-click the **Capture** workspace tab and choose **Save** at the top of its menu to save the current session to History and immediately begin a new capture session. After **Save** or **Save and Restart** succeeds, the History list refreshes automatically while live capture stays selected. Save is unavailable when the session is empty or a capture restart is in progress.
 
 You can open one saved history at a time. If another history fails to load, the current one stays open. Closing the tab releases its rows and returns you to live capture. If a [body](#bodies) fails to load, you can still inspect the headers. Close and reopen details to retry.
+
+### Moving gRPC histories
+
+Copy the matching `.hbin` and `.hidx` files together. Opening a call rebuilds each message list from its saved body and uses the [local definitions](#proto-library) for decoding. Large streams can take time to open. Only the order within each direction is available. The files contain no message timestamps or order across directions.
+
+**Review binary messages before sharing a HAR file.** HAR redaction leaves Protobuf payloads intact.
 
 ### Importing HAR Files
 
@@ -221,19 +243,61 @@ Open a new **HTTP Request Editor** or **WebSocket Client** tab using the **+** b
 - **WebSocket Client:** Lists sent and received frames; click the direction button to cycle between all, sent, and received messages. **Clear Messages** empties the list without closing the connection.
 - **Python scripting:** The HTTP Request Editor supports global plugins and per-request scripts; see [Python Plugins](#python-plugins).
 
+## gRPC Client
+
+1. Choose **+ > New gRPC** or **Open request** on a [Proto Library](#proto-library) method. To reuse one captured input and its eligible metadata, open that message and choose **Edit as gRPC request**. Check any warning about unknown fields before converting to JSON.
+2. Enter the endpoint, such as `https://api.example.com:443` or `http://localhost:50051` for cleartext HTTP/2. Select a definition and method, or use [server reflection](#proto-library).
+3. Enter ProtoJSON in **Request message** or choose **Insert template**. **Metadata** accepts repeated keys. Use Base64 for `-bin` values and printable ASCII for other values. Unknown JSON fields and invalid metadata block sending.
+
+| Method | How to send |
+| --- | --- |
+| Unary or server streaming | **Invoke** sends one input. A server stream can return multiple replies. |
+| Client streaming or bidirectional | **Start stream** opens the call without sending a message. Choose **Send** for each input, then **End sending** to finish uploading and continue receiving replies. |
+
+You can edit the draft while a call runs. Changes to the endpoint, definition, method, metadata and settings apply to the next call. If you change the endpoint, definition or method, **Active call** shows the original destination. On an open stream, **Send** submits the current message to that destination using the original input type.
+
+**Cancel** stops both directions. **Sent** counts locally accepted inputs and **Responses** counts replies. Check the final status, **Initial metadata**, and **Trailing metadata** even if replies arrived. Starting another call keeps your draft and resets both lists. On a repeat unary call the previous result may remain visible briefly with its actions disabled.
+
+**Discover services** uses the current draft. Choose **Cancel discovery** to stop discovery without interrupting the call. Editing the draft or leaving the tab also stops discovery.
+
+Use **Settings** in the gRPC tab to configure gzip, TLS verification, routing, timeout, and per-message limits. Send and receive limits each default to 16 MiB and accept 1–64 MiB. The default timeout is 30,000 ms. Set it to `0` for a call without a deadline. Discovery still times out after 30 seconds in that case.
+
+To record the exchange, select **MITM Proxy** with the HTTP or SOCKS5 listener running. This also routes loopback targets through FlowLens. Trust the proxy CA for verified TLS. Skipping verification weakens server authentication. A required proxy failure stops the call. Direct calls stay in the client. Use [Capture](#grpc) for original framing and header order. The client has no HTTP fingerprint controls, Python hooks, or breakpoints.
+
 ## API Collections
 
 Use a request tab’s menu to save it into an API Collection folder. The dialog reveals the last chosen folder. Click a folder to choose it, or use its arrow to browse subfolders without changing the destination. Check the path below the tree before saving.
 
-Saving a linked tab updates its existing entry. Saved requests preserve transport settings, ordered headers, body, and Python script source. Script enable switches default to off when reopened.
+Saving a linked tab updates its existing entry. Saved HTTP requests preserve transport settings, ordered headers, body, and Python script source. Script enable switches default to off when reopened.
 
-- **Request types:** HTTP entries show a braces (`{}`) icon and their method (such as `GET` or `POST`). WebSocket entries show a chat icon and `WS`.
+A saved gRPC draft includes the endpoint, options, definition reference, method, input, and all metadata rows. **Remove secrets before sharing the database.** Disabled rows, authorization values, and proxy credentials are stored too. Opening a draft restores no replies and starts no network activity. If a definition or method is missing, choose a replacement and save again. Back up your profile before downgrading because older builds cannot open gRPC entries.
+
+- **Request types:** HTTP entries show a braces (`{}`) icon and their method (such as `GET` or `POST`). WebSocket entries show a chat icon and `WS`. gRPC entries show a network icon and `gRPC`.
 - **Organize:** **New Folder** (toolbar) and **New Child Folder** (folder menu) open a name dialog (`Enter` or **Create** saves). Drag a request or folder directly from its row onto a folder to move it. Exit multi-select mode before dragging. Hold over a collapsed folder to expand it or drag near the edges to scroll. Move nested folders to the top level with **Move to Root** via the menu or root drop zone (requests must live inside a folder). Press `Esc` to cancel a drag.
 - **Keyboard navigation:** Press `Tab` to enter the tree, `Up`/`Down` to move focus, `Left`/`Right` to collapse/expand folders, and `Enter`/`Space` to select a folder or open a request. Clicking a folder toggles it, while its chevron only expands/collapses. In multi-select mode, click or `Space` toggles a row and `Shift` selects a range (selecting a folder does not select its children). Right-click or press `Menu` / `Shift+F10` for row actions.
 
+### Proto Library
+
+Open the book icon in **API Collections** or a gRPC body. Search by definition, file, endpoint, scope, message, or method. Each set stores one definition locally. You can decode messages even when the original files or server are unavailable.
+
+| Source | Import or refresh |
+| --- | --- |
+| Local files | Choose **Proto files** for individual `.proto` files or **Directory** for a source tree. Select entry files and add **Include roots** so imports resolve. Standard Protobuf types are available offline. Choose **Preview**, review the files and methods, then **Confirm import**. Use **Sources > Refresh** to reread files. |
+| Server reflection | In the [gRPC client](#grpc-client), choose **Discover services**. This contacts the endpoint with the current TLS, proxy, and metadata settings. Confirm the preview to save the definition and endpoint binding without credentials. To refresh, select the set and repeat discovery at its original endpoint. Inspection never initiates discovery. |
+
+Under **Bindings**, enter the endpoint, including the scheme. For `https://api.example.com:443`, FlowLens checks the following scopes in order.
+
+1. A full method path such as `/user.v1.Users/Get`.
+2. A service such as `user.v1.Users`.
+3. An empty scope for the entire endpoint.
+
+The first matching scope wins. If it selects multiple sets or lacks the method, fix the binding. Only when no binding applies can a unique, enabled, unbound set with **Match when unbound** supply the method. Method names are case-sensitive. Reopening a live call prefers a usable capture-time match. Saved calls always use the current library.
+
+**Replace definition** updates linked drafts and can change how recorded bytes are decoded. A running call keeps its original types. A failed refresh leaves the previous definition intact. Removing a set deletes its bindings and keeps the source files, recordings, and draft contents.
+
 ## Rewrite Rules
 
-**Rewrite Rules** in the sidebar redirect URLs and modify headers, query parameters, and UTF-8 bodies on **live HTTP/HTTPS proxy traffic only**. The Request Editor, resend, imported history, WebSocket, `CONNECT` tunnels, and raw TCP bypass rewrite rules.
+**Rewrite Rules** in the sidebar redirect URLs and modify headers, query parameters, and UTF-8 bodies on **live HTTP/HTTPS proxy traffic only**. Native gRPC routed through the proxy can match HTTP rewrite rules. Body actions operate on HTTP content and cannot edit individual Protobuf fields. The Request Editor, resend, imported history, WebSocket, `CONNECT` tunnels, and raw TCP bypass rewrite rules.
 
 From the capture toolbar, click **Rewrite Rules** to toggle the master switch (hover for the current state and enabled count), or right-click it (`Menu` / `Shift+F10` when focused) to check or uncheck saved rules without leaving your current tab. Each toggle saves immediately while keeping the menu open, works even when the master switch is off, omits unsaved drafts, and leaves unavailable rules disabled. Choose **Open** at the bottom of the menu to edit or reorder rules.
 
@@ -258,7 +322,7 @@ Capture, history, and exports record rewritten traffic. See [HTTP Rewrite Rules]
 
 ## Breakpoints
 
-Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS proxy traffic**, inspect or edit it, and then forward or abort it. Request Editor sends, resends, WebSocket traffic, `CONNECT` and raw TCP tunnels, and passthrough hosts are never paused.
+Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS proxy traffic**, inspect or edit it, and then forward or abort it. Native HTTP/2 gRPC calls bypass both phases, even with a catch-all rule. Request Editor sends, resends, WebSocket traffic, `CONNECT` and raw TCP tunnels, and passthrough hosts also bypass breakpoints.
 
 From the capture toolbar, click **Breakpoints** to toggle breakpoints on or off; turning them off while requests are paused also releases every waiting exchange unchanged. Right-click the button (`Menu` / `Shift+F10` when focused) to toggle breakpoints or saved rules—even while the master switch is off—or choose **Open** to switch to the **Breakpoints** sidebar.
 
@@ -323,7 +387,7 @@ Open **Settings > Shortcuts** to search commands, record or clear bindings, and 
 | Send active request | `Primary+Enter` |
 | Focus capture or history filter | `Primary+F` |
 
-**Toggle Proxy**, **Toggle Recording**, **Toggle System Proxy**, **Clear Traffic**, and **Show Main Window** have no default binding.
+**New gRPC Request**, **Toggle Proxy**, **Toggle Recording**, **Toggle System Proxy**, **Clear Traffic**, and **Show Main Window** have no default binding.
 
 - **Scope:** Application shortcuts trigger only while a FlowLens window is focused and the command applies to the active page, tab, or dialog. Text inputs and code editors retain normal keystrokes unless a command explicitly applies.
 - **Single-step bindings:** Each command takes one binding; multi-key chords and alternate bindings are not supported.
@@ -363,8 +427,9 @@ Logs can contain hostnames, paths, API Collection names, and local file paths—
 
 FlowLens stores all data in the operating system's user configuration directory:
 
-- `flowlens.db`: Settings, rewrite and breakpoint rules, API Collection metadata, and plugin registry.
+- `flowlens.db`: Settings, rewrite and breakpoint rules, API Collection drafts, Proto Library definitions and bindings, and the plugin registry.
 - History file pairs (`.hidx` index and `.hbin` data) and `api_collections/files`: Saved histories and managed request-body files.
+- `grpc-client-cache/` holds temporary gRPC client message pages and payloads that exceed the in-memory threshold.
 - `logs/` and `cache/` (including `cache/process-icons`): Application logs, session body caches, and process icons.
 
 On Unix-like systems, FlowLens creates directories with mode `0700` and database, history, log, and body-cache files with mode `0600`. Windows relies on the user's configuration directory permissions.

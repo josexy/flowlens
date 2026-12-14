@@ -7,7 +7,6 @@ import (
 	stdgzip "compress/gzip"
 	stdzlib "compress/zlib"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -23,82 +22,38 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-func TestEmptyGzipZlibStream(t *testing.T) {
-	t.Logf("empty gzip stream:\n%s\n", hex.Dump(emptyGzipStream))
-	t.Logf("empty zlib stream:\n%s\n", hex.Dump(emptyZlibStream))
-	if looksLikeZlibStream(bufio.NewReader(newEmptyZlibReader())) {
-		t.Log("empty zlib stream looks like a zlib stream")
-	} else {
-		t.Fatal("empty zlib stream does not look like a zlib stream")
-	}
+var pooledReaders = []struct {
+	name   string
+	encode func([]byte) ([]byte, error)
+	open   func(io.Reader) (io.ReadCloser, error)
+}{
+	{"gzip", encodeGzip, NewPooledGzipReadCloser},
+	{"brotli", encodeBrotli, NewPooledBrotliReadCloser},
+	{"snappy", encodeSnappy, func(r io.Reader) (io.ReadCloser, error) { return NewPooledSnappyReadCloser(r), nil }},
+	{"deflate-raw", encodeFlate, NewPooledDeflateReadCloser},
+	{"deflate-zlib", encodeZlib, NewPooledDeflateReadCloser},
+	{"zstd", encodeZstdWithPool, NewPooledZstdReadCloser},
 }
 
 func TestPooledReadersDecodePayloads(t *testing.T) {
 	t.Parallel()
-
-	payload := []byte(strings.Repeat("flowlens-compresspool-", 64))
-
-	testCases := []struct {
-		name   string
-		encode func([]byte) ([]byte, error)
-		open   func(io.Reader) (io.ReadCloser, error)
-	}{
-		{
-			name:   "gzip",
-			encode: encodeGzip,
-			open:   NewPooledGzipReadCloser,
-		},
-		{
-			name:   "brotli",
-			encode: encodeBrotli,
-			open:   NewPooledBrotliReadCloser,
-		},
-		{
-			name:   "snappy",
-			encode: encodeSnappy,
-			open: func(r io.Reader) (io.ReadCloser, error) {
-				return NewPooledSnappyReadCloser(r), nil
-			},
-		},
-		{
-			name:   "deflate-raw",
-			encode: encodeFlate,
-			open:   NewPooledDeflateReadCloser,
-		},
-		{
-			name:   "deflate-zlib",
-			encode: encodeZlib,
-			open:   NewPooledDeflateReadCloser,
-		},
-		{
-			name:   "zstd",
-			encode: encodeZstdWithPool,
-			open:   NewPooledZstdReadCloser,
-		},
-	}
-
-	for _, tc := range testCases {
+	for _, tc := range pooledReaders {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-
-			encoded, err := tc.encode(payload)
-			if err != nil {
-				t.Fatalf("encode payload: %v", err)
+			payloads := [][]byte{
+				bytes.Repeat([]byte("flowlens-compresspool-"), 64),
+				[]byte("first-payload-" + tc.name),
+				[]byte("second-payload-" + tc.name),
 			}
-
-			reader, err := tc.open(bytes.NewReader(encoded))
-			if err != nil {
-				t.Fatalf("open pooled reader: %v", err)
+			// Encode up front so the next read can reuse the just-released decoder.
+			encoded := make([][]byte, len(payloads))
+			for i, payload := range payloads {
+				encoded[i] = mustEncodeForTest(t, tc.encode, payload)
 			}
-			defer reader.Close()
-
-			got, err := io.ReadAll(reader)
-			if err != nil {
-				t.Fatalf("read decoded payload: %v", err)
-			}
-
-			if !bytes.Equal(got, payload) {
-				t.Fatalf("decoded payload mismatch: got %d bytes, want %d bytes", len(got), len(payload))
+			for round, payload := range payloads {
+				if got := readDecodedPayload(t, tc.open, encoded[round]); !bytes.Equal(got, payload) {
+					t.Fatalf("round %d: decoded %q, want %q", round, got, payload)
+				}
 			}
 		})
 	}
@@ -154,17 +109,14 @@ func TestPooledReadCloserWriteToUsesUnderlyingWriterTo(t *testing.T) {
 func TestLooksLikeZlibStream(t *testing.T) {
 	t.Parallel()
 
-	valid, err := encodeZlib([]byte("proxy"))
-	if err != nil {
-		t.Fatalf("encode zlib payload: %v", err)
-	}
-
 	testCases := []struct {
 		name string
 		data []byte
 		want bool
 	}{
-		{name: "valid-zlib-header", data: valid, want: true},
+		{name: "valid-zlib-header", data: mustEncodeForTest(t, encodeZlib, []byte("proxy")), want: true},
+		{name: "empty-zlib", data: emptyZlibStream, want: true},
+		{name: "empty-gzip", data: emptyGzipStream, want: false},
 		{name: "raw-deflate-header", data: mustEncodeForTest(t, encodeFlate, []byte("proxy")), want: false},
 		{name: "short-input", data: []byte{0x78}, want: false},
 		{name: "invalid-method", data: []byte{0x70, 0x9c}, want: false},
@@ -178,65 +130,6 @@ func TestLooksLikeZlibStream(t *testing.T) {
 			got := looksLikeZlibStream(bufio.NewReader(bytes.NewReader(tc.data)))
 			if got != tc.want {
 				t.Fatalf("looksLikeZlibStream() = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestPooledReadersDoNotLeakPreviousState(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name  string
-		open  func(io.Reader) (io.ReadCloser, error)
-		first func([]byte) ([]byte, error)
-	}{
-		{
-			name:  "gzip",
-			open:  NewPooledGzipReadCloser,
-			first: encodeGzip,
-		},
-		{
-			name:  "brotli",
-			open:  NewPooledBrotliReadCloser,
-			first: encodeBrotli,
-		},
-		{
-			name: "snappy",
-			open: func(r io.Reader) (io.ReadCloser, error) {
-				return NewPooledSnappyReadCloser(r), nil
-			},
-			first: encodeSnappy,
-		},
-		{
-			name:  "deflate-raw",
-			open:  NewPooledDeflateReadCloser,
-			first: encodeFlate,
-		},
-		{
-			name:  "deflate-zlib",
-			open:  NewPooledDeflateReadCloser,
-			first: encodeZlib,
-		},
-		{
-			name:  "zstd",
-			open:  NewPooledZstdReadCloser,
-			first: encodeZstdWithPool,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			firstPayload := []byte("first-payload-" + tc.name)
-			secondPayload := []byte("second-payload-" + tc.name)
-
-			readDecodedPayload(t, tc.open, mustEncodeForTest(t, tc.first, firstPayload))
-			got := readDecodedPayload(t, tc.open, mustEncodeForTest(t, tc.first, secondPayload))
-
-			if !bytes.Equal(got, secondPayload) {
-				t.Fatalf("decoded payload mismatch after reuse: got %q, want %q", string(got), string(secondPayload))
 			}
 		})
 	}
@@ -505,27 +398,8 @@ func TestZstdEncoderRetainsBoundedMemoryAfterLargeBody(t *testing.T) {
 func BenchmarkPooledReaders(b *testing.B) {
 	payload := bytes.Repeat([]byte("flowlens-compresspool-benchmark-"), 128)
 
-	benchmarks := []struct {
-		name   string
-		encode func([]byte) ([]byte, error)
-		open   func(io.Reader) (io.ReadCloser, error)
-	}{
-		{name: "gzip", encode: encodeGzip, open: NewPooledGzipReadCloser},
-		{name: "brotli", encode: encodeBrotli, open: NewPooledBrotliReadCloser},
-		{
-			name:   "snappy",
-			encode: encodeSnappy,
-			open: func(r io.Reader) (io.ReadCloser, error) {
-				return NewPooledSnappyReadCloser(r), nil
-			},
-		},
-		{name: "deflate-raw", encode: encodeFlate, open: NewPooledDeflateReadCloser},
-		{name: "deflate-zlib", encode: encodeZlib, open: NewPooledDeflateReadCloser},
-		{name: "zstd", encode: encodeZstdWithPool, open: NewPooledZstdReadCloser},
-	}
-
-	for _, bm := range benchmarks {
-		encoded := mustEncodeForBenchmark(b, bm.encode, payload)
+	for _, bm := range pooledReaders {
+		encoded := mustEncodeForTest(b, bm.encode, payload)
 
 		b.Run(bm.name, func(b *testing.B) {
 			b.ReportAllocs()
@@ -685,22 +559,12 @@ func readDecodedPayload(t *testing.T, open func(io.Reader) (io.ReadCloser, error
 	return got
 }
 
-func mustEncodeForTest(t *testing.T, encode func([]byte) ([]byte, error), payload []byte) []byte {
+func mustEncodeForTest(t testing.TB, encode func([]byte) ([]byte, error), payload []byte) []byte {
 	t.Helper()
 
 	encoded, err := encode(payload)
 	if err != nil {
 		t.Fatalf("encode payload: %v", err)
-	}
-	return encoded
-}
-
-func mustEncodeForBenchmark(b *testing.B, encode func([]byte) ([]byte, error), payload []byte) []byte {
-	b.Helper()
-
-	encoded, err := encode(payload)
-	if err != nil {
-		b.Fatalf("encode payload: %v", err)
 	}
 	return encoded
 }

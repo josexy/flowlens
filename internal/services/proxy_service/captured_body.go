@@ -27,6 +27,8 @@ import (
 // the buffer. Reader therefore shares them read-only with every reader, which
 // must not modify them.
 type capturedBody struct {
+	// onStored advances the observation watermark before releasing this side's lock.
+	onStored  func([]byte)
 	flowID    uint64
 	kind      string
 	threshold int64
@@ -63,6 +65,9 @@ func newCapturedBody(flowID uint64, kind string, threshold int64, cache *bodycac
 func (b *capturedBody) Write(p []byte) {
 	if b == nil || b.closed || len(p) == 0 {
 		return
+	}
+	if b.onStored != nil {
+		defer b.onStored(p)
 	}
 	b.observeUTF8(p)
 

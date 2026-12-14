@@ -4,7 +4,9 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"net"
 	"net/netip"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -644,4 +646,41 @@ func TestLookupOnFinalRunsAtOnceForAFinalLookup(t *testing.T) {
 	if ran != 2 {
 		t.Fatalf("final waiters ran %d times, want 2", ran)
 	}
+}
+
+func checkLoopbackProcess(t *testing.T, provider Provider, address string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer listener.Close()
+	client, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer client.Close()
+	server, err := listener.Accept()
+	if err != nil {
+		t.Fatalf("Accept: %v", err)
+	}
+	defer server.Close()
+
+	tuple := EndpointTuple{
+		Client: normalizeAddrPort(client.LocalAddr().(*net.TCPAddr).AddrPort()),
+		Proxy:  normalizeAddrPort(client.RemoteAddr().(*net.TCPAddr).AddrPort()),
+	}
+	deadline := time.Now().Add(time.Second)
+	var result Result
+	for time.Now().Before(deadline) {
+		result = provider.Lookup(t.Context(), tuple)
+		if result.Status == StatusResolved && result.PID == uint32(os.Getpid()) {
+			if result.StartToken == "" || result.ProcessName == "" || result.ExecutablePath == "" || result.DisplayName == "" {
+				t.Fatalf("loopback process metadata is incomplete: %+v", result)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("loopback lookup result = %+v, want current PID %d", result, os.Getpid())
 }

@@ -102,6 +102,7 @@ These limits apply to pending updates. A visible SSE stream still grows with inc
 - **Text** — Compatible panes reuse the mounted editor. Changing records replaces its buffer and selection, even for identical text. Hidden panes release obsolete data. **Fmt** requires a body under 512 KiB. Read-only syntax highlighting stops at 524,288 UTF-16 code units overall or 131,072 on one line.
 - **Hex** — The first paint uses the measured pane size. Only visible rows and limited overscan add storage to the source bytes. Export slices the original string after the user chooses a destination.
 - **Images** — One decoder runs at a time. Raster previews fit within 2,048 × 2,048 pixels, though some codecs allocate full-size scratch buffers. Leaving a preview cancels unfinished work. Only HTTP workspace tab switches can retain completed previews. Cached SVG sources are limited to 256 KiB each.
+- **gRPC** — [Message paging](traffic-metrics-and-har.md#grpc-history-and-message-paging) keeps request and response offsets separate. Closing a saved call releases its temporary pages and decoder.
 - **WebSocket** — [Deferred messages](traffic-metrics-and-har.md#websocket-payloads) keep a text preview or binary size until the user opens them. Reading one message from HBIN may require decompressing the preceding data again.
 
 ### Live and Snapshot Policies

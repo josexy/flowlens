@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	"github.com/josexy/flowlens/internal/pkg/compresspool"
+	"github.com/josexy/flowlens/internal/pkg/grpcwire"
 )
 
 const (
@@ -433,10 +434,13 @@ func hbinReadEntryHeader(r io.Reader, formatVersion uint16, summary bool) (*Traf
 	if te.Metadata, err = hbinReadEntryMetadata(r, summary, te.Type == "tcp"); err != nil {
 		return nil, err
 	}
-	if te.Request, err = hbinReadOptHTTPMessage(r, summary); err != nil {
+	if te.Request, err = hbinReadOptHTTPMessage(r, summary, nil); err != nil {
 		return nil, err
 	}
-	if te.Response, err = hbinReadOptHTTPMessage(r, summary); err != nil {
+	if summary && IsGRPC(te) {
+		te.rpcSummary = new(grpcwire.Code)
+	}
+	if te.Response, err = hbinReadOptHTTPMessage(r, summary, te.rpcSummary); err != nil {
 		return nil, err
 	}
 	if te.Error, err = hbinReadOptTrafficError(r); err != nil {
@@ -924,7 +928,7 @@ func hbinWriteOptHTTPMessage(w io.Writer, msg *HTTPMessage) error {
 	return hbinWriteOptHTTPMessageMetrics(w, msg.Metrics)
 }
 
-func hbinReadOptHTTPMessage(r io.Reader, summary bool) (*HTTPMessage, error) {
+func hbinReadOptHTTPMessage(r io.Reader, summary bool, status *grpcwire.Code) (*HTTPMessage, error) {
 	var present uint8
 	if err := binary.Read(r, binary.BigEndian, &present); err != nil {
 		return nil, err
@@ -940,11 +944,15 @@ func hbinReadOptHTTPMessage(r io.Reader, summary bool) (*HTTPMessage, error) {
 	if summary {
 		headerMode, trailerMode = hbinHeadersContentType, hbinHeadersNone
 	}
-	headerFields, headersTruncated, headerOrderUnavailable, err := hbinReadHeaderFields(r, headerMode)
+	var initial, trailers *hbinRPCFields
+	if status != nil {
+		initial, trailers = new(hbinRPCFields), new(hbinRPCFields)
+	}
+	headerFields, headersTruncated, headerOrderUnavailable, err := hbinReadHeaderFields(r, headerMode, initial)
 	if err != nil {
 		return nil, err
 	}
-	trailerFields, trailersTruncated, trailerOrderUnavailable, err := hbinReadHeaderFields(r, trailerMode)
+	trailerFields, trailersTruncated, trailerOrderUnavailable, err := hbinReadHeaderFields(r, trailerMode, trailers)
 	if err != nil {
 		return nil, err
 	}
@@ -952,7 +960,7 @@ func hbinReadOptHTTPMessage(r io.Reader, summary bool) (*HTTPMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &HTTPMessage{
+	msg := &HTTPMessage{
 		Proto:                   proto,
 		HeaderFields:            headerFields,
 		HeadersTruncated:        headersTruncated,
@@ -961,7 +969,11 @@ func hbinReadOptHTTPMessage(r io.Reader, summary bool) (*HTTPMessage, error) {
 		TrailersTruncated:       trailersTruncated,
 		TrailerOrderUnavailable: trailerOrderUnavailable,
 		Metrics:                 metrics,
-	}, nil
+	}
+	if status != nil {
+		*status = finalRPCCode(msg, initial.code, trailers.code, trailers.nonempty)
+	}
+	return msg, nil
 }
 
 func hbinWriteOptHTTPMessageMetrics(w io.Writer, metrics *HTTPMessageMetrics) error {
@@ -1062,7 +1074,12 @@ const (
 	hbinHeadersNone
 )
 
-func hbinReadHeaderFields(r io.Reader, mode hbinHeaderReadMode) ([]HTTPHeaderField, bool, bool, error) {
+type hbinRPCFields struct {
+	code     grpcwire.Code
+	nonempty bool
+}
+
+func hbinReadHeaderFields(r io.Reader, mode hbinHeaderReadMode, rpc *hbinRPCFields) ([]HTTPHeaderField, bool, bool, error) {
 	var present uint8
 	if err := binary.Read(r, binary.BigEndian, &present); err != nil {
 		return nil, false, false, err
@@ -1082,19 +1099,30 @@ func hbinReadHeaderFields(r io.Reader, mode hbinHeaderReadMode) ([]HTTPHeaderFie
 		if mode == hbinHeadersAll {
 			fields = make([]HTTPHeaderField, int(count))
 		}
+		if rpc != nil {
+			rpc.nonempty = count != 0
+		}
 		for index := uint32(0); index < count; index++ {
 			var name string
 			var err error
 			switch {
 			case mode == hbinHeadersAll:
 				name, err = hbinReadString(r)
-			case mode == hbinHeadersContentType && len(fields) == 0:
-				name, err = hbinReadContentTypeName(r)
+			case rpc != nil || mode == hbinHeadersContentType && len(fields) == 0:
+				name, err = hbinReadSummaryName(r, mode == hbinHeadersContentType && len(fields) == 0, rpc != nil)
 			default:
 				_, err = hbinReadStringValue(r, false)
 			}
 			if err != nil {
 				return nil, false, false, err
+			}
+			if rpc != nil && name == "grpc-status" {
+				value, err := hbinReadRPCCode(r)
+				if err != nil {
+					return nil, false, false, err
+				}
+				rpc.code.Add(value)
+				continue
 			}
 			value, err := hbinReadStringValue(r, mode == hbinHeadersAll || name != "")
 			if err != nil {
@@ -1127,21 +1155,36 @@ func hbinReadHeaderFields(r io.Reader, mode hbinHeaderReadMode) ([]HTTPHeaderFie
 	return fields, truncated == 1, orderUnavailable == 1, nil
 }
 
-// Content-Type has no non-ASCII case-fold equivalents. Its encoded length lets
-// us skip arbitrary (potentially large) names before reading any name bytes.
-func hbinReadContentTypeName(r io.Reader) (string, error) {
+// Skip all uninteresting or oversized names and values without allocating.
+func hbinReadRPCCode(r io.Reader) (string, error) {
+	var length uint32
+	if err := binary.Read(r, binary.BigEndian, &length); err != nil {
+		return "", err
+	}
+	var digits [10]byte
+	if length > uint32(len(digits)) {
+		return "", hbinSkipBytes(r, length)
+	}
+	_, err := io.ReadFull(r, digits[:length])
+	return string(digits[:length]), err
+}
+
+func hbinReadSummaryName(r io.Reader, contentType, status bool) (string, error) {
 	var length uint32
 	if err := binary.Read(r, binary.BigEndian, &length); err != nil {
 		return "", err
 	}
 	var name [len("Content-Type")]byte
-	if length != uint32(len(name)) {
+	if (!contentType || length != uint32(len(name))) && (!status || length != uint32(len("grpc-status"))) {
 		return "", hbinSkipBytes(r, length)
 	}
-	if _, err := io.ReadFull(r, name[:]); err != nil {
+	if _, err := io.ReadFull(r, name[:length]); err != nil {
 		return "", err
 	}
-	if bytes.EqualFold(name[:], []byte("Content-Type")) {
+	if status && bytes.EqualFold(name[:length], []byte("grpc-status")) {
+		return "grpc-status", nil
+	}
+	if contentType && bytes.EqualFold(name[:length], []byte("Content-Type")) {
 		return string(name[:]), nil
 	}
 	return "", nil

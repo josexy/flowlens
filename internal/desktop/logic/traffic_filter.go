@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 )
 
 // The filter tabs, in display order.
@@ -14,6 +16,7 @@ const (
 	TabHTTPS     = "https"
 	TabWebSocket = "websocket"
 	TabSSE       = "sse"
+	TabGRPC      = "grpc"
 	TabTCP       = "tcp"
 	TabHTTP1     = "http1"
 	TabHTTP2     = "http2"
@@ -34,7 +37,7 @@ const (
 
 // TrafficFilterTabs lists the tabs in display order.
 var TrafficFilterTabs = []string{
-	TabAll, TabHTTP, TabHTTPS, TabWebSocket, TabSSE, TabTCP, TabHTTP1, TabHTTP2, TabJSON, TabXML,
+	TabAll, TabHTTP, TabHTTPS, TabWebSocket, TabSSE, TabGRPC, TabTCP, TabHTTP1, TabHTTP2, TabJSON, TabXML,
 	TabText, TabHTML, TabJS, TabImage, TabMedia, TabBinary, Tab1xx, Tab2xx, Tab3xx, Tab4xx, Tab5xx,
 }
 
@@ -86,7 +89,9 @@ func matchesProtocol(entry *TrafficEntry, tab string) bool {
 	case TabHTTP1:
 		return entry.Response != nil && strings.HasPrefix(entry.Response.Proto, "HTTP/1.")
 	case TabHTTP2:
-		return entry.Response != nil && strings.HasPrefix(entry.Response.Proto, "HTTP/2.")
+		return entry.Response != nil && strings.HasPrefix(entry.Response.Proto, "HTTP/2.") || proxyservice.IsGRPC(entry)
+	case TabGRPC:
+		return proxyservice.IsGRPC(entry)
 	default:
 		return false
 	}
@@ -97,7 +102,7 @@ func TrafficMatchesTab(entry *TrafficEntry, tab string) bool {
 	switch tab {
 	case "", TabAll:
 		return true
-	case TabHTTP, TabHTTPS, TabWebSocket, TabTCP, TabHTTP1, TabHTTP2:
+	case TabHTTP, TabHTTPS, TabWebSocket, TabTCP, TabHTTP1, TabHTTP2, TabGRPC:
 		return matchesProtocol(entry, tab)
 	case TabSSE, TabJSON, TabXML, TabText, TabHTML, TabJS, TabImage, TabMedia, TabBinary:
 		return matchesContentType(entry, tab)

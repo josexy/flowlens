@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	bodycache "github.com/josexy/flowlens/internal/pkg/body_cache"
 	"github.com/josexy/flowlens/internal/pkg/fs"
+	"github.com/josexy/flowlens/internal/pkg/grpcwire"
 	"github.com/josexy/flowlens/internal/serviceruntime"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 )
@@ -199,6 +200,7 @@ type TrafficEntry struct {
 	// work without changing the public model or persisted traffic format.
 	captureGeneration uint64
 	lifecycle         *trafficEntryLifecycle
+	rpcSummary        *grpcwire.Code // Only present on compact history rows.
 }
 
 // trafficEntryLifecycle is shared by the interceptor's working entry and all
@@ -352,12 +354,14 @@ type TrafficLiveUpdateKind string
 
 const (
 	TrafficLiveUpdateSSEChunk           TrafficLiveUpdateKind = "sse-chunk"
+	TrafficLiveUpdateGRPC               TrafficLiveUpdateKind = "grpc-progress"
 	TrafficLiveUpdateWebSocketMessage   TrafficLiveUpdateKind = "websocket-message"
 	TrafficLiveUpdateWebSocketTruncated TrafficLiveUpdateKind = "websocket-truncated"
 )
 
 // TrafficLiveUpdate targets the live entry subscribed by a visible payload pane.
 type TrafficLiveUpdate struct {
+	GRPC         *GRPCProgress         `json:"grpc,omitempty"`
 	TrafficID    uint64                `json:"trafficId"`
 	Kind         TrafficLiveUpdateKind `json:"kind"`
 	Offset       *int64                `json:"offset,omitempty"`

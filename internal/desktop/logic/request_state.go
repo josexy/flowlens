@@ -70,6 +70,7 @@ const (
 	TabTypeHistory         = "history"
 	TabTypeHTTPRequest     = "http-request"
 	TabTypeWebSocketClient = "websocket-client"
+	TabTypeGRPC            = "grpc"
 
 	// CaptureTabKey is the capture tab's key.
 	CaptureTabKey = "capture"
@@ -198,6 +199,7 @@ type WorkspaceTab struct {
 	SavedSnapshot    RequestSnapshot
 	HTTP             *HTTPEditorState
 	WebSocket        *WebSocketClientState
+	GRPC             *GRPCEditorState
 }
 
 var rowSequence atomic.Uint64
@@ -403,6 +405,9 @@ func RequestFilesOf(tab *WorkspaceTab) RequestFiles {
 	if tab.WebSocket != nil {
 		return RequestFiles{body: copyFile(tab.WebSocket.DraftFile)}
 	}
+	if tab.HTTP == nil {
+		return RequestFiles{}
+	}
 	files := RequestFiles{body: copyFile(tab.HTTP.RequestBodyFile)}
 	for _, row := range tab.HTTP.RequestBodyFormData {
 		if row.File != nil && row.ID != "" {
@@ -425,6 +430,9 @@ func (files RequestFiles) MergeSaved(current, saved *WorkspaceTab) {
 		return
 	}
 	state := current.HTTP
+	if state == nil || saved.HTTP == nil {
+		return
+	}
 	if file := saved.HTTP.RequestBodyFile; file != nil && files.body != nil && sameFile(files.body, state.RequestBodyFile) {
 		state.RequestBodyFile = copyFile(file)
 	}
@@ -576,6 +584,7 @@ func BuildWebSocketClientStateFromSaved(request *apicollectionservice.SavedWebSo
 // later edits of the tab never change it. The zero value is the snapshot of a
 // tab that is not a request.
 type RequestSnapshot struct {
+	grpc      *proxyservice.GRPCDraft
 	http      *httpSnapshot
 	webSocket *webSocketSnapshot
 }
@@ -615,6 +624,9 @@ type webSocketSnapshot struct {
 // RequestSnapshotOf takes the snapshot of a tab's savable content.
 func RequestSnapshotOf(tab *WorkspaceTab) RequestSnapshot {
 	switch {
+	case tab.GRPC != nil:
+		draft := tab.GRPC.Snapshot()
+		return RequestSnapshot{grpc: &draft}
 	case tab.Type == TabTypeHTTPRequest && tab.HTTP != nil:
 		snapshot := httpSnapshotOf(tab.HTTP)
 		return RequestSnapshot{http: &snapshot}
@@ -627,11 +639,13 @@ func RequestSnapshotOf(tab *WorkspaceTab) RequestSnapshot {
 }
 
 // IsZero reports whether the snapshot is of a tab that is not a request.
-func (s RequestSnapshot) IsZero() bool { return s.http == nil && s.webSocket == nil }
+func (s RequestSnapshot) IsZero() bool { return s.http == nil && s.webSocket == nil && s.grpc == nil }
 
 // Equal reports whether two snapshots hold the same savable content.
 func (s RequestSnapshot) Equal(other RequestSnapshot) bool {
 	switch {
+	case s.grpc != nil && other.grpc != nil:
+		return equalGRPC(*s.grpc, *other.grpc)
 	case s.http != nil && other.http != nil:
 		return s.http.equal(other.http)
 	case s.webSocket != nil && other.webSocket != nil:
@@ -718,6 +732,8 @@ func webSocketSnapshotOf(state *WebSocketClientState) webSocketSnapshot {
 // HasMeaningfulRequestDraft reports whether a tab holds anything worth keeping.
 func HasMeaningfulRequestDraft(tab *WorkspaceTab) bool {
 	switch {
+	case tab.GRPC != nil:
+		return !equalGRPC(tab.GRPC.Snapshot(), proxyservice.NewGRPCDraft())
 	case tab.Type == TabTypeHTTPRequest && tab.HTTP != nil:
 		s := httpSnapshotOf(tab.HTTP)
 		return s.URL != "" || s.Method != "GET" || len(s.Params) > 0 || len(s.Headers) > 0 || s.BodyType != BodyTypeNone || s.BodyText != "" ||

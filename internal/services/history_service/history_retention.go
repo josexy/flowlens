@@ -91,6 +91,7 @@ func (s *HistoryService) deleteExpiredHistories(now time.Time, config settingser
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("resolve expired history %s: %w", key, pathErr))
 			continue
 		}
+		s.grpc.close(key)
 		if _, deleteErr := deleteHistoryFiles(paths...); deleteErr != nil {
 			stats.Failed++
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("delete expired history %s: %w", key, deleteErr))

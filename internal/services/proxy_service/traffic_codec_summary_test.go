@@ -138,6 +138,47 @@ func TestHBINSummaryPreservesRecordFields(t *testing.T) {
 	}
 }
 
+func TestGRPCSummary(t *testing.T) {
+	e := summaryCodecFixture("fixture")
+	e.Error = nil
+	e.Request.HeaderFields = []HTTPHeaderField{{Name: "Content-Type", Value: "application/grpc; charset=UTF-8"}}
+	field := func(status string) HTTPHeaderField { return HTTPHeaderField{Name: "GrPc-StAtUs", Value: status} }
+	large := strings.Repeat("0", 1<<20)
+	for _, tc := range []struct {
+		name              string
+		initial, trailers []HTTPHeaderField
+		truncated         bool
+		want              string
+	}{
+		{"immediate", []HTTPHeaderField{field("7"), {Name: "grpc-message", Value: "no%20access+now"}}, nil, false, "7 PERMISSION_DENIED"},
+		{"late", nil, []HTTPHeaderField{{Name: "grpc-status-details-bin", Value: large}, field("13")}, false, "13 INTERNAL"},
+		{"missing", nil, nil, false, "—"},
+		{"conflict", nil, []HTTPHeaderField{field("0"), field("13")}, false, "—"},
+		{"oversize", nil, []HTTPHeaderField{field(large)}, false, "—"},
+		{"truncated", nil, []HTTPHeaderField{field("0")}, true, "—"},
+		{"second block", []HTTPHeaderField{field("0")}, []HTTPHeaderField{{Name: "other", Value: "z"}}, false, "—"},
+		{"unknown number", nil, []HTTPHeaderField{field("123")}, false, "123"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e.Response = &HTTPMessage{Proto: "HTTP/2.0", HeaderFields: append([]HTTPHeaderField{{Name: "content-type", Value: "application/grpc"}}, tc.initial...), TrailerFields: tc.trailers, TrailersTruncated: tc.truncated, Metrics: &HTTPMessageMetrics{State: HTTPMessageStateCompleted}}
+			raw := encodeSummaryFixture(t, e, 3)
+			summary, err := DecodeTrafficEntrySummaryWithVersion(bytes.NewReader(raw), 3)
+			if err != nil || len(summary.Response.HeaderFields) != 1 || summary.Response.TrailerFields != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range []*TrafficEntry{e, summary} {
+				code, open := GRPCResult(entry)
+				if !IsGRPC(entry) || entry.StatusCode != 200 || open || code.Label() != tc.want {
+					t.Fatalf("got %v open=%t", code, open)
+				}
+			}
+			if tc.name == "immediate" && GRPCMessage(e) != "no access+now" {
+				t.Fatal(GRPCMessage(e))
+			}
+		})
+	}
+}
+
 func TestHBINSummaryRejectsTruncatedRecords(t *testing.T) {
 	for _, version := range []uint16{1, 2, 3} {
 		entry := summaryCodecFixture("fixture payload")
@@ -162,7 +203,7 @@ func TestHBINSummaryValidatesDiscardedHeaders(t *testing.T) {
 			{0, 2, 0},             // Invalid truncation flag.
 			{1, 0, 0, 0, 0, 0, 2}, // Invalid order flag after an empty array.
 		} {
-			if _, _, _, err := hbinReadHeaderFields(bytes.NewReader(encoded), mode); err == nil {
+			if _, _, _, err := hbinReadHeaderFields(bytes.NewReader(encoded), mode, nil); err == nil {
 				t.Fatalf("mode %d accepted %x", mode, encoded)
 			}
 		}

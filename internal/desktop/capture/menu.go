@@ -381,10 +381,7 @@ func (t *Table) columnText(entry *logic.TrafficEntry, key logic.TrafficColumnKey
 	case logic.ColumnProcess:
 		return t.processText(entry)
 	case logic.ColumnStatusCode:
-		if entry.Error != nil {
-			return "ERR"
-		}
-		return logic.FormatStatusCode(entry.StatusCode)
+		return logic.TrafficStatusLabel(entry)
 	case logic.ColumnType:
 		return logic.TrafficTypeLabel(entry)
 	case logic.ColumnDestination:

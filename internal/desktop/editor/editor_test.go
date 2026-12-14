@@ -91,6 +91,13 @@ func (f *fakeRequests) last() sentRequest {
 
 type fakeSaved struct{}
 
+func (fakeSaved) SaveGRPCRequest(_, name string, draft *proxyservice.GRPCDraft) (*apicollectionservice.APICollectionRequest, error) {
+	return &apicollectionservice.APICollectionRequest{ID: "grpc-saved", Name: name, Type: apicollectionservice.APICollectionNodeTypeGRPC, GRPC: draft}, nil
+}
+func (fakeSaved) UpdateGRPCRequest(id string, draft *proxyservice.GRPCDraft) (*apicollectionservice.APICollectionRequest, error) {
+	return &apicollectionservice.APICollectionRequest{ID: id, Name: "Chat", Type: apicollectionservice.APICollectionNodeTypeGRPC, GRPC: draft}, nil
+}
+
 func (fakeSaved) SaveHTTPRequest(_, name string, request *apicollectionservice.SavedHTTPRequest) (*apicollectionservice.APICollectionRequest, error) {
 	return &apicollectionservice.APICollectionRequest{ID: "saved", Name: name, Type: apicollectionservice.APICollectionNodeTypeHTTP, HTTP: request, UpdatedAt: 5}, nil
 }
@@ -163,7 +170,7 @@ func newFixture(t testing.TB, backend store.RequestBackend, requests *fakeReques
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, requests: requests, data: data, window: window, notifier: &widgets.Notifier{}, confirm: &widgets.ConfirmDialog{}}
-	f.dispatch = shortcuts.NewDispatcher(func() *settingservice.ShortcutConfig { return nil })
+	f.dispatch = shortcuts.NewDispatcher(data.Settings.Shortcuts)
 	f.editor = New(data, Host{
 		ResolveFile: func(path string) (*logic.RequestFileValue, error) {
 			return &logic.RequestFileValue{Path: path, Name: filepath.Base(path), Size: 7}, nil
@@ -190,7 +197,12 @@ func newFixture(t testing.TB, backend store.RequestBackend, requests *fakeReques
 		window := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			f.editor.TabBar(palette)
 			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
-				ui.DynamicOn(data.Workspace.ActiveTab, func(tab *logic.WorkspaceTab) { f.editor.Build(palette, tab) })
+				ui.DynamicOn(data.Workspace.ActiveTab, func(tab *logic.WorkspaceTab) {
+					f.editor.Build(palette, tab)
+					if lib := f.editor.Host.Inspect.Library; lib != nil {
+						lib.Build(palette)
+					}
+				})
 			})
 		})
 		f.notifier.Show(palette)

@@ -1,182 +1,73 @@
 package proxyservice
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
-func TestDecodeBodyToFileBytesKeepsBinaryBytes(t *testing.T) {
+func TestSaveBodyToFile(t *testing.T) {
 	t.Parallel()
-
-	raw := []byte{0x00, 0x41, 0xff}
-	got, err := decodeBodyToFileBytes(SaveBodyToFileRequest{
-		Body:        string(raw),
-		ContentType: "application/octet-stream",
-	})
-	if err != nil {
-		t.Fatalf("decodeBodyToFileBytes returned error: %v", err)
+	binary := make([]byte, 256)
+	for i := range binary {
+		binary[i] = byte(i)
 	}
-	if !bytes.Equal(got, raw) {
-		t.Fatalf("bytes = %v, want original binary bytes", got)
+	for _, tc := range []struct {
+		name, contentType, path, wantPath, body string
+	}{
+		{"binary", "application/octet-stream", "payload", "payload.bin", string(binary)},
+		{"existing extension", "application/octet-stream", "body.bin", "body.bin", "\x00A\xff"},
+		{"text", "text/plain", "note", "note.txt", "plain text body"},
+		{"whitespace", "text/plain", "spaces.txt", "spaces.txt", "   \n\t  "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			err := (&ProxyService{}).SaveBodyToFile(SaveBodyToFileRequest{
+				Path: filepath.Join(dir, tc.path), ContentType: tc.contentType, Body: tc.body,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := readTestFile(t, filepath.Join(dir, tc.wantPath)); string(got) != tc.body {
+				t.Fatalf("saved %q, want %q", got, tc.body)
+			}
+		})
 	}
 }
 
-func TestDecodeBodyToFileBytesUsesPlainTextBytes(t *testing.T) {
+func TestSaveBodyToFileRejectsMissingInput(t *testing.T) {
 	t.Parallel()
-
-	body := "plain text body"
-	got, err := decodeBodyToFileBytes(SaveBodyToFileRequest{
-		Body:        body,
-		ContentType: "text/plain",
-	})
-	if err != nil {
-		t.Fatalf("decodeBodyToFileBytes returned error: %v", err)
+	path := filepath.Join(t.TempDir(), "body.bin")
+	svc := &ProxyService{}
+	if err := svc.SaveBodyToFile(SaveBodyToFileRequest{Path: path, ContentType: "application/octet-stream"}); err == nil {
+		t.Fatal("empty body accepted")
 	}
-	if string(got) != body {
-		t.Fatalf("decoded bytes = %q, want %q", string(got), body)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("empty body created a file: %v", err)
 	}
-}
-
-func TestDecodeBodyToFileBytesPreservesWhitespaceOnlyText(t *testing.T) {
-	t.Parallel()
-
-	body := "   \n\t  "
-	got, err := decodeBodyToFileBytes(SaveBodyToFileRequest{
-		Body:        body,
-		ContentType: "text/plain",
-	})
-	if err != nil {
-		t.Fatalf("decodeBodyToFileBytes returned error: %v", err)
-	}
-	if string(got) != body {
-		t.Fatalf("decoded bytes = %q, want %q", string(got), body)
-	}
-}
-
-func TestDecodeBodyToFileBytesRejectsEmptyBody(t *testing.T) {
-	t.Parallel()
-
-	_, err := decodeBodyToFileBytes(SaveBodyToFileRequest{ContentType: "application/octet-stream"})
-	if err == nil {
-		t.Fatal("decodeBodyToFileBytes error = nil, want empty body error")
-	}
-}
-
-func TestWriteBodyToFileWritesBytesToDisk(t *testing.T) {
-	t.Parallel()
-
-	tempDir := t.TempDir()
-	target := filepath.Join(tempDir, "body.bin")
-	data := []byte{0x01, 0x02, 0x03}
-
-	if err := writeBodyToFile(target, data); err != nil {
-		t.Fatalf("writeBodyToFile returned error: %v", err)
-	}
-
-	got, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatalf("ReadFile returned error: %v", err)
-	}
-	if string(got) != string(data) {
-		t.Fatalf("written bytes = %v, want %v", got, data)
-	}
-}
-
-func TestSaveBodyToFileWritesDecodedBodyToExplicitPath(t *testing.T) {
-	t.Parallel()
-
-	tempDir := t.TempDir()
-	target := filepath.Join(tempDir, "payload")
-	raw := make([]byte, 256)
-	for index := range raw {
-		raw[index] = byte(index)
-	}
-
-	if err := (&ProxyService{}).SaveBodyToFile(SaveBodyToFileRequest{
-		Path:        target,
-		Body:        string(raw),
-		ContentType: "application/octet-stream",
-	}); err != nil {
-		t.Fatalf("SaveBodyToFile returned error: %v", err)
-	}
-
-	got, err := os.ReadFile(target + ".bin")
-	if err != nil {
-		t.Fatalf("ReadFile returned error: %v", err)
-	}
-	if !bytes.Equal(got, raw) {
-		t.Fatalf("written bytes = %v, want original binary bytes", got)
+	if err := svc.SaveBodyToFile(SaveBodyToFileRequest{Path: "  ", Body: "content"}); err == nil {
+		t.Fatal("blank path accepted")
 	}
 }
 
 func TestNormalizeBodyToFileSavePathAppendsDefaultExtensionWhenMissing(t *testing.T) {
 	t.Parallel()
-
-	tempDir := t.TempDir()
-	tests := []struct {
-		name        string
-		contentType string
-		path        string
-		want        string
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		contentType, path, want string
 	}{
-		{
-			name:        "append json extension",
-			contentType: "application/json",
-			path:        filepath.Join(tempDir, "payload-json"),
-			want:        filepath.Join(tempDir, "payload-json.json"),
-		},
-		{
-			name:        "append xml extension",
-			contentType: "application/xml",
-			path:        filepath.Join(tempDir, "payload-xml"),
-			want:        filepath.Join(tempDir, "payload-xml.xml"),
-		},
-		{
-			name:        "append html extension",
-			contentType: "text/html",
-			path:        filepath.Join(tempDir, "payload-html"),
-			want:        filepath.Join(tempDir, "payload-html.html"),
-		},
-		{
-			name:        "append text fallback",
-			contentType: "text/plain",
-			path:        filepath.Join(tempDir, "payload-text"),
-			want:        filepath.Join(tempDir, "payload-text.txt"),
-		},
-		{
-			name:        "append png extension",
-			contentType: "image/png",
-			path:        filepath.Join(tempDir, "preview"),
-			want:        filepath.Join(tempDir, "preview.png"),
-		},
-		{
-			name:        "keep existing extension",
-			contentType: "image/png",
-			path:        filepath.Join(tempDir, "preview.jpeg"),
-			want:        filepath.Join(tempDir, "preview.jpeg"),
-		},
-		{
-			name:        "append binary fallback extension",
-			contentType: "application/octet-stream",
-			path:        filepath.Join(tempDir, "payload"),
-			want:        filepath.Join(tempDir, "payload.bin"),
-		},
-		{
-			name:        "append pdf binary fallback extension",
-			contentType: "application/pdf",
-			path:        filepath.Join(tempDir, "document"),
-			want:        filepath.Join(tempDir, "document.bin"),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := normalizeBodyToFileSavePath(tt.contentType, tt.path)
-			if got != tt.want {
-				t.Fatalf("normalizeBodyToFileSavePath() = %q, want %q", got, tt.want)
-			}
-		})
+		{"application/json", "payload-json", "payload-json.json"},
+		{"application/xml", "payload-xml", "payload-xml.xml"},
+		{"text/html", "payload-html", "payload-html.html"},
+		{"text/plain", "payload-text", "payload-text.txt"},
+		{"image/png", "preview", "preview.png"},
+		{"image/png", "preview.jpeg", "preview.jpeg"},
+		{"application/octet-stream", "payload", "payload.bin"},
+		{"application/pdf", "document", "document.bin"},
+	} {
+		got := normalizeBodyToFileSavePath(tc.contentType, filepath.Join(dir, tc.path))
+		if want := filepath.Join(dir, tc.want); got != want {
+			t.Errorf("%s: got %q, want %q", tc.contentType, got, want)
+		}
 	}
 }

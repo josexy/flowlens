@@ -2,6 +2,8 @@ package collection
 
 import (
 	"errors"
+	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -9,6 +11,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/store"
+	"github.com/josexy/flowlens/internal/desktop/theme"
+	"github.com/josexy/flowlens/internal/pkg/protoschema"
+	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 	"github.com/josexy/flowlens/locales"
 )
 
@@ -126,5 +131,85 @@ func TestToolbarActionsShowTooltips(t *testing.T) {
 	f.reload()
 	for _, label := range []string{locales.CommonRefresh(), locales.ApiCollectionNewFolder(), locales.ApiCollectionExpandAll(), locales.ApiCollectionMultiSelect()} {
 		rendertest.RequireTooltip(t, f.tester, label, label)
+	}
+}
+
+func TestRenderGRPCCollection(t *testing.T) {
+	f := newFixture(t)
+	parent := f.folder("", "Services")
+	next := f.folder("", "Staging")
+	f.request(parent, "List", "https://demo.test")
+	f.reload()
+	coll, ws := f.data.Collection, f.data.Workspace
+	coll.SelectNode(parent)
+	draft := proxyservice.NewGRPCDraft()
+	draft.Schema = protoschema.Ref{SetID: "missing-set"}
+	draft.Endpoint = "https://demo.test"
+	draft.Method = "/demo.Chat/Talk"
+	draft.JSON = `{"message":"hello"}`
+	draft.Metadata = []proxyservice.GRPCMetadata{{Enabled: true, Name: "tags", Value: "one"}, {Enabled: true, Name: "tags", Value: "two"}, {Name: "authorization", Value: "disabled"}}
+	key := ws.CreateGRPCTab(draft)
+	tab := ws.FindTab(key)
+	tab.Title = "Chat"
+	f.view.SaveTab(key)
+	f.settle()
+	f.click(locales.CommonSave())
+	id := tab.APIID
+	if id == "" || ws.IsDirty(key) || !f.has("gRPC") {
+		t.Fatal(f.tester.Texts())
+	}
+	check := func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	coll.Duplicate(id, check)
+	f.settle()
+	copy := coll.SelectedNodeID
+	if copy == id || coll.Request(copy) == nil {
+		t.Fatal(copy)
+	}
+	f.sidebarWidth.Set(270)
+	for _, lang := range []string{"en", "zh-Hans"} {
+		f.tester.SetLocale(lang)
+		for _, mode := range []string{theme.ModeLight, theme.ModeDark} {
+			if err := f.data.Settings.SetThemeMode(mode); err != nil {
+				t.Fatal(err)
+			}
+			f.settle()
+			rendertest.SettleTheme(f.tester)
+			rendertest.Shoot(t, f.tester, fmt.Sprintf("grpc-collection-%s-%s", lang, mode))
+		}
+	}
+	coll.Move(copy, next, check)
+	f.settle()
+	if coll.ParentOf(copy) != next {
+		t.Fatal("move")
+	}
+	ws.CloseTab(key)
+	f.click("Chat")
+	reopened := ws.ActiveTab()
+	if reopened.GRPC == nil || reopened.GRPC.Call != nil || !reflect.DeepEqual(reopened.GRPC.Snapshot(), draft) || ws.IsDirty(reopened.Key) {
+		t.Fatal(reopened)
+	}
+	reopened.GRPC.Draft.Schema.SetID = "relinked"
+	ws.DraftChanged(reopened.Key)
+	if !ws.IsDirty(reopened.Key) {
+		t.Fatal("relink not dirty")
+	}
+	original, err := f.service.GetRequest(id)
+	if err != nil || original.GRPC.Schema != draft.Schema {
+		t.Fatal(original, err)
+	}
+	f.view.SaveTab(reopened.Key)
+	f.settle()
+	updated, err := f.service.GetRequest(id)
+	if err != nil || updated.GRPC.Schema.SetID != "relinked" || ws.IsDirty(reopened.Key) {
+		t.Fatal(updated, err)
+	}
+	coll.DeleteNodes([]string{copy}, check)
+	f.settle()
+	if coll.Request(copy) != nil {
+		t.Fatal("copy not deleted")
 	}
 }

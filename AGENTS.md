@@ -19,9 +19,11 @@ Stack: Go (version in `go.mod`), MyGo native UI, `nuxt-ui-go` (`nui`), Task, SQL
 | `internal/app` (`main.go` only delegates) | Assembly, database startup, windows/tray, single instance, events, update engines, shutdown |
 | `internal/serviceruntime` | Service lifecycle and typed event topics |
 | `internal/services/app_service` | App/window APIs, environment info, authoritative update state |
-| `internal/services/proxy_service` | Capture, synthetic requests, WebSocket, resend, metrics, HBIN, shared HAR/traffic export, managed system proxy |
+| `internal/services/proxy_service` | Capture, synthetic requests, WebSocket, gRPC calls and reflection, resend, metrics, HBIN, shared HAR/traffic export, managed system proxy |
 | `internal/services/history_service` | History reads/deletion/resend and import/export entry points, reusing proxy codecs and writers |
 | `internal/services/python_plugin_service` | Plugin registry/revisions/rules, Workers, protocol, SDK, hooks, execution output |
+| `internal/services/proto_service` | Proto Library persistence, previews, and publication of definitions and bindings |
+| `internal/pkg/{grpcwire,protoschema}` | Native gRPC framing and status, Protobuf compilation, matching, and decoding |
 | `internal/services/api_collection_service` | SQLite repository, tree transactions, managed request-body files |
 | `internal/services/{rewrite,breakpoint}_service` | Rewrite validation/actions; breakpoint pauses, decisions, body-reader leases, and shutdown draining |
 | `internal/pkg/{urlpattern,ruleset}` | Shared anchored URL matching/exact captures; ordered-rule persistence, revisioned mutations, and snapshots |
@@ -39,7 +41,8 @@ Stack: Go (version in `go.mod`), MyGo native UI, `nuxt-ui-go` (`nui`), Task, SQL
 
 Timing, size, HAR, and HBIN semantics are defined in [traffic-metrics-and-har.md](docs/technical/traffic-metrics-and-har.md); keep it in step with the code.
 
-- HTTP goes through `github.com/josexy/xhttp`, including its HTTP/2; never mix in standard-library HTTP types or another HTTP/2 implementation.
+- HTTP, WebSocket, MITM capture, and Resend use `github.com/josexy/xhttp`, including its HTTP/2. Keep standard-library HTTP types out of these paths.
+- Only the native gRPC client and explicit server reflection use grpc-go. Keep its types inside the `proxy_service` adapter and reuse the network dialer and explicit proxy selection. The client uses metadata without HTTP wire-order controls, TLS fingerprints, Python hooks, or breakpoints.
 - Headers/trailers are ordered `[]HTTPHeaderField`, never maps. Preserve raw order, duplicates, casing, empty values, and truncation; with only normalized fields, mark wire order unavailable.
 - `synthetic_request_headers.go` owns request normalization: the URL controls routing, and the proxy service owns pseudo-headers, `Host`, framing, generated content type, and fallback UA. Reject a HeaderOrder the transport cannot represent losslessly.
 - `synthetic_transport.go` owns synthetic transport and TLS dialing: no HTTP/2 fingerprints on explicit HTTP/1.1, fingerprints survive redirects, and protocol/proxy/fingerprint settings round-trip through API Collection.
@@ -99,6 +102,7 @@ Run the smallest checks that match the risk, including affected consumers of sha
 | SQLite/settings/API Collection | `./internal/pkg/database ./internal/services/setting_service ./internal/services/api_collection_service` |
 | Shortcuts | `./internal/services/setting_service ./internal/services/shortcut_service ./internal/desktop/shortcuts` |
 | Metrics/body/HBIN/HAR/traffic export | `./internal/services/proxy_service ./internal/services/history_service ./internal/desktop/capture ./internal/desktop/logic` |
+| Native gRPC and Proto Library | `./internal/pkg/grpcwire ./internal/pkg/protoschema ./internal/services/proto_service ./internal/services/proxy_service ./internal/services/history_service ./internal/desktop/protolibrary ./internal/desktop/inspect ./internal/desktop/editor ./internal/desktop/store` |
 | Process attribution | `./internal/pkg/process_attribution ./internal/services/proxy_service ./internal/services/history_service ./internal/services/setting_service` |
 | Python hooks | `./internal/services/python_plugin_service ./internal/services/proxy_service ./internal/services/setting_service ./internal/desktop/plugins` |
 | CA trust/appearance/layout | `./internal/services/setting_service ./internal/desktop/settings ./internal/desktop/theme` |

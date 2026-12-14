@@ -227,146 +227,76 @@ func TestGetTrafficBodyViewOfLargeInProgressBodyCopiesItOnce(t *testing.T) {
 	}
 }
 
-func TestStreamBodyReaderSpoolsLargeRequestBodyToCache(t *testing.T) {
+func TestStreamBodyReaderRequestCacheThreshold(t *testing.T) {
 	t.Parallel()
+	const threshold = 32
+	for _, tc := range []struct {
+		name string
+		size int
+		disk bool
+	}{
+		{"below", threshold - 1, false},
+		{"at", threshold, false},
+		{"above", threshold + 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newTestProxyService(t, nil)
+			cache, err := bodycache.NewWithDir(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.bodyCache = cache
+			if err := svc.settingService.Update(&settingservice.Settings{
+				ProxyConfig: &settingservice.ProxyConfig{},
+				CacheConfig: &settingservice.CacheConfig{BodyCacheThresholdBytes: threshold, MaxWsMessages: 1000},
+			}); err != nil {
+				t.Fatal(err)
+			}
 
-	svc := newTestProxyService(t, nil)
-	cache, err := bodycache.NewWithDir(t.TempDir())
-	if err != nil {
-		t.Fatalf("NewWithDir: %v", err)
-	}
-	svc.bodyCache = cache
-	if err := svc.settingService.Update(&settingservice.Settings{
-		ProxyConfig: &settingservice.ProxyConfig{},
-		CacheConfig: &settingservice.CacheConfig{
-			BodyCacheThresholdBytes: 8,
-			MaxWsMessages:           1000,
-		},
-	}); err != nil {
-		t.Fatalf("update settings: %v", err)
-	}
+			entry := &TrafficEntry{
+				ID: 101, Type: "http", Method: http.MethodPost,
+				Request: &HTTPMessage{HeaderFields: []HTTPHeaderField{{Name: "Content-Type", Value: "text/plain; charset=utf-8"}}},
+			}
+			svc.storeTrafficEntry(entry)
+			payload := strings.Repeat("x", tc.size)
+			reader := svc.newStreamBodyReader(io.NopCloser(strings.NewReader(payload)), entry.ID, "", true)
+			got, err := io.ReadAll(reader)
+			if closeErr := reader.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if err != nil || string(got) != payload {
+				t.Fatalf("forwarded %q, want %q: %v", got, payload, err)
+			}
+			if onDisk := cache.Has(entry.ID, bodycache.KindRequest); onDisk != tc.disk {
+				t.Fatalf("cached on disk = %t, want %t", onDisk, tc.disk)
+			}
+			view, err := svc.GetTrafficBodyView(entry.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if view.RequestBody != payload {
+				t.Fatalf("request body = %q, want %q", view.RequestBody, payload)
+			}
 
-	payload := bytes.Repeat([]byte("x"), 32)
-	entry := &TrafficEntry{
-		ID:     101,
-		Type:   "http",
-		Method: http.MethodPost,
-		Request: &HTTPMessage{
-			HeaderFields: testHeaderFields(map[string][]string{
-				"Content-Type": {"text/plain; charset=utf-8"},
-			}),
-		},
-	}
-	svc.storeTrafficEntry(entry)
-
-	reader := svc.newStreamBodyReader(io.NopCloser(bytes.NewReader(payload)), entry.ID, "", true)
-	got, err := io.ReadAll(reader)
-	if err != nil {
-		t.Fatalf("ReadAll: %v", err)
-	}
-	if err := reader.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	if !bytes.Equal(got, payload) {
-		t.Fatal("stream reader returned different payload")
-	}
-	if !cache.Has(entry.ID, bodycache.KindRequest) {
-		t.Fatal("large request body should be cached on disk")
-	}
-
-	value, ok := svc.trafficBodies.Load(entry.ID)
-	if !ok {
-		t.Fatal("traffic bodies missing")
-	}
-	bodies := value.(*TrafficBodies)
-	bodies.lockReqBody.RLock()
-	if bodies.requestBody == nil {
-		t.Fatal("request body capture should remain available after spooling")
-	}
-	if bodies.requestBody.memory != nil {
-		t.Fatalf("request memory buffer should be released after spooling, len=%d", bodies.requestBody.memory.Len())
-	}
-	if bodies.requestBody.writer != nil {
-		t.Fatal("request body cache writer should be closed after EOF")
-	}
-	bodies.lockReqBody.RUnlock()
-
-	view, err := svc.GetTrafficBodyView(entry.ID)
-	if err != nil {
-		t.Fatalf("GetTrafficBodyView: %v", err)
-	}
-	if view.RequestBody != string(payload) {
-		t.Fatalf("RequestBody = %q, want %q", view.RequestBody, string(payload))
-	}
-}
-
-func TestStreamBodyReaderKeepsSmallRequestBodyInMemory(t *testing.T) {
-	t.Parallel()
-
-	svc := newTestProxyService(t, nil)
-	cache, err := bodycache.NewWithDir(t.TempDir())
-	if err != nil {
-		t.Fatalf("NewWithDir: %v", err)
-	}
-	svc.bodyCache = cache
-	if err := svc.settingService.Update(&settingservice.Settings{
-		ProxyConfig: &settingservice.ProxyConfig{},
-		CacheConfig: &settingservice.CacheConfig{
-			BodyCacheThresholdBytes: 1024,
-			MaxWsMessages:           1000,
-		},
-	}); err != nil {
-		t.Fatalf("update settings: %v", err)
-	}
-
-	payload := []byte("small request")
-	entry := &TrafficEntry{
-		ID:     102,
-		Type:   "http",
-		Method: http.MethodPost,
-		Request: &HTTPMessage{
-			HeaderFields: testHeaderFields(map[string][]string{
-				"Content-Type": {"text/plain; charset=utf-8"},
-			}),
-		},
-	}
-	svc.storeTrafficEntry(entry)
-
-	reader := svc.newStreamBodyReader(io.NopCloser(bytes.NewReader(payload)), entry.ID, "", true)
-	got, err := io.ReadAll(reader)
-	if err != nil {
-		t.Fatalf("ReadAll: %v", err)
-	}
-	if err := reader.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	if !bytes.Equal(got, payload) {
-		t.Fatal("stream reader returned different payload")
-	}
-	if cache.Has(entry.ID, bodycache.KindRequest) {
-		t.Fatal("small request body should not be cached on disk")
-	}
-
-	value, ok := svc.trafficBodies.Load(entry.ID)
-	if !ok {
-		t.Fatal("traffic bodies missing")
-	}
-	bodies := value.(*TrafficBodies)
-	bodies.lockReqBody.RLock()
-	if bodies.requestBody == nil || bodies.requestBody.memory == nil {
-		t.Fatal("small request body should remain in memory")
-	}
-	if got := bodies.requestBody.memory.String(); got != string(payload) {
-		t.Fatalf("in-memory request body = %q, want %q", got, string(payload))
-	}
-	bodies.lockReqBody.RUnlock()
-
-	view, err := svc.GetTrafficBodyView(entry.ID)
-	if err != nil {
-		t.Fatalf("GetTrafficBodyView: %v", err)
-	}
-	if view.RequestBody != string(payload) {
-		t.Fatalf("RequestBody = %q, want %q", view.RequestBody, string(payload))
+			value, ok := svc.trafficBodies.Load(entry.ID)
+			if !ok {
+				t.Fatal("traffic bodies missing")
+			}
+			bodies := value.(*TrafficBodies)
+			bodies.lockReqBody.RLock()
+			defer bodies.lockReqBody.RUnlock()
+			body := bodies.requestBody
+			if body == nil || body.writer != nil {
+				t.Fatal("request capture missing or writer still open after EOF")
+			}
+			if tc.disk {
+				if body.memory != nil {
+					t.Fatal("memory buffer retained after spooling")
+				}
+			} else if body.memory == nil || body.memory.String() != payload {
+				t.Fatal("in-memory body missing or changed")
+			}
+		})
 	}
 }
 
@@ -667,46 +597,6 @@ func TestStreamBodyReaderUsesLargeReadBuffer(t *testing.T) {
 	}
 }
 
-func TestGetTrafficBodyViewBase64EncodesBinaryRequestBody(t *testing.T) {
-	t.Parallel()
-
-	svc := newTestProxyService(t, nil)
-	cache, err := bodycache.NewWithDir(t.TempDir())
-	if err != nil {
-		t.Fatalf("NewWithDir: %v", err)
-	}
-	svc.bodyCache = cache
-
-	entry := &TrafficEntry{
-		ID:   2,
-		Type: "http",
-		Request: &HTTPMessage{
-			HeaderFields: testHeaderFields(map[string][]string{
-				"Content-Type": {"application/octet-stream"},
-			}),
-		},
-	}
-	svc.storeTrafficEntry(entry)
-	svc.trafficBodies.Store(entry.ID, &TrafficBodies{})
-
-	requestBody := []byte{0x00, 0x01, 0x02}
-	if err := cache.Write(entry.ID, bodycache.KindRequest, requestBody); err != nil {
-		t.Fatalf("cache.Write request: %v", err)
-	}
-
-	view, err := svc.GetTrafficBodyView(entry.ID)
-	if err != nil {
-		t.Fatalf("GetTrafficBodyView: %v", err)
-	}
-
-	if !view.RequestBodyBinary {
-		t.Fatal("RequestBodyBinary = false, want true")
-	}
-	if view.RequestBody != string(requestBody) {
-		t.Fatalf("RequestBody = %q, want %q", view.RequestBody, requestBody)
-	}
-}
-
 func TestResendRequestReadsCachedRequestBody(t *testing.T) {
 	t.Parallel()
 
@@ -919,47 +809,45 @@ func TestBodyViewCacheReadersShareClearCacheLease(t *testing.T) {
 	}
 }
 
-func TestGetTrafficBodyViewBase64EncodesGzipRequestBody(t *testing.T) {
+func TestGetTrafficBodyViewPreservesCachedBinaryRequests(t *testing.T) {
 	t.Parallel()
-
-	svc := newTestProxyService(t, nil)
-	cache, err := bodycache.NewWithDir(t.TempDir())
+	compressed, err := compressWithGzip([]byte(`{"ok":true}`))
 	if err != nil {
-		t.Fatalf("NewWithDir: %v", err)
+		t.Fatal(err)
 	}
-	svc.bodyCache = cache
-
-	entry := &TrafficEntry{
-		ID:   3,
-		Type: "http",
-		Request: &HTTPMessage{
-			HeaderFields: testHeaderFields(map[string][]string{
-				"Content-Type":     {"application/json"},
-				"Content-Encoding": {"gzip"},
-			}),
-		},
-	}
-	svc.storeTrafficEntry(entry)
-	svc.trafficBodies.Store(entry.ID, &TrafficBodies{})
-
-	requestBody, err := compressWithGzip([]byte(`{"ok":true}`))
-	if err != nil {
-		t.Fatalf("compressWithGzip: %v", err)
-	}
-	if err := cache.Write(entry.ID, bodycache.KindRequest, requestBody); err != nil {
-		t.Fatalf("cache.Write request: %v", err)
-	}
-
-	view, err := svc.GetTrafficBodyView(entry.ID)
-	if err != nil {
-		t.Fatalf("GetTrafficBodyView: %v", err)
-	}
-
-	if !view.RequestBodyBinary {
-		t.Fatal("RequestBodyBinary = false, want true")
-	}
-	if view.RequestBody != string(requestBody) {
-		t.Fatalf("RequestBody = %q, want %q", view.RequestBody, requestBody)
+	for _, tc := range []struct {
+		name, contentType, encoding string
+		body                        []byte
+	}{
+		{"binary", "application/octet-stream", "", []byte{0, 1, 2}},
+		{"gzip", "application/json", "gzip", compressed},
+		{"invalid UTF-8", "text/plain; charset=utf-8", "", []byte{0x1f, 0x8b, 0x08}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newTestProxyService(t, nil)
+			cache, err := bodycache.NewWithDir(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.bodyCache = cache
+			fields := []HTTPHeaderField{{Name: "Content-Type", Value: tc.contentType}}
+			if tc.encoding != "" {
+				fields = append(fields, HTTPHeaderField{Name: "Content-Encoding", Value: tc.encoding})
+			}
+			entry := &TrafficEntry{ID: 2, Type: "http", Request: &HTTPMessage{HeaderFields: fields}}
+			svc.storeTrafficEntry(entry)
+			svc.trafficBodies.Store(entry.ID, &TrafficBodies{})
+			if err := cache.Write(entry.ID, bodycache.KindRequest, tc.body); err != nil {
+				t.Fatal(err)
+			}
+			view, err := svc.GetTrafficBodyView(entry.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !view.RequestBodyBinary || view.RequestBody != string(tc.body) {
+				t.Fatalf("binary=%t bytes=%x, want original bytes %x", view.RequestBodyBinary, view.RequestBody, tc.body)
+			}
+		})
 	}
 }
 
@@ -1017,46 +905,6 @@ func TestGetTrafficBodyViewShowsDecodedGzipJSONBodiesAsText(t *testing.T) {
 	}
 	if view.ResponseBody != string(responseBody) {
 		t.Fatalf("ResponseBody = %q, want %q", view.ResponseBody, string(responseBody))
-	}
-}
-
-func TestGetTrafficBodyViewMarksInvalidUTF8RequestBodyBinary(t *testing.T) {
-	t.Parallel()
-
-	svc := newTestProxyService(t, nil)
-	cache, err := bodycache.NewWithDir(t.TempDir())
-	if err != nil {
-		t.Fatalf("NewWithDir: %v", err)
-	}
-	svc.bodyCache = cache
-
-	entry := &TrafficEntry{
-		ID:   4,
-		Type: "http",
-		Request: &HTTPMessage{
-			HeaderFields: testHeaderFields(map[string][]string{
-				"Content-Type": {"text/plain; charset=utf-8"},
-			}),
-		},
-	}
-	svc.storeTrafficEntry(entry)
-	svc.trafficBodies.Store(entry.ID, &TrafficBodies{})
-
-	requestBody := []byte{0x1f, 0x8b, 0x08}
-	if err := cache.Write(entry.ID, bodycache.KindRequest, requestBody); err != nil {
-		t.Fatalf("cache.Write request: %v", err)
-	}
-
-	view, err := svc.GetTrafficBodyView(entry.ID)
-	if err != nil {
-		t.Fatalf("GetTrafficBodyView: %v", err)
-	}
-
-	if !view.RequestBodyBinary {
-		t.Fatal("RequestBodyBinary = false, want true")
-	}
-	if view.RequestBody != string(requestBody) {
-		t.Fatalf("RequestBody = %q, want %q", view.RequestBody, requestBody)
 	}
 }
 

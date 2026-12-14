@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
+	"github.com/josexy/flowlens/internal/desktop/protolibrary"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
@@ -37,7 +38,8 @@ type DetailSource interface {
 	PendingEntry() *logic.TrafficEntry
 	RetainedDetail() *store.DetailSnapshot
 	CommitDetail()
-	SetBodyDemand(want bool)
+	// SetBodyDemand reports when the source releases its full HTTP body.
+	SetBodyDemand(want bool) (released bool)
 }
 
 // LiveData shows the selection of the live capture.
@@ -60,17 +62,17 @@ func (d LiveData) PendingEntry() *logic.TrafficEntry {
 	return nil
 }
 
-// SelectedEntry never exposes an intermediate keyboard target, even if the
-// previous loading deadline expired while the user was moving again.
+// SelectedEntry excludes a closed detail and intermediate keyboard targets.
+// The traffic table can retain its selection after the panel closes.
 func (d LiveData) SelectedEntry() *logic.TrafficEntry {
-	if d.Traffic.DetailDeferred() {
+	if !d.Traffic.ShowDetailPanel || d.Traffic.DetailDeferred() {
 		return nil
 	}
 	return d.Traffic.Selected
 }
 
 // SetBodyDemand follows the active panes of the selected live row.
-func (d LiveData) SetBodyDemand(want bool) { d.Traffic.SetBodyDemand(want) }
+func (d LiveData) SetBodyDemand(want bool) bool { return d.Traffic.SetBodyDemand(want) }
 
 // BodyView implements Data.
 func (d LiveData) BodyView() *proxyservice.TrafficBodyView { return d.Traffic.BodyView }
@@ -83,6 +85,9 @@ func (d LiveData) BodyLoading() bool { return d.Traffic.BodyViewLoading }
 
 // Dependencies are what a panel needs besides its data.
 type Dependencies struct {
+	Library  *protolibrary.Manager
+	OpenGRPC func(id uint64) GRPCSource
+	EditGRPC func(GRPCEdit)
 	Runtime  store.Runtime
 	Settings *store.SettingsStore
 	Notifier *widgets.Notifier
@@ -137,6 +142,9 @@ type Panel struct {
 	requestRaw   *rawPane
 	responseRaw  *rawPane
 	messages     *MessageStream
+	rpc          *ui.Signal[*Conversation]
+	rpcTab       [2]*ui.Signal[string]
+	rpcPositions GRPCPositions
 	// A mounted panel keeps its bindings across payload resets.
 	requestChoice, responseChoice *ui.Signal[string]
 	retaining                     *ui.Signal[bool]
@@ -160,6 +168,8 @@ func NewPanel(data DetailSource, deps Dependencies) *Panel {
 		requestChoice: ui.NewSignal(tabOverview), responseChoice: ui.NewSignal(tabResponseHeaders),
 		retaining: ui.NewSignal(false), payload: ui.NewSignal(bodyRevision{}),
 		preparing: ui.NewSignal(preparedPanes{}),
+		rpc:       ui.NewSignal[*Conversation](nil),
+		rpcTab:    [2]*ui.Signal[string]{ui.NewSignal(rpcMessages), ui.NewSignal(rpcMessages)},
 	}
 }
 
@@ -167,11 +177,17 @@ func NewPanel(data DetailSource, deps Dependencies) *Panel {
 // replaced. Cancel decoding/parsing before replacing the viewers so a posted
 // background result cannot repopulate a hidden panel. Tab choices stay.
 func (p *Panel) Release() {
+	p.releaseRPC()
 	p.messages.closeDetail()
 	p.requestBody.release()
 	p.responseBody.release()
 	next := NewPanel(p.data, p.deps)
 	next.OnClose = p.OnClose
+	next.rpc, next.rpcTab = p.rpc, p.rpcTab
+	// Switching workspace tabs hides live capture without closing its detail.
+	if entry := p.data.SelectedEntry(); entry != nil && entry.ID == p.entryID {
+		next.rpcPositions = p.rpcPositions
+	}
 	next.requestChoice, next.responseChoice = p.requestChoice, p.responseChoice
 	next.retaining, next.payload = p.retaining, p.payload
 	next.preparing = p.preparing
@@ -229,13 +245,13 @@ func (p *Panel) reconcileTabs(entry *logic.TrafficEntry, entryChanged bool) {
 	}
 	websocket := logic.IsWebSocket(entry)
 	switch {
-	case entry.Error != nil:
+	case entry.Error != nil && (!proxyservice.IsGRPC(entry) || entryChanged):
 		p.responseTab = tabResponseError
 	case entryChanged && websocket:
 		p.responseTab = tabWebSocket
 	case p.responseTab == tabResponseCookies && !hasResponseCookies(entry):
 		p.responseTab = tabResponseHeaders
-	case (p.responseTab == tabResponseError && !websocket) || (p.responseTab == tabWebSocket && !websocket) || (p.responseTab == tabResponseTrailer && !hasTrailers(entry)):
+	case (p.responseTab == tabResponseError && entry.Error == nil && !websocket) || (p.responseTab == tabWebSocket && !websocket) || (p.responseTab == tabResponseTrailer && !hasTrailers(entry)):
 		p.responseTab = tabResponseHeaders
 	case p.responseTab == tabResponseError && websocket:
 		p.responseTab = tabWebSocket
@@ -284,6 +300,13 @@ type detailKey struct {
 // Build mounts the two metadata panes. A stream chunk updates the body
 // dependency only. Editors, tab bars and the other pane stay mounted.
 func (p *Panel) Build(theme nui.Theme) {
+	ui.OnCleanup(p.releaseRPC)
+	ui.DynamicOn(p.rpc.Get, func(c *Conversation) {
+		if c != nil {
+			c.watchLibrary()
+			c.Dialogs(theme)
+		}
+	})
 	key := ui.NewSignal(detailKey{})
 	source := p.data
 	ui.OnCleanup(p.cancelPreparation)
@@ -305,6 +328,7 @@ func (p *Panel) Build(theme nui.Theme) {
 		entry := data.SelectedEntry()
 		next := detailKey{generation: p.generation, closable: p.OnClose != nil}
 		if entry == nil {
+			p.releaseRPC()
 			next.pending = p.data.PendingEntry()
 			next.loading = data.BodyLoading()
 			if next.pending == nil {
@@ -324,6 +348,11 @@ func (p *Panel) Build(theme nui.Theme) {
 				p.pendingID, p.detailWait = 0, loadingDelay{}
 			}
 			changed := p.entryID != entry.ID
+			if changed {
+				p.rpcPositions = GRPCPositions{}
+				p.rpcTab[0].Set(rpcMessages)
+				p.rpcTab[1].Set(rpcMessages)
+			}
 			p.reconcileTabs(entry, changed)
 			if changed {
 				p.dropHiddenContent(entry, data.BodyView() != nil)
@@ -487,10 +516,13 @@ func (p *Panel) requestPane(theme nui.Theme, read func() *logic.TrafficEntry) {
 }
 
 func (p *Panel) responseItems(entry *logic.TrafficEntry) []nui.TabItem {
-	if entry.Error != nil {
+	if entry.Error != nil && !proxyservice.IsGRPC(entry) {
 		return []nui.TabItem{{ID: tabResponseError, Label: locales.CommonError()}}
 	}
 	var items []nui.TabItem
+	if entry.Error != nil {
+		items = append(items, nui.TabItem{ID: tabResponseError, Label: locales.CommonError()})
+	}
 	if logic.IsWebSocket(entry) {
 		items = append(items, nui.TabItem{ID: tabWebSocket, Label: "WebSocket"})
 	}
@@ -533,7 +565,8 @@ func statusChipColors(theme nui.Tokens, status int) (s.Color, s.Color) {
 }
 
 func (p *Panel) responseChips(theme nui.Theme, entry *logic.TrafficEntry) {
-	if entry.Error != nil {
+	rpc := proxyservice.IsGRPC(entry)
+	if entry.Error != nil && !rpc {
 		return
 	}
 	ui.Row().Style(s.NoShrink(true), s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -542,8 +575,22 @@ func (p *Panel) responseChips(theme nui.Theme, entry *logic.TrafficEntry) {
 			status = strconv.Itoa(entry.StatusCode)
 		}
 		foreground, background := statusChipColors(theme.Get(), entry.StatusCode)
+		tip := strings.TrimSpace(entry.Status)
+		if rpc {
+			status = logic.TrafficStatusLabel(entry)
+			tip = strings.TrimSpace(tip + "\ngRPC " + rpcStatus(entry))
+			code, open := proxyservice.GRPCResult(entry)
+			switch {
+			case entry.Error != nil || !open && code.Present && !code.Invalid && code.Value != 0:
+				foreground = theme.Get().Error
+				background = foreground.Alpha(.14)
+			case open || !code.Present || code.Invalid:
+				foreground = theme.Get().Warning
+				background = foreground.Alpha(.14)
+			}
+		}
 		chip := summaryChip(status, foreground, background)
-		if tip := strings.TrimSpace(entry.Status); tip != "" {
+		if tip != "" {
 			nui.Tooltip(theme, chip, tip, nui.TooltipOptions{})
 		}
 		protocol := "-"

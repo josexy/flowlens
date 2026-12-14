@@ -73,6 +73,17 @@ func mitmButton(theme nui.Theme, active func() bool, toggle func()) {
 	nui.Tooltip(theme, button, label, nui.TooltipOptions{})
 }
 
+// Request actions share the URL field's height and leave room for longer labels.
+func requestLineButton(theme nui.Theme, label func() string, options func() nui.ButtonOptions) ui.Element {
+	c := ui.Current()
+	return nui.Button(theme, label, func() nui.ButtonOptions {
+		o := options()
+		o.Size = nui.MD
+		return o
+	}).Style(s.MinWidth(110), s.Height(func() float32 { return max(widgets.RequestLineHeight, desktoptheme.TextSize(c, 14)*1.5+8) }),
+		s.NoShrink(true), s.Justify(s.Center), s.Radius(4))
+}
+
 type lineAction struct {
 	label, tooltip string
 	icon           *ui.SVG
@@ -83,12 +94,11 @@ type lineAction struct {
 
 // primaryAction keeps focus while the same button switches to Stop.
 func primaryAction(theme nui.Theme, read func() lineAction) {
-	c := ui.Current()
 	action := ui.NewMemoFunc(read, nil)
-	button := nui.Button(theme, func() string { return action.Get().label }, func() nui.ButtonOptions {
+	button := requestLineButton(theme, func() string { return action.Get().label }, func() nui.ButtonOptions {
 		a := action.Get()
-		return nui.ButtonOptions{Color: a.color, Size: nui.MD, Leading: a.icon, Decoration: nui.Decoration{Slots: nui.Slots{nui.Root: s.Radius(4)}}}
-	}).Style(s.Width(110), s.Height(func() float32 { return max(widgets.RequestLineHeight, desktoptheme.TextSize(c, 14)*1.5+8) }), s.NoShrink(true), s.Justify(s.Center))
+		return nui.ButtonOptions{Color: a.color, Leading: a.icon}
+	})
 	button.OnClick(func() { action.Peek().run() })
 	nui.Tooltip(theme, button, func() string { return action.Get().tooltip }, func() nui.TooltipOptions { return nui.TooltipOptions{Kbds: action.Get().kbds} })
 }

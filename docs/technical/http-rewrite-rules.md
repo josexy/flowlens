@@ -6,6 +6,8 @@ This document specifies execution semantics, body-processing limits, persistence
 
 Rewrite rules apply **only to live HTTP/HTTPS proxy traffic**. Request Editor sends, resends, imported history, WebSocket upgrades/frames, `CONNECT` tunnels, and raw TCP tunnels bypass rewrite rules (even when a rule uses method `ALL`). Python hooks remain exclusive to the HTTP Request Editor.
 
+Native gRPC routed through the proxy bypasses [breakpoints](http-breakpoints.md#scope-and-ownership) but remains eligible for HTTP rewrite rules. Body actions use the existing UTF-8 checks and operate on the whole HTTP body without decoding Protobuf fields.
+
 | Owner | Responsibility |
 | --- | --- |
 | `internal/services/rewrite_service` | Rule fields and actions, validation, and compiled matchers |

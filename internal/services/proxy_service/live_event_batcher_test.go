@@ -434,3 +434,32 @@ func TestLiveEventBatcherCloseReturnsWhileWaitingForRelease(t *testing.T) {
 		t.Fatal("shutdown kept pending payloads alive")
 	}
 }
+
+func TestGRPCTerminalSurvivesBothLimits(t *testing.T) {
+	for _, byBytes := range []bool{true, false} {
+		var delivered LiveBatch
+		opts := defaultLiveEventBatcherOptions()
+		opts.FlushInterval = time.Hour
+		b := newLiveEventBatcher(opts, func(batch LiveBatch) { delivered = batch })
+		p := &ProxyService{liveBatcher: b}
+		p.SetLiveTrafficDetail(7)
+		if byBytes {
+			p.publishLive(TrafficLiveUpdateEvent{Update: TrafficLiveUpdate{Chunk: make([]byte, opts.MaxPendingBytes-liveEventOverhead)}})
+		} else {
+			for range opts.MaxPendingEvents {
+				p.publishLive(entryEvent(3))
+			}
+		}
+		for _, terminal := range []bool{false, true} {
+			p.emitTrafficLiveUpdate(TrafficLiveUpdate{TrafficID: 7, Kind: TrafficLiveUpdateGRPC, GRPC: &GRPCProgress{Sequence: 281, Generation: 5, Terminal: terminal}})
+		}
+		b.Close()
+		if delivered.Dropped[LiveTrafficLiveUpdate] != 1 || len(delivered.Events) == 0 {
+			t.Fatal(delivered.Dropped, len(delivered.Events))
+		}
+		last, ok := delivered.Events[len(delivered.Events)-1].(TrafficLiveUpdateEvent)
+		if !ok || last.Update.GRPC == nil || !last.Update.GRPC.Terminal || last.Update.GRPC.Sequence != 281 {
+			t.Fatal(last)
+		}
+	}
+}

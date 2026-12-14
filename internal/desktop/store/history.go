@@ -602,10 +602,11 @@ func (d HistoryDetailData) PendingEntry() *logic.TrafficEntry {
 
 // SetBodyDemand loads a saved payload on first use. It remains available
 // within this selection without an ongoing subscription.
-func (d HistoryDetailData) SetBodyDemand(want bool) {
+func (d HistoryDetailData) SetBodyDemand(want bool) (released bool) {
 	if want {
 		d.History.Traffic.RequestBody()
 	}
+	return false
 }
 
 // BodyView returns the selected entry's bodies.

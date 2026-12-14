@@ -157,6 +157,7 @@ type TrafficStore struct {
 	stopStats       func()
 
 	pendingLive      []proxyservice.TrafficLiveUpdate
+	grpc             *rpcSubscription
 	stopLive         func()
 	liveCursorEntry  uint64
 	liveSSEOffset    int64
@@ -269,25 +270,26 @@ func (s *TrafficStore) syncDetail() {
 	}
 }
 
-// SetBodyDemand follows the active panes of a mounted live detail.
-func (s *TrafficStore) SetBodyDemand(want bool) {
+// SetBodyDemand reports when the panel should drop its full-body viewers.
+// A gRPC reader of the same selection owns its subscription separately.
+func (s *TrafficStore) SetBodyDemand(want bool) (released bool) {
 	want = want && s.inspecting() && logic.CapabilitiesOf(s.Selected).CanLoadBody
 	if s.bodyWanted == want {
-		return
+		return false
 	}
 	defer s.detailChanges.publish()
 	if !want {
-		s.setDesiredLive(0)
-		s.terminalRefresh.Cancel()
-		s.resetBody()
-		if s.OnDetailReset != nil {
-			s.OnDetailReset()
+		if s.grpc == nil {
+			s.setDesiredLive(0)
 		}
-		return
+		s.terminalRefresh.Cancel()
+		s.resetHTTPBody()
+		return true
 	}
 	s.bodyWanted = true
 	s.terminalRefresh.Activate(s.selectedID())
 	s.ensureBodyLoaded()
+	return false
 }
 
 func (s *TrafficStore) setDesiredLive(id uint64) {
@@ -309,6 +311,11 @@ func (s *TrafficStore) SetShowDetailPanel(show bool) {
 }
 
 func (s *TrafficStore) resetBody() {
+	s.stopGRPC()
+	s.resetHTTPBody()
+}
+
+func (s *TrafficStore) resetHTTPBody() {
 	if s.rt.Jobs != nil {
 		s.rt.Jobs.Cancel(jobTrafficBody)
 	}
@@ -398,9 +405,11 @@ func (s *TrafficStore) ensureBodyLoaded() {
 		}
 		if err != nil {
 			// No valid offset is available after a failed read. Stop the
-			// subscription until explicit re-entry or a terminal patch.
+			// HTTP updates without disconnecting the other gRPC pane.
 			s.ReleaseRetainedDetail()
-			s.setDesiredLive(0)
+			if s.grpc == nil {
+				s.setDesiredLive(0)
+			}
 			s.resetLiveReconciliation()
 			logger.G().Errorf("Failed to get traffic entry with body: %v", err)
 		} else {
@@ -623,6 +632,12 @@ func (s *TrafficStore) applyLive(view *proxyservice.TrafficBodyView, sse, ws []p
 }
 
 func (s *TrafficStore) handleLiveUpdate(update proxyservice.TrafficLiveUpdate) {
+	if update.Kind == proxyservice.TrafficLiveUpdateGRPC {
+		if g := s.grpc; g != nil && update.TrafficID == g.id && update.GRPC != nil && update.GRPC.Generation == g.generation {
+			s.queueGRPC()
+		}
+		return
+	}
 	entryID := s.selectedID()
 	if entryID == 0 || !s.inspecting() || s.desiredLive != entryID || s.resnapshot || update.TrafficID != entryID {
 		return
@@ -964,6 +979,10 @@ func (s *TrafficStore) recoverNext() {
 
 func (s *TrafficStore) recoverDroppedLiveUpdates() {
 	if !s.surfaceActive || s.deferred {
+		return
+	}
+	if s.grpc != nil {
+		s.queueGRPC()
 		return
 	}
 	s.recoverBodyView()

@@ -108,6 +108,8 @@ func defaultName(tab *logic.WorkspaceTab) string {
 		raw = tab.HTTP.URL
 	} else if tab.WebSocket != nil {
 		raw = tab.WebSocket.URL
+	} else if tab.GRPC != nil {
+		raw = tab.GRPC.Draft.Endpoint + tab.GRPC.Draft.Method
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Hostname() == "" {
@@ -124,7 +126,7 @@ func defaultName(tab *logic.WorkspaceTab) string {
 func (v *View) SaveTab(key string) {
 	workspace, collection := v.Data.Workspace, v.Data.Collection
 	tab := workspace.FindTab(key)
-	if tab == nil || (tab.HTTP == nil && tab.WebSocket == nil) {
+	if tab == nil || (tab.HTTP == nil && tab.WebSocket == nil && tab.GRPC == nil) {
 		return
 	}
 	if tab.APIID != "" {

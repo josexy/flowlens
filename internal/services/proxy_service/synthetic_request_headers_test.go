@@ -627,73 +627,40 @@ func TestSendHTTPRequestExplicitProtocolFollowsRedirect(t *testing.T) {
 	}
 }
 
-func TestSendHTTPRequestExplicitHTTP1GeneratesContentLength(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Errorf("read body: %v", err)
-			return
-		}
-		if got := string(body); got != "body" {
-			t.Errorf("body = %q, want body", got)
-		}
-		if r.ContentLength != 4 {
-			t.Errorf("ContentLength = %d, want 4", r.ContentLength)
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer server.Close()
-
-	svc := newTestProxyService(t, &settingservice.ProxyConfig{})
-	response, err := svc.SendHTTPRequest(
-		context.Background(),
-		SendRequestConfig{ProxyMode: SendRequestProxyModeNone, Protocol: SendRequestProtocolHTTP1},
-		http.MethodPost,
-		server.URL,
-		nil,
-		SendRequestBody{BodyType: SendRequestBodyTypeText, Text: "body"},
-		nil,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.StatusCode != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204", response.StatusCode)
-	}
-}
-
-func TestSendHTTPRequestExplicitHTTP1ReplacesStaleContentLength(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Errorf("read body: %v", err)
-			return
-		}
-		if string(body) != "body" || r.ContentLength != 4 {
-			t.Errorf("body=%q contentLength=%d", body, r.ContentLength)
-		}
-		if got := r.Header.Get("Content-Type"); got != "text/plain; charset=utf-8" {
-			t.Errorf("Content-Type = %q", got)
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer server.Close()
-
-	svc := newTestProxyService(t, &settingservice.ProxyConfig{})
-	response, err := svc.SendHTTPRequest(
-		context.Background(),
-		SendRequestConfig{ProxyMode: SendRequestProxyModeNone, Protocol: SendRequestProtocolHTTP1},
-		http.MethodPost,
-		server.URL,
-		[]HTTPHeaderField{{Name: "Content-Length", Value: "999"}},
-		SendRequestBody{BodyType: SendRequestBodyTypeText, Text: "body"},
-		nil,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.StatusCode != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204", response.StatusCode)
+func TestSendHTTPRequestExplicitHTTP1ContentLength(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		headers []HTTPHeaderField
+	}{
+		{"generated", nil},
+		{"stale", []HTTPHeaderField{{Name: "Content-Length", Value: "999"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read body: %v", err)
+					return
+				}
+				if string(body) != "body" || r.ContentLength != 4 {
+					t.Errorf("body=%q contentLength=%d", body, r.ContentLength)
+				}
+				if got := r.Header.Get("Content-Type"); got != "text/plain; charset=utf-8" {
+					t.Errorf("Content-Type = %q", got)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer server.Close()
+			svc := newTestProxyService(t, &settingservice.ProxyConfig{})
+			response, err := svc.SendHTTPRequest(t.Context(), SendRequestConfig{ProxyMode: SendRequestProxyModeNone, Protocol: SendRequestProtocolHTTP1},
+				http.MethodPost, server.URL, tc.headers, SendRequestBody{BodyType: SendRequestBodyTypeText, Text: "body"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.StatusCode != http.StatusNoContent {
+				t.Fatalf("status = %d, want 204", response.StatusCode)
+			}
+		})
 	}
 }
 

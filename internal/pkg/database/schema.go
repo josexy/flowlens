@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 const currentSchemaSQL = `
@@ -11,6 +12,27 @@ CREATE TABLE IF NOT EXISTS history_aliases (
     history_key TEXT PRIMARY KEY,
     alias TEXT NOT NULL,
     updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS proto_sets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    auto_match INTEGER NOT NULL CHECK (auto_match IN (0, 1)),
+    source_json TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    digest TEXT NOT NULL,
+    summary_json TEXT NOT NULL,
+    descriptors BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS proto_bindings (
+    id TEXT PRIMARY KEY,
+    set_id TEXT NOT NULL REFERENCES proto_sets(id) ON DELETE CASCADE,
+    endpoint TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    UNIQUE(set_id, endpoint, scope)
 );
 
 CREATE TABLE IF NOT EXISTS breakpoint_state (
@@ -50,63 +72,7 @@ CREATE TABLE IF NOT EXISTS rewrite_rules (
     updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS api_nodes (
-    id TEXT PRIMARY KEY,
-    parent_id TEXT REFERENCES api_nodes(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('folder', 'http', 'websocket')),
-    name TEXT NOT NULL,
-    normalized_name TEXT NOT NULL,
-    sort_order INTEGER NOT NULL CHECK (sort_order >= 0),
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    http_method TEXT NOT NULL DEFAULT '',
-    CHECK (parent_id IS NOT NULL OR kind = 'folder')
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS api_nodes_root_name_uq
-    ON api_nodes(normalized_name)
-    WHERE parent_id IS NULL;
-
-CREATE UNIQUE INDEX IF NOT EXISTS api_nodes_child_name_uq
-    ON api_nodes(parent_id, normalized_name)
-    WHERE parent_id IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS api_nodes_parent_idx
-    ON api_nodes(parent_id, kind, sort_order);
-
-CREATE TABLE IF NOT EXISTS api_request_payloads (
-    node_id TEXT PRIMARY KEY
-        REFERENCES api_nodes(id) ON DELETE CASCADE,
-    payload_version INTEGER NOT NULL,
-    payload_json TEXT NOT NULL
-);
-
-CREATE TRIGGER IF NOT EXISTS api_nodes_parent_folder_insert
-BEFORE INSERT ON api_nodes
-WHEN NEW.parent_id IS NOT NULL
-BEGIN
-    SELECT CASE
-        WHEN COALESCE(
-            (SELECT kind = 'folder' FROM api_nodes WHERE id = NEW.parent_id),
-            0
-        ) = 0
-        THEN RAISE(ABORT, 'api node parent must be a folder')
-    END;
-END;
-
-CREATE TRIGGER IF NOT EXISTS api_nodes_parent_folder_update
-BEFORE UPDATE OF parent_id ON api_nodes
-WHEN NEW.parent_id IS NOT NULL
-BEGIN
-    SELECT CASE
-        WHEN COALESCE(
-            (SELECT kind = 'folder' FROM api_nodes WHERE id = NEW.parent_id),
-            0
-        ) = 0
-        THEN RAISE(ABORT, 'api node parent must be a folder')
-    END;
-END;
-
+` + collectionTablesSQL + collectionTriggersSQL + `
 CREATE TABLE IF NOT EXISTS app_settings (
     section TEXT PRIMARY KEY,
     payload_version INTEGER NOT NULL,
@@ -149,6 +115,108 @@ CREATE INDEX IF NOT EXISTS python_plugin_rules_plugin_sort_idx
     ON python_plugin_rules(plugin_id, sort_order, created_at, id);
 `
 
+const collectionTablesSQL = `
+CREATE TABLE IF NOT EXISTS api_nodes (
+    id TEXT PRIMARY KEY,
+    parent_id TEXT REFERENCES api_nodes(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('folder', 'http', 'websocket', 'grpc')),
+    name TEXT NOT NULL,
+    normalized_name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL CHECK (sort_order >= 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    http_method TEXT NOT NULL DEFAULT '',
+    CHECK (parent_id IS NOT NULL OR kind = 'folder')
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS api_nodes_root_name_uq
+    ON api_nodes(normalized_name)
+    WHERE parent_id IS NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS api_nodes_child_name_uq
+    ON api_nodes(parent_id, normalized_name)
+    WHERE parent_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS api_nodes_parent_idx
+    ON api_nodes(parent_id, kind, sort_order);
+
+CREATE TABLE IF NOT EXISTS api_request_payloads (
+    node_id TEXT PRIMARY KEY
+        REFERENCES api_nodes(id) ON DELETE CASCADE,
+    payload_version INTEGER NOT NULL,
+    payload_json TEXT NOT NULL
+);
+
+`
+const collectionTriggersSQL = `
+CREATE TRIGGER IF NOT EXISTS api_nodes_parent_folder_insert
+BEFORE INSERT ON api_nodes
+WHEN NEW.parent_id IS NOT NULL
+BEGIN
+    SELECT CASE
+        WHEN COALESCE(
+            (SELECT kind = 'folder' FROM api_nodes WHERE id = NEW.parent_id),
+            0
+        ) = 0
+        THEN RAISE(ABORT, 'api node parent must be a folder')
+    END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS api_nodes_parent_folder_update
+BEFORE UPDATE OF parent_id ON api_nodes
+WHEN NEW.parent_id IS NOT NULL
+BEGIN
+    SELECT CASE
+        WHEN COALESCE(
+            (SELECT kind = 'folder' FROM api_nodes WHERE id = NEW.parent_id),
+            0
+        ) = 0
+        THEN RAISE(ABORT, 'api node parent must be a folder')
+    END;
+END;
+
+`
+
+// SQLite requires rebuilding the table to widen a CHECK constraint. Migrate
+// both sides of the cascading foreign key in one transaction. Restore the
+// folder triggers after the bulk insert so physical row order is immaterial.
+func ensureGRPCNodeKind(ctx context.Context, tx *sql.Tx) error {
+	var ddl string
+	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema WHERE name='api_nodes' AND type='table'`).Scan(&ddl); err != nil {
+		return err
+	}
+	if strings.Contains(strings.ToLower(ddl), "'grpc'") {
+		return nil
+	}
+	const migration = `
+ DROP TRIGGER api_nodes_parent_folder_insert;
+ DROP TRIGGER api_nodes_parent_folder_update;
+ DROP INDEX api_nodes_root_name_uq;
+ DROP INDEX api_nodes_child_name_uq;
+ DROP INDEX api_nodes_parent_idx;
+ ALTER TABLE api_request_payloads RENAME TO previous_api_payloads;
+ ALTER TABLE api_nodes RENAME TO previous_api_nodes;
+ ` + collectionTablesSQL + `
+ INSERT INTO api_nodes(id,parent_id,kind,name,normalized_name,sort_order,created_at,updated_at,http_method)
+ SELECT id,parent_id,kind,name,normalized_name,sort_order,created_at,updated_at,http_method FROM previous_api_nodes;
+ INSERT INTO api_request_payloads(node_id,payload_version,payload_json)
+ SELECT node_id,payload_version,payload_json FROM previous_api_payloads;
+ DROP TABLE previous_api_payloads;
+ DROP TABLE previous_api_nodes;
+ ` + collectionTriggersSQL
+	if _, err := tx.ExecContext(ctx, migration); err != nil {
+		return fmt.Errorf("upgrade API collection node kinds: %w", err)
+	}
+	var broken int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_foreign_key_check WHERE "table" IN ('api_nodes','api_request_payloads')`).Scan(&broken); err != nil {
+		return err
+	}
+	if broken != 0 {
+		return fmt.Errorf("API collection upgrade found %d broken references", broken)
+	}
+	return nil
+}
+
 func createCurrentSchema(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -158,6 +226,9 @@ func createCurrentSchema(ctx context.Context, db *sql.DB) error {
 
 	if _, err := tx.ExecContext(ctx, currentSchemaSQL); err != nil {
 		return fmt.Errorf("create current sqlite schema: %w", err)
+	}
+	if err := ensureGRPCNodeKind(ctx, tx); err != nil {
+		return err
 	}
 	if err := ensureBreakpointMethodColumn(ctx, tx); err != nil {
 		return err

@@ -222,6 +222,9 @@ func TrafficProtocol(entry *TrafficEntry) string {
 
 // TrafficTypeLabel returns an entry's type as the table shows it.
 func TrafficTypeLabel(entry *TrafficEntry) string {
+	if proxyservice.IsGRPC(entry) {
+		return "gRPC"
+	}
 	if IsRawTCP(entry) {
 		if entry.RawTCP != nil && entry.RawTCP.TLS {
 			return "TCP/TLS"
@@ -229,6 +232,30 @@ func TrafficTypeLabel(entry *TrafficEntry) string {
 		return "TCP"
 	}
 	return strings.ToUpper(entry.Type)
+}
+
+// TrafficStatusLabel is a presentation value. Sorting and HTTP class filters
+// continue using the numeric HTTP code.
+func TrafficStatusLabel(entry *TrafficEntry) string {
+	http := FormatStatusCode(entry.StatusCode)
+	if !proxyservice.IsGRPC(entry) {
+		if entry.Error != nil {
+			return "ERR"
+		}
+		return http
+	}
+	if entry.Error != nil && entry.StatusCode == 0 {
+		http = "ERR"
+	}
+	code, open := proxyservice.GRPCResult(entry)
+	rpc := "?"
+	switch {
+	case open:
+		rpc = "…"
+	case code.Present && !code.Invalid:
+		rpc = strconv.FormatUint(uint64(code.Value), 10)
+	}
+	return http + "/" + rpc
 }
 
 // TrafficMethodLabel returns an entry's method or a dash.
