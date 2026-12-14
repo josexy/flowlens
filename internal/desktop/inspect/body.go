@@ -11,6 +11,7 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
+	"github.com/josexy/flowlens/internal/pkg/grpcwire"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 	"github.com/josexy/flowlens/locales"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
@@ -212,9 +213,136 @@ func paneContent(entry *logic.TrafficEntry, body *proxyservice.TrafficBodyView, 
 }
 
 func (p *Panel) bodyPane(theme nui.Theme, read func() *logic.TrafficEntry, response bool) {
+	side := 0
+	if response {
+		side = 1
+	}
+	ui.DynamicOn(func() bool { return p.canInspectRPC(read(), side) }, func(native bool) {
+		if !native {
+			p.storedBodyPane(theme, read, response)
+			return
+		}
+		tab := p.rpcTab[side]
+		hex := func() bool { return tab.Get() == string(logic.BodyTabHex) }
+		ui.Watch(tab.Get, func(next, previous string) {
+			if previous == "" || next == previous {
+				return
+			}
+			if e := p.data.SelectedEntry(); e != nil {
+				p.syncBodyDemand(e)
+			}
+		})
+		viewer := p.requestBody
+		if response {
+			viewer = p.responseBody
+		}
+		// Keep the mode strip mounted when the reader changes or Hex
+		// requests the complete body. Only the visible side owns a cursor.
+		pane := ui.NewSignal[*rpcList](nil)
+		ui.Watch(func() *Conversation {
+			if hex() {
+				return nil
+			}
+			return p.rpc.Get()
+		}, func(c, _ *Conversation) {
+			if c == nil {
+				pane.Set(nil)
+				return
+			}
+			v := c.mount(grpcwire.Direction(side))
+			v.watchPreview()
+			pane.Set(v)
+		})
+		content := ui.NewSignal(BodyContent{})
+		ui.Watch(func() BodyContent {
+			if !hex() || !p.bodyReady() {
+				return BodyContent{}
+			}
+			entry := read()
+			v := paneContent(entry, p.loadedBody(entry), response)
+			// Native framing is binary even when the payload happens to be UTF-8.
+			v.Binary = true
+			return v
+		}, func(v, _ BodyContent) {
+			if v.Body != "" && !v.Unavailable {
+				viewer.set(v)
+			}
+			content.Set(v)
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
+			widgets.PaneToolbar(func() {
+				tabs := widgets.PillTabs(theme, tab, func() []nui.TabItem {
+					return []nui.TabItem{{ID: rpcMessages, Label: "gRPC"}, {ID: string(logic.BodyTabHex), Label: locales.DetailHex()}}
+				}, locales.DetailBodyViews)
+				nui.Tooltip(theme, tabs, func() string {
+					if v := pane.Get(); v != nil && v.preview.Get() != nil {
+						return v.info()
+					}
+					return ""
+				}, nui.TooltipOptions{})
+				ui.DynamicOn(pane.Get, func(v *rpcList) {
+					if v != nil {
+						v.caption(theme)
+					}
+				})
+			}, func() {
+				ui.DynamicOn(pane.Get, func(v *rpcList) {
+					if v != nil {
+						v.actions(theme)
+					}
+				})
+				ui.Show(func() bool { v := content.Get(); return !v.Unavailable && v.Body != "" }, func() {
+					ui.Dynamic(func() { viewer.actions(theme) })
+				})
+			})
+			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+				ui.Show(hex, func() {
+					widgets.PaneContent(func() { p.rpcHex(theme, viewer, content.Get) })
+				}, func() {
+					ui.DynamicOn(pane.Get, func(v *rpcList) {
+						if v != nil {
+							v.build(theme)
+						}
+					})
+				})
+			})
+		})
+	})
+}
+
+func (p *Panel) rpcHex(theme nui.Theme, viewer *BodyViewer, read func() BodyContent) {
+	type state struct{ ready, empty, unavailable bool }
+	ui.DynamicOn(func() state {
+		v := read()
+		return state{p.bodyReady(), v.Body == "", v.Unavailable}
+	}, func(v state) {
+		switch {
+		case !v.ready:
+			p.bodyPlaceholder(theme)
+		case v.unavailable:
+			ui.Dynamic(func() { emptyState(theme, lucide.TriangleAlert(), locales.DetailBodyUnavailable()) })
+		case v.empty:
+			ui.Dynamic(func() { emptyState(theme, lucide.File(), locales.DetailBodyEmpty()) })
+		default:
+			viewer.hexPane(theme, read)
+		}
+	})
+}
+
+func (p *Panel) bodyReady() bool {
+	state := p.payload.Get()
+	return state.ready && !state.preparing
+}
+
+func (p *Panel) bodyPlaceholder(theme nui.Theme) {
+	ui.Show(func() bool { state := p.payload.Get(); return state.loading || state.preparing }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { p.bodyWait.spinner(theme) })
+	}, func() { ui.Dynamic(func() { emptyState(theme, lucide.FileX(), locales.DetailBodyEmpty()) }) })
+}
+
+func (p *Panel) storedBodyPane(theme nui.Theme, read func() *logic.TrafficEntry, response bool) {
 	ui.DynamicOn(func() *BodyViewer {
-		state := p.payload.Get()
-		if !state.ready || state.preparing {
+		if !p.bodyReady() {
 			return nil
 		}
 		if response {
@@ -223,9 +351,7 @@ func (p *Panel) bodyPane(theme nui.Theme, read func() *logic.TrafficEntry, respo
 		return p.requestBody
 	}, func(viewer *BodyViewer) {
 		if viewer == nil {
-			ui.Show(func() bool { state := p.payload.Get(); return state.loading || state.preparing }, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() { p.bodyWait.spinner(theme) })
-			}, func() { ui.Dynamic(func() { emptyState(theme, lucide.FileX(), locales.DetailBodyEmpty()) }) })
+			p.bodyPlaceholder(theme)
 			return
 		}
 		viewer.Build(theme, func() BodyContent {
@@ -299,9 +425,7 @@ func (b *BodyViewer) Build(theme nui.Theme, read func() BodyContent) {
 					case logic.BodyTabSSE:
 						b.sse.Build(theme, content.Get)
 					case logic.BodyTabHex:
-						ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.BorderWidth(1), s.BorderColor(func() s.Color { return theme.Get().Border }), s.Overflow(s.Clip)).Children(func() {
-							b.hex.bind(theme, content.Get)
-						})
+						b.hexPane(theme, content.Get)
 					default:
 						view := b.raw
 						if state.mode == logic.BodyTabFormatted {
@@ -321,6 +445,12 @@ func (b *BodyViewer) Build(theme nui.Theme, read func() BodyContent) {
 				}
 			})
 		})
+	})
+}
+
+func (b *BodyViewer) hexPane(theme nui.Theme, read func() BodyContent) {
+	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.BorderWidth(1), s.BorderColor(func() s.Color { return theme.Get().Border }), s.Overflow(s.Clip)).Children(func() {
+		b.hex.bind(theme, read)
 	})
 }
 

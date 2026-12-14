@@ -46,7 +46,7 @@ func (p *Panel) prepareTransition() {
 	// Resolve the incoming tabs without changing those of the retained view.
 	next := *p
 	next.reconcileTabs(entry, entry.ID != p.entryID)
-	want := !logic.IsRawTCP(entry) && next.bodyTabActive()
+	want := next.wantHTTPBody(entry)
 	if p.retained != nil {
 		p.data.SetBodyDemand(want)
 	}
@@ -209,9 +209,13 @@ func (p *Panel) dropHiddenContent(entry *logic.TrafficEntry, ready bool) {
 	}
 }
 
-func (p *Panel) bodyTabActive() bool {
-	return p.requestTab == tabRequestRaw || p.requestTab == tabRequestBody ||
-		p.responseTab == tabResponseRaw || p.responseTab == tabResponseBody || p.responseTab == tabWebSocket
+func (p *Panel) wantHTTPBody(entry *logic.TrafficEntry) bool {
+	if logic.IsRawTCP(entry) {
+		return false
+	}
+	return p.requestTab == tabRequestRaw || p.responseTab == tabResponseRaw || p.responseTab == tabWebSocket ||
+		p.requestTab == tabRequestBody && !p.showingRPC(entry, 0) ||
+		p.responseTab == tabResponseBody && !p.showingRPC(entry, 1)
 }
 
 type loadingDelay struct{ started time.Time }
@@ -322,5 +326,14 @@ func (p *Panel) syncBodyDemand(entry *logic.TrafficEntry) {
 	if p.retained != nil {
 		return
 	}
-	p.data.SetBodyDemand(!logic.IsRawTCP(entry) && p.bodyTabActive())
+	if p.data.SetBodyDemand(p.wantHTTPBody(entry)) {
+		// Raw and Hex borrow the full HTTP body. A decoded gRPC document
+		// belongs to the selected call and outlives that separate demand.
+		if p.canInspectRPC(entry, 0) {
+			p.dropHiddenContent(entry, false)
+		} else {
+			p.Release()
+		}
+	}
+	p.syncRPC(entry)
 }

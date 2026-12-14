@@ -23,6 +23,8 @@ func filterTabLabel(tab string) string {
 		return locales.FilterWebsocket()
 	case logic.TabSSE:
 		return locales.FilterSse()
+	case logic.TabGRPC:
+		return "gRPC"
 	case logic.TabTCP:
 		return locales.FilterTcp()
 	case logic.TabHTTP1:

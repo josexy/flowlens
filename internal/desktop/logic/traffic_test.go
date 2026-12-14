@@ -44,6 +44,26 @@ func TestTrafficTypeGuards(t *testing.T) {
 	}
 }
 
+func TestTrafficFilterGRPC(t *testing.T) {
+	e := &TrafficEntry{Type: "https", Method: "POST", Request: &proxyservice.HTTPMessage{Proto: "HTTP/2.0", HeaderFields: []proxyservice.HTTPHeaderField{{Name: "Content-Type", Value: "application/grpc+proto"}}}}
+	if !TrafficMatchesTab(e, TabGRPC) || !TrafficMatchesTab(e, TabHTTPS) || !TrafficMatchesTab(e, TabHTTP2) || TrafficTypeLabel(e) != "gRPC" || !strings.HasSuffix(TrafficStatusLabel(e), "/…") {
+		t.Fatal(e)
+	}
+	e.StatusCode = 200
+	e.Response = &proxyservice.HTTPMessage{Proto: "HTTP/2.0", TrailerFields: []proxyservice.HTTPHeaderField{{Name: "grpc-status", Value: "7"}}}
+	if TrafficStatusLabel(e) != "200/7" || !TrafficMatchesTab(e, Tab2xx) || trafficSortValue(e, ColumnStatusCode) != numberValue(200, true) {
+		t.Fatal(TrafficStatusLabel(e))
+	}
+	e.Response.TrailerFields = nil
+	if TrafficStatusLabel(e) != "200/?" {
+		t.Fatal(TrafficStatusLabel(e))
+	}
+	e.Request.HeaderFields[0].Value = "application/grpc-web"
+	if TrafficMatchesTab(e, TabGRPC) || TrafficStatusLabel(e) != "200" {
+		t.Fatal(e)
+	}
+}
+
 func TestEvictionWatermark(t *testing.T) {
 	watermark := AdvanceEvictionWatermark(0)
 	if IsTrafficEntryEvicted(2, watermark) || IsTrafficEntryEvicted(1, watermark) {
