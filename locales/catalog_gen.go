@@ -4858,6 +4858,1338 @@ func (msgs Messages) HarImportTitle() string {
 	return Catalog.Format(msgs.locale, "harImportTitle", nil)
 }
 
+// GrpcLibrary says "Proto Library"
+// in the language the app shows.
+func GrpcLibrary() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcLibrary() })
+}
+
+// GrpcLibrary says "Proto Library"
+// in the language of msgs.
+func (msgs Messages) GrpcLibrary() string {
+	return Catalog.Format(msgs.locale, "grpcLibrary", nil)
+}
+
+// GrpcImportFiles says "Proto files"
+// in the language the app shows.
+func GrpcImportFiles() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcImportFiles() })
+}
+
+// GrpcImportFiles says "Proto files"
+// in the language of msgs.
+func (msgs Messages) GrpcImportFiles() string {
+	return Catalog.Format(msgs.locale, "grpcImportFiles", nil)
+}
+
+// GrpcImportDirectory says "Directory"
+// in the language the app shows.
+func GrpcImportDirectory() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcImportDirectory() })
+}
+
+// GrpcImportDirectory says "Directory"
+// in the language of msgs.
+func (msgs Messages) GrpcImportDirectory() string {
+	return Catalog.Format(msgs.locale, "grpcImportDirectory", nil)
+}
+
+// GrpcSearch says "Search definitions, files, endpoints or methods"
+// in the language the app shows.
+func GrpcSearch() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcSearch() })
+}
+
+// GrpcSearch says "Search definitions, files, endpoints or methods"
+// in the language of msgs.
+func (msgs Messages) GrpcSearch() string {
+	return Catalog.Format(msgs.locale, "grpcSearch", nil)
+}
+
+// GrpcSources says "Sources"
+// in the language the app shows.
+func GrpcSources() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcSources() })
+}
+
+// GrpcSources says "Sources"
+// in the language of msgs.
+func (msgs Messages) GrpcSources() string {
+	return Catalog.Format(msgs.locale, "grpcSources", nil)
+}
+
+// GrpcBindings says "Bindings"
+// in the language the app shows.
+func GrpcBindings() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcBindings() })
+}
+
+// GrpcBindings says "Bindings"
+// in the language of msgs.
+func (msgs Messages) GrpcBindings() string {
+	return Catalog.Format(msgs.locale, "grpcBindings", nil)
+}
+
+// GrpcMethods says "Services"
+// in the language the app shows.
+func GrpcMethods() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMethods() })
+}
+
+// GrpcMethods says "Services"
+// in the language of msgs.
+func (msgs Messages) GrpcMethods() string {
+	return Catalog.Format(msgs.locale, "grpcMethods", nil)
+}
+
+// GrpcMethodCount says "RPC methods ({count})"
+// in the language the app shows.
+func GrpcMethodCount(count string) string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMethodCount(count) })
+}
+
+// GrpcMethodCount says "RPC methods ({count})"
+// in the language of msgs.
+func (msgs Messages) GrpcMethodCount(count string) string {
+	return Catalog.Format(msgs.locale, "grpcMethodCount", map[string]any{"count": count})
+}
+
+// GrpcRoots says "Include roots"
+// in the language the app shows.
+func GrpcRoots() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcRoots() })
+}
+
+// GrpcRoots says "Include roots"
+// in the language of msgs.
+func (msgs Messages) GrpcRoots() string {
+	return Catalog.Format(msgs.locale, "grpcRoots", nil)
+}
+
+// GrpcFiles says "Entry files"
+// in the language the app shows.
+func GrpcFiles() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcFiles() })
+}
+
+// GrpcFiles says "Entry files"
+// in the language of msgs.
+func (msgs Messages) GrpcFiles() string {
+	return Catalog.Format(msgs.locale, "grpcFiles", nil)
+}
+
+// GrpcPreview says "Preview"
+// in the language the app shows.
+func GrpcPreview() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcPreview() })
+}
+
+// GrpcPreview says "Preview"
+// in the language of msgs.
+func (msgs Messages) GrpcPreview() string {
+	return Catalog.Format(msgs.locale, "grpcPreview", nil)
+}
+
+// GrpcCommit says "Confirm import"
+// in the language the app shows.
+func GrpcCommit() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcCommit() })
+}
+
+// GrpcCommit says "Confirm import"
+// in the language of msgs.
+func (msgs Messages) GrpcCommit() string {
+	return Catalog.Format(msgs.locale, "grpcCommit", nil)
+}
+
+// GrpcReplaceDefinition says "Replace definition"
+// in the language the app shows.
+func GrpcReplaceDefinition() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcReplaceDefinition() })
+}
+
+// GrpcReplaceDefinition says "Replace definition"
+// in the language of msgs.
+func (msgs Messages) GrpcReplaceDefinition() string {
+	return Catalog.Format(msgs.locale, "grpcReplaceDefinition", nil)
+}
+
+// GrpcBindTarget says "Endpoint"
+// in the language the app shows.
+func GrpcBindTarget() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcBindTarget() })
+}
+
+// GrpcBindTarget says "Endpoint"
+// in the language of msgs.
+func (msgs Messages) GrpcBindTarget() string {
+	return Catalog.Format(msgs.locale, "grpcBindTarget", nil)
+}
+
+// GrpcScope says "Service or /package.Service/Method (optional)"
+// in the language the app shows.
+func GrpcScope() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcScope() })
+}
+
+// GrpcScope says "Service or /package.Service/Method (optional)"
+// in the language of msgs.
+func (msgs Messages) GrpcScope() string {
+	return Catalog.Format(msgs.locale, "grpcScope", nil)
+}
+
+// GrpcAutomatic says "Match when unbound"
+// in the language the app shows.
+func GrpcAutomatic() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcAutomatic() })
+}
+
+// GrpcAutomatic says "Match when unbound"
+// in the language of msgs.
+func (msgs Messages) GrpcAutomatic() string {
+	return Catalog.Format(msgs.locale, "grpcAutomatic", nil)
+}
+
+// GrpcDefinition says "Service definition"
+// in the language the app shows.
+func GrpcDefinition() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcDefinition() })
+}
+
+// GrpcDefinition says "Service definition"
+// in the language of msgs.
+func (msgs Messages) GrpcDefinition() string {
+	return Catalog.Format(msgs.locale, "grpcDefinition", nil)
+}
+
+// GrpcRequest says "gRPC request"
+// in the language the app shows.
+func GrpcRequest() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcRequest() })
+}
+
+// GrpcRequest says "gRPC request"
+// in the language of msgs.
+func (msgs Messages) GrpcRequest() string {
+	return Catalog.Format(msgs.locale, "grpcRequest", nil)
+}
+
+// GrpcOpenRequest says "Open request"
+// in the language the app shows.
+func GrpcOpenRequest() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcOpenRequest() })
+}
+
+// GrpcOpenRequest says "Open request"
+// in the language of msgs.
+func (msgs Messages) GrpcOpenRequest() string {
+	return Catalog.Format(msgs.locale, "grpcOpenRequest", nil)
+}
+
+// GrpcNoDefinition says "Import a definition to browse its services and messages."
+// in the language the app shows.
+func GrpcNoDefinition() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcNoDefinition() })
+}
+
+// GrpcNoDefinition says "Import a definition to browse its services and messages."
+// in the language of msgs.
+func (msgs Messages) GrpcNoDefinition() string {
+	return Catalog.Format(msgs.locale, "grpcNoDefinition", nil)
+}
+
+// GrpcRefreshHint says "Refresh reads the sources again. Confirm to replace this definition for linked requests and captures."
+// in the language the app shows.
+func GrpcRefreshHint() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcRefreshHint() })
+}
+
+// GrpcRefreshHint says "Refresh reads the sources again. Confirm to replace this definition for linked requests and captures."
+// in the language of msgs.
+func (msgs Messages) GrpcRefreshHint() string {
+	return Catalog.Format(msgs.locale, "grpcRefreshHint", nil)
+}
+
+// GrpcRemoveWarning says "Remove this set and its bindings? Saved drafts and recordings will lose this definition. Original files will be kept."
+// in the language the app shows.
+func GrpcRemoveWarning() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcRemoveWarning() })
+}
+
+// GrpcRemoveWarning says "Remove this set and its bindings? Saved drafts and recordings will lose this definition. Original files will be kept."
+// in the language of msgs.
+func (msgs Messages) GrpcRemoveWarning() string {
+	return Catalog.Format(msgs.locale, "grpcRemoveWarning", nil)
+}
+
+// GrpcReferences says "Saved drafts"
+// in the language the app shows.
+func GrpcReferences() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcReferences() })
+}
+
+// GrpcReferences says "Saved drafts"
+// in the language of msgs.
+func (msgs Messages) GrpcReferences() string {
+	return Catalog.Format(msgs.locale, "grpcReferences", nil)
+}
+
+// GrpcDiff says "Changes"
+// in the language the app shows.
+func GrpcDiff() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcDiff() })
+}
+
+// GrpcDiff says "Changes"
+// in the language of msgs.
+func (msgs Messages) GrpcDiff() string {
+	return Catalog.Format(msgs.locale, "grpcDiff", nil)
+}
+
+// GrpcUnary says "Unary"
+// in the language the app shows.
+func GrpcUnary() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcUnary() })
+}
+
+// GrpcUnary says "Unary"
+// in the language of msgs.
+func (msgs Messages) GrpcUnary() string {
+	return Catalog.Format(msgs.locale, "grpcUnary", nil)
+}
+
+// GrpcServerStream says "Server streaming"
+// in the language the app shows.
+func GrpcServerStream() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcServerStream() })
+}
+
+// GrpcServerStream says "Server streaming"
+// in the language of msgs.
+func (msgs Messages) GrpcServerStream() string {
+	return Catalog.Format(msgs.locale, "grpcServerStream", nil)
+}
+
+// GrpcClientStream says "Client streaming"
+// in the language the app shows.
+func GrpcClientStream() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcClientStream() })
+}
+
+// GrpcClientStream says "Client streaming"
+// in the language of msgs.
+func (msgs Messages) GrpcClientStream() string {
+	return Catalog.Format(msgs.locale, "grpcClientStream", nil)
+}
+
+// GrpcDuplex says "Bidirectional"
+// in the language the app shows.
+func GrpcDuplex() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcDuplex() })
+}
+
+// GrpcDuplex says "Bidirectional"
+// in the language of msgs.
+func (msgs Messages) GrpcDuplex() string {
+	return Catalog.Format(msgs.locale, "grpcDuplex", nil)
+}
+
+// GrpcMessages says "Messages"
+// in the language the app shows.
+func GrpcMessages() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMessages() })
+}
+
+// GrpcMessages says "Messages"
+// in the language of msgs.
+func (msgs Messages) GrpcMessages() string {
+	return Catalog.Format(msgs.locale, "grpcMessages", nil)
+}
+
+// GrpcReflection says "Server reflection"
+// in the language the app shows.
+func GrpcReflection() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcReflection() })
+}
+
+// GrpcReflection says "Server reflection"
+// in the language of msgs.
+func (msgs Messages) GrpcReflection() string {
+	return Catalog.Format(msgs.locale, "grpcReflection", nil)
+}
+
+// GrpcRemove says "Remove"
+// in the language the app shows.
+func GrpcRemove() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcRemove() })
+}
+
+// GrpcRemove says "Remove"
+// in the language of msgs.
+func (msgs Messages) GrpcRemove() string {
+	return Catalog.Format(msgs.locale, "grpcRemove", nil)
+}
+
+// GrpcClose says "Back"
+// in the language the app shows.
+func GrpcClose() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcClose() })
+}
+
+// GrpcClose says "Back"
+// in the language of msgs.
+func (msgs Messages) GrpcClose() string {
+	return Catalog.Format(msgs.locale, "grpcClose", nil)
+}
+
+// GrpcFolder says "Choose include root"
+// in the language the app shows.
+func GrpcFolder() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcFolder() })
+}
+
+// GrpcFolder says "Choose include root"
+// in the language of msgs.
+func (msgs Messages) GrpcFolder() string {
+	return Catalog.Format(msgs.locale, "grpcFolder", nil)
+}
+
+// GrpcImportAll says "Select all"
+// in the language the app shows.
+func GrpcImportAll() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcImportAll() })
+}
+
+// GrpcImportAll says "Select all"
+// in the language of msgs.
+func (msgs Messages) GrpcImportAll() string {
+	return Catalog.Format(msgs.locale, "grpcImportAll", nil)
+}
+
+// GrpcNoResults says "No matches"
+// in the language the app shows.
+func GrpcNoResults() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcNoResults() })
+}
+
+// GrpcNoResults says "No matches"
+// in the language of msgs.
+func (msgs Messages) GrpcNoResults() string {
+	return Catalog.Format(msgs.locale, "grpcNoResults", nil)
+}
+
+// GrpcUnavailable says "Definition unavailable"
+// in the language the app shows.
+func GrpcUnavailable() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcUnavailable() })
+}
+
+// GrpcUnavailable says "Definition unavailable"
+// in the language of msgs.
+func (msgs Messages) GrpcUnavailable() string {
+	return Catalog.Format(msgs.locale, "grpcUnavailable", nil)
+}
+
+// GrpcNoBinding says "No endpoint bindings"
+// in the language the app shows.
+func GrpcNoBinding() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcNoBinding() })
+}
+
+// GrpcNoBinding says "No endpoint bindings"
+// in the language of msgs.
+func (msgs Messages) GrpcNoBinding() string {
+	return Catalog.Format(msgs.locale, "grpcNoBinding", nil)
+}
+
+// GrpcNewBinding says "Add binding"
+// in the language the app shows.
+func GrpcNewBinding() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcNewBinding() })
+}
+
+// GrpcNewBinding says "Add binding"
+// in the language of msgs.
+func (msgs Messages) GrpcNewBinding() string {
+	return Catalog.Format(msgs.locale, "grpcNewBinding", nil)
+}
+
+// GrpcSent says "Sent"
+// in the language the app shows.
+func GrpcSent() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcSent() })
+}
+
+// GrpcSent says "Sent"
+// in the language of msgs.
+func (msgs Messages) GrpcSent() string {
+	return Catalog.Format(msgs.locale, "grpcSent", nil)
+}
+
+// GrpcReplies says "Responses"
+// in the language the app shows.
+func GrpcReplies() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcReplies() })
+}
+
+// GrpcReplies says "Responses"
+// in the language of msgs.
+func (msgs Messages) GrpcReplies() string {
+	return Catalog.Format(msgs.locale, "grpcReplies", nil)
+}
+
+// GrpcUnknownShape says "Unknown method shape"
+// in the language the app shows.
+func GrpcUnknownShape() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcUnknownShape() })
+}
+
+// GrpcUnknownShape says "Unknown method shape"
+// in the language of msgs.
+func (msgs Messages) GrpcUnknownShape() string {
+	return Catalog.Format(msgs.locale, "grpcUnknownShape", nil)
+}
+
+// GrpcConfigureProto says "Configure Proto definitions"
+// in the language the app shows.
+func GrpcConfigureProto() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcConfigureProto() })
+}
+
+// GrpcConfigureProto says "Configure Proto definitions"
+// in the language of msgs.
+func (msgs Messages) GrpcConfigureProto() string {
+	return Catalog.Format(msgs.locale, "grpcConfigureProto", nil)
+}
+
+// GrpcViewMessage says "Message details"
+// in the language the app shows.
+func GrpcViewMessage() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcViewMessage() })
+}
+
+// GrpcViewMessage says "Message details"
+// in the language of msgs.
+func (msgs Messages) GrpcViewMessage() string {
+	return Catalog.Format(msgs.locale, "grpcViewMessage", nil)
+}
+
+// GrpcViewHex says "View frame in Hex"
+// in the language the app shows.
+func GrpcViewHex() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcViewHex() })
+}
+
+// GrpcViewHex says "View frame in Hex"
+// in the language of msgs.
+func (msgs Messages) GrpcViewHex() string {
+	return Catalog.Format(msgs.locale, "grpcViewHex", nil)
+}
+
+// GrpcLocal says "Local interpretation"
+// in the language the app shows.
+func GrpcLocal() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcLocal() })
+}
+
+// GrpcLocal says "Local interpretation"
+// in the language of msgs.
+func (msgs Messages) GrpcLocal() string {
+	return Catalog.Format(msgs.locale, "grpcLocal", nil)
+}
+
+// GrpcAmbiguous says "Multiple matches"
+// in the language the app shows.
+func GrpcAmbiguous() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcAmbiguous() })
+}
+
+// GrpcAmbiguous says "Multiple matches"
+// in the language of msgs.
+func (msgs Messages) GrpcAmbiguous() string {
+	return Catalog.Format(msgs.locale, "grpcAmbiguous", nil)
+}
+
+// GrpcUnmatched says "No match"
+// in the language the app shows.
+func GrpcUnmatched() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcUnmatched() })
+}
+
+// GrpcUnmatched says "No match"
+// in the language of msgs.
+func (msgs Messages) GrpcUnmatched() string {
+	return Catalog.Format(msgs.locale, "grpcUnmatched", nil)
+}
+
+// GrpcLatest says "Jump to latest"
+// in the language the app shows.
+func GrpcLatest() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcLatest() })
+}
+
+// GrpcLatest says "Jump to latest"
+// in the language of msgs.
+func (msgs Messages) GrpcLatest() string {
+	return Catalog.Format(msgs.locale, "grpcLatest", nil)
+}
+
+// GrpcPreviousPage says "Previous messages"
+// in the language the app shows.
+func GrpcPreviousPage() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcPreviousPage() })
+}
+
+// GrpcPreviousPage says "Previous messages"
+// in the language of msgs.
+func (msgs Messages) GrpcPreviousPage() string {
+	return Catalog.Format(msgs.locale, "grpcPreviousPage", nil)
+}
+
+// GrpcNextPage says "Next messages"
+// in the language the app shows.
+func GrpcNextPage() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcNextPage() })
+}
+
+// GrpcNextPage says "Next messages"
+// in the language of msgs.
+func (msgs Messages) GrpcNextPage() string {
+	return Catalog.Format(msgs.locale, "grpcNextPage", nil)
+}
+
+// GrpcEmpty says "No complete messages"
+// in the language the app shows.
+func GrpcEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcEmpty() })
+}
+
+// GrpcEmpty says "No complete messages"
+// in the language of msgs.
+func (msgs Messages) GrpcEmpty() string {
+	return Catalog.Format(msgs.locale, "grpcEmpty", nil)
+}
+
+// GrpcPending says "Receiving"
+// in the language the app shows.
+func GrpcPending() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcPending() })
+}
+
+// GrpcPending says "Receiving"
+// in the language of msgs.
+func (msgs Messages) GrpcPending() string {
+	return Catalog.Format(msgs.locale, "grpcPending", nil)
+}
+
+// GrpcActiveCall says "Active call · {target}"
+// in the language the app shows.
+func GrpcActiveCall(target string) string {
+	return i18n.Say(func(l string) string { return In(l).GrpcActiveCall(target) })
+}
+
+// GrpcActiveCall says "Active call · {target}"
+// in the language of msgs.
+func (msgs Messages) GrpcActiveCall(target string) string {
+	return Catalog.Format(msgs.locale, "grpcActiveCall", map[string]any{"target": target})
+}
+
+// GrpcPartial says "Incomplete message"
+// in the language the app shows.
+func GrpcPartial() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcPartial() })
+}
+
+// GrpcPartial says "Incomplete message"
+// in the language of msgs.
+func (msgs Messages) GrpcPartial() string {
+	return Catalog.Format(msgs.locale, "grpcPartial", nil)
+}
+
+// GrpcFraming says "Invalid framing at byte"
+// in the language the app shows.
+func GrpcFraming() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcFraming() })
+}
+
+// GrpcFraming says "Invalid framing at byte"
+// in the language of msgs.
+func (msgs Messages) GrpcFraming() string {
+	return Catalog.Format(msgs.locale, "grpcFraming", nil)
+}
+
+// GrpcUnsupported says "Unsupported encoding or codec"
+// in the language the app shows.
+func GrpcUnsupported() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcUnsupported() })
+}
+
+// GrpcUnsupported says "Unsupported encoding or codec"
+// in the language of msgs.
+func (msgs Messages) GrpcUnsupported() string {
+	return Catalog.Format(msgs.locale, "grpcUnsupported", nil)
+}
+
+// GrpcMissingSide says "Body unavailable"
+// in the language the app shows.
+func GrpcMissingSide() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMissingSide() })
+}
+
+// GrpcMissingSide says "Body unavailable"
+// in the language of msgs.
+func (msgs Messages) GrpcMissingSide() string {
+	return Catalog.Format(msgs.locale, "grpcMissingSide", nil)
+}
+
+// GrpcMessage says "Message"
+// in the language the app shows.
+func GrpcMessage() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMessage() })
+}
+
+// GrpcMessage says "Message"
+// in the language of msgs.
+func (msgs Messages) GrpcMessage() string {
+	return Catalog.Format(msgs.locale, "grpcMessage", nil)
+}
+
+// GrpcFields says "Fields"
+// in the language the app shows.
+func GrpcFields() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcFields() })
+}
+
+// GrpcFields says "Fields"
+// in the language of msgs.
+func (msgs Messages) GrpcFields() string {
+	return Catalog.Format(msgs.locale, "grpcFields", nil)
+}
+
+// GrpcSaveFrame says "Save original frame"
+// in the language the app shows.
+func GrpcSaveFrame() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcSaveFrame() })
+}
+
+// GrpcSaveFrame says "Save original frame"
+// in the language of msgs.
+func (msgs Messages) GrpcSaveFrame() string {
+	return Catalog.Format(msgs.locale, "grpcSaveFrame", nil)
+}
+
+// GrpcCopyJSON says "Copy ProtoJSON"
+// in the language the app shows.
+func GrpcCopyJSON() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcCopyJSON() })
+}
+
+// GrpcCopyJSON says "Copy ProtoJSON"
+// in the language of msgs.
+func (msgs Messages) GrpcCopyJSON() string {
+	return Catalog.Format(msgs.locale, "grpcCopyJSON", nil)
+}
+
+// GrpcUnknownFields says "ProtoJSON omits unknown fields. Check the original bytes in Hex before editing."
+// in the language the app shows.
+func GrpcUnknownFields() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcUnknownFields() })
+}
+
+// GrpcUnknownFields says "ProtoJSON omits unknown fields. Check the original bytes in Hex before editing."
+// in the language of msgs.
+func (msgs Messages) GrpcUnknownFields() string {
+	return Catalog.Format(msgs.locale, "grpcUnknownFields", nil)
+}
+
+// GrpcDecodeFailure says "Could not decode message"
+// in the language the app shows.
+func GrpcDecodeFailure() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcDecodeFailure() })
+}
+
+// GrpcDecodeFailure says "Could not decode message"
+// in the language of msgs.
+func (msgs Messages) GrpcDecodeFailure() string {
+	return Catalog.Format(msgs.locale, "grpcDecodeFailure", nil)
+}
+
+// GrpcNoFields says "No populated fields"
+// in the language the app shows.
+func GrpcNoFields() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcNoFields() })
+}
+
+// GrpcNoFields says "No populated fields"
+// in the language of msgs.
+func (msgs Messages) GrpcNoFields() string {
+	return Catalog.Format(msgs.locale, "grpcNoFields", nil)
+}
+
+// GrpcAccepted says "Send accepted"
+// in the language the app shows.
+func GrpcAccepted() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcAccepted() })
+}
+
+// GrpcAccepted says "Send accepted"
+// in the language of msgs.
+func (msgs Messages) GrpcAccepted() string {
+	return Catalog.Format(msgs.locale, "grpcAccepted", nil)
+}
+
+// GrpcReceived says "Received"
+// in the language the app shows.
+func GrpcReceived() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcReceived() })
+}
+
+// GrpcReceived says "Received"
+// in the language of msgs.
+func (msgs Messages) GrpcReceived() string {
+	return Catalog.Format(msgs.locale, "grpcReceived", nil)
+}
+
+// GrpcSavedFrame says "Original frame saved"
+// in the language the app shows.
+func GrpcSavedFrame() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcSavedFrame() })
+}
+
+// GrpcSavedFrame says "Original frame saved"
+// in the language of msgs.
+func (msgs Messages) GrpcSavedFrame() string {
+	return Catalog.Format(msgs.locale, "grpcSavedFrame", nil)
+}
+
+// GrpcSelectDefinition says "Select a definition"
+// in the language the app shows.
+func GrpcSelectDefinition() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcSelectDefinition() })
+}
+
+// GrpcSelectDefinition says "Select a definition"
+// in the language of msgs.
+func (msgs Messages) GrpcSelectDefinition() string {
+	return Catalog.Format(msgs.locale, "grpcSelectDefinition", nil)
+}
+
+// GrpcEditMessage says "Edit as gRPC request"
+// in the language the app shows.
+func GrpcEditMessage() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcEditMessage() })
+}
+
+// GrpcEditMessage says "Edit as gRPC request"
+// in the language of msgs.
+func (msgs Messages) GrpcEditMessage() string {
+	return Catalog.Format(msgs.locale, "grpcEditMessage", nil)
+}
+
+// GrpcOtherCodec says "Codec"
+// in the language the app shows.
+func GrpcOtherCodec() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcOtherCodec() })
+}
+
+// GrpcOtherCodec says "Codec"
+// in the language of msgs.
+func (msgs Messages) GrpcOtherCodec() string {
+	return Catalog.Format(msgs.locale, "grpcOtherCodec", nil)
+}
+
+// GrpcStatusUnknown says "Unknown status"
+// in the language the app shows.
+func GrpcStatusUnknown() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcStatusUnknown() })
+}
+
+// GrpcStatusUnknown says "Unknown status"
+// in the language of msgs.
+func (msgs Messages) GrpcStatusUnknown() string {
+	return Catalog.Format(msgs.locale, "grpcStatusUnknown", nil)
+}
+
+// GrpcApplicationPayload says "Application payload"
+// in the language the app shows.
+func GrpcApplicationPayload() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcApplicationPayload() })
+}
+
+// GrpcApplicationPayload says "Application payload"
+// in the language of msgs.
+func (msgs Messages) GrpcApplicationPayload() string {
+	return Catalog.Format(msgs.locale, "grpcApplicationPayload", nil)
+}
+
+// GrpcMatchService says "Service"
+// in the language the app shows.
+func GrpcMatchService() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMatchService() })
+}
+
+// GrpcMatchService says "Service"
+// in the language of msgs.
+func (msgs Messages) GrpcMatchService() string {
+	return Catalog.Format(msgs.locale, "grpcMatchService", nil)
+}
+
+// GrpcMatchMethod says "Method"
+// in the language the app shows.
+func GrpcMatchMethod() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMatchMethod() })
+}
+
+// GrpcMatchMethod says "Method"
+// in the language of msgs.
+func (msgs Messages) GrpcMatchMethod() string {
+	return Catalog.Format(msgs.locale, "grpcMatchMethod", nil)
+}
+
+// GrpcGlobalMatch says "Unique unbound match"
+// in the language the app shows.
+func GrpcGlobalMatch() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcGlobalMatch() })
+}
+
+// GrpcGlobalMatch says "Unique unbound match"
+// in the language of msgs.
+func (msgs Messages) GrpcGlobalMatch() string {
+	return Catalog.Format(msgs.locale, "grpcGlobalMatch", nil)
+}
+
+// GrpcHeader says "Prefix"
+// in the language the app shows.
+func GrpcHeader() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcHeader() })
+}
+
+// GrpcHeader says "Prefix"
+// in the language of msgs.
+func (msgs Messages) GrpcHeader() string {
+	return Catalog.Format(msgs.locale, "grpcHeader", nil)
+}
+
+// GrpcData says "Payload"
+// in the language the app shows.
+func GrpcData() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcData() })
+}
+
+// GrpcData says "Payload"
+// in the language of msgs.
+func (msgs Messages) GrpcData() string {
+	return Catalog.Format(msgs.locale, "grpcData", nil)
+}
+
+// GrpcOpening says "Opening conversation…"
+// in the language the app shows.
+func GrpcOpening() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcOpening() })
+}
+
+// GrpcOpening says "Opening conversation…"
+// in the language of msgs.
+func (msgs Messages) GrpcOpening() string {
+	return Catalog.Format(msgs.locale, "grpcOpening", nil)
+}
+
+// GrpcNew says "New gRPC"
+// in the language the app shows.
+func GrpcNew() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcNew() })
+}
+
+// GrpcNew says "New gRPC"
+// in the language of msgs.
+func (msgs Messages) GrpcNew() string {
+	return Catalog.Format(msgs.locale, "grpcNew", nil)
+}
+
+// GrpcEndpoint says "Endpoint, e.g. https://api.example.com:443"
+// in the language the app shows.
+func GrpcEndpoint() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcEndpoint() })
+}
+
+// GrpcEndpoint says "Endpoint, e.g. https://api.example.com:443"
+// in the language of msgs.
+func (msgs Messages) GrpcEndpoint() string {
+	return Catalog.Format(msgs.locale, "grpcEndpoint", nil)
+}
+
+// GrpcInvoke says "Invoke"
+// in the language the app shows.
+func GrpcInvoke() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcInvoke() })
+}
+
+// GrpcInvoke says "Invoke"
+// in the language of msgs.
+func (msgs Messages) GrpcInvoke() string {
+	return Catalog.Format(msgs.locale, "grpcInvoke", nil)
+}
+
+// GrpcStart says "Start stream"
+// in the language the app shows.
+func GrpcStart() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcStart() })
+}
+
+// GrpcStart says "Start stream"
+// in the language of msgs.
+func (msgs Messages) GrpcStart() string {
+	return Catalog.Format(msgs.locale, "grpcStart", nil)
+}
+
+// GrpcEnd says "End sending"
+// in the language the app shows.
+func GrpcEnd() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcEnd() })
+}
+
+// GrpcEnd says "End sending"
+// in the language of msgs.
+func (msgs Messages) GrpcEnd() string {
+	return Catalog.Format(msgs.locale, "grpcEnd", nil)
+}
+
+// GrpcMetadata says "Metadata"
+// in the language the app shows.
+func GrpcMetadata() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMetadata() })
+}
+
+// GrpcMetadata says "Metadata"
+// in the language of msgs.
+func (msgs Messages) GrpcMetadata() string {
+	return Catalog.Format(msgs.locale, "grpcMetadata", nil)
+}
+
+// GrpcInitial says "Initial metadata"
+// in the language the app shows.
+func GrpcInitial() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcInitial() })
+}
+
+// GrpcInitial says "Initial metadata"
+// in the language of msgs.
+func (msgs Messages) GrpcInitial() string {
+	return Catalog.Format(msgs.locale, "grpcInitial", nil)
+}
+
+// GrpcTrailing says "Trailing metadata"
+// in the language the app shows.
+func GrpcTrailing() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcTrailing() })
+}
+
+// GrpcTrailing says "Trailing metadata"
+// in the language of msgs.
+func (msgs Messages) GrpcTrailing() string {
+	return Catalog.Format(msgs.locale, "grpcTrailing", nil)
+}
+
+// GrpcMessageLimitSend says "Send limit (MiB)"
+// in the language the app shows.
+func GrpcMessageLimitSend() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMessageLimitSend() })
+}
+
+// GrpcMessageLimitSend says "Send limit (MiB)"
+// in the language of msgs.
+func (msgs Messages) GrpcMessageLimitSend() string {
+	return Catalog.Format(msgs.locale, "grpcMessageLimitSend", nil)
+}
+
+// GrpcMessageLimitReceive says "Receive limit (MiB)"
+// in the language the app shows.
+func GrpcMessageLimitReceive() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMessageLimitReceive() })
+}
+
+// GrpcMessageLimitReceive says "Receive limit (MiB)"
+// in the language of msgs.
+func (msgs Messages) GrpcMessageLimitReceive() string {
+	return Catalog.Format(msgs.locale, "grpcMessageLimitReceive", nil)
+}
+
+// GrpcCompression says "Message compression"
+// in the language the app shows.
+func GrpcCompression() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcCompression() })
+}
+
+// GrpcCompression says "Message compression"
+// in the language of msgs.
+func (msgs Messages) GrpcCompression() string {
+	return Catalog.Format(msgs.locale, "grpcCompression", nil)
+}
+
+// GrpcTemplate says "Insert template"
+// in the language the app shows.
+func GrpcTemplate() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcTemplate() })
+}
+
+// GrpcTemplate says "Insert template"
+// in the language of msgs.
+func (msgs Messages) GrpcTemplate() string {
+	return Catalog.Format(msgs.locale, "grpcTemplate", nil)
+}
+
+// GrpcReplace says "Replace the current ProtoJSON with an input template?"
+// in the language the app shows.
+func GrpcReplace() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcReplace() })
+}
+
+// GrpcReplace says "Replace the current ProtoJSON with an input template?"
+// in the language of msgs.
+func (msgs Messages) GrpcReplace() string {
+	return Catalog.Format(msgs.locale, "grpcReplace", nil)
+}
+
+// GrpcDiscover says "Discover services"
+// in the language the app shows.
+func GrpcDiscover() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcDiscover() })
+}
+
+// GrpcDiscover says "Discover services"
+// in the language of msgs.
+func (msgs Messages) GrpcDiscover() string {
+	return Catalog.Format(msgs.locale, "grpcDiscover", nil)
+}
+
+// GrpcCancelDiscovery says "Cancel discovery"
+// in the language the app shows.
+func GrpcCancelDiscovery() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcCancelDiscovery() })
+}
+
+// GrpcCancelDiscovery says "Cancel discovery"
+// in the language of msgs.
+func (msgs Messages) GrpcCancelDiscovery() string {
+	return Catalog.Format(msgs.locale, "grpcCancelDiscovery", nil)
+}
+
+// GrpcSelectMethod says "Choose service / method"
+// in the language the app shows.
+func GrpcSelectMethod() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcSelectMethod() })
+}
+
+// GrpcSelectMethod says "Choose service / method"
+// in the language of msgs.
+func (msgs Messages) GrpcSelectMethod() string {
+	return Catalog.Format(msgs.locale, "grpcSelectMethod", nil)
+}
+
+// GrpcReady says "Choose a service definition and method to start."
+// in the language the app shows.
+func GrpcReady() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcReady() })
+}
+
+// GrpcReady says "Choose a service definition and method to start."
+// in the language of msgs.
+func (msgs Messages) GrpcReady() string {
+	return Catalog.Format(msgs.locale, "grpcReady", nil)
+}
+
+// GrpcSendHint says "Send accepted means the local client accepted the message. Inspect the capture for wire bytes."
+// in the language the app shows.
+func GrpcSendHint() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcSendHint() })
+}
+
+// GrpcSendHint says "Send accepted means the local client accepted the message. Inspect the capture for wire bytes."
+// in the language of msgs.
+func (msgs Messages) GrpcSendHint() string {
+	return Catalog.Format(msgs.locale, "grpcSendHint", nil)
+}
+
+// GrpcConfirmation says "Unknown fields will be omitted"
+// in the language the app shows.
+func GrpcConfirmation() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcConfirmation() })
+}
+
+// GrpcConfirmation says "Unknown fields will be omitted"
+// in the language of msgs.
+func (msgs Messages) GrpcConfirmation() string {
+	return Catalog.Format(msgs.locale, "grpcConfirmation", nil)
+}
+
+// GrpcTransfer says "The new request uses ProtoJSON. Unknown fields cannot be copied. Continue?"
+// in the language the app shows.
+func GrpcTransfer() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcTransfer() })
+}
+
+// GrpcTransfer says "The new request uses ProtoJSON. Unknown fields cannot be copied. Continue?"
+// in the language of msgs.
+func (msgs Messages) GrpcTransfer() string {
+	return Catalog.Format(msgs.locale, "grpcTransfer", nil)
+}
+
+// GrpcEndWait says "Sending ended · receiving replies"
+// in the language the app shows.
+func GrpcEndWait() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcEndWait() })
+}
+
+// GrpcEndWait says "Sending ended · receiving replies"
+// in the language of msgs.
+func (msgs Messages) GrpcEndWait() string {
+	return Catalog.Format(msgs.locale, "grpcEndWait", nil)
+}
+
+// GrpcTLS says "TLS"
+// in the language the app shows.
+func GrpcTLS() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcTLS() })
+}
+
+// GrpcTLS says "TLS"
+// in the language of msgs.
+func (msgs Messages) GrpcTLS() string {
+	return Catalog.Format(msgs.locale, "grpcTLS", nil)
+}
+
+// GrpcPlain says "Cleartext"
+// in the language the app shows.
+func GrpcPlain() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcPlain() })
+}
+
+// GrpcPlain says "Cleartext"
+// in the language of msgs.
+func (msgs Messages) GrpcPlain() string {
+	return Catalog.Format(msgs.locale, "grpcPlain", nil)
+}
+
+// GrpcStarting says "Starting…"
+// in the language the app shows.
+func GrpcStarting() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcStarting() })
+}
+
+// GrpcStarting says "Starting…"
+// in the language of msgs.
+func (msgs Messages) GrpcStarting() string {
+	return Catalog.Format(msgs.locale, "grpcStarting", nil)
+}
+
+// GrpcMetadataAdd says "Add metadata"
+// in the language the app shows.
+func GrpcMetadataAdd() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMetadataAdd() })
+}
+
+// GrpcMetadataAdd says "Add metadata"
+// in the language of msgs.
+func (msgs Messages) GrpcMetadataAdd() string {
+	return Catalog.Format(msgs.locale, "grpcMetadataAdd", nil)
+}
+
+// GrpcMsgInput says "Request message"
+// in the language the app shows.
+func GrpcMsgInput() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMsgInput() })
+}
+
+// GrpcMsgInput says "Request message"
+// in the language of msgs.
+func (msgs Messages) GrpcMsgInput() string {
+	return Catalog.Format(msgs.locale, "grpcMsgInput", nil)
+}
+
+// GrpcNoCompression says "None"
+// in the language the app shows.
+func GrpcNoCompression() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcNoCompression() })
+}
+
+// GrpcNoCompression says "None"
+// in the language of msgs.
+func (msgs Messages) GrpcNoCompression() string {
+	return Catalog.Format(msgs.locale, "grpcNoCompression", nil)
+}
+
+// GrpcLocalOnly says "Client messages"
+// in the language the app shows.
+func GrpcLocalOnly() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcLocalOnly() })
+}
+
+// GrpcLocalOnly says "Client messages"
+// in the language of msgs.
+func (msgs Messages) GrpcLocalOnly() string {
+	return Catalog.Format(msgs.locale, "grpcLocalOnly", nil)
+}
+
+// GrpcDiscoveryFromTab says "Open a gRPC request to refresh with its connection settings."
+// in the language the app shows.
+func GrpcDiscoveryFromTab() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcDiscoveryFromTab() })
+}
+
+// GrpcDiscoveryFromTab says "Open a gRPC request to refresh with its connection settings."
+// in the language of msgs.
+func (msgs Messages) GrpcDiscoveryFromTab() string {
+	return Catalog.Format(msgs.locale, "grpcDiscoveryFromTab", nil)
+}
+
+// GrpcMethodMissing says "Method missing from this definition"
+// in the language the app shows.
+func GrpcMethodMissing() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMethodMissing() })
+}
+
+// GrpcMethodMissing says "Method missing from this definition"
+// in the language of msgs.
+func (msgs Messages) GrpcMethodMissing() string {
+	return Catalog.Format(msgs.locale, "grpcMethodMissing", nil)
+}
+
+// GrpcPackages says "Packages"
+// in the language the app shows.
+func GrpcPackages() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcPackages() })
+}
+
+// GrpcPackages says "Packages"
+// in the language of msgs.
+func (msgs Messages) GrpcPackages() string {
+	return Catalog.Format(msgs.locale, "grpcPackages", nil)
+}
+
+// GrpcTargetUnavailable says "No usable endpoint"
+// in the language the app shows.
+func GrpcTargetUnavailable() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcTargetUnavailable() })
+}
+
+// GrpcTargetUnavailable says "No usable endpoint"
+// in the language of msgs.
+func (msgs Messages) GrpcTargetUnavailable() string {
+	return Catalog.Format(msgs.locale, "grpcTargetUnavailable", nil)
+}
+
+// GrpcMethodInvalid says "Invalid method path"
+// in the language the app shows.
+func GrpcMethodInvalid() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcMethodInvalid() })
+}
+
+// GrpcMethodInvalid says "Invalid method path"
+// in the language of msgs.
+func (msgs Messages) GrpcMethodInvalid() string {
+	return Catalog.Format(msgs.locale, "grpcMethodInvalid", nil)
+}
+
 // HistoryClearAll says "Clear All"
 // in the language the app shows.
 func HistoryClearAll() string {
@@ -10724,6 +12056,18 @@ func ShortcutsCommandsWorkspaceCloseTab() string {
 // in the language of msgs.
 func (msgs Messages) ShortcutsCommandsWorkspaceCloseTab() string {
 	return Catalog.Format(msgs.locale, "shortcutsCommandsWorkspaceCloseTab", nil)
+}
+
+// ShortcutsCommandsWorkspaceNewGrpcRequest says "New gRPC Request"
+// in the language the app shows.
+func ShortcutsCommandsWorkspaceNewGrpcRequest() string {
+	return i18n.Say(func(l string) string { return In(l).ShortcutsCommandsWorkspaceNewGrpcRequest() })
+}
+
+// ShortcutsCommandsWorkspaceNewGrpcRequest says "New gRPC Request"
+// in the language of msgs.
+func (msgs Messages) ShortcutsCommandsWorkspaceNewGrpcRequest() string {
+	return Catalog.Format(msgs.locale, "shortcutsCommandsWorkspaceNewGrpcRequest", nil)
 }
 
 // ShortcutsCommandsWorkspaceNewHttpRequest says "New HTTP Request"
