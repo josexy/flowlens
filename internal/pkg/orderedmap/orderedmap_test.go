@@ -2,653 +2,261 @@ package orderedmap
 
 import (
 	"encoding/json"
-	"fmt"
+	"iter"
 	"slices"
 	"sync"
 	"testing"
 )
 
-// ========================
-// Construction
-// ========================
-
-func TestNew_Empty(t *testing.T) {
-	om := New[string, int]()
-	if om.Len() != 0 {
-		t.Fatalf("expected Len=0, got %d", om.Len())
-	}
-	if om.Front() != nil {
-		t.Fatal("expected Front=nil on empty map")
-	}
-	if om.Back() != nil {
-		t.Fatal("expected Back=nil on empty map")
-	}
-}
-
-func TestNewWithCapacity(t *testing.T) {
-	om := NewWithCapacity[int, string](64)
-	if om.Len() != 0 {
-		t.Fatalf("expected Len=0, got %d", om.Len())
-	}
-}
-
-// ========================
-// Set
-// ========================
-
-func TestSet_Insert(t *testing.T) {
-	om := New[string, int]()
-	inserted := om.Set("a", 1)
-	if !inserted {
-		t.Fatal("Set should return true for new key")
-	}
-	if om.Len() != 1 {
-		t.Fatalf("expected Len=1, got %d", om.Len())
+func TestEmptyAndClear(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		m    *OrderedMap[string, int]
+	}{
+		{"new", New[string, int]()},
+		{"with capacity", NewWithCapacity[string, int](64)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.m
+			checkEmpty := func() {
+				t.Helper()
+				if m.Len() != 0 || m.Front() != nil || m.Back() != nil || len(m.Keys()) != 0 || len(m.Values()) != 0 {
+					t.Fatalf("expected empty map, got %v", m)
+				}
+				if v, ok := m.Get("a"); ok || v != 0 || m.Contains("a") {
+					t.Fatalf("missing key: got %d, %t", v, ok)
+				}
+			}
+			checkEmpty()
+			if !m.Set("a", 1) || m.Len() != 1 || !m.Contains("a") || m.Contains("b") {
+				t.Fatal("first insert did not add exactly one key")
+			}
+			m.Set("b", 2)
+			m.Clear()
+			checkEmpty()
+			if m.Contains("b") {
+				t.Fatal("Clear retained second key")
+			}
+			if !m.Set("c", 3) || m.Len() != 1 {
+				t.Fatal("cannot reuse map after Clear")
+			}
+		})
 	}
 }
 
-func TestSet_Update_KeepsPosition(t *testing.T) {
-	om := New[string, int]()
-	om.Set("a", 1)
-	om.Set("b", 2)
-	om.Set("c", 3)
-
-	inserted := om.Set("b", 99)
-	if inserted {
-		t.Fatal("Set should return false for existing key")
-	}
-
-	// Value updated
-	v, ok := om.Get("b")
-	if !ok || v != 99 {
-		t.Fatalf("expected b=99, got %v (ok=%v)", v, ok)
-	}
-
-	// Order unchanged: a, b, c
-	keys := om.Keys()
-	want := []string{"a", "b", "c"}
-	if !slices.Equal(keys, want) {
-		t.Fatalf("expected keys %v, got %v", want, keys)
+func TestSetOrderAndValues(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		front    bool
+		key      string
+		inserted bool
+		keys     []string
+		values   []int
+	}{
+		{"append", false, "d", true, []string{"a", "b", "c", "d"}, []int{1, 2, 3, 99}},
+		{"update in place", false, "b", false, []string{"a", "b", "c"}, []int{1, 99, 3}},
+		{"prepend", true, "d", true, []string{"d", "a", "b", "c"}, []int{99, 1, 2, 3}},
+		{"update at front", true, "b", false, []string{"b", "a", "c"}, []int{99, 1, 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := New[string, int]()
+			m.Set("a", 1)
+			m.Set("b", 2)
+			m.Set("c", 3)
+			set := m.Set
+			if tc.front {
+				set = m.SetFront
+			}
+			if got := set(tc.key, 99); got != tc.inserted {
+				t.Fatalf("inserted = %t, want %t", got, tc.inserted)
+			}
+			if got, ok := m.Get(tc.key); !ok || got != 99 {
+				t.Fatalf("Get(%q) = %d, %t", tc.key, got, ok)
+			}
+			if m.Len() != len(tc.keys) || !slices.Equal(m.Keys(), tc.keys) || !slices.Equal(m.Values(), tc.values) {
+				t.Fatalf("keys %v, values %v, want %v, %v", m.Keys(), m.Values(), tc.keys, tc.values)
+			}
+		})
 	}
 }
 
-func TestSet_InsertionOrder(t *testing.T) {
-	om := New[int, string]()
+func TestGetOrSet(t *testing.T) {
+	m := New[string, int]()
+	if v, loaded := m.GetOrSet("k", 7); loaded || v != 7 || m.Len() != 1 {
+		t.Fatalf("insert: %d, loaded=%t, len=%d", v, loaded, m.Len())
+	}
+	if v, loaded := m.GetOrSet("k", 99); !loaded || v != 7 || m.Len() != 1 {
+		t.Fatalf("existing: %d, loaded=%t, len=%d", v, loaded, m.Len())
+	}
+	if v, ok := m.Get("k"); !ok || v != 7 {
+		t.Fatalf("Get after GetOrSet: %d, %t", v, ok)
+	}
+}
+
+func TestDelete(t *testing.T) {
+	m := New[string, int]()
+	m.Set("a", 1)
+	m.Set("b", 2)
+	m.Set("c", 3)
+	if v, ok := m.Delete("b"); !ok || v != 2 || m.Contains("b") {
+		t.Fatalf("delete: %d, %t, remaining %v", v, ok, m)
+	}
+	if v, ok := m.Delete("b"); ok || v != 0 {
+		t.Fatalf("second delete: %d, %t", v, ok)
+	}
+	if m.Len() != 2 || !slices.Equal(m.Keys(), []string{"a", "c"}) {
+		t.Fatalf("after deletion: %v", m)
+	}
+	m.Delete("a")
+	m.Delete("c")
+	if m.Len() != 0 || m.Front() != nil || m.Back() != nil {
+		t.Fatal("deleting all elements did not empty map")
+	}
+}
+
+func TestDeleteFront(t *testing.T) {
+	m := New[int, int]()
 	for i := range 5 {
-		om.Set(i, fmt.Sprintf("v%d", i))
+		m.Set(i, i+10)
 	}
-	keys := om.Keys()
-	for i, k := range keys {
-		if k != i {
-			t.Fatalf("key[%d]: expected %d, got %d", i, i, k)
+	for i := range 5 {
+		if v, ok := m.DeleteFront(); !ok || v != i+10 || m.Contains(i) || m.Len() != 4-i {
+			t.Fatalf("step %d: %d, %t, remaining %v", i, v, ok, m)
 		}
 	}
-}
-
-// ========================
-// SetFront
-// ========================
-
-func TestSetFront_InsertAtHead(t *testing.T) {
-	om := New[string, int]()
-	om.Set("a", 1)
-	om.Set("b", 2)
-
-	inserted := om.SetFront("c", 3)
-	if !inserted {
-		t.Fatal("SetFront should return true for new key")
-	}
-
-	keys := om.Keys()
-	want := []string{"c", "a", "b"}
-	if !slices.Equal(keys, want) {
-		t.Fatalf("expected keys %v, got %v", want, keys)
+	if v, ok := m.DeleteFront(); ok || v != 0 || m.Front() != nil || m.Back() != nil {
+		t.Fatalf("empty: %d, %t", v, ok)
 	}
 }
 
-func TestSetFront_UpdateMovesToHead(t *testing.T) {
-	om := New[string, int]()
-	om.Set("a", 1)
-	om.Set("b", 2)
-	om.Set("c", 3)
-
-	inserted := om.SetFront("b", 99)
-	if inserted {
-		t.Fatal("SetFront should return false for existing key")
-	}
-
-	v, _ := om.Get("b")
-	if v != 99 {
-		t.Fatalf("expected b=99, got %d", v)
-	}
-
-	keys := om.Keys()
-	want := []string{"b", "a", "c"}
-	if !slices.Equal(keys, want) {
-		t.Fatalf("expected keys %v, got %v", want, keys)
-	}
-}
-
-// ========================
-// Get
-// ========================
-
-func TestGet_ExistingKey(t *testing.T) {
-	om := New[string, int]()
-	om.Set("x", 42)
-
-	v, ok := om.Get("x")
-	if !ok {
-		t.Fatal("expected ok=true")
-	}
-	if v != 42 {
-		t.Fatalf("expected 42, got %d", v)
+func TestMoveAndTraverse(t *testing.T) {
+	for _, tc := range []struct {
+		name, key string
+		want      []string
+	}{
+		{"front", "c", []string{"c", "a", "b"}},
+		{"back", "a", []string{"b", "c", "a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := New[string, int]()
+			move := m.MoveToFront
+			if tc.name == "back" {
+				move = m.MoveToBack
+			}
+			if move("missing") {
+				t.Fatal("moved a missing key")
+			}
+			m.Set("a", 1)
+			m.Set("b", 2)
+			m.Set("c", 3)
+			if !move(tc.key) || !slices.Equal(m.Keys(), tc.want) {
+				t.Fatalf("keys = %v, want %v", m.Keys(), tc.want)
+			}
+			if m.Front() == nil || m.Front().Key() != tc.want[0] || m.Back() == nil || m.Back().Key() != tc.want[2] {
+				t.Fatalf("incorrect ends: %v", m)
+			}
+			var keys []string
+			for e := m.Front(); e != nil; e = m.Next(e) {
+				keys = append(keys, e.Key())
+			}
+			if !slices.Equal(keys, tc.want) {
+				t.Fatalf("traversal = %v, want %v", keys, tc.want)
+			}
+		})
 	}
 }
 
-func TestGet_MissingKey(t *testing.T) {
-	om := New[string, int]()
-	v, ok := om.Get("missing")
-	if ok {
-		t.Fatal("expected ok=false for missing key")
-	}
-	if v != 0 {
-		t.Fatalf("expected zero value, got %d", v)
-	}
-}
-
-// ========================
-// GetOrSet
-// ========================
-
-func TestGetOrSet_NewKey(t *testing.T) {
-	om := New[string, int]()
-	actual, loaded := om.GetOrSet("k", 7)
-	if loaded {
-		t.Fatal("expected loaded=false for new key")
-	}
-	if actual != 7 {
-		t.Fatalf("expected 7, got %d", actual)
-	}
-	if om.Len() != 1 {
-		t.Fatalf("expected Len=1, got %d", om.Len())
-	}
-}
-
-func TestGetOrSet_ExistingKey(t *testing.T) {
-	om := New[string, int]()
-	om.Set("k", 5)
-
-	actual, loaded := om.GetOrSet("k", 99)
-	if !loaded {
-		t.Fatal("expected loaded=true for existing key")
-	}
-	if actual != 5 {
-		t.Fatalf("expected 5, got %d", actual)
-	}
-}
-
-// ========================
-// Delete
-// ========================
-
-func TestDelete_ExistingKey(t *testing.T) {
-	om := New[string, int]()
-	om.Set("a", 1)
-	om.Set("b", 2)
-	om.Set("c", 3)
-
-	v, ok := om.Delete("b")
-	if !ok {
-		t.Fatal("expected ok=true")
-	}
-	if v != 2 {
-		t.Fatalf("expected 2, got %d", v)
-	}
-	if om.Len() != 2 {
-		t.Fatalf("expected Len=2, got %d", om.Len())
-	}
-
-	keys := om.Keys()
-	want := []string{"a", "c"}
-	if !slices.Equal(keys, want) {
-		t.Fatalf("expected keys %v, got %v", want, keys)
-	}
-}
-
-func TestDelete_MissingKey(t *testing.T) {
-	om := New[string, int]()
-	v, ok := om.Delete("nope")
-	if ok {
-		t.Fatal("expected ok=false")
-	}
-	if v != 0 {
-		t.Fatalf("expected zero value, got %d", v)
-	}
-}
-
-func TestDelete_AllElements(t *testing.T) {
-	om := New[int, int]()
+func TestIteration(t *testing.T) {
+	m := New[int, int]()
 	for i := range 5 {
-		om.Set(i, i*10)
+		m.Set(i, i*2)
 	}
-	for i := range 5 {
-		om.Delete(i)
-	}
-	if om.Len() != 0 {
-		t.Fatalf("expected Len=0, got %d", om.Len())
-	}
-	if om.Front() != nil || om.Back() != nil {
-		t.Fatal("expected Front and Back to be nil after deleting all")
-	}
-}
-
-// ========================
-// Contains
-// ========================
-
-func TestContains(t *testing.T) {
-	om := New[string, int]()
-	om.Set("a", 1)
-
-	if !om.Contains("a") {
-		t.Fatal("expected Contains=true for existing key")
-	}
-	if om.Contains("b") {
-		t.Fatal("expected Contains=false for missing key")
-	}
-
-	om.Delete("a")
-	if om.Contains("a") {
-		t.Fatal("expected Contains=false after deletion")
+	for _, tc := range []struct {
+		name string
+		seq  iter.Seq2[int, int]
+		want []int
+		stop int
+	}{
+		{"forward", m.All(), []int{0, 1, 2, 3, 4}, 2},
+		{"backward", m.Backward(), []int{4, 3, 2, 1, 0}, 3},
+		{"for each", m.ForEach, []int{0, 1, 2, 3, 4}, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, n := range []int{len(tc.want), tc.stop} {
+				var keys []int
+				for k, v := range tc.seq {
+					if v != 2*k {
+						t.Fatalf("value at %d = %d, want %d", k, v, 2*k)
+					}
+					keys = append(keys, k)
+					if n == tc.stop && len(keys) == n {
+						break
+					}
+				}
+				if !slices.Equal(keys, tc.want[:n]) {
+					t.Fatalf("keys = %v, want %v", keys, tc.want[:n])
+				}
+			}
+		})
 	}
 }
-
-// ========================
-// Front / Back / Next
-// ========================
-
-func TestFront_Back(t *testing.T) {
-	om := New[string, int]()
-	om.Set("first", 1)
-	om.Set("second", 2)
-	om.Set("third", 3)
-
-	front := om.Front()
-	if front == nil || front.Key() != "first" {
-		t.Fatalf("expected front key=first, got %v", front)
-	}
-	back := om.Back()
-	if back == nil || back.Key() != "third" {
-		t.Fatalf("expected back key=third, got %v", back)
-	}
-}
-
-func TestNext_Traversal(t *testing.T) {
-	om := New[int, int]()
-	for i := range 4 {
-		om.Set(i, i)
-	}
-
-	var keys []int
-	for e := om.Front(); e != nil; e = om.Next(e) {
-		keys = append(keys, e.Key())
-	}
-	want := []int{0, 1, 2, 3}
-	if !slices.Equal(keys, want) {
-		t.Fatalf("expected %v, got %v", want, keys)
-	}
-}
-
-// ========================
-// MoveToFront / MoveToBack
-// ========================
-
-func TestMoveToFront(t *testing.T) {
-	om := New[string, int]()
-	om.Set("a", 1)
-	om.Set("b", 2)
-	om.Set("c", 3)
-
-	moved := om.MoveToFront("c")
-	if !moved {
-		t.Fatal("expected MoveToFront=true")
-	}
-
-	keys := om.Keys()
-	want := []string{"c", "a", "b"}
-	if !slices.Equal(keys, want) {
-		t.Fatalf("expected %v, got %v", want, keys)
-	}
-}
-
-func TestMoveToFront_Missing(t *testing.T) {
-	om := New[string, int]()
-	if om.MoveToFront("x") {
-		t.Fatal("expected MoveToFront=false for missing key")
-	}
-}
-
-func TestMoveToBack(t *testing.T) {
-	om := New[string, int]()
-	om.Set("a", 1)
-	om.Set("b", 2)
-	om.Set("c", 3)
-
-	moved := om.MoveToBack("a")
-	if !moved {
-		t.Fatal("expected MoveToBack=true")
-	}
-
-	keys := om.Keys()
-	want := []string{"b", "c", "a"}
-	if !slices.Equal(keys, want) {
-		t.Fatalf("expected %v, got %v", want, keys)
-	}
-}
-
-func TestMoveToBack_Missing(t *testing.T) {
-	om := New[string, int]()
-	if om.MoveToBack("x") {
-		t.Fatal("expected MoveToBack=false for missing key")
-	}
-}
-
-// ========================
-// Clear
-// ========================
-
-func TestClear(t *testing.T) {
-	om := New[string, int]()
-	om.Set("a", 1)
-	om.Set("b", 2)
-	om.Clear()
-
-	if om.Len() != 0 {
-		t.Fatalf("expected Len=0 after Clear, got %d", om.Len())
-	}
-	if om.Front() != nil || om.Back() != nil {
-		t.Fatal("expected Front/Back=nil after Clear")
-	}
-	if om.Contains("a") || om.Contains("b") {
-		t.Fatal("expected no keys after Clear")
-	}
-
-	// Reuse after Clear
-	om.Set("c", 3)
-	if om.Len() != 1 {
-		t.Fatalf("expected Len=1 after re-insert, got %d", om.Len())
-	}
-}
-
-// ========================
-// Keys / Values
-// ========================
-
-func TestKeys_Values_Order(t *testing.T) {
-	om := New[string, int]()
-	om.Set("x", 10)
-	om.Set("y", 20)
-	om.Set("z", 30)
-
-	if !slices.Equal(om.Keys(), []string{"x", "y", "z"}) {
-		t.Fatalf("unexpected keys: %v", om.Keys())
-	}
-	if !slices.Equal(om.Values(), []int{10, 20, 30}) {
-		t.Fatalf("unexpected values: %v", om.Values())
-	}
-}
-
-func TestKeys_Empty(t *testing.T) {
-	om := New[string, int]()
-	if len(om.Keys()) != 0 {
-		t.Fatal("expected empty keys slice")
-	}
-}
-
-// ========================
-// All / Backward iterators
-// ========================
-
-func TestAll_ForwardIteration(t *testing.T) {
-	om := New[int, int]()
-	for i := range 5 {
-		om.Set(i, i*2)
-	}
-
-	var keys, vals []int
-	for k, v := range om.All() {
-		keys = append(keys, k)
-		vals = append(vals, v)
-	}
-
-	if !slices.Equal(keys, []int{0, 1, 2, 3, 4}) {
-		t.Fatalf("unexpected keys: %v", keys)
-	}
-	if !slices.Equal(vals, []int{0, 2, 4, 6, 8}) {
-		t.Fatalf("unexpected vals: %v", vals)
-	}
-}
-
-func TestAll_EarlyBreak(t *testing.T) {
-	om := New[int, int]()
-	for i := range 5 {
-		om.Set(i, i)
-	}
-
-	var count int
-	for range om.All() {
-		count++
-		if count == 2 {
-			break
-		}
-	}
-	if count != 2 {
-		t.Fatalf("expected 2 iterations, got %d", count)
-	}
-}
-
-func TestBackward_ReverseOrder(t *testing.T) {
-	om := New[int, int]()
-	for i := range 4 {
-		om.Set(i, i)
-	}
-
-	var keys []int
-	for k := range om.Backward() {
-		keys = append(keys, k)
-	}
-	if !slices.Equal(keys, []int{3, 2, 1, 0}) {
-		t.Fatalf("expected reverse order, got %v", keys)
-	}
-}
-
-func TestBackward_EarlyBreak(t *testing.T) {
-	om := New[int, int]()
-	for i := range 5 {
-		om.Set(i, i)
-	}
-
-	var count int
-	for range om.Backward() {
-		count++
-		if count == 3 {
-			break
-		}
-	}
-	if count != 3 {
-		t.Fatalf("expected 3 iterations, got %d", count)
-	}
-}
-
-// ========================
-// ForEach
-// ========================
-
-func TestForEach_AllElements(t *testing.T) {
-	om := New[string, int]()
-	om.Set("a", 1)
-	om.Set("b", 2)
-	om.Set("c", 3)
-
-	var result []string
-	om.ForEach(func(k string, v int) bool {
-		result = append(result, fmt.Sprintf("%s=%d", k, v))
-		return true
-	})
-	want := []string{"a=1", "b=2", "c=3"}
-	if !slices.Equal(result, want) {
-		t.Fatalf("expected %v, got %v", want, result)
-	}
-}
-
-func TestForEach_EarlyStop(t *testing.T) {
-	om := New[int, int]()
-	for i := range 5 {
-		om.Set(i, i)
-	}
-
-	var count int
-	om.ForEach(func(k, v int) bool {
-		count++
-		return count < 3
-	})
-	if count != 3 {
-		t.Fatalf("expected 3 calls, got %d", count)
-	}
-}
-
-// ========================
-// Filter
-// ========================
 
 func TestFilter(t *testing.T) {
-	om := New[int, int]()
+	m := New[int, int]()
 	for i := range 6 {
-		om.Set(i, i)
+		m.Set(i, i)
 	}
-
-	even := om.Filter(func(k, v int) bool { return v%2 == 0 })
-
-	if even.Len() != 3 {
-		t.Fatalf("expected 3 elements, got %d", even.Len())
+	even := m.Filter(func(_, v int) bool { return v%2 == 0 })
+	if even.Len() != 3 || !slices.Equal(even.Keys(), []int{0, 2, 4}) {
+		t.Fatalf("even = %v", even)
 	}
-	if !slices.Equal(even.Keys(), []int{0, 2, 4}) {
-		t.Fatalf("unexpected keys: %v", even.Keys())
+	if none := m.Filter(func(k, v int) bool { return false }); none.Len() != 0 {
+		t.Fatalf("expected no matches, got %v", none)
 	}
 }
 
-func TestFilter_NoMatch(t *testing.T) {
-	om := New[int, int]()
-	om.Set(1, 1)
-	result := om.Filter(func(k, v int) bool { return false })
-	if result.Len() != 0 {
-		t.Fatalf("expected empty result, got %d", result.Len())
+func TestOrderedRepresentations(t *testing.T) {
+	m := New[string, int]()
+	check := func(wantJSON, wantText string) {
+		t.Helper()
+		data, err := json.Marshal(m)
+		if err != nil || string(data) != wantJSON {
+			t.Fatalf("marshal: %s, %v, want %s", data, err, wantJSON)
+		}
+		if got := m.String(); got != wantText {
+			t.Fatalf("String = %q, want %q", got, wantText)
+		}
 	}
-}
-
-// ========================
-// JSON serialization
-// ========================
-
-func TestMarshalJSON_OrderPreserved(t *testing.T) {
-	om := New[string, int]()
-	om.Set("one", 1)
-	om.Set("two", 2)
-	om.Set("three", 3)
-
-	data, err := json.Marshal(om)
-	if err != nil {
-		t.Fatalf("MarshalJSON error: %v", err)
+	check("{}", "OrderedMap{}")
+	m.Set("one", 1)
+	m.Set("two", 2)
+	m.Set("three", 3)
+	check(`{"one":1,"two":2,"three":3}`, "OrderedMap{one:1, two:2, three:3}")
+	decoded := New[string, int]()
+	if err := json.Unmarshal([]byte(`{"gamma":30,"alpha":10,"beta":20}`), decoded); err != nil {
+		t.Fatal(err)
 	}
-
-	want := `{"one":1,"two":2,"three":3}`
-	if string(data) != want {
-		t.Fatalf("expected %s, got %s", want, string(data))
-	}
-}
-
-func TestMarshalJSON_Empty(t *testing.T) {
-	om := New[string, int]()
-	data, err := json.Marshal(om)
-	if err != nil {
-		t.Fatalf("MarshalJSON error: %v", err)
-	}
-	if string(data) != "{}" {
-		t.Fatalf("expected {}, got %s", string(data))
-	}
-}
-
-func TestUnmarshalJSON_OrderPreserved(t *testing.T) {
-	// Use explicit JSON with known order
-	raw := []byte(`{"alpha":10,"beta":20,"gamma":30}`)
-
-	om := New[string, int]()
-	if err := json.Unmarshal(raw, om); err != nil {
-		t.Fatalf("UnmarshalJSON error: %v", err)
-	}
-
-	if om.Len() != 3 {
-		t.Fatalf("expected 3, got %d", om.Len())
-	}
-	if !slices.Equal(om.Keys(), []string{"alpha", "beta", "gamma"}) {
-		t.Fatalf("unexpected keys: %v", om.Keys())
-	}
-	if !slices.Equal(om.Values(), []int{10, 20, 30}) {
-		t.Fatalf("unexpected values: %v", om.Values())
+	if decoded.Len() != 3 || !slices.Equal(decoded.Keys(), []string{"gamma", "alpha", "beta"}) || !slices.Equal(decoded.Values(), []int{30, 10, 20}) {
+		t.Fatalf("decoded %v", decoded)
 	}
 }
 
 func TestMarshalUnmarshalRoundtrip(t *testing.T) {
-	om := New[string, string]()
-	om.Set("key1", "val1")
-	om.Set("key2", "val2")
-
-	data, err := json.Marshal(om)
+	m := New[string, string]()
+	m.Set("second", "two")
+	m.Set("first", "one")
+	data, err := json.Marshal(m)
 	if err != nil {
-		t.Fatalf("marshal: %v", err)
+		t.Fatal(err)
 	}
-
-	om2 := New[string, string]()
-	if err := json.Unmarshal(data, om2); err != nil {
-		t.Fatalf("unmarshal: %v", err)
+	restored := New[string, string]()
+	if err := json.Unmarshal(data, restored); err != nil {
+		t.Fatal(err)
 	}
-
-	if !slices.Equal(om.Keys(), om2.Keys()) {
-		t.Fatalf("keys mismatch: %v vs %v", om.Keys(), om2.Keys())
-	}
-	if !slices.Equal(om.Values(), om2.Values()) {
-		t.Fatalf("values mismatch: %v vs %v", om.Values(), om2.Values())
+	if !slices.Equal(m.Keys(), restored.Keys()) || !slices.Equal(m.Values(), restored.Values()) {
+		t.Fatalf("round trip: %v, want %v", restored, m)
 	}
 }
-
-// ========================
-// String
-// ========================
-
-func TestString(t *testing.T) {
-	om := New[string, int]()
-	om.Set("a", 1)
-	om.Set("b", 2)
-
-	s := om.String()
-	want := "OrderedMap{a:1, b:2}"
-	if s != want {
-		t.Fatalf("expected %q, got %q", want, s)
-	}
-}
-
-func TestString_Empty(t *testing.T) {
-	om := New[string, int]()
-	want := "OrderedMap{}"
-	if om.String() != want {
-		t.Fatalf("expected %q, got %q", want, om.String())
-	}
-}
-
-// ========================
-// Concurrent safety
-// ========================
 
 func TestConcurrentReadWrite(t *testing.T) {
 	om := New[int, int]()
@@ -656,40 +264,28 @@ func TestConcurrentReadWrite(t *testing.T) {
 	const ops = 100
 
 	var wg sync.WaitGroup
-	wg.Add(goroutines * 3)
-
-	// Writers
 	for g := range goroutines {
-		go func(g int) {
-			defer wg.Done()
+		wg.Go(func() {
 			for i := range ops {
 				om.Set(g*ops+i, i)
 			}
-		}(g)
-	}
-
-	// Readers
-	for range goroutines {
-		go func() {
-			defer wg.Done()
+		})
+		wg.Go(func() {
 			for range ops {
 				_ = om.Len()
 				_ = om.Keys()
 			}
-		}()
-	}
-
-	// Deleters
-	for g := range goroutines {
-		go func(g int) {
-			defer wg.Done()
+		})
+		wg.Go(func() {
 			for i := range ops {
 				om.Delete(g*ops + i)
 			}
-		}(g)
+		})
 	}
-
 	wg.Wait()
+	if om.Len() != len(om.Keys()) {
+		t.Fatal("key count disagrees with length after concurrent mutations")
+	}
 }
 
 func TestConcurrentForEach(t *testing.T) {
@@ -701,7 +297,18 @@ func TestConcurrentForEach(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
-			om.ForEach(func(k, v int) bool { return true })
+			count := 0
+			om.ForEach(func(k, v int) bool {
+				if k != count || v != k {
+					t.Errorf("entry %d: %d=%d", count, k, v)
+					return false
+				}
+				count++
+				return true
+			})
+			if count != 100 {
+				t.Errorf("visited %d entries, want 100", count)
+			}
 		})
 	}
 	wg.Wait()

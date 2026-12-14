@@ -5,7 +5,6 @@ package processattribution
 import (
 	"context"
 	"encoding/binary"
-	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -200,40 +199,7 @@ func TestLinuxProcessCacheInvalidatesOnStartTicksChange(t *testing.T) {
 }
 
 func TestLinuxProviderFindsCurrentLoopbackProcess(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
-	defer listener.Close()
-	client, err := net.Dial("tcp", listener.Addr().String())
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	defer client.Close()
-	server, err := listener.Accept()
-	if err != nil {
-		t.Fatalf("Accept: %v", err)
-	}
-	defer server.Close()
-
-	tuple := EndpointTuple{
-		Client: normalizeAddrPort(client.LocalAddr().(*net.TCPAddr).AddrPort()),
-		Proxy:  normalizeAddrPort(client.RemoteAddr().(*net.TCPAddr).AddrPort()),
-	}
-	provider := newLinuxProvider()
-	deadline := time.Now().Add(time.Second)
-	var result Result
-	for time.Now().Before(deadline) {
-		result = provider.Lookup(context.Background(), tuple)
-		if result.Status == StatusResolved && result.PID == uint32(os.Getpid()) {
-			if result.StartToken == "" || result.ProcessName == "" || result.ExecutablePath == "" || result.DisplayName == "" {
-				t.Fatalf("loopback process metadata is incomplete: %+v", result)
-			}
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("loopback lookup result = %+v, want current PID %d", result, os.Getpid())
+	checkLoopbackProcess(t, newLinuxProvider(), "127.0.0.1:0")
 }
 
 func makeLinuxInetDiagFixture(t *testing.T, family byte, local string, localPort uint16, remote string, remotePort uint16, uid, inode uint32) []byte {
