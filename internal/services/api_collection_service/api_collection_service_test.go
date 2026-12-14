@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	appdatabase "github.com/josexy/flowlens/internal/pkg/database"
 	"github.com/josexy/flowlens/internal/pkg/fs"
+	"github.com/josexy/flowlens/internal/pkg/protoschema"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 )
 
@@ -677,6 +679,57 @@ func TestSaveAndUpdateWebSocketAPIInFolder(t *testing.T) {
 	}
 	if legacy.WebSocket.SkipVerifyTLS {
 		t.Fatal("legacy WebSocket request must verify TLS certificates by default")
+	}
+}
+
+func TestSavedGRPC(t *testing.T) {
+	configureTestStorage(t)
+	svc := newTestService(t)
+	root, err := svc.CreateFolder("", "Services")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := svc.CreateFolder(root.ID, "Nested")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := proxyservice.NewGRPCDraft()
+	d.Schema = protoschema.Ref{SetID: "absent"}
+	d.Method = "/chat.Service/Talk"
+	d.Endpoint = "https://chat.test"
+	d.Compression = "gzip"
+	d.Metadata = []proxyservice.GRPCMetadata{{Enabled: true, Name: "x", Value: "one"}, {Enabled: true, Name: "x", Value: "two"}, {Name: "authorization", Value: "disabled"}}
+	saved, err := svc.SaveGRPCRequest(root.ID, "Talk", &d)
+	if err != nil || !reflect.DeepEqual(saved.GRPC, &d) {
+		t.Fatal(err, saved)
+	}
+	d.JSON = `{"id":5}`
+	if _, err = svc.UpdateGRPCRequest(saved.ID, &d); err != nil {
+		t.Fatal(err)
+	}
+	copy, err := svc.SaveGRPCRequest(root.ID, "Talk", saved.GRPC)
+	if err != nil || copy.ID == saved.ID || copy.Name == saved.Name || copy.SortOrder == saved.SortOrder {
+		t.Fatal(err, copy)
+	}
+	if err = svc.MoveNode(saved.ID, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newTestService(t)
+	got, err := reopened.GetRequest(saved.ID)
+	if err != nil || got.ParentID != child.ID || !reflect.DeepEqual(got.GRPC, &d) || got.HTTP != nil || got.WebSocket != nil {
+		t.Fatal(got, err)
+	}
+	if _, err = reopened.UpdateWebSocketRequest(got.ID, &SavedWebSocketRequest{}); err == nil {
+		t.Fatal("kind changed")
+	}
+	if err = reopened.DeleteNode(child.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reopened.GetRequest(saved.ID); err == nil {
+		t.Fatal("deleted request readable")
+	}
+	if _, err = reopened.GetRequest(copy.ID); err != nil {
+		t.Fatal(err)
 	}
 }
 

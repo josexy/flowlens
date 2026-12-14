@@ -8,9 +8,10 @@ const (
 	APICollectionNodeTypeFolder    APICollectionNodeType = "folder"
 	APICollectionNodeTypeHTTP      APICollectionNodeType = "http"
 	APICollectionNodeTypeWebSocket APICollectionNodeType = "websocket"
+	APICollectionNodeTypeGRPC      APICollectionNodeType = "grpc"
 )
 
-const apiCollectionSchemaVersion = 2
+const apiCollectionSchemaVersion = 3
 
 type APICollectionTree struct {
 	SchemaVersion int                    `json:"schemaVersion"`
@@ -29,15 +30,16 @@ type APICollectionFolder struct {
 }
 
 type APICollectionRequest struct {
-	ID        string                 `json:"id"`
-	ParentID  string                 `json:"-"`
-	Type      APICollectionNodeType  `json:"type"`
-	Name      string                 `json:"name"`
-	SortOrder int                    `json:"sortOrder"`
-	CreatedAt int64                  `json:"createdAt"`
-	UpdatedAt int64                  `json:"updatedAt"`
-	HTTP      *SavedHTTPRequest      `json:"http,omitempty"`
-	WebSocket *SavedWebSocketRequest `json:"websocket,omitempty"`
+	ID        string                  `json:"id"`
+	ParentID  string                  `json:"-"`
+	Type      APICollectionNodeType   `json:"type"`
+	Name      string                  `json:"name"`
+	SortOrder int                     `json:"sortOrder"`
+	CreatedAt int64                   `json:"createdAt"`
+	UpdatedAt int64                   `json:"updatedAt"`
+	HTTP      *SavedHTTPRequest       `json:"http,omitempty"`
+	WebSocket *SavedWebSocketRequest  `json:"websocket,omitempty"`
+	GRPC      *proxyservice.GRPCDraft `json:"grpc,omitempty"`
 }
 
 type APICollectionEntry struct {

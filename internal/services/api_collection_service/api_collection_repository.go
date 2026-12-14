@@ -98,7 +98,7 @@ func (r *collectionRepository) listCollection(ctx context.Context) (*APICollecti
 				return nil, fmt.Errorf("api collection folder %q has missing parent %q", node.ID, node.ParentID.String)
 			}
 			parent.Folders = append(parent.Folders, folder)
-		case APICollectionNodeTypeHTTP, APICollectionNodeTypeWebSocket:
+		case APICollectionNodeTypeHTTP, APICollectionNodeTypeWebSocket, APICollectionNodeTypeGRPC:
 			if !node.ParentID.Valid || folders[node.ParentID.String] == nil {
 				return nil, fmt.Errorf("api collection request %q has missing parent", node.ID)
 			}
@@ -412,14 +412,14 @@ func (r *collectionRepository) deleteNodes(ctx context.Context, ids []string) ([
 }
 
 func (r *collectionRepository) saveHTTPRequest(ctx context.Context, parentID, name string, request *SavedHTTPRequest) (*APICollectionRequest, error) {
-	return r.saveRequest(ctx, parentID, name, APICollectionNodeTypeHTTP, request, nil)
+	return r.saveRequest(ctx, parentID, name, APICollectionNodeTypeHTTP, request, nil, nil)
 }
 
 func (r *collectionRepository) saveWebSocketRequest(ctx context.Context, parentID, name string, request *SavedWebSocketRequest) (*APICollectionRequest, error) {
-	return r.saveRequest(ctx, parentID, name, APICollectionNodeTypeWebSocket, nil, request)
+	return r.saveRequest(ctx, parentID, name, APICollectionNodeTypeWebSocket, nil, request, nil)
 }
 
-func (r *collectionRepository) saveRequest(ctx context.Context, parentID, name string, kind APICollectionNodeType, httpRequest *SavedHTTPRequest, wsRequest *SavedWebSocketRequest) (*APICollectionRequest, error) {
+func (r *collectionRepository) saveRequest(ctx context.Context, parentID, name string, kind APICollectionNodeType, httpRequest *SavedHTTPRequest, wsRequest *SavedWebSocketRequest, rpc *proxyservice.GRPCDraft) (*APICollectionRequest, error) {
 	parentID = strings.TrimSpace(parentID)
 	if parentID == "" {
 		return nil, errors.New("parent folder id cannot be empty")
@@ -428,7 +428,7 @@ func (r *collectionRepository) saveRequest(ctx context.Context, parentID, name s
 	if trimmedName == "" {
 		return nil, errors.New("name cannot be empty")
 	}
-	payload, err := marshalRequestPayload(kind, httpRequest, wsRequest)
+	payload, err := marshalRequestPayload(kind, httpRequest, wsRequest, rpc)
 	if err != nil {
 		return nil, err
 	}
@@ -474,16 +474,16 @@ func (r *collectionRepository) saveRequest(ctx context.Context, parentID, name s
 }
 
 func (r *collectionRepository) updateHTTPRequest(ctx context.Context, id string, request *SavedHTTPRequest) (*APICollectionRequest, error) {
-	return r.updateRequest(ctx, id, APICollectionNodeTypeHTTP, request, nil)
+	return r.updateRequest(ctx, id, APICollectionNodeTypeHTTP, request, nil, nil)
 }
 
 func (r *collectionRepository) updateWebSocketRequest(ctx context.Context, id string, request *SavedWebSocketRequest) (*APICollectionRequest, error) {
-	return r.updateRequest(ctx, id, APICollectionNodeTypeWebSocket, nil, request)
+	return r.updateRequest(ctx, id, APICollectionNodeTypeWebSocket, nil, request, nil)
 }
 
-func (r *collectionRepository) updateRequest(ctx context.Context, id string, kind APICollectionNodeType, httpRequest *SavedHTTPRequest, wsRequest *SavedWebSocketRequest) (*APICollectionRequest, error) {
+func (r *collectionRepository) updateRequest(ctx context.Context, id string, kind APICollectionNodeType, httpRequest *SavedHTTPRequest, wsRequest *SavedWebSocketRequest, rpc *proxyservice.GRPCDraft) (*APICollectionRequest, error) {
 	id = strings.TrimSpace(id)
-	payload, err := marshalRequestPayload(kind, httpRequest, wsRequest)
+	payload, err := marshalRequestPayload(kind, httpRequest, wsRequest, rpc)
 	if err != nil {
 		return nil, err
 	}
@@ -520,11 +520,19 @@ func (r *collectionRepository) updateRequest(ctx context.Context, id string, kin
 	return r.getRequest(ctx, id)
 }
 
-func marshalRequestPayload(kind APICollectionNodeType, httpRequest *SavedHTTPRequest, wsRequest *SavedWebSocketRequest) ([]byte, error) {
+func marshalRequestPayload(kind APICollectionNodeType, httpRequest *SavedHTTPRequest, wsRequest *SavedWebSocketRequest, rpc *proxyservice.GRPCDraft) ([]byte, error) {
 	var value any
 	switch kind {
+	case APICollectionNodeTypeGRPC:
+		if rpc == nil || httpRequest != nil || wsRequest != nil {
+			return nil, errors.New("gRPC draft is invalid")
+		}
+		if err := rpc.ValidateOptions(); err != nil {
+			return nil, err
+		}
+		value = rpc
 	case APICollectionNodeTypeHTTP:
-		if httpRequest == nil || wsRequest != nil {
+		if httpRequest == nil || wsRequest != nil || rpc != nil {
 			return nil, errors.New("http api request payload is invalid")
 		}
 		stored, err := prepareHTTPRequestForStorage(httpRequest)
@@ -533,7 +541,7 @@ func marshalRequestPayload(kind APICollectionNodeType, httpRequest *SavedHTTPReq
 		}
 		value = stored
 	case APICollectionNodeTypeWebSocket:
-		if wsRequest == nil || httpRequest != nil {
+		if wsRequest == nil || httpRequest != nil || rpc != nil {
 			return nil, errors.New("websocket api request payload is invalid")
 		}
 		stored, err := prepareWebSocketRequestForStorage(wsRequest)
@@ -554,6 +562,14 @@ func marshalRequestPayload(kind APICollectionNodeType, httpRequest *SavedHTTPReq
 func requestFromPayload(kind APICollectionNodeType, payload string) (*APICollectionRequest, error) {
 	request := &APICollectionRequest{Type: kind}
 	switch kind {
+	case APICollectionNodeTypeGRPC:
+		request.GRPC = new(proxyservice.GRPCDraft)
+		if err := json.Unmarshal([]byte(payload), request.GRPC); err != nil {
+			return nil, fmt.Errorf("decode gRPC draft: %w", err)
+		}
+		if err := request.GRPC.ValidateOptions(); err != nil {
+			return nil, err
+		}
 	case APICollectionNodeTypeHTTP:
 		request.HTTP = new(SavedHTTPRequest)
 		if err := json.Unmarshal([]byte(payload), request.HTTP); err != nil {
@@ -646,7 +662,7 @@ func nextUniqueChildNameTx(ctx context.Context, tx *sql.Tx, parentID, name strin
 }
 
 func nextSortOrderTx(ctx context.Context, tx *sql.Tx, parentID string, folders bool) (int, error) {
-	kindCondition := `kind IN ('http', 'websocket')`
+	kindCondition := `kind IN ('http', 'websocket','grpc')`
 	if folders {
 		kindCondition = `kind = 'folder'`
 	}
