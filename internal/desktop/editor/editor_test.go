@@ -199,9 +199,6 @@ func newFixture(t testing.TB, backend store.RequestBackend, requests *fakeReques
 			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
 				ui.DynamicOn(data.Workspace.ActiveTab, func(tab *logic.WorkspaceTab) {
 					f.editor.Build(palette, tab)
-					if lib := f.editor.Host.Inspect.Library; lib != nil {
-						lib.Build(palette)
-					}
 				})
 			})
 		})

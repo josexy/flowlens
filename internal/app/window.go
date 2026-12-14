@@ -28,6 +28,14 @@ const (
 	updaterWindowMinHeight      = 520
 )
 
+func showWindow(window *mygo.Window) {
+	if window.IsMinimized() {
+		window.Restore()
+	}
+	window.Show()
+	window.Focus()
+}
+
 func applyNativeThemeMode(mode string) {
 	source := mygo.ThemeSystem
 	switch mode {

@@ -123,11 +123,11 @@ type cached struct {
 	schema *protoschema.Schema
 }
 
-func (s *Service) acquire(ref protoschema.Ref, digest string, insert *protoschema.Schema) *protoschema.Schema {
+func (s *Service) acquire(ref protoschema.Ref, digest string, insert *protoschema.Schema, forCall bool) *protoschema.Schema {
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
 	set, ok := s.current.Load().find(ref.SetID)
-	if !ok || set.Digest != digest || set.Problem != "" {
+	if !ok || set.Digest != digest || set.Problem != "" || forCall && !set.Enabled {
 		return nil
 	}
 	for i, c := range s.recent {
@@ -153,17 +153,26 @@ func (s *Service) acquire(ref protoschema.Ref, digest string, insert *protoschem
 	return insert
 }
 
-// Schema resolves the current definition. A running call can keep the returned
-// immutable schema even when the set is later refreshed or removed.
+// Schema keeps disabled definitions readable for inspection and refresh.
 func (s *Service) Schema(ctx context.Context, ref protoschema.Ref) (*protoschema.Schema, error) {
+	return s.schema(ctx, ref, false)
+}
+
+// SchemaForCall checks the enabled state when acquiring a definition for a
+// new invocation. A running call keeps its immutable schema across changes.
+func (s *Service) SchemaForCall(ctx context.Context, ref protoschema.Ref) (*protoschema.Schema, error) {
+	return s.schema(ctx, ref, true)
+}
+
+func (s *Service) schema(ctx context.Context, ref protoschema.Ref, forCall bool) (*protoschema.Schema, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	set, ok := s.current.Load().find(ref.SetID)
-	if !ok || set.Problem != "" {
+	if !ok || set.Problem != "" || forCall && !set.Enabled {
 		return nil, ErrUnavailable
 	}
-	if hit := s.acquire(ref, set.Digest, nil); hit != nil {
+	if hit := s.acquire(ref, set.Digest, nil, forCall); hit != nil {
 		return hit, nil
 	}
 	var data []byte
@@ -191,7 +200,7 @@ func (s *Service) Schema(ctx context.Context, ref protoschema.Ref) (*protoschema
 	if schema.Digest != set.Digest {
 		return nil, fmt.Errorf("%w: descriptor digest mismatch", ErrUnavailable)
 	}
-	if hit := s.acquire(ref, set.Digest, schema); hit != nil {
+	if hit := s.acquire(ref, set.Digest, schema, forCall); hit != nil {
 		return hit, nil
 	}
 	return nil, ErrUnavailable

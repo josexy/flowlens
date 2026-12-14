@@ -4870,6 +4870,18 @@ func (msgs Messages) GrpcLibrary() string {
 	return Catalog.Format(msgs.locale, "grpcLibrary", nil)
 }
 
+// GrpcLibraryBusy says "Finish the current action in the Proto Library, then discover services again."
+// in the language the app shows.
+func GrpcLibraryBusy() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcLibraryBusy() })
+}
+
+// GrpcLibraryBusy says "Finish the current action in the Proto Library, then discover services again."
+// in the language of msgs.
+func (msgs Messages) GrpcLibraryBusy() string {
+	return Catalog.Format(msgs.locale, "grpcLibraryBusy", nil)
+}
+
 // GrpcImportFiles says "Proto files"
 // in the language the app shows.
 func GrpcImportFiles() string {
@@ -4928,6 +4940,18 @@ func GrpcBindings() string {
 // in the language of msgs.
 func (msgs Messages) GrpcBindings() string {
 	return Catalog.Format(msgs.locale, "grpcBindings", nil)
+}
+
+// GrpcBindingsHint says "Bindings only affect automatic matching for captured traffic."
+// in the language the app shows.
+func GrpcBindingsHint() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcBindingsHint() })
+}
+
+// GrpcBindingsHint says "Bindings only affect automatic matching for captured traffic."
+// in the language of msgs.
+func (msgs Messages) GrpcBindingsHint() string {
+	return Catalog.Format(msgs.locale, "grpcBindingsHint", nil)
 }
 
 // GrpcMethods says "Services"
@@ -5110,13 +5134,37 @@ func (msgs Messages) GrpcRefreshHint() string {
 	return Catalog.Format(msgs.locale, "grpcRefreshHint", nil)
 }
 
-// GrpcRemoveWarning says "Remove this set and its bindings? Saved drafts and recordings will lose this definition. Original files will be kept."
+// GrpcDeleteDefinition says "Delete “{name}”"
+// in the language the app shows.
+func GrpcDeleteDefinition(name string) string {
+	return i18n.Say(func(l string) string { return In(l).GrpcDeleteDefinition(name) })
+}
+
+// GrpcDeleteDefinition says "Delete “{name}”"
+// in the language of msgs.
+func (msgs Messages) GrpcDeleteDefinition(name string) string {
+	return Catalog.Format(msgs.locale, "grpcDeleteDefinition", map[string]any{"name": name})
+}
+
+// GrpcEnableDefinition says "Enable “{name}”"
+// in the language the app shows.
+func GrpcEnableDefinition(name string) string {
+	return i18n.Say(func(l string) string { return In(l).GrpcEnableDefinition(name) })
+}
+
+// GrpcEnableDefinition says "Enable “{name}”"
+// in the language of msgs.
+func (msgs Messages) GrpcEnableDefinition(name string) string {
+	return Catalog.Format(msgs.locale, "grpcEnableDefinition", map[string]any{"name": name})
+}
+
+// GrpcRemoveWarning says "Deleting this definition also removes its bindings. Saved drafts and recordings will lose access to this definition. …"
 // in the language the app shows.
 func GrpcRemoveWarning() string {
 	return i18n.Say(func(l string) string { return In(l).GrpcRemoveWarning() })
 }
 
-// GrpcRemoveWarning says "Remove this set and its bindings? Saved drafts and recordings will lose this definition. Original files will be kept."
+// GrpcRemoveWarning says "Deleting this definition also removes its bindings. Saved drafts and recordings will lose access to this definition. …"
 // in the language of msgs.
 func (msgs Messages) GrpcRemoveWarning() string {
 	return Catalog.Format(msgs.locale, "grpcRemoveWarning", nil)
@@ -5372,18 +5420,6 @@ func GrpcViewMessage() string {
 // in the language of msgs.
 func (msgs Messages) GrpcViewMessage() string {
 	return Catalog.Format(msgs.locale, "grpcViewMessage", nil)
-}
-
-// GrpcViewHex says "View frame in Hex"
-// in the language the app shows.
-func GrpcViewHex() string {
-	return i18n.Say(func(l string) string { return In(l).GrpcViewHex() })
-}
-
-// GrpcViewHex says "View frame in Hex"
-// in the language of msgs.
-func (msgs Messages) GrpcViewHex() string {
-	return Catalog.Format(msgs.locale, "grpcViewHex", nil)
 }
 
 // GrpcLocal says "Local interpretation"

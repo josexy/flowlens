@@ -159,7 +159,7 @@ FlowLens SHALL support a custom title bar and the system title bar, with the cho
 - **THEN** the current window keeps its mode until FlowLens restarts
 
 ### Requirement: Secondary windows
-Settings, Software Update, and Breakpoints Executor SHALL each open in a dedicated window, with at most one of each open.
+Settings, Software Update, Breakpoints Executor, and Proto Library SHALL each open in a dedicated window, with at most one of each open.
 
 #### Scenario: Reopening an open window
 - **WHEN** the user opens Settings while the Settings window already exists
@@ -168,6 +168,16 @@ Settings, Software Update, and Breakpoints Executor SHALL each open in a dedicat
 #### Scenario: Reopening the Breakpoints Executor window
 - **WHEN** the user activates the status bar paused indicator or a paused traffic row while the Breakpoints Executor window already exists
 - **THEN** the existing Breakpoints Executor window is shown and focused without creating a duplicate window
+
+#### Scenario: Reopening the Proto Library window
+- **WHEN** the user opens the Proto Library from the gRPC client or an inspector while the library is open
+- **THEN** the existing window is restored if minimized and focused without clearing its search, selection or current work
+- **AND** both windows remain independently usable
+
+#### Scenario: Quit during a Proto Library write
+- **WHEN** the user quits or restarts for an update while the Proto Library is saving a change
+- **THEN** shutdown waits for the write to succeed
+- **AND** a failed write leaves the application open and brings the library forward with the error
 
 ### Requirement: Startup failure reporting
 When startup fails after the single-instance lock, FlowLens SHALL keep running and show a startup failure window with the failed step and its error instead of exiting. The window SHALL offer Retry, which runs the whole startup sequence again, Open Log Folder, and Quit. The failure SHALL always be written to the log file, even when saved settings turn logging off.

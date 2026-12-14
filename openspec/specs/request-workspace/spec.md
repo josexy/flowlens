@@ -375,6 +375,17 @@ The gRPC tab SHALL support endpoint, TLS verification, proxy, deadline, compress
 - **THEN** the definition and method selectors show their initial prompts without a warning or an entry for the deleted definition
 - **AND** the draft stays intact and a new invocation requires the user to choose a definition with a valid method
 
+#### Scenario: Disable a definition used by a draft
+- **WHEN** a definition is disabled or the user opens a draft referencing a disabled definition
+- **THEN** the definition is absent from the dropdown and affected drafts show the definition and method prompts without changing the draft
+- **AND** a new invocation cannot use that definition, while a running call retains its original target and types
+- **AND** re-enabling the definition restores any still-valid selections in drafts that continue to reference it
+
+#### Scenario: Use an enabled definition at another endpoint
+- **WHEN** a user selects an enabled definition bound to a different capture endpoint or excluded from automatic matching
+- **THEN** the client uses the endpoint in the draft and permits invocation regardless of capture matching rules
+- **AND** opening a method from the library may prefill its reflection source address but never an address from a capture binding
+
 #### Scenario: Select a local proxy
 - **WHEN** the user explicitly selects the running MITM proxy for a cleartext or TLS connection
 - **THEN** the call uses that configured path, including for a loopback target

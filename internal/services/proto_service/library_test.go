@@ -144,6 +144,9 @@ func TestLibraryReplaceInPlace(t *testing.T) {
 	// A metadata-only update must preserve the definition even on a cold read.
 	s.db.Close()
 	s = openTest(t, dbPath)
+	if _, err := s.SchemaForCall(ctx, match.Ref); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("disabled definition was available for a new call", err)
+	}
 	acquired, err := s.Schema(ctx, match.Ref)
 	if err != nil {
 		t.Fatal(err)

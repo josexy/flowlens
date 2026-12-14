@@ -223,6 +223,20 @@
       }
     }
   },
+  "@grpcDeleteDefinition": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "@grpcEnableDefinition": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "@grpcMethodCount": {
     "placeholders": {
       "count": {
@@ -1391,11 +1405,13 @@
   "harImportResult": "Imported {files} files and {imported} entries; skipped {skipped}, {missing} bodies unavailable, {failed} failures",
   "harImportTitle": "Import HAR",
   "grpcLibrary": "Proto Library",
+  "grpcLibraryBusy": "Finish the current action in the Proto Library, then discover services again.",
   "grpcImportFiles": "Proto files",
   "grpcImportDirectory": "Directory",
   "grpcSearch": "Search definitions, files, endpoints or methods",
   "grpcSources": "Sources",
   "grpcBindings": "Bindings",
+  "grpcBindingsHint": "Bindings only affect automatic matching for captured traffic.",
   "grpcMethods": "Services",
   "grpcMethodCount": "RPC methods ({count})",
   "grpcRoots": "Include roots",
@@ -1411,7 +1427,9 @@
   "grpcOpenRequest": "Open request",
   "grpcNoDefinition": "Import a definition to browse its services and messages.",
   "grpcRefreshHint": "Refresh reads the sources again. Confirm to replace this definition for linked requests and captures.",
-  "grpcRemoveWarning": "Remove this set and its bindings? Saved drafts and recordings will lose this definition. Original files will be kept.",
+  "grpcDeleteDefinition": "Delete “{name}”",
+  "grpcEnableDefinition": "Enable “{name}”",
+  "grpcRemoveWarning": "Deleting this definition also removes its bindings. Saved drafts and recordings will lose access to this definition. Original files will be kept.",
   "grpcReferences": "Saved drafts",
   "grpcDiff": "Changes",
   "grpcUnary": "Unary",
@@ -1433,7 +1451,6 @@
   "grpcUnknownShape": "Unknown method shape",
   "grpcConfigureProto": "Configure Proto definitions",
   "grpcViewMessage": "Message details",
-  "grpcViewHex": "View frame in Hex",
   "grpcLocal": "Local interpretation",
   "grpcAmbiguous": "Multiple matches",
   "grpcUnmatched": "No match",

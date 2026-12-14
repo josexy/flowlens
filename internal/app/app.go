@@ -33,6 +33,7 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/widgets"
 	appdatabase "github.com/josexy/flowlens/internal/pkg/database"
 	"github.com/josexy/flowlens/internal/pkg/logger"
+	"github.com/josexy/flowlens/internal/pkg/protoschema"
 	"github.com/josexy/flowlens/internal/serviceruntime"
 	apicollectionservice "github.com/josexy/flowlens/internal/services/api_collection_service"
 	appservice "github.com/josexy/flowlens/internal/services/app_service"
@@ -371,6 +372,7 @@ func openMainWindow(started *launched, shown func()) {
 	placement := mainWindowPlacement(windowConfig, displays)
 
 	var window *mygo.Window
+	show := func() { showWindow(window) }
 	app := shell.New(data, shell.Host{
 		MinimizeWindow: func() { window.Minimize() },
 		ToggleMaximizeWindow: func() {
@@ -425,20 +427,11 @@ func openMainWindow(started *launched, shown func()) {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Multiple: true, Filters: []mygo.FileFilter{{Name: locales.HarImportFileFilter(), Extensions: []string{"har"}}}})
 		},
 	}, app.Dispatcher, &app.Notifier, &app.Confirm, icons)
+	libraryWindow := &protoLibraryWindowController{data: data}
 	library := protolibrary.New(all.protos, data.Runtime.Jobs, protolibrary.Host{
-		NoteModal: app.Dispatcher.NoteModal,
-		Pick: func(kind protolibrary.InputKind) ([]string, error) {
-			opts := mygo.OpenDialogOptions{Parent: window}
-			switch kind {
-			case protolibrary.Directory:
-				opts.Directory = true
-			case protolibrary.Files:
-				opts.Multiple = true
-				opts.Filters = []mygo.FileFilter{{Name: locales.GrpcImportFiles(), Extensions: []string{"proto"}}}
-			}
-			return mygo.Dialog.Open(opts)
-		},
+		Show: libraryWindow.open, Pick: libraryWindow.pick,
 	})
+	libraryWindow.library = library
 	var requestEditor *editor.Editor
 	editRPC := func(edit inspect.GRPCEdit) { requestEditor.OpenGRPC(&edit) }
 	detail := inspect.NewPanel(inspect.LiveData{Traffic: data.Traffic}, inspect.Dependencies{
@@ -477,8 +470,6 @@ func openMainWindow(started *launched, shown func()) {
 	captureWorkspace.HistoryDetail = historyDetail.Build
 	captureWorkspace.ReleaseHistoryDetail = historyDetail.Release
 	collections := collection.New(data, &app.Notifier, &app.Confirm)
-	collections.OpenProtoLibrary = library.Open
-	app.Overlays = append(app.Overlays, library.Build)
 	requestEditor = editor.New(data, editor.Host{
 		SaveTab:        collections.SaveTab,
 		SaveCapture:    captureWorkspace.SaveCapture,
@@ -513,7 +504,13 @@ func openMainWindow(started *launched, shown func()) {
 			SaveBody: all.proxy.SaveBodyToFile,
 		},
 	}, app.Dispatcher, &app.Notifier, &app.Confirm)
-	library.Host.OpenRequest = requestEditor.OpenGRPCMethod
+	library.Host.OpenRequest = func(ref protoschema.Ref, path string) {
+		if data.Workbench.ActiveContent != store.ContentTraffic {
+			data.Workbench.ShowSection(store.WorkspaceAPICollection)
+		}
+		requestEditor.OpenGRPCMethod(ref, path)
+		show()
+	}
 	captureWorkspace.TabBar = requestEditor.TabBar
 	captureWorkspace.RequestTab = requestEditor.Build
 	rules := rewrite.New(data, rewrite.Host{
@@ -604,13 +601,6 @@ func openMainWindow(started *launched, shown func()) {
 	})
 
 	var ready atomic.Bool
-	show := func() {
-		if window.IsMinimized() {
-			window.Restore()
-		}
-		window.Show()
-		window.Focus()
-	}
 	started.showMain.Store(&show)
 	mygo.App.OnSecondInstance(func([]string, string) {
 		logger.G().Info("Second FlowLens instance launch requested, showing main window")
@@ -629,6 +619,9 @@ func openMainWindow(started *launched, shown func()) {
 		showLoading: func() {
 			data.Runtime.Dispatcher.Post(func() {
 				data.BeginShutdown()
+				if libraryWindow.window != nil {
+					libraryWindow.window.Close()
+				}
 				show()
 			})
 		},
@@ -651,6 +644,7 @@ func openMainWindow(started *launched, shown func()) {
 	})
 	settingsWindow.blocked, updateWindow.blocked = lifecycle.coordinator.InProgress, lifecycle.coordinator.InProgress
 	settingsWindow.canClose = lifecycle.coordinator.CanQuit
+	libraryWindow.blocked, libraryWindow.canClose = lifecycle.coordinator.InProgress, lifecycle.coordinator.CanQuit
 	breakpointWindow.blocked, breakpointWindow.canClose = lifecycle.coordinator.InProgress, lifecycle.coordinator.CanQuit
 	restartForUpdate := &updateRestartHandler{
 		blocked: func(proceed func()) bool { return lifecycle.blockedByGuards(quitReasonUpdate, proceed) },
@@ -666,7 +660,8 @@ func openMainWindow(started *launched, shown func()) {
 	app.Host.ShutdownUIReady = func() { lifecycle.coordinator.UIReady() }
 	rewriteGuard := &ruleQuitGuard{view: rules, show: show}
 	breakpointGuard := &ruleQuitGuard{view: breakpoints, show: show}
-	lifecycle.guards = append(lifecycle.guards, settingsWindow.quitGuard, rewriteGuard.guard, breakpointGuard.guard, breakpointWindow.quitGuard)
+	lifecycle.guards = append(lifecycle.guards, settingsWindow.quitGuard, rewriteGuard.guard, breakpointGuard.guard, breakpointWindow.quitGuard,
+		func(_ string, proceed func()) bool { return library.WaitForSave(proceed) })
 
 	mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
 		if lifecycle.BeforeQuit() {

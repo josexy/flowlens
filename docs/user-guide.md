@@ -159,7 +159,7 @@ Open **Body > gRPC** on either side. Requests use the method’s input type and 
 | --- | --- |
 | A non-streaming input or reply | Read, wrap, or copy the inline ProtoJSON. **Message details** lets you expand **Fields** and compare the JSON with the original frame in **Hex**. Unknown fields may be absent from JSON. |
 | A stream | Even a single message appears in a list. Click a row or press `Enter` to open it and `Esc` to return. Each direction numbers messages from 1 and remembers its own page, selection, and scroll position. Scroll back to pause following, then choose **Jump to latest** to resume. |
-| An unresolved message | Choose **Configure Proto definitions** to import a definition or resolve a conflict in the [Proto Library](#proto-library). Saving a unique match updates both panes and open details in place. **View frame in Hex** works without a definition. |
+| An unresolved message | Choose **Configure Proto definitions** to import a definition or resolve a conflict in the [Proto Library](#proto-library). Saving a unique match updates both panes and open details in place. To inspect the original frame without a definition, choose **Message details** in the toolbar. |
 | Original bytes | **Save original frame** includes the five-byte prefix and works even for oversized or unsupported messages. For the entire request or response, use **Body > Hex** in that pane. |
 
 ### Timing and Sizes
@@ -247,7 +247,7 @@ Open a new **HTTP Request Editor** or **WebSocket Client** tab using the **+** b
 
 1. Choose **+ > New gRPC** or **Open request** on a [Proto Library](#proto-library) method. To reuse one captured input and its eligible metadata, open that message and choose **Edit as gRPC request**. Check any warning about unknown fields before converting to JSON.
 2. Choose **TLS** or **Cleartext** and enter the host and port, such as `api.example.com:443` or `localhost:50051`. Pasting an endpoint with `https://` or `http://` sets the corresponding mode and removes the prefix from the field.
-3. Select a definition and method above the request and response tabs, or use [server reflection](#proto-library). Hover over a method to see its call type and full path.
+3. Select an enabled definition and method above the request and response tabs, or use [server reflection](#proto-library). Hover over a method to see its call type and full path.
 4. Enter ProtoJSON in **Request message** or choose **Insert template**. **Metadata** accepts repeated keys. Use Base64 for `-bin` values and printable ASCII for other values. Unknown JSON fields and invalid metadata block sending.
 
 | Method | How to send |
@@ -283,7 +283,15 @@ A saved gRPC draft includes the endpoint, options, definition reference, method,
 
 ### Proto Library
 
-Open the book icon in **API Collections** or a gRPC body. Search by definition, file, endpoint, scope, message, or method. Each set stores one definition locally. You can decode messages even when the original files or server are unavailable.
+Choose **Proto Library** in the gRPC client or while inspecting a gRPC request or response body. The library opens in a separate window so you can keep working in the main window. Opening it again brings the same window to the front. Drag the divider to resize the list and details.
+
+Search by definition, file, endpoint, scope, message, or method. Choose **Open request** beside a method to start a draft in the main window and keep the library open. Each set stores one definition locally. You can decode messages even when the original files or server are unavailable.
+
+Turn off a set to exclude it from automatic matching and hide it from the gRPC definition dropdown. The switch saves immediately. Existing drafts keep their contents, but you must re-enable the set or choose another definition before starting a new call. Re-enabling restores the selection in drafts that still reference the set. Running calls can finish with their original definition.
+
+Endpoint bindings only affect automatic matching for captured traffic. The gRPC client sends requests to the address in the editor, even if it differs from the binding. Opening a method from a reflected set pre-fills its discovery address. For local files, enter the address yourself.
+
+To rename a set or change **Match when unbound** under **Bindings**, select the set, edit the field and choose **Save**.
 
 | Source | Import or refresh |
 | --- | --- |
@@ -298,7 +306,9 @@ Under **Bindings**, enter the endpoint, including the scheme. For `https://api.e
 
 The first matching scope wins. If it selects multiple sets or lacks the method, fix the binding. Only when no binding applies can a unique, enabled, unbound set with **Match when unbound** supply the method. Method names are case-sensitive. Reopening a live call prefers a usable capture-time match. Saved calls always use the current library.
 
-**Replace definition** updates linked drafts and can change how recorded bytes are decoded. A running call keeps its original types. A failed refresh leaves the previous definition intact. Removing a set deletes its bindings and keeps the source files, recordings, and draft contents.
+**Replace definition** updates linked drafts and can change how recorded bytes are decoded. A running call keeps its original types. A failed refresh leaves the previous definition intact.
+
+To remove a set, click its trash icon in the list. Check the name and the counts of bindings and saved drafts before confirming. Deletion removes the set and its bindings. Source files, recordings, and draft contents are kept. The search stays in place so you can continue with the remaining matches.
 
 ## Rewrite Rules
 

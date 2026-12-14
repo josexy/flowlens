@@ -201,6 +201,5 @@ func (c *rpcList) showPreview(t nui.Theme, p *rpcPreview) {
 		}
 		ui.Text(c.decision).Style(s.SingleLine(true), s.TextColor(func() s.Color { return t.Get().Muted }))
 		nui.Button(t, locales.GrpcConfigureProto, nui.ButtonOptions{Leading: lucide.BookOpen(), Size: nui.SM, Variant: nui.Soft}).OnClick(c.deps.Library.Open)
-		nui.Button(t, locales.GrpcViewHex, nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Ghost, Size: nui.XS}).OnClick(func() { c.open(p.row) })
 	})
 }

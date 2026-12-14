@@ -169,7 +169,7 @@ func (c *GRPCCall) notify(terminal bool) {
 }
 
 type schemaProvider interface {
-	Schema(context.Context, protoschema.Ref) (*protoschema.Schema, error)
+	SchemaForCall(context.Context, protoschema.Ref) (*protoschema.Schema, error)
 }
 
 func (c *GRPCCall) Start(ctx context.Context) (err error) {
@@ -210,7 +210,7 @@ func (c *GRPCCall) Start(ctx context.Context) (err error) {
 	if !ok {
 		return errors.New("gRPC schema service unavailable")
 	}
-	schema, err := lib.Schema(c.ctx, c.cfg.Schema)
+	schema, err := lib.SchemaForCall(c.ctx, c.cfg.Schema)
 	if err != nil {
 		return err
 	}

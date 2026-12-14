@@ -837,7 +837,7 @@ The gRPC Body view SHALL identify the method path, streaming shape, definition, 
 
 #### Scenario: Unknown or conflicting definitions
 - **WHEN** no unique definition exists for a Protobuf payload
-- **THEN** a single unresolved message offers an action to configure Proto definitions and access to the original frame in Hex without inferring names or semantics
+- **THEN** a single unresolved message offers an action to configure Proto definitions, and the toolbar's Message details action opens the original frame in Hex without inferring names or semantics
 - **AND** the user can import a definition or resolve a conflict with bindings in the Proto Library
 
 #### Scenario: Resolve a stream after capture

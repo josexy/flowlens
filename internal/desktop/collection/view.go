@@ -32,10 +32,9 @@ var methodColors = map[string]s.Color{
 
 // View is the API Collections sidebar.
 type View struct {
-	OpenProtoLibrary func()
-	Data             *store.Store
-	Notifier         *widgets.Notifier
-	Confirm          *widgets.ConfirmDialog
+	Data     *store.Store
+	Notifier *widgets.Notifier
+	Confirm  *widgets.ConfirmDialog
 
 	started      bool
 	create       nameDialog
@@ -335,9 +334,6 @@ func (v *View) toolbar(theme nui.Theme) {
 	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.MinHeight(40), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8), s.Padding(0, 10, 0, 12), s.Background(func() s.Color { return theme.Get().Elevated }), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
 		ui.Text(locales.MenuApiCollection).Style(apptheme.FontSize(14), s.FontWeight(600), s.TextColor(func() s.Color { return theme.Get().Muted }), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 		ui.Row().Style(s.Gap(6), s.NoShrink(true)).Children(func() {
-			if v.OpenProtoLibrary != nil {
-				button(func() action { return action{icon: lucide.Library(), label: locales.GrpcLibrary()} }, v.OpenProtoLibrary)
-			}
 			button(func() action {
 				return action{icon: lucide.RefreshCw(), label: locales.CommonRefresh(), busy: collection.Loading || collection.Mutating, loading: collection.Loading}
 			}, v.refresh)

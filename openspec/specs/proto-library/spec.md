@@ -16,14 +16,17 @@ The inspector and gRPC editor SHALL share a searchable local library of named sc
 #### Scenario: Inspect a method
 - **WHEN** a user searches for a fully qualified method and selects a result
 - **THEN** the library shows its defining set, both message types and the two streaming flags
-- **AND** opening a new request from the method selects that set without contacting a server
+- **AND** if the set is enabled, opening a request from the method selects that set in the main window without contacting a server or closing the library
 
-#### Scenario: Disable a set
-- **WHEN** a user disables a set
-- **THEN** automatic matching for new calls excludes it, and existing set references remain readable
+#### Scenario: Toggle a set in the list
+- **WHEN** a user changes a definition's switch in the list
+- **THEN** the library immediately saves the enabled state of that set, preserving the current selection, tab and unsaved edits
+- **AND** disabled sets are excluded from automatic capture matching and new gRPC invocations, while existing capture references remain readable
+- **AND** the library disables request actions for disabled sets and restores them when the user re-enables a usable set
+- **AND** if the write fails, the switch returns to its saved state and the published catalog remains unchanged
 
 #### Scenario: Save the selected definition
-- **WHEN** a user saves a name, enabled state or automatic matching preference
+- **WHEN** a user saves a name or automatic matching preference
 - **THEN** the library keeps the form and current tab in place during the write and updates the same definition on success
 - **AND** a failed write keeps the draft available for correction and leaves the published definition unchanged
 
@@ -56,7 +59,7 @@ Reflection SHALL run only on a user's request for the selected endpoint using it
 - **THEN** the last good definition remains available and no stale result replaces the current preview
 
 ### Requirement: Deterministic endpoint matching
-For a case-sensitive RPC path, FlowLens SHALL check enabled bindings at the normalized endpoint in method, service, then endpoint order. The first applicable scope SHALL select exactly one set for a match. Its definition SHALL be usable and declare the requested method. Only an absent binding permits fallback to enabled, unbound sets with automatic matching. The inspector SHALL expose the endpoint, path, rule, definition, and outcome. Successful decoding SHALL NOT influence matching.
+Bindings SHALL apply only to automatic matching of captured traffic. FlowLens SHALL check enabled bindings at the normalized endpoint in method, service, then endpoint order. The first applicable scope SHALL select exactly one usable set declaring the case-sensitive RPC path. Only an absent binding permits fallback to enabled, unbound sets with automatic matching. The inspector SHALL expose the endpoint, path, rule, definition, and outcome. Successful decoding SHALL NOT influence matching.
 
 #### Scenario: Two environments use the same method
 - **WHEN** production and development both serve `/user.v1.Users/Get` with different output fields
@@ -91,9 +94,15 @@ Each set SHALL store one definition locally. Confirming a refresh or repeated di
 - **WHEN** compilation, persistence or a concurrent edit prevents replacement
 - **THEN** the previous definition and bindings remain usable and the user can retry
 
+#### Scenario: Review a deletion
+- **WHEN** the user chooses Delete on a list row
+- **THEN** a confirmation in the library window names the targeted set and shows the binding and saved draft counts while keeping the list in place
+- **AND** canceling preserves the search, selection and edits
+
 #### Scenario: Delete a referenced set
 - **WHEN** the user confirms removal
 - **THEN** running clients can finish, existing captures and drafts retain their content, captures re-evaluate local matches and missing draft definitions require explicit replacement
+- **AND** the library retains the search and keeps the current selection if available, otherwise selecting the next or preceding match when one exists
 
 ### Requirement: Automatic matching during inspection
 Live calls SHALL prefer a usable capture-time match on open. Saved histories and unresolved calls SHALL use the current library. After a successful library change, the inspector SHALL automatically apply a unique new match to both directions using the method's declared types, preserving the recording and saved drafts.

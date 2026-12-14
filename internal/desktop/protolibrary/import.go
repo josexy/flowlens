@@ -18,7 +18,7 @@ import (
 func (m *Manager) sources(t nui.Theme, p *page) {
 	name := ui.NewSignal(p.set.Name)
 	line(func() {
-		input(t, name, locales.CommonName)
+		input(t, name, locales.CommonName).AutoFocus()
 		primary(t, locales.GrpcPreview, func() {
 			next := p.set.Clone()
 			next.Name = strings.TrimSpace(name.Peek())
@@ -87,7 +87,7 @@ func (m *Manager) confirm(t nui.Theme, p *page) {
 	line(func() {
 		ui.Text(func() string {
 			return fmt.Sprintf("%s  %d    %s    %s  %d", locales.GrpcFiles(), len(sm.Files), locales.GrpcMethodCount(strconv.Itoa(len(sm.Methods))), locales.GrpcMessages(), len(sm.Messages))
-		}).Style(s.Grow(1))
+		}).Style(s.MinWidth(0), s.Grow(1), s.Basis(0))
 		label := locales.GrpcCommit
 		if p.set.Generation > 0 {
 			label = locales.GrpcReplaceDefinition

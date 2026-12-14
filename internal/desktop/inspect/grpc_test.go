@@ -15,6 +15,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/keytest"
+	"github.com/josexy/flowlens/internal/desktop/internal/prototest"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/protolibrary"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -100,7 +101,6 @@ func rpcFixture(t *testing.T, language string, dark bool, width int) *fixture {
 	f.tester = rendertest.New(t, func() {
 		t := apptheme.Begin(func() nui.AppConfig { return f.settings.Theme().Config })
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { f.panel.Build(t) })
-		deps.Library.Build(t)
 		deps.Notifier.Show(t)
 	}, float32(width), 840)
 	f.tester.SetLocale(language)
@@ -108,6 +108,11 @@ func rpcFixture(t *testing.T, language string, dark bool, width int) *fixture {
 	f.settle()
 	rendertest.SettleTheme(f.tester)
 	return f
+}
+
+func (f *fixture) openLibrary(label string) *prototest.Window {
+	f.t.Helper()
+	return prototest.Open(f.t, f.panel.deps.Library, f.settings, func() { f.click(label) }, f.settle)
 }
 
 func selectRPC(t *testing.T, f *fixture, id uint64) {
@@ -238,7 +243,7 @@ func TestRenderGRPCConfigureProto(t *testing.T) {
 	f.settle()
 	rendertest.ShootThemes(t, f.tester, "grpc-configure", f.setDark)
 	f.tester.Resize(1080, 840)
-	f.click(locales.GrpcViewHex())
+	f.click(locales.GrpcViewMessage())
 	if d := c.detail.Peek(); d == nil || d.raw != "\x00\x00\x00\x00\x02\x08\x2a" || d.decoded.JSON != "" {
 		t.Fatal("unresolved input should still expose the original frame", d)
 	}
@@ -255,24 +260,22 @@ func TestRenderGRPCConfigureProto(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.deps.Library.Host.Pick = func(protolibrary.InputKind) ([]string, error) { return []string{file}, nil }
-	f.click(locales.GrpcConfigureProto())
-	f.click(locales.GrpcImportFiles())
-	f.click(locales.GrpcPreview())
+	library := f.openLibrary(locales.GrpcConfigureProto())
+	library.Click(locales.GrpcImportFiles())
+	library.Click(locales.GrpcPreview())
 	if c.match.Peek().Ref.SetID != "" {
 		t.Fatal("a preview applied an unconfirmed definition")
 	}
-	f.tester.Key(0, ui.KeyEscape)
-	f.settle()
+	library.Close()
 	f.has(locales.GrpcConfigureProto())
-	f.click(locales.GrpcConfigureProto())
-	f.click(locales.GrpcImportFiles())
-	f.click(locales.GrpcPreview())
-	f.click(locales.GrpcCommit())
+	library = f.openLibrary(locales.GrpcConfigureProto())
+	library.Click(locales.GrpcImportFiles())
+	library.Click(locales.GrpcPreview())
+	library.Click(locales.GrpcCommit())
 	if c.match.Peek().Ref.SetID == "" {
 		t.Fatal("a successful import must resolve the open call immediately")
 	}
-	f.tester.Key(0, ui.KeyEscape)
-	f.settle()
+	library.Close()
 	for side, want := range []string{`"number"`, `"value"`} {
 		p := c.lists[side].preview.Peek()
 		if p == nil || p.view == nil || !strings.Contains(p.view.Text(), want) {
@@ -299,14 +302,13 @@ func TestRenderGRPCConfigureProto(t *testing.T) {
  service Chat { rpc Lookup(Query) returns (Reply); }`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	f.click(locales.GrpcLibrary())
-	f.click(locales.GrpcSources())
-	f.click(locales.CommonRefresh())
-	f.click(locales.GrpcPreview())
-	rendertest.Shoot(t, f.tester, "grpc-replace-definition")
-	f.click(locales.GrpcReplaceDefinition())
-	f.tester.Key(0, ui.KeyEscape)
-	f.settle()
+	library = f.openLibrary(locales.GrpcLibrary())
+	library.Click(locales.GrpcSources())
+	library.Click(locales.CommonRefresh())
+	library.Click(locales.GrpcPreview())
+	rendertest.Shoot(t, library.Tester, "grpc-replace-definition")
+	library.Click(locales.GrpcReplaceDefinition())
+	library.Close()
 	if c.match.Peek().Ref != ref || len(c.deps.Library.Sets()) != 2 {
 		t.Fatal("refresh created another definition or changed the selection")
 	}
@@ -357,12 +359,16 @@ func TestGRPCRematchAfterBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.deps.Library.Host.Pick = func(protolibrary.InputKind) ([]string, error) { return []string{file}, nil }
-	f.click(locales.GrpcLibrary())
-	f.click(locales.GrpcImportFiles())
-	f.click(locales.GrpcPreview())
-	f.click(locales.GrpcCommit())
-	f.tester.Key(0, ui.KeyEscape)
-	f.settle()
+	library := f.openLibrary(locales.GrpcLibrary())
+	library.Click(locales.GrpcImportFiles())
+	library.Click(locales.GrpcPreview())
+	library.Click(locales.GrpcCommit())
+	library.Click(locales.GrpcEnableDefinition("alternate"))
+	if c.match.Peek().Ref != original.Ref || c.lists[0].preview.Peek().view == nil {
+		t.Fatal("disabling the conflicting definition should restore the unique match", c.match.Peek())
+	}
+	library.Click(locales.GrpcEnableDefinition("alternate"))
+	library.Close()
 
 	f.has(locales.GrpcAmbiguous())
 	f.has(locales.GrpcConfigureProto())
@@ -380,30 +386,29 @@ func TestGRPCRematchAfterBinding(t *testing.T) {
 	f.tester.MoveTo(ui.Point{X: 1, Y: 1})
 	f.tester.Advance(time.Second)
 
-	bind := func(method string) {
+	bind := func(library *prototest.Window, method string) {
 		t.Helper()
-		f.click(locales.GrpcBindings())
-		f.click(locales.GrpcNewBinding())
-		f.click(locales.GrpcBindTarget())
-		f.tester.Type("https://chat.test")
-		f.click(locales.GrpcScope())
-		f.tester.Type("/support.v1.Chat/" + method)
-		f.click(locales.CommonSave())
-		f.tester.Key(0, ui.KeyEscape)
-		f.settle()
+		library.Click(locales.GrpcBindings())
+		library.Click(locales.GrpcNewBinding())
+		library.Click(locales.GrpcBindTarget())
+		library.Type("https://chat.test")
+		library.Click(locales.GrpcScope())
+		library.Type("/support.v1.Chat/" + method)
+		library.Click(locales.CommonSave())
+		library.Close()
 	}
-	f.click(locales.GrpcConfigureProto())
-	f.click(locales.GrpcBindings())
-	f.click(locales.GrpcNewBinding())
-	f.click(locales.GrpcBindTarget())
-	f.tester.Type("invalid")
+	library = f.openLibrary(locales.GrpcConfigureProto())
+	library.Click(locales.GrpcBindings())
+	library.Click(locales.GrpcNewBinding())
+	library.Click(locales.GrpcBindTarget())
+	library.Type("invalid")
 	catalog := c.deps.Library.Catalog()
-	f.click(locales.CommonSave())
+	library.Click(locales.CommonSave())
 	if c.deps.Library.Catalog() != catalog || c.match.Peek().State != protoschema.Ambiguous {
 		t.Fatal("a failed binding save changed the match")
 	}
-	f.click(locales.GrpcClose())
-	bind("Ask")
+	library.Click(locales.GrpcClose())
+	bind(library, "Ask")
 	if c.name(grpcwire.Request) != "support.v1.Query" || c.name(grpcwire.Response) != "support.v1.Reply" {
 		t.Fatal("both directions must use the bound method", c.match.Peek())
 	}
@@ -423,9 +428,8 @@ func TestGRPCRematchAfterBinding(t *testing.T) {
 	}
 	// Publish a binding while detail is mounted, as when the shared library
 	// is updated from a different entry point.
-	list.deps.Library.Open()
-	f.settle()
-	bind("Talk")
+	library = prototest.Open(t, list.deps.Library, f.settings, list.deps.Library.Open, f.settle)
+	bind(library, "Talk")
 	if list.current.Peek() != visible || list.detail.Peek() == nil || !strings.Contains(list.detail.Peek().decoded.JSON, `"number"`) {
 		t.Fatal("the selected stream message did not update after saving")
 	}
@@ -454,10 +458,9 @@ func TestGRPCRematchAfterBinding(t *testing.T) {
 	if list.match.Peek() != original {
 		t.Fatal("rematching overwrote the captured match")
 	}
-	f.click(locales.GrpcLibrary())
-	f.click(locales.CommonSave())
-	f.tester.Key(0, ui.KeyEscape)
-	f.settle()
+	library = f.openLibrary(locales.GrpcLibrary())
+	library.Click(locales.CommonSave())
+	library.Close()
 	if list.match.Peek() != original {
 		t.Fatal("an unrelated save switched a usable recorded match")
 	}
@@ -1143,10 +1146,11 @@ func TestRenderGRPCInspection(t *testing.T) {
 				if c.opened.Peek() {
 					t.Fatal("detail stayed open")
 				}
-				f.click(locales.GrpcLibrary())
-				f.has(locales.GrpcImportFiles())
-				f.tester.Key(0, ui.KeyEscape)
-				f.settle()
+				library := f.openLibrary(locales.GrpcLibrary())
+				if !library.HasText(locales.GrpcImportFiles()) || f.tester.HasText(locales.GrpcImportFiles()) {
+					t.Fatal("Proto Library should open in its own window")
+				}
+				library.Close()
 				f.tester.MoveTo(ui.Point{X: 1, Y: 1})
 				f.tester.Advance(time.Second)
 				selectRPC(t, f, 2)

@@ -39,19 +39,14 @@ func (e *Editor) OpenGRPC(edit *inspect.GRPCEdit) {
 // Opening a saved definition is local. Even a reflected source requires
 // another explicit Discover action to contact the server.
 func (e *Editor) OpenGRPCMethod(ref protoschema.Ref, path string) {
+	set, ok := e.Host.Inspect.Library.FindEnabled(ref)
+	if !ok {
+		return
+	}
 	d := proxyservice.NewGRPCDraft()
 	d.Schema, d.Method = ref, path
-	if lib := e.Host.Inspect.Library; lib != nil {
-		for _, set := range lib.Library.Sets() {
-			if set.ID != ref.SetID {
-				continue
-			}
-			if set.Source.ReflectionEndpoint != "" {
-				d.Endpoint = set.Source.ReflectionEndpoint
-			} else if len(set.Bindings) == 1 && set.Bindings[0].Enabled {
-				d.Endpoint = set.Bindings[0].Endpoint
-			}
-		}
+	if set.Source.ReflectionEndpoint != "" {
+		d.Endpoint = set.Source.ReflectionEndpoint
 	}
 	e.Data.Workspace.CreateGRPCTab(d)
 }
@@ -84,7 +79,7 @@ func (p *grpcPane) sets() []protoservice.Set {
 }
 func (p *grpcPane) definition() (protoservice.Set, bool) {
 	p.observe()
-	return p.editor.Host.Inspect.Library.Find(p.g.Draft.Schema)
+	return p.editor.Host.Inspect.Library.FindEnabled(p.g.Draft.Schema)
 }
 
 func (p *grpcPane) method() (protoschema.Method, bool) {
@@ -93,7 +88,7 @@ func (p *grpcPane) method() (protoschema.Method, bool) {
 }
 
 func (p *grpcPane) methodFor(d *proxyservice.GRPCDraft) (protoschema.Method, bool) {
-	if set, ok := p.editor.Host.Inspect.Library.Find(d.Schema); ok {
+	if set, ok := p.editor.Host.Inspect.Library.FindEnabled(d.Schema); ok {
 		for _, m := range set.Summary.Methods {
 			if m.Path == d.Method {
 				return m, true
@@ -208,9 +203,13 @@ func (p *grpcPane) connection(t nui.Theme, view grpcView) {
 	})
 	ui.Show(func() bool {
 		p.activity()
-		p.observe()
+		if !p.g.Running() {
+			return false
+		}
+		// The selectors can be empty while a stream still accepts messages.
+		_, available := p.definition()
 		current := &p.g.Current
-		return p.g.Running() && (d.Endpoint != current.Endpoint || d.Schema != current.Schema || d.Method != current.Method)
+		return !available || d.Endpoint != current.Endpoint || d.Schema != current.Schema || d.Method != current.Method
 	}, func() {
 		target := func() string {
 			p.activity()
@@ -268,7 +267,7 @@ func (p *grpcPane) selectors(t nui.Theme) {
 		}
 		return none
 	}, func(id string) {
-		if set, ok := library.Find(protoschema.Ref{SetID: id}); ok {
+		if set, ok := library.FindEnabled(protoschema.Ref{SetID: id}); ok {
 			d.Schema = set.Ref()
 			p.commit()
 		}
@@ -276,6 +275,9 @@ func (p *grpcPane) selectors(t nui.Theme) {
 	definition := nui.Select(t, current, func() []nui.Option[string] {
 		options := []nui.Option[string]{{Value: none, Label: locales.GrpcSelectDefinition(), Disabled: true}}
 		for _, set := range p.sets() {
+			if !set.Enabled {
+				continue
+			}
 			options = append(options, nui.Option[string]{Label: set.Name, Value: set.ID, Disabled: set.Problem != ""})
 		}
 		return options
@@ -307,7 +309,7 @@ func (p *grpcPane) selectors(t nui.Theme) {
 	}
 	picker := nui.Select(t, selected, func() []nui.Option[string] {
 		out := []nui.Option[string]{{Value: none, Label: locales.GrpcSelectMethod(), Disabled: true}}
-		if set, ok := library.Find(protoschema.Ref{SetID: current.Get()}); ok {
+		if set, ok := library.FindEnabled(protoschema.Ref{SetID: current.Get()}); ok {
 			for _, m := range set.Summary.Methods {
 				out = append(out, grpcMethodOption(m))
 			}
@@ -406,13 +408,12 @@ func (p *grpcPane) discover() {
 			return
 		}
 		set := protoservice.NewSet(ep, protoservice.Source{ReflectionEndpoint: ep})
-		for _, saved := range lib.Library.Sets() {
-			if saved.ID == p.g.Draft.Schema.SetID && saved.Source.ReflectionEndpoint == ep {
-				set = saved
-				break
-			}
+		if saved, ok := p.definition(); ok && saved.Source.ReflectionEndpoint == ep {
+			set = saved
 		}
-		lib.PreviewReflection(set, raw)
+		if !lib.PreviewReflection(set, raw) {
+			p.editor.Notifier.Warning(locales.GrpcLibraryBusy())
+		}
 	})
 }
 func (p *grpcPane) template() {
@@ -424,7 +425,7 @@ func (p *grpcPane) template() {
 	lib := p.editor.Host.Inspect.Library.Library
 	run := func() {
 		runtime.Run(p.editor.Data.Runtime.Jobs, "workspace:"+p.tabKey+":template", func(ctx context.Context) (string, error) {
-			schema, err := lib.Schema(ctx, d.Schema)
+			schema, err := lib.SchemaForCall(ctx, d.Schema)
 			if err != nil {
 				return "", err
 			}

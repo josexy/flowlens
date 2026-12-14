@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/inspect"
+	"github.com/josexy/flowlens/internal/desktop/internal/prototest"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/protolibrary"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
@@ -334,6 +335,21 @@ func TestRenderGRPCRequestActions(t *testing.T) {
 		t.Fatal("the selectors did not move below the stream actions")
 	}
 	rendertest.ShootThemes(t, f.tester, "grpc-stream-narrow", f.setDark)
+	library := prototest.Open(t, f.editor.Host.Inspect.Library, f.data.Settings, func() { f.click(locales.GrpcLibrary()) }, f.settle)
+	library.Click(locales.GrpcEnableDefinition("Greeter"))
+	library.Close()
+	target := locales.GrpcActiveCall(g.Current.Endpoint + g.Current.Method)
+	if !f.tester.HasExactText(target) || !f.tester.HasExactText(locales.GrpcSelectDefinition()) {
+		t.Fatal("disabling the definition hid the active stream", f.tester.Texts())
+	}
+	rendertest.ShootThemes(t, f.tester, "grpc-active-disabled", f.setDark)
+	f.click(locales.WorkspaceHttpRequestSend())
+	f.waitFor("accepted input", func() bool { return g.State.CanSend() && g.State.Sequence == 1 })
+	f.click(locales.GrpcEnd())
+	f.waitFor("stream completion", func() bool { return g.State.Terminal })
+	if g.State.Code.Value != 0 || f.tester.HasExactText(target) || f.dispatch.Invoke(shortcuts.RequestEditorSend) {
+		t.Fatal("disabled definition should allow only the original stream to finish", g.State)
+	}
 }
 
 func TestRenderGRPCEditor(t *testing.T) {
@@ -580,6 +596,65 @@ func TestGRPCNewAndCapturedDraft(t *testing.T) {
 	}
 }
 
+func TestRenderGRPCDisabledDefinition(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	ws := f.data.Workspace
+	manager := f.editor.Host.Inspect.Library
+	manager.Host.OpenRequest = f.editor.OpenGRPCMethod
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = "http://127.0.0.1:9091", ref, "/demo.v1.Greeter/Hello"
+	draft.JSON = `{"name":"keep"}`
+	key, err := ws.OpenSavedAPI(&apicollectionservice.APICollectionRequest{
+		ID: "saved", Name: "Hello", Type: apicollectionservice.APICollectionNodeTypeGRPC, GRPC: &draft,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.settle()
+	library := prototest.Open(t, manager, f.data.Settings, func() { f.click(locales.GrpcLibrary()) }, f.settle)
+	defer library.Close()
+	library.Click(locales.GrpcBindings())
+	library.Click(locales.GrpcNewBinding())
+	library.Click(locales.GrpcBindTarget())
+	library.Type("http://127.0.0.1:9090")
+	library.Click(locales.CommonSave())
+	toggle := locales.GrpcEnableDefinition("Greeter")
+	library.Click(toggle)
+	definition, _ := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcDefinition())
+	method, _ := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcSelectMethod())
+	if definition.Value != locales.GrpcSelectDefinition() || method.Value != locales.GrpcSelectMethod() {
+		t.Fatal("disabled selection still visible", definition, method)
+	}
+	for _, label := range []string{locales.GrpcInvoke(), locales.GrpcTemplate()} {
+		if b, ok := f.tester.AccessByRole(ui.RoleButton, label); !ok || !b.Disabled {
+			t.Fatal("action should be disabled", label, b)
+		}
+	}
+	f.editor.OpenGRPCMethod(ref, draft.Method)
+	if ws.ActiveKey != key || ws.IsDirty(key) || f.dispatch.Invoke(shortcuts.RequestEditorSend) {
+		t.Fatal("disabled definition changed the saved request or allowed a new one")
+	}
+	f.click(locales.GrpcSelectDefinition())
+	if f.tester.HasExactText("Greeter") {
+		t.Fatal("disabled definition in menu", f.tester.Texts())
+	}
+	f.tester.Key(0, ui.KeyEscape)
+	f.settle()
+	rendertest.ShootThemes(t, f.tester, "grpc-disabled-definition", f.setDark)
+	library.Click(toggle)
+	f.checkGRPCMethod(draft.Method, locales.GrpcUnary())
+	current := ws.ActiveTab().GRPC.Draft
+	if b, ok := f.tester.AccessByRole(ui.RoleButton, locales.GrpcInvoke()); !ok || b.Disabled ||
+		ws.IsDirty(key) || current.Schema != ref || current.Endpoint != draft.Endpoint || current.JSON != draft.JSON {
+		t.Fatal("re-enabling did not restore the original draft", current, b)
+	}
+	library.Click(locales.GrpcMethods())
+	library.Click(locales.GrpcOpenRequest())
+	if ws.ActiveKey == key || ws.ActiveTab().GRPC.Draft.Endpoint != proxyservice.NewGRPCDraft().Endpoint {
+		t.Fatal("a capture binding supplied the address of a new request")
+	}
+}
+
 func TestRenderGRPCDeletedDefinition(t *testing.T) {
 	f, ref := newGRPCFixture(t)
 	f.tester.SetLocale("zh-Hans")
@@ -601,11 +676,12 @@ func TestRenderGRPCDeletedDefinition(t *testing.T) {
 	f.click(locales.WorkspaceHttpRequestSettings())
 	rendertest.ShootThemes(t, f.tester, "grpc-settings", f.setDark)
 	f.click(locales.GrpcMsgInput())
-	f.click(locales.GrpcLibrary())
-	f.click(locales.CommonDelete())
-	f.click(locales.CommonDelete())
-	f.tester.Key(0, ui.KeyEscape)
-	f.settle()
+	library := prototest.Open(t, f.editor.Host.Inspect.Library, f.data.Settings, func() { f.click(locales.GrpcLibrary()) }, f.settle)
+	library.Click(locales.GrpcDeleteDefinition("Greeter"))
+	library.Click(locales.CommonDelete())
+	if !library.HasText(locales.GrpcNoDefinition()) {
+		t.Fatal("deleted definition is still present", library.Texts())
+	}
 	definition, _ := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcDefinition())
 	method, _ := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcSelectMethod())
 	if definition.Value != locales.GrpcSelectDefinition() || method.Value != locales.GrpcSelectMethod() || method.Description != "" || f.tester.HasText(locales.GrpcUnavailable()) {
@@ -615,6 +691,7 @@ func TestRenderGRPCDeletedDefinition(t *testing.T) {
 	if ws.IsDirty(key) || !ok || !invoke.Disabled || f.dispatch.Invoke(shortcuts.RequestEditorSend) {
 		t.Fatal("removing a definition changed the saved draft or allowed an invocation")
 	}
+	library.Close()
 	rendertest.ShootThemes(t, f.tester, "grpc-deleted-definition", f.setDark)
 }
 

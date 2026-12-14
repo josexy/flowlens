@@ -16,6 +16,7 @@ import (
 
 	"github.com/josexy/flowlens/internal/pkg/database"
 	"github.com/josexy/flowlens/internal/pkg/grpcwire"
+	"github.com/josexy/flowlens/internal/pkg/protoschema"
 	protoservice "github.com/josexy/flowlens/internal/services/proto_service"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -248,6 +249,41 @@ func TestGRPCShapes(t *testing.T) {
 		t.Fatal("direct request auto-captured")
 	}
 }
+func TestGRPCDefinitionEnabled(t *testing.T) {
+	s := newSpillTestService(t)
+	lib, set := rpcLibrary(t, s)
+	target, _ := startRPCServer(t, false, new(demoRPC).setup)
+	set.AutoMatch = false
+	set.Bindings = []protoschema.Binding{{Enabled: true, Endpoint: "https://capture.example.test"}}
+	save := func(enabled bool) {
+		t.Helper()
+		set.Enabled = enabled
+		saved, err := lib.Update(t.Context(), set)
+		if err != nil {
+			t.Fatal(err)
+		}
+		set = saved
+	}
+	save(true)
+	stream := startCall(t, s, rpcTestDraft(target, set, "Upload", ""))
+	waitRPC(t, stream, GRPCState.CanSend)
+	cfg := rpcTestDraft(target, set, "Echo", "one")
+	save(false)
+	blocked := s.NewGRPCCall(t.Name(), cfg, nil)
+	t.Cleanup(blocked.Close)
+	if err := blocked.Start(t.Context()); !errors.Is(err, protoservice.ErrUnavailable) {
+		t.Fatal("disabled definition allowed a new call with a cached schema", err)
+	}
+	sendInput(t, stream, "after disable")
+	waitRPC(t, stream, GRPCState.CanSend)
+	if err := stream.EndSending(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitCode(t, stream, codes.OK)
+	save(true)
+	waitCode(t, startCall(t, s, cfg), codes.OK)
+}
+
 func TestGRPCValidationAndTerminal(t *testing.T) {
 	s := newSpillTestService(t)
 	_, set := rpcLibrary(t, s)

@@ -10,9 +10,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
+	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/internal/pkg/protoschema"
 	protoservice "github.com/josexy/flowlens/internal/services/proto_service"
 	"github.com/josexy/flowlens/locales"
+	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
 type InputKind int
@@ -23,8 +25,8 @@ const (
 )
 
 type Host struct {
+	Show        func() bool
 	Pick        func(InputKind) ([]string, error)
-	NoteModal   func()
 	OpenRequest func(protoschema.Ref, string)
 }
 
@@ -32,7 +34,11 @@ type Manager struct {
 	Library                        *protoservice.Service
 	Host                           Host
 	jobs                           *runtime.Jobs
-	open, busy, saving             *ui.Signal[bool]
+	busy, saving                   *ui.Signal[bool]
+	afterSave                      func()
+	deleting                       *ui.Signal[string]
+	toggling                       *ui.Signal[*protoservice.Set]
+	confirmDelete                  widgets.ConfirmDialog
 	search, selected, tab, problem *ui.Signal[string]
 	catalog                        *ui.Signal[*protoschema.Catalog]
 	sets                           []protoservice.Set
@@ -40,12 +46,11 @@ type Manager struct {
 }
 
 type page struct {
-	kind       string
-	set        protoservice.Set
-	preview    *protoservice.Preview
-	entries    []entry
-	references int
-	binding    int
+	kind    string
+	set     protoservice.Set
+	preview *protoservice.Preview
+	entries []entry
+	binding int
 }
 
 type entry struct {
@@ -55,7 +60,8 @@ type entry struct {
 
 func New(library *protoservice.Service, jobs *runtime.Jobs, host Host) *Manager {
 	m := &Manager{Library: library, jobs: jobs, Host: host,
-		open: ui.NewSignal(false), busy: ui.NewSignal(false), saving: ui.NewSignal(false), catalog: ui.NewSignal(library.Catalog()),
+		busy: ui.NewSignal(false), saving: ui.NewSignal(false), catalog: ui.NewSignal(library.Catalog()),
+		deleting: ui.NewSignal(""), toggling: ui.NewSignal[*protoservice.Set](nil),
 		search: ui.NewSignal(""), selected: ui.NewSignal(""), tab: ui.NewSignal("services"), problem: ui.NewSignal(""),
 		page: ui.NewSignal[*page](nil)}
 	m.sets = library.Sets()
@@ -81,27 +87,46 @@ func (m *Manager) Find(ref protoschema.Ref) (protoservice.Set, bool) {
 	return protoservice.Set{}, false
 }
 
+// FindEnabled resolves a definition for a new request, regardless of bindings.
+func (m *Manager) FindEnabled(ref protoschema.Ref) (protoservice.Set, bool) {
+	set, ok := m.Find(ref)
+	return set, ok && set.Enabled
+}
+
 func (m *Manager) Open() {
-	m.show(nil)
-	m.search.Set("")
-	if m.selected.Peek() == "" && len(m.sets) > 0 {
-		m.selected.Set(m.sets[0].ID)
+	if m.Host.Show != nil {
+		m.Host.Show()
 	}
-	m.open.Set(true)
 }
 
 func (m *Manager) job() string { return fmt.Sprintf("proto-library:%p", m) }
-func (m *Manager) close() {
-	if m.saving.Peek() {
-		return
+
+func (m *Manager) Saving() bool { return m.saving.Peek() }
+
+// WaitForSave defers a quit or restart until the current write is published.
+// Repeated requests share the first continuation. A failed write cancels it.
+func (m *Manager) WaitForSave(proceed func()) bool {
+	if !m.Saving() {
+		return false
 	}
+	if m.afterSave == nil {
+		m.afterSave = proceed
+	}
+	return true
+}
+
+// End releases the native window's work. The shared catalog stays available
+// to the editor and inspectors while the window is closed.
+func (m *Manager) End() {
+	m.confirmDelete.Cancel()
 	m.show(nil)
-	m.open.Set(false)
+	m.search.Set("")
 }
 
 func (m *Manager) show(next *page) {
 	m.jobs.Cancel(m.job())
 	m.busy.Set(false)
+	m.deleting.Set("")
 	m.problem.Set("")
 	m.page.Set(next)
 }
@@ -109,6 +134,8 @@ func (m *Manager) show(next *page) {
 func (m *Manager) done(err error) bool {
 	m.busy.Set(false)
 	m.saving.Set(false)
+	m.deleting.Set("")
+	m.toggling.Set(nil)
 	if err != nil {
 		m.problem.Set(err.Error())
 		return false
@@ -124,20 +151,27 @@ func (m *Manager) run(work func(context.Context) (protoservice.Set, error)) {
 	m.saving.Set(true)
 	m.problem.Set("")
 	runtime.Run(m.jobs, m.job(), work, func(result protoservice.Set, err error) {
+		proceed := m.afterSave
+		m.afterSave = nil
+		toggled := m.toggling.Peek() != nil
 		if !m.done(err) {
+			if proceed != nil {
+				m.Open()
+			}
 			return
 		}
 		m.sets = m.Library.Sets()
-		selected := result.ID
-		if selected == "" && len(m.sets) > 0 {
-			selected = m.sets[0].ID
+		if !toggled && result.ID != "" {
+			m.selected.Set(result.ID)
+			if !slices.ContainsFunc(m.filtered(), func(s protoservice.Set) bool { return s.ID == result.ID }) {
+				m.search.Set("")
+			}
 		}
 		m.catalog.Set(m.Library.Catalog())
-		m.selected.Set(selected)
-		if m.page.Peek() != nil || !slices.ContainsFunc(m.filtered(), func(s protoservice.Set) bool { return s.ID == selected }) {
-			m.search.Set("")
-		}
 		m.show(nil)
+		if proceed != nil {
+			proceed()
+		}
 	})
 }
 
@@ -145,21 +179,54 @@ func (m *Manager) update(set protoservice.Set) {
 	m.run(func(ctx context.Context) (protoservice.Set, error) { return m.Library.Update(ctx, set) })
 }
 
+// A row switch saves only the published definition's enabled state. The
+// selected form may have unrelated changes that have not been saved yet.
+func (m *Manager) setEnabled(set protoservice.Set, enabled bool) {
+	if m.busy.Peek() || set.Enabled == enabled {
+		return
+	}
+	next := set.Clone()
+	next.Enabled = enabled
+	m.toggling.Set(&next)
+	m.update(next)
+}
+
 func (m *Manager) remove(set protoservice.Set) {
+	if m.busy.Peek() {
+		return
+	}
 	m.busy.Set(true)
+	m.deleting.Set(set.ID)
+	m.problem.Set("")
 	runtime.Run(m.jobs, m.job(), func(ctx context.Context) (int, error) {
 		return m.Library.DraftCount(ctx, set.ID)
 	}, func(n int, err error) {
-		if m.done(err) {
-			m.show(&page{kind: "remove", set: set, references: n})
+		if !m.done(err) {
+			return
 		}
+		m.confirmDelete.Ask(widgets.ConfirmRequest{
+			Title: locales.GrpcDeleteDefinition(set.Name),
+			Message: fmt.Sprintf("%s\n\n%s %d   ·   %s %d", locales.GrpcRemoveWarning(),
+				locales.GrpcBindings(), len(set.Bindings), locales.GrpcReferences(), n),
+			CancelLabel: locales.CommonCancel(),
+			Confirm: widgets.ConfirmAction{Label: locales.CommonDelete(), Color: nui.Error, Run: func() {
+				m.deleting.Set(set.ID)
+				m.run(func(ctx context.Context) (protoservice.Set, error) {
+					return protoservice.Set{}, m.Library.Remove(ctx, set.ID, set.Generation)
+				})
+			}},
+		})
 	})
 }
 
-// PreviewReflection is called only for an explicitly requested discovery result.
-func (m *Manager) PreviewReflection(set protoservice.Set, raw []byte) {
-	m.Open()
+// Discovery can finish in the main window while the library is editing a
+// binding, confirming a deletion or publishing a write. Never replace that work.
+func (m *Manager) PreviewReflection(set protoservice.Set, raw []byte) bool {
+	if m.busy.Peek() || m.page.Peek() != nil || m.confirmDelete.Open() || m.Host.Show == nil || !m.Host.Show() {
+		return false
+	}
 	m.preview(set, raw)
+	return true
 }
 
 func (m *Manager) preview(set protoservice.Set, raw []byte) {
