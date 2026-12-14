@@ -1,0 +1,695 @@
+package editor
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/josexy/flowlens/internal/desktop/inspect"
+	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
+	"github.com/josexy/flowlens/internal/desktop/protolibrary"
+	"github.com/josexy/flowlens/internal/desktop/shortcuts"
+	"github.com/josexy/flowlens/internal/desktop/store"
+	"github.com/josexy/flowlens/internal/pkg/database"
+	"github.com/josexy/flowlens/internal/pkg/protoschema"
+	apicollectionservice "github.com/josexy/flowlens/internal/services/api_collection_service"
+	protoservice "github.com/josexy/flowlens/internal/services/proto_service"
+	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
+	"github.com/josexy/flowlens/locales"
+	http "github.com/josexy/xhttp"
+	"github.com/josexy/xhttp/httptest"
+)
+
+func newGRPCFixture(t *testing.T) (*fixture, protoschema.Ref) {
+	t.Helper()
+	backend := proxyservice.New(nil)
+	f := newFixture(t, backend, nil)
+	f.python = true
+	dir := t.TempDir()
+	db, err := database.OpenAt(filepath.Join(dir, "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	lib, err := protoservice.New(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend.SetProtoCatalog(lib)
+	if err := os.WriteFile(filepath.Join(dir, "hello.proto"), []byte(`syntax="proto3";package demo.v1;
+ message Input{string name=1;int64 id=2;}
+ message Other{string text=1;}
+ service Greeter{rpc Hello(Input)returns(Input);rpc Wait(Input)returns(Input);rpc Talk(stream Input)returns(stream Input);rpc Echo(stream Input)returns(stream Input);rpc Next(Other)returns(Other);}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := lib.Preview(t.Context(), protoservice.NewSet("Greeter", protoservice.Source{Roots: []string{dir}, Entries: []string{"hello.proto"}}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := lib.Commit(t.Context(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.editor.Host.Inspect.Library = protolibrary.New(lib, f.data.Runtime.Jobs, protolibrary.Host{})
+	off := f.data.Events.Connect(&backend.Events.Live, f.data.Runtime.Dispatcher.Post)
+	t.Cleanup(func() { off(); f.data.Workspace.Cleanup(); backend.Shutdown() })
+	return f, set.Ref()
+}
+
+func grpcReplyServer(t *testing.T) *httptest.Server {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/Talk") || strings.HasSuffix(r.URL.Path, "/Wait") {
+			<-r.Context().Done()
+			return
+		}
+		msg, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("x-initial", "visible")
+		w.Header().Set("Trailer", "grpc-status, x-done")
+		w.WriteHeader(200)
+		_, _ = w.Write(msg)
+		w.Header().Set("grpc-status", "0")
+		w.Header().Set("x-done", "ok")
+	}))
+	server.Config.Protocols = new(http.Protocols)
+	server.Config.Protocols.SetUnencryptedHTTP2(true)
+	server.Start()
+	t.Cleanup(server.Close)
+	return server
+}
+
+// An echo can have identical summaries on both sides. Screen readers
+// get the direction separately from the visible text.
+func (f *fixture) grpcRow(number, direction string) ui.AccessInfo {
+	for _, row := range f.tester.AccessAll() {
+		if row.Role == ui.RoleListItem && row.Description == direction && strings.HasPrefix(row.Name, number+" ") {
+			return row
+		}
+	}
+	return ui.AccessInfo{}
+}
+
+func (f *fixture) checkGRPCStatus(label string) ui.Rect {
+	f.t.Helper()
+	tab, hasTab := f.tester.Find(locales.GrpcTrailing())
+	badge, hasBadge := f.tester.Find(label)
+	if !hasTab || !hasBadge || badge.X < tab.X+tab.W || badge.Center().Y < tab.Y || badge.Center().Y > tab.Y+tab.H {
+		f.t.Fatalf("gRPC status %q should be beside the response tabs: tab=%v, badge=%v", label, tab, badge)
+	}
+	return badge
+}
+
+func TestRenderGRPCRequestActions(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	server := grpcReplyServer(t)
+	ws := f.data.Workspace
+	defer ws.Cleanup()
+	f.tester.Resize(1000, 660)
+	f.tester.SetLocale("zh-Hans")
+	button := func(label string) ui.Rect {
+		t.Helper()
+		item, ok := f.tester.AccessByRole(ui.RoleButton, label)
+		if !ok {
+			t.Fatalf("missing request action %q", label)
+		}
+		return item.Bounds
+	}
+	f.newHTTP()
+	send := button(locales.WorkspaceHttpRequestSend())
+	check := func(label string) {
+		t.Helper()
+		b := button(label)
+		if b.W != send.W || b.H != send.H || b.Y != send.Y {
+			t.Fatalf("%q bounds %v, want the size and vertical position of HTTP Send %v", label, b, send)
+		}
+	}
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = server.URL, ref, "/demo.v1.Greeter/Hello"
+	ws.CreateGRPCTab(draft)
+	g := ws.ActiveTab().GRPC
+	f.settle()
+	check(locales.GrpcInvoke())
+	f.click(locales.GrpcSelectMethod())
+	f.click("/demo.v1.Greeter/Echo")
+	check(locales.GrpcStart())
+	rendertest.ShootThemes(t, f.tester, "grpc-start", f.setDark)
+	f.click(locales.GrpcStart())
+	f.waitFor("open stream", func() bool { return g.State.CanSend() })
+	check(locales.WorkspaceHttpRequestSend())
+	check(locales.GrpcEnd())
+	check(locales.CommonCancel())
+	rendertest.ShootThemes(t, f.tester, "grpc-stream-actions", f.setDark)
+}
+
+func TestRenderGRPCEditor(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	backend := grpcReplyServer(t)
+	f.editor.OpenGRPCMethod(ref, "/demo.v1.Greeter/Hello")
+	f.settle()
+	ws := f.data.Workspace
+	g := ws.ActiveTab().GRPC
+	g.Draft.Endpoint = backend.URL
+	f.publish()
+	f.settle()
+	f.click(locales.GrpcTemplate())
+	if !strings.Contains(g.Draft.JSON, "name") {
+		t.Fatal(g.Draft.JSON)
+	}
+	g.Draft.JSON = `{"name":"FlowLens","id":"42"}`
+	f.publish()
+	f.settle()
+	if !f.dispatch.Invoke(shortcuts.RequestEditorSend) {
+		t.Fatal("Send shortcut did not run", f.tester.Texts())
+	}
+	f.settle()
+	select {
+	case <-g.Call.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("send did not complete")
+	}
+	f.settle()
+	if !g.State.Terminal || g.State.Code.Value != 0 || g.State.Sequence != 2 {
+		t.Fatal(g.State, f.tester.Texts())
+	}
+	if !f.tester.HasText(locales.GrpcReplies()+" (1)") || !f.tester.HasText(locales.GrpcSent()+" (1)") ||
+		f.grpcRow("#1", locales.GrpcReceived()).Name == "" || f.grpcRow("#1", locales.GrpcAccepted()).Name != "" {
+		t.Fatal("the result should only include the reply", f.tester.Texts())
+	}
+	for _, lang := range []string{"en", "zh-Hans"} {
+		for _, dark := range []bool{false, true} {
+			f.tester.SetLocale(lang)
+			f.setDark(dark)
+			rendertest.SettleTheme(f.tester)
+			f.checkGRPCStatus("0 OK")
+			if f.tester.HasText(locales.WorkspaceHttpRequestTlsFingerprint()) || f.tester.HasText("Python") {
+				t.Fatal("HTTP controls")
+			}
+			rendertest.Shoot(t, f.tester, fmt.Sprintf("grpc-editor-%s-%v", lang, dark))
+			f.click(locales.GrpcPlain())
+			f.tester.Advance(time.Second)
+			rendertest.Shoot(t, f.tester, fmt.Sprintf("grpc-scheme-%s-%v", lang, dark))
+			f.tester.Key(0, ui.KeyEscape)
+			f.settle()
+		}
+	}
+	f.click(locales.GrpcSent() + " (1)")
+	if f.tester.HasExactText(locales.GrpcLatest()) {
+		t.Fatal("a single message needs no jump action")
+	}
+	rendertest.ShootThemes(t, f.tester, "grpc-client-unary-messages", f.setDark)
+	f.click(locales.GrpcInitial())
+	f.click(locales.GrpcTrailing())
+	f.checkGRPCStatus("0 OK")
+	f.click(locales.WorkspaceHttpRequestSettings())
+	if f.tester.HasText(locales.WorkspaceHttpRequestTlsFingerprint()) || !f.tester.HasText(locales.GrpcMessageLimitReceive()) {
+		t.Fatal(f.tester.Texts())
+	}
+	f.click(locales.GrpcMetadata() + " (0)")
+	f.click(locales.GrpcMetadataAdd())
+}
+func TestRenderGRPCStreamDirections(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	server := grpcReplyServer(t)
+	ws := f.data.Workspace
+	defer ws.Cleanup()
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = server.URL, ref, "/demo.v1.Greeter/Echo"
+	key := ws.CreateGRPCTab(draft)
+	g := ws.ActiveTab().GRPC
+	f.settle()
+	f.click(locales.GrpcStart())
+	f.waitFor("open stream", func() bool { return g.State.CanSend() })
+	for i := 1; i <= 2; i++ {
+		g.Draft.JSON = fmt.Sprintf(`{"name":"message %d"}`, i)
+		f.publish()
+		f.settle()
+		f.click(locales.WorkspaceHttpRequestSend())
+		f.waitFor("submitted input", func() bool {
+			return g.State.CanSend() && f.tester.HasText(fmt.Sprintf("%s (%d)", locales.GrpcSent(), i))
+		})
+	}
+	if !f.tester.HasText(locales.GrpcReplies() + " (0)") {
+		t.Fatal("sends inflated the reply count", f.tester.Texts())
+	}
+	f.click(locales.GrpcEnd())
+	f.waitFor("echoes after half-close", func() bool {
+		return g.State.Terminal && f.tester.HasText(locales.GrpcReplies()+" (2)")
+	})
+	f.click(locales.GrpcSent() + " (2)")
+	f.checkGRPCStatus("0 OK")
+	counts := make(map[string]int)
+	for _, text := range f.tester.Texts() {
+		counts[text]++
+	}
+	// Only the workspace tab and method selector name the method.
+	if counts[draft.Method] != 2 || counts[locales.GrpcLibrary()] != 1 || counts[locales.GrpcLatest()] != 2 ||
+		counts["Greeter"] != 1 || counts[locales.GrpcDuplex()] != 1 ||
+		counts["#1  ·  11 B  ·  demo.v1.Input"] != 2 || counts["#2  ·  11 B  ·  demo.v1.Input"] != 2 {
+		t.Fatal("unexpected client headers or message summaries", f.tester.Texts())
+	}
+	rendertest.ShootThemes(t, f.tester, "grpc-client-directions", f.setDark)
+	selectMessage := func(number, direction string) {
+		t.Helper()
+		row := f.grpcRow(number, direction)
+		if row.Name == "" {
+			t.Fatal("missing message", number, direction)
+		}
+		f.tester.ClickAt(row.Bounds.Center())
+		f.settle()
+		if !f.tester.HasText(locales.GrpcMessage() + " " + number) {
+			t.Fatal("message details did not open", row.Name)
+		}
+		f.tester.Key(0, ui.KeyEscape)
+		f.settle()
+	}
+	selectMessage("#1", locales.GrpcAccepted())
+	selectMessage("#2", locales.GrpcReceived())
+	checkSelected := func() {
+		t.Helper()
+		if !f.grpcRow("#1", locales.GrpcAccepted()).Selected || !f.grpcRow("#2", locales.GrpcReceived()).Selected {
+			t.Fatal("lost message selection", f.tester.Texts())
+		}
+	}
+	f.click(locales.GrpcMsgInput())
+	f.click(locales.GrpcInitial())
+	if f.tester.HasExactText(locales.GrpcLatest()) {
+		t.Fatal("jump action remained visible outside the message lists")
+	}
+	if g.Draft.JSON != `{"name":"message 2"}` {
+		t.Fatal("viewing submitted messages replaced the draft")
+	}
+	f.click(locales.GrpcSent() + " (2)")
+	f.click(locales.GrpcLatest())
+	f.click(locales.GrpcReplies() + " (2)")
+	checkSelected()
+	ws.ActivateCapture()
+	f.settle()
+	ws.Activate(key)
+	f.settle()
+	checkSelected()
+	ws.InvokeGRPC(key)
+	f.waitFor("restart", func() bool { return g.State.CanSend() })
+	f.settle()
+	if g.InputPane != "input" || f.tester.HasText(locales.GrpcSent()+" (2)") || !f.tester.HasText(locales.GrpcReplies()+" (0)") {
+		t.Fatal("previous messages survived a new invocation", f.tester.Texts())
+	}
+	f.click(locales.WorkspaceHttpRequestSend())
+	f.waitFor("new input", func() bool { return f.tester.HasText(locales.GrpcSent() + " (1)") })
+	f.click(locales.GrpcSent() + " (1)")
+	if item := f.grpcRow("#1", locales.GrpcAccepted()); item.Name == "" || item.Selected {
+		t.Fatal("the new invocation inherited a selection", f.tester.Texts())
+	}
+	ws.CancelGRPC(key)
+	f.waitFor("cancellation", func() bool { return g.State.Terminal })
+}
+
+func TestGRPCNewAndCapturedDraft(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	f.click(locales.WorkspaceTabBarNew())
+	f.click(locales.GrpcNew())
+	ws := f.data.Workspace
+	if ws.ActiveTab().GRPC == nil || ws.IsDirty(ws.ActiveKey) {
+		t.Fatal("empty draft dirty")
+	}
+	entry := &proxyservice.TrafficEntry{Type: "https", URL: "https://example.test/demo.v1.Greeter/Hello", Method: "POST", Request: &proxyservice.HTTPMessage{Proto: "HTTP/2.0", HeaderFields: []proxyservice.HTTPHeaderField{{Name: "content-type", Value: "application/grpc"}, {Name: ":authority", Value: "example.test"}, {Name: "grpc-encoding", Value: "gzip"}, {Name: "x-tag", Value: "a"}, {Name: "x-tag", Value: "b"}}}}
+	edit := inspect.GRPCEdit{Entry: entry, Path: "/demo.v1.Greeter/Hello", Ref: ref, JSON: `{"name":"second"}`, Unknown: true}
+	old := ws.ActiveKey
+	f.editor.OpenGRPC(&edit)
+	if !f.confirm.Open() || old != ws.ActiveKey {
+		t.Fatal("missing confirmation")
+	}
+	f.confirm.Cancel()
+	f.editor.OpenGRPC(&edit)
+	f.confirm.Accept()
+	f.settle()
+	state := ws.ActiveTab().GRPC
+	if ws.ActiveKey == old || state.Draft.JSON != edit.JSON || len(state.Metadata) != 2 || state.Metadata[1].Value != "b" || state.Call != nil {
+		t.Fatal(state)
+	}
+	state.Draft.Schema.SetID = "gone"
+	f.publish()
+	f.settle()
+	if f.dispatch.Invoke(shortcuts.RequestEditorSend) || !f.tester.HasExactText(locales.GrpcSelectDefinition()) {
+		t.Fatal("missing definition should require a new selection", f.tester.Texts())
+	}
+	f.click(locales.GrpcSelectDefinition())
+	if f.tester.HasText(locales.GrpcUnavailable()) {
+		t.Fatal("missing definition appeared in the menu", f.tester.Texts())
+	}
+	f.click("Greeter")
+	method, ok := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcSelectMethod())
+	if !ok || method.Value != edit.Path || state.Draft.Schema != ref || state.Draft.JSON != edit.JSON {
+		t.Fatal("reselecting a compatible definition lost the request", f.tester.Texts())
+	}
+}
+
+func TestRenderGRPCDeletedDefinition(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	f.tester.SetLocale("zh-Hans")
+	ws := f.data.Workspace
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = "http://127.0.0.1:9090", ref, "/demo.v1.Greeter/Talk"
+	draft.JSON = `{"name":"FlowLens"}`
+	draft.Metadata = []proxyservice.GRPCMetadata{{Name: "x-tag", Value: "demo", Enabled: true}}
+	key, err := ws.OpenSavedAPI(&apicollectionservice.APICollectionRequest{
+		ID: "saved", Name: "Chat", Type: apicollectionservice.APICollectionNodeTypeGRPC, GRPC: &draft,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.settle()
+	rendertest.ShootThemes(t, f.tester, "grpc-stream-input", f.setDark)
+	f.click(locales.GrpcMetadata() + " (1)")
+	rendertest.ShootThemes(t, f.tester, "grpc-metadata", f.setDark)
+	f.click(locales.WorkspaceHttpRequestSettings())
+	rendertest.ShootThemes(t, f.tester, "grpc-settings", f.setDark)
+	f.click(locales.GrpcMsgInput())
+	f.click(locales.GrpcLibrary())
+	f.click(locales.CommonDelete())
+	f.click(locales.CommonDelete())
+	f.tester.Key(0, ui.KeyEscape)
+	f.settle()
+	definition, _ := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcDefinition())
+	method, _ := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcSelectMethod())
+	if definition.Value != locales.GrpcSelectDefinition() || method.Value != locales.GrpcSelectMethod() || f.tester.HasText(locales.GrpcUnavailable()) {
+		t.Fatal("deleted selection should fall back to the prompts", f.tester.Texts())
+	}
+	invoke, ok := f.tester.AccessByRole(ui.RoleButton, locales.GrpcInvoke())
+	if ws.IsDirty(key) || !ok || !invoke.Disabled || f.dispatch.Invoke(shortcuts.RequestEditorSend) {
+		t.Fatal("removing a definition changed the saved draft or allowed an invocation")
+	}
+	rendertest.ShootThemes(t, f.tester, "grpc-deleted-definition", f.setDark)
+}
+
+func TestRenderGRPCInvokeTransition(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	server := grpcReplyServer(t)
+	f.tester.SetLocale("zh-Hans")
+	ws := f.data.Workspace
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = server.URL, ref, "/demo.v1.Greeter/Hello"
+	draft.JSON = `{"name":"FlowLens"}`
+	ws.CreateGRPCTab(draft)
+	g := ws.ActiveTab().GRPC
+	f.settle()
+	reply := func() string { return f.grpcRow("#1", locales.GrpcReceived()).Name }
+	f.click(locales.GrpcInvoke())
+	f.waitFor("first unary reply", func() bool { return reply() != "" })
+	for _, dark := range []bool{false, true} {
+		f.setDark(dark)
+		g.Draft.JSON = fmt.Sprintf(`{"name":"reply-%t"}`, dark)
+		f.publish()
+		f.settle()
+		rendertest.SettleTheme(f.tester)
+		first := reply()
+		before := f.tester.Image()
+		// Hold delivery of progress, then paint each step of the snapshot
+		// and page reads independently, even on a fast loopback connection.
+		if err := f.tester.Click(locales.GrpcInvoke()); err != nil {
+			t.Fatal(err)
+		}
+		if !g.Starting || f.dispatch.Invoke(shortcuts.RequestEditorSend) {
+			t.Fatal("a pending unary call should block repeat sends")
+		}
+		after := f.tester.Image()
+		for _, label := range []string{locales.GrpcEndpoint(), locales.GrpcDefinition(), locales.GrpcSelectMethod(), locales.GrpcDiscover(),
+			locales.GrpcSent() + " (1)", locales.WorkspaceHttpRequestSettings(), locales.GrpcTrailing(), first} {
+			item, ok := f.tester.AccessNamed(label)
+			if !ok || item.Disabled != (label == first) {
+				t.Fatalf("only the old reply should be inert during handoff: %q, %+v", label, item)
+			}
+			rendertest.RequireSamePixels(t, before, after, item.Bounds, label)
+		}
+		rendertest.Shoot(t, f.tester, fmt.Sprintf("grpc-repeat-pending-dark-%t", dark))
+		select {
+		case <-g.Call.Done():
+		case <-time.After(3 * time.Second):
+			t.Fatal("send did not complete")
+		}
+		for range 4 {
+			f.data.Runtime.Jobs.Wait()
+			f.pump()
+			if reply() == "" || !f.tester.HasExactText(locales.GrpcSent()+" (1)") || !f.tester.HasExactText(locales.GrpcReplies()+" (1)") ||
+				!f.tester.HasExactText("0 OK") || !f.tester.HasExactText(locales.GrpcInvoke()) {
+				t.Fatal("intermediate state flashed during a fast invocation", f.tester.Texts())
+			}
+		}
+		if current, ok := f.tester.AccessNamed(reply()); !ok || current.Disabled || reply() == first {
+			t.Fatal("new reply did not replace the previous row", f.tester.Texts())
+		}
+		rendertest.Shoot(t, f.tester, fmt.Sprintf("grpc-repeat-ready-dark-%t", dark))
+	}
+	f.click(locales.GrpcInitial())
+	if err := f.tester.Click(locales.GrpcInvoke()); err != nil {
+		t.Fatal(err)
+	}
+	copyLabel := locales.DetailCopyResponseHeadersText()
+	if action, ok := f.tester.AccessNamed(copyLabel); !ok || !action.Disabled || !f.tester.HasText("visible") {
+		t.Fatal("previous metadata should remain visible with copying disabled", f.tester.Texts())
+	}
+	f.waitFor("new metadata", func() bool {
+		action, ok := f.tester.AccessNamed(copyLabel)
+		return g.State.Terminal && ok && !action.Disabled
+	})
+	for _, label := range []string{locales.GrpcInvoke(), locales.GrpcSent() + " (1)", locales.GrpcReplies() + " (1)"} {
+		if err := f.tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g.InputPane != "sent" || g.ResultPane != "messages" || reply() != "" || f.grpcRow("#1", locales.GrpcAccepted()).Name != "" {
+		t.Fatal("switching panes should not reopen the previous reader", f.tester.Texts())
+	}
+	f.waitFor("both new messages", func() bool { return reply() != "" && f.grpcRow("#1", locales.GrpcAccepted()).Name != "" })
+	g.Draft.JSON = `{"unknown":1}`
+	f.publish()
+	f.click(locales.GrpcInvoke())
+	if g.Problem == "" || !f.tester.HasText(g.Problem) || reply() != "" || f.tester.HasText(locales.WorkspaceHttpRequestRequestNotStarted()) {
+		t.Fatal("invalid input should replace the result with its error", f.tester.Texts())
+	}
+	f.checkGRPCStatus(g.State.Code.Label())
+}
+
+func TestGRPCSlowUnaryCancel(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	server := grpcReplyServer(t)
+	ws := f.data.Workspace
+	defer ws.Cleanup()
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = server.URL, ref, "/demo.v1.Greeter/Wait"
+	draft.Metadata = []proxyservice.GRPCMetadata{{Name: "x-tag", Value: "before", Enabled: true}}
+	ws.CreateGRPCTab(draft)
+	g := ws.ActiveTab().GRPC
+	f.settle()
+	f.click(locales.GrpcInvoke())
+	if !g.Running() || f.tester.HasExactText(locales.CommonCancel()) {
+		t.Fatal("invocation did not start before showing progress", f.tester.Texts())
+	}
+	f.click(locales.GrpcMetadata() + " (1)")
+	f.click("before")
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type("after")
+	f.tester.Key(0, ui.KeyEnter)
+	f.tester.Advance(store.DetailTransitionDelay)
+	f.settle()
+	if !f.tester.HasExactText(locales.GrpcPending()) || f.tester.HasText(locales.WorkspaceHttpRequestRequestNotStarted()) {
+		t.Fatal("missing progress on a slow call", f.tester.Texts())
+	}
+	f.checkGRPCStatus(locales.GrpcPending())
+	f.click(locales.WorkspaceHttpRequestSettings())
+	f.click(locales.WorkspaceHttpRequestSkipVerifyTls())
+	f.click(locales.WorkspaceHttpRequestEnableMitmProxy())
+	if g.Metadata[0].Value != "after" || !g.Draft.SkipVerifyTLS || g.Draft.ProxyMode != proxyservice.SendRequestProxyModeMITM ||
+		g.Current.Metadata[0].Value != "before" || g.Current.SkipVerifyTLS || g.Current.ProxyMode != draft.ProxyMode || f.dispatch.Invoke(shortcuts.RequestEditorSend) {
+		t.Fatal("edits were blocked or affected the pending invocation", g.Snapshot(), g.Current)
+	}
+	f.click(locales.CommonCancel())
+	f.waitFor("cancel unary", func() bool { return g.State.Terminal })
+	if g.State.Code.Value != 1 || !f.tester.HasExactText(locales.GrpcInvoke()) || !g.Draft.SkipVerifyTLS || g.Metadata[0].Value != "after" {
+		t.Fatal("cancellation did not restore Invoke", g.State, f.tester.Texts())
+	}
+	badge := f.checkGRPCStatus(g.State.Code.Label())
+	f.tester.MoveTo(badge.Center())
+	f.tester.Advance(time.Second)
+	if g.State.Message == "" || !f.tester.HasText(g.State.Message) {
+		t.Fatal("status tooltip lost the cancellation message", f.tester.Texts())
+	}
+}
+
+func TestRenderGRPCEditDuringStream(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	server, next := grpcReplyServer(t), grpcReplyServer(t)
+	ws := f.data.Workspace
+	defer ws.Cleanup()
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = server.URL, ref, "/demo.v1.Greeter/Echo"
+	ws.CreateGRPCTab(draft)
+	g := ws.ActiveTab().GRPC
+	f.settle()
+	f.click(locales.GrpcStart())
+	f.waitFor("open stream", func() bool { return g.State.CanSend() })
+	call := g.Call
+	f.click(locales.GrpcEndpoint())
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type(strings.Replace(next.URL, "http://", "https://", 1))
+	f.click(locales.GrpcTLS())
+	f.click(locales.GrpcPlain())
+	f.click(locales.GrpcSelectMethod())
+	f.click("/demo.v1.Greeter/Next")
+	target := draft.Endpoint + draft.Method
+	if g.Draft.Method != "/demo.v1.Greeter/Next" || g.Draft.Endpoint != next.URL ||
+		!f.tester.HasExactText(locales.GrpcActiveCall(target)) || !f.tester.HasExactText(locales.GrpcUnary()) {
+		t.Fatal("missing draft or active destination", g.Draft, f.tester.Texts())
+	}
+	// Only the original stream's input type accepts the name field.
+	f.click("Code editor")
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type(`{"name":"still here"}`)
+	f.tester.Key(ui.Cmd, ui.KeyEnter)
+	f.waitFor("stream input", func() bool { return g.State.CanSend() && g.State.Sequence == 1 })
+	if g.Call != call || g.Current.Method != draft.Method || g.Current.Endpoint != draft.Endpoint || g.Current.JSON != draft.JSON {
+		t.Fatal("sending retargeted the stream", g.Current)
+	}
+	f.tester.SetLocale("zh-Hans")
+	f.settle()
+	rendertest.ShootThemes(t, f.tester, "grpc-edited-stream", f.setDark)
+	f.click(locales.GrpcEnd())
+	f.waitFor("original stream's reply", func() bool {
+		return g.State.Terminal && strings.Contains(f.grpcRow("#1", locales.GrpcReceived()).Name, "demo.v1.Input")
+	})
+	if g.State.Code.Value != 0 || !f.tester.HasExactText(locales.GrpcInvoke()) ||
+		f.tester.HasExactText(locales.GrpcActiveCall(target)) || g.Draft.JSON != `{"name":"still here"}` {
+		t.Fatal("completion lost the draft", g.Draft, f.tester.Texts())
+	}
+	f.tester.SetLocale("en")
+	f.settle()
+	f.click("Code editor")
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type(`{"text":"next"}`)
+	f.click(locales.GrpcInvoke())
+	f.waitFor("new method's reply", func() bool {
+		return g.State.Terminal && strings.Contains(f.grpcRow("#1", locales.GrpcReceived()).Name, "demo.v1.Other")
+	})
+	if g.Call == call || g.Current.Endpoint != next.URL || g.Current.Method != "/demo.v1.Greeter/Next" || g.State.Code.Value != 0 {
+		t.Fatal("next invocation ignored the edits", g.Current, g.State)
+	}
+}
+
+func TestRenderGRPCDiscoveryDuringCall(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	server := grpcReplyServer(t)
+	ws := f.data.Workspace
+	defer ws.Cleanup()
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = server.URL, ref, "/demo.v1.Greeter/Echo"
+	key := ws.CreateGRPCTab(draft)
+	g := ws.ActiveTab().GRPC
+	f.settle()
+	f.click(locales.GrpcStart())
+	f.waitFor("open stream", func() bool { return g.State.CanSend() })
+	call := g.Call
+
+	// Use an invalid draft target and hold delivery of the discovery error.
+	g.Draft.Endpoint = "http://"
+	f.publish()
+	f.settle()
+	start := func() {
+		t.Helper()
+		if err := f.tester.Click(locales.GrpcDiscover()); err != nil {
+			t.Fatal(err)
+		}
+		if !g.Discovering || !f.tester.HasExactText(locales.GrpcCancelDiscovery()) || !f.tester.HasExactText(locales.CommonCancel()) {
+			t.Fatal("missing independent cancel actions", f.tester.Texts())
+		}
+		f.checkGRPCStatus(locales.GrpcPending())
+	}
+	for _, dark := range []bool{false, true} {
+		f.setDark(dark)
+		rendertest.SettleTheme(f.tester)
+		start()
+		rendertest.Shoot(t, f.tester, fmt.Sprintf("grpc-discovery-during-call-dark-%t", dark))
+		f.click(locales.GrpcCancelDiscovery())
+	}
+	start()
+	f.click(locales.WorkspaceHttpRequestEnableMitmProxy())
+	if g.Discovering || !g.State.CanSend() {
+		t.Fatal("draft edit should cancel only discovery")
+	}
+	start()
+	ws.ActivateCapture()
+	f.tester.Frame()
+	ws.Activate(key)
+	f.settle()
+	if g.Discovering || f.tester.HasExactText(locales.GrpcReflection()) {
+		t.Fatal("obsolete discovery result reached the editor", f.tester.Texts())
+	}
+	f.click(locales.GrpcDiscover())
+	if g.Discovering || g.Problem != "" || !f.tester.HasExactText(locales.GrpcReflection()) || g.Call != call {
+		t.Fatal("discovery error affected the call", g.Problem, f.tester.Texts())
+	}
+	f.checkGRPCStatus(locales.GrpcPending())
+	f.click(locales.WorkspaceHttpRequestSend())
+	f.waitFor("accepted message", func() bool { return g.State.Sequence == 1 && g.State.CanSend() })
+	f.click(locales.GrpcEnd())
+	f.waitFor("echo after discovery", func() bool { return g.State.Terminal })
+	if g.State.Code.Value != 0 || g.State.Sequence != 2 {
+		t.Fatal(g.State)
+	}
+}
+
+func TestGRPCTabsAndShutdown(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	server := grpcReplyServer(t)
+	ws := f.data.Workspace
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint = server.URL
+	draft.Schema = ref
+	draft.Method = "/demo.v1.Greeter/Talk"
+	draft.TimeoutMS = 0
+	add := func() string {
+		key := ws.CreateGRPCTab(draft)
+		ws.InvokeGRPC(key)
+		f.settle()
+		return key
+	}
+	a, b := add(), add()
+	left, right := ws.FindTab(a).GRPC.Call, ws.FindTab(b).GRPC.Call
+	defer right.Close()
+	if left == right {
+		t.Fatal("shared call")
+	}
+	ws.Activate(a)
+	f.settle()
+	ws.CloseTab(a)
+	f.settle()
+	select {
+	case <-left.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("tab close left a stream open")
+	}
+	if right.State().Terminal {
+		t.Fatal("other tab canceled")
+	}
+	ws.CancelGRPC(b)
+	<-right.Done()
+	f.settle()
+	ws.InvokeGRPC(b)
+	f.settle()
+	next := ws.FindTab(b).GRPC.Call
+	if next == right {
+		t.Fatal("invocation identity reused")
+	}
+	ws.Cleanup()
+	select {
+	case <-next.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("workspace cleanup left a stream open")
+	}
+}

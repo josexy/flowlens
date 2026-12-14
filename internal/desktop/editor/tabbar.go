@@ -106,6 +106,7 @@ func (e *Editor) newButton(theme nui.Theme) {
 		return []nui.MenuItem{
 			{ID: "http", Label: locales.WorkspaceTabBarNewHttp(), Shortcut: e.menuShortcut(shortcuts.WorkspaceNewHTTPRequest), OnSelect: func() { ws.CreateHTTPRequestTab(logic.DraftNew, nil) }},
 			{ID: "ws", Label: locales.WorkspaceTabBarNewWs(), Shortcut: e.menuShortcut(shortcuts.WorkspaceNewWebSocket), OnSelect: func() { ws.CreateWebSocketClientTab(logic.DraftNew, nil) }},
+			{ID: "grpc", Label: locales.GrpcNew(), Shortcut: e.menuShortcut(shortcuts.WorkspaceNewGRPC), OnSelect: func() { e.OpenGRPC(nil) }},
 		}
 	}, func() nui.MenuOptions {
 		return nui.MenuOptions{Label: locales.WorkspaceTabBarNew(), Placement: nui.Set(nui.BottomEnd)}
@@ -383,7 +384,7 @@ func (e *Editor) tabMenuItems(index int, tab *logic.WorkspaceTab) []nui.MenuItem
 			ID: "save-capture", Label: locales.CommonSave(), Disabled: !e.canSaveCapture(),
 			OnSelect: e.Host.SaveCapture,
 		}, widgets.MenuSeparator("save-separator"))
-	} else if tab.HTTP != nil || tab.WebSocket != nil {
+	} else if tab.HTTP != nil || tab.WebSocket != nil || tab.GRPC != nil {
 		items = append(items, nui.MenuItem{
 			ID: "save-api", Label: locales.ApiCollectionSaveModalTitle(), Shortcut: e.menuShortcut(shortcuts.AppSave), Disabled: e.Host.SaveTab == nil,
 			OnSelect: func() { e.Host.SaveTab(tab.Key) },
