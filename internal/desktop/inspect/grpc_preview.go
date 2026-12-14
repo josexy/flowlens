@@ -142,12 +142,7 @@ func (c *rpcList) info() string {
 
 func (c *rpcList) actions(t nui.Theme) {
 	ui.Show(func() bool { return c.snapshot.Get() != nil }, func() {
-		if c.deps.Library != nil {
-			ui.Dynamic(func() {
-				iconButton(t, "grpc-library", lucide.BookOpen(), locales.GrpcLibrary(), false, c.deps.Library.Open)
-			})
-		}
-		c.latestButton(t)
+		c.navigation(t)
 		ui.DynamicOn(c.preview.Get, func(p *rpcPreview) {
 			if p == nil {
 				return

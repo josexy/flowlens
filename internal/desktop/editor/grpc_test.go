@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -422,6 +423,69 @@ func TestRenderGRPCEditor(t *testing.T) {
 	f.click(locales.GrpcMetadata() + " (0)")
 	f.click(locales.GrpcMetadataAdd())
 }
+
+func TestRenderGRPCMessagePaging(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	f.tester.SetLocale("zh-Hans")
+	f.tester.Resize(960, 480)
+	resume := make(chan struct{})
+	server := grpcTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		msg, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		w.Header().Set("Content-Type", "application/grpc")
+		w.Header().Set("Trailer", "grpc-status")
+		_, _ = w.Write(bytes.Repeat(msg, 419))
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-resume:
+		}
+		_, _ = w.Write(bytes.Repeat(msg, 2))
+		w.Header().Set("grpc-status", "0")
+	})
+	ws := f.data.Workspace
+	defer ws.Cleanup()
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = server.URL, ref, "/demo.v1.LongRunningTransferNotificationService/Watch"
+	draft.JSON = `{"name":"reply"}`
+	key := ws.CreateGRPCTab(draft)
+	g := ws.ActiveTab().GRPC
+	f.settle()
+	ws.InvokeGRPC(key)
+	f.waitFor("live reply page", func() bool { return f.tester.HasExactText("164–419") })
+	f.settle()
+	check := func(label string, first, last bool) {
+		t.Helper()
+		prev, hasPrev := f.tester.AccessByRole(ui.RoleButton, locales.GrpcPreviousPage())
+		next, hasNext := f.tester.AccessByRole(ui.RoleButton, locales.GrpcNextPage())
+		span, hasSpan := f.tester.Find(label)
+		jump, hasJump := f.tester.AccessByRole(ui.RoleButton, locales.GrpcLatest())
+		if !hasPrev || !hasNext || !hasSpan || !hasJump || prev.Disabled != first || next.Disabled != last ||
+			!jump.Bounds.Contains(ui.Point{X: jump.Bounds.Center().X, Y: span.Center().Y}) ||
+			prev.Bounds.X+prev.Bounds.W > span.X || span.X+span.W > next.Bounds.X || next.Bounds.X+next.Bounds.W > jump.Bounds.X {
+			t.Fatal("unexpected paging controls in the reply toolbar", label, prev, span, next, jump)
+		}
+	}
+	check("164–419", false, true)
+	f.tester.Scroll(f.grpcRow("#418", locales.GrpcReceived()).Bounds.Center(), 0, -340)
+	f.settle()
+	close(resume)
+	f.waitFor("two more replies", func() bool { return g.State.Terminal && f.tester.HasText(locales.GrpcReplies()+" (421)") })
+	f.settle()
+	check("164–419", false, false)
+	rendertest.RequireTooltip(t, f.tester, "164–419", "164–419 / 421   +2")
+	rendertest.ShootThemes(t, f.tester, "grpc-editor-paging", f.setDark)
+	f.click(locales.GrpcPreviousPage())
+	check("1–256", true, false)
+	f.click(locales.GrpcNextPage())
+	check("257–421", false, true)
+	f.click(locales.GrpcLatest())
+	check("166–421", false, true)
+}
+
 func TestRenderGRPCStreamDirections(t *testing.T) {
 	f, ref := newGRPCFixture(t)
 	f.tester.SetLocale("zh-Hans")
@@ -493,6 +557,9 @@ func TestRenderGRPCStreamDirections(t *testing.T) {
 	f.click(locales.GrpcSent() + " (2)")
 	checkList(locales.GrpcAccepted())
 	checkList(locales.GrpcReceived())
+	if f.tester.HasExactText(locales.GrpcPreviousPage()) || f.tester.HasExactText(locales.GrpcNextPage()) {
+		t.Fatal("single-page lists should have no pagination")
+	}
 	f.checkGRPCStatus("0 OK")
 	counts := make(map[string]int)
 	for _, text := range f.tester.Texts() {

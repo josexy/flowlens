@@ -434,6 +434,7 @@ The selected method SHALL determine permitted request and response counts. Unary
 - **THEN** the request side keeps the editable draft and provides the submitted messages of that invocation separately
 - **AND** the response side lists and counts only received replies, including zero when the call succeeds without a reply
 - **AND** the sent and response lists align with the request editor below equal-height toolbars, each showing its message type and a right-aligned jump action when that direction has multiple messages
+- **AND** a list with more than one page shows the same compact message range and paging arrows as Capture immediately before its jump action
 - **AND** starting a new invocation clears both previous lists without copying their messages into the draft
 
 ### Requirement: Open one captured request as a gRPC draft

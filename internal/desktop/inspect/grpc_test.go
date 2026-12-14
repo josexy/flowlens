@@ -886,12 +886,22 @@ func TestRenderGRPCPaneDirections(t *testing.T) {
 	}
 	check(request, grpcwire.Request, proxyservice.GRPCPageSize)
 	check(response, grpcwire.Response, 1)
+	prev, hasPrev := f.tester.AccessByRole(ui.RoleButton, locales.GrpcPreviousPage())
+	next, hasNext := f.tester.AccessByRole(ui.RoleButton, locales.GrpcNextPage())
+	span, hasSpan := f.tester.Find("45–300")
+	library, hasLibrary := f.tester.AccessByRole(ui.RoleButton, locales.GrpcLibrary())
+	if !hasPrev || !hasNext || !hasSpan || !hasLibrary || prev.Disabled || !next.Disabled ||
+		!prev.Bounds.Contains(ui.Point{X: prev.Bounds.Center().X, Y: library.Bounds.Center().Y}) ||
+		prev.Bounds.X+prev.Bounds.W > span.X || span.X+span.W > next.Bounds.X || next.Bounds.X+next.Bounds.W > library.Bounds.X {
+		t.Fatal("paging should precede the library in the body toolbar", prev, span, next, library)
+	}
 	rendertest.ShootThemes(t, f.tester, "grpc-body-directions", f.setDark)
 	f.click(locales.GrpcPreviousPage())
 	firstPage := request.page.Peek()
 	if firstPage.start != 0 {
 		t.Fatal("request pane did not move to the first page")
 	}
+	rendertest.RequireTooltip(t, f.tester, "1–256", "1–256 / 300   +44")
 	for _, label := range []string{locales.DetailRequestSize() + " (300) · Question", locales.DetailResponseSize() + " (1) · Answer"} {
 		if f.tester.HasExactText(label) {
 			t.Fatal("redundant stream summary in the body toolbar", label)
@@ -908,6 +918,8 @@ func TestRenderGRPCPaneDirections(t *testing.T) {
 	c = f.panel.rpc.Peek()
 	check(c.lists[grpcwire.Request], grpcwire.Request, 1)
 	check(c.lists[grpcwire.Response], grpcwire.Response, 1)
+	f.lacks(locales.GrpcPreviousPage())
+	f.lacks(locales.GrpcNextPage())
 	if c.opened.Peek() {
 		t.Fatal("switching calls opened a message")
 	}

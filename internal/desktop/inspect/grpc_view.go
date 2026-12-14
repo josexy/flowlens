@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/protolibrary"
+	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/internal/pkg/grpcwire"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
@@ -64,7 +65,7 @@ func (c *Conversation) prepareList(side grpcwire.Direction) *rpcList {
 	}
 	position := c.positions.sides[side]
 	if position == nil {
-		position = &rpcPosition{follow: true, scroll: ui.NewScrollState(), selected: ui.NewSignal("")}
+		position = &rpcPosition{follow: ui.NewSignal(true), scroll: ui.NewScrollState(), selected: ui.NewSignal("")}
 		c.positions.sides[side] = position
 	}
 	view := &rpcList{
@@ -96,18 +97,12 @@ func (c *Conversation) shape() string {
 	return locales.GrpcUnknownShape()
 }
 
-func (c *rpcList) latestButton(t nui.Theme) {
-	ui.Show(func() bool { return c.Count(c.side) > 1 }, func() {
-		ui.Dynamic(func() { iconButton(t, "grpc-latest", lucide.ArrowDownToLine(), locales.GrpcLatest(), false, c.jump) })
-	})
-}
-
 func (c *rpcList) build(t nui.Theme) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0)).Children(func() {
 		if c.src.Client {
 			widgets.PaneToolbar(func() {
 				ui.Text(func() string { return c.name(c.side) }).Style(s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
-			}, func() { c.latestButton(t) })
+			}, func() { c.navigation(t) })
 		}
 		ui.Show(func() bool { return c.problem.Get() != "" }, func() { widgets.PaneWarning(t, c.problem.Get) })
 		ui.Show(func() bool { return c.pageErr.Get() != "" }, func() { widgets.PaneWarning(t, c.pageErr.Get) })
@@ -130,10 +125,6 @@ func (c *rpcList) build(t nui.Theme) {
 					})
 				})
 			})
-			ui.Show(func() bool {
-				p := c.page.Get()
-				return p != nil && (c.Count(c.side) > proxyservice.GRPCPageSize || uint64(len(p.rows)) < c.Count(c.side))
-			}, func() { c.pagination(t) })
 		}, func() {
 			ui.Show(func() bool { return c.problem.Get() == "" }, func() { ui.Text(locales.GrpcOpening).Style(s.Padding(12)) })
 		})
@@ -145,27 +136,60 @@ func (c *rpcList) jump() {
 		c.fetch(latestStart(g.Count[c.side]), true)
 	}
 }
-func (c *rpcList) pagination(t nui.Theme) {
-	rpcLine(func() {
-		ui.Dynamic(func() {
-			p := c.page.Get()
-			iconButton(t, "grpc-previous", lucide.ChevronLeft(), locales.GrpcPreviousPage(), p.start == 0, func() { c.fetch(uint64(max(int64(p.start)-proxyservice.GRPCPageSize, 0)), false) })
-		})
-		rpcHint(t, func() string {
-			p := c.page.Get()
-			end := p.start + uint64(len(p.rows))
-			length := c.Count(c.side)
-			text := fmt.Sprintf("%d–%d / %d", p.start+1, end, length)
-			if length > end {
-				text += fmt.Sprintf("   +%d", length-end)
+
+// Following a stream slides the window one message at a time, so show the
+// actual message positions even when they straddle a page boundary.
+func (c *rpcList) navigation(t nui.Theme) {
+	previous := ui.NewMemo(func() bool {
+		p := c.page.Get()
+		return p != nil && p.start > 0
+	})
+	next := ui.NewMemo(func() bool {
+		p := c.page.Get()
+		// While following, the new count arrives just before its rows.
+		// Avoid flashing the pager or a new-message dot during that read.
+		return p != nil && !c.follow.Get() && p.end() < c.Count(c.side)
+	})
+	ui.Show(func() bool { return previous.Get() || next.Get() }, func() {
+		ui.Row().Style(s.Align(s.Center)).Children(func() {
+			ui.Dynamic(func() {
+				iconButton(t, "grpc-previous", lucide.ChevronLeft(), locales.GrpcPreviousPage(), !previous.Get(), func() {
+					c.fetch(latestStart(c.page.Peek().start), false)
+				})
+			})
+			span := func() string {
+				p := c.page.Get()
+				if len(p.rows) == 1 {
+					return fmt.Sprint(p.end())
+				}
+				return fmt.Sprintf("%d–%d", p.start+1, p.end())
 			}
-			return text
+			label := ui.Text(span).Style(s.SingleLine(true), s.FontFeatures("tnum"), apptheme.FontSize(13), s.TextColor(func() s.Color { return t.Get().Muted }))
+			nui.Tooltip(t, label, func() string {
+				end, total := c.page.Get().end(), c.Count(c.side)
+				text := fmt.Sprintf("%s / %d", span(), total)
+				if total > end {
+					text += fmt.Sprintf("   +%d", total-end)
+				}
+				return text
+			}, nui.TooltipOptions{})
+			ui.Dynamic(func() {
+				iconButton(t, "grpc-next", lucide.ChevronRight(), locales.GrpcNextPage(), !next.Get(), func() {
+					c.fetch(c.page.Peek().end(), false)
+				})
+			})
 		})
+	})
+	if !c.src.Client && c.deps.Library != nil {
 		ui.Dynamic(func() {
-			p := c.page.Get()
-			n := c.Count(c.side)
-			next := p.start + uint64(len(p.rows))
-			iconButton(t, "grpc-next", lucide.ChevronRight(), locales.GrpcNextPage(), next >= n, func() { c.fetch(next, false) })
+			iconButton(t, "grpc-library", lucide.BookOpen(), locales.GrpcLibrary(), false, c.deps.Library.Open)
+		})
+	}
+	ui.Show(func() bool { return c.Count(c.side) > 1 }, func() {
+		nui.Chip(t, func() nui.ChipOptions {
+			return nui.ChipOptions{Size: nui.XS, Inset: true, Hidden: !next.Get()}
+		}, func() {
+			ui.Dynamic(func() { iconButton(t, "grpc-latest", lucide.ArrowDownToLine(), locales.GrpcLatest(), false, c.jump) })
 		})
 	})
 }
@@ -245,14 +269,16 @@ func (c *rpcList) rows(t nui.Theme) {
 		})
 	}).RowHeight(34).Select(c.selected).OnActivate(c.open).RowLabel(c.rowText)
 	list.TrackScroll(c.scroll).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.BorderWidth(1), s.BorderColor(func() s.Color { return t.Get().Border }))
-	if c.follow {
+	if c.follow.Peek() {
 		list.FollowEnd()
 	}
 	c.list = list
 	ui.OnCleanup(func() {
 		if c.list == list {
 			// The user may have scrolled away without another stream update.
-			c.follow = c.follow && c.scroll.Y() >= c.scroll.MaxY()
+			if c.scroll.Y() < c.scroll.MaxY() {
+				c.follow.Set(false)
+			}
 			c.list = nil
 		}
 	})

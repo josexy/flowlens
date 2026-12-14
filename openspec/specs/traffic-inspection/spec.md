@@ -834,6 +834,8 @@ The gRPC Body view SHALL identify the method path, streaming shape, definition, 
 - **WHEN** a direction is declared streaming or contains multiple complete messages
 - **THEN** that direction keeps a paged message list and decodes individual messages on activation
 - **AND** the body toolbar omits the direction, message count and type summary, with method, type and matching information available on the gRPC tab
+- **AND** when another page is available, the toolbar shows the message range between previous and next arrows immediately before the right-side actions, with no separate pagination row below the list
+- **AND** hovering over that range reveals the total and any messages after the current page
 - **AND** a single complete message on the non-streaming side can be viewed inline
 
 #### Scenario: Unknown or conflicting definitions

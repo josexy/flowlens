@@ -158,9 +158,11 @@ Open **Body > gRPC** on either side. Requests use the method’s input type and 
 | To inspect | What to do |
 | --- | --- |
 | A non-streaming input or reply | Read, wrap, or copy the inline ProtoJSON. **Message details** lets you expand **Fields** and compare the JSON with the original frame in **Hex**. Unknown fields may be absent from JSON. |
-| A stream | Even a single message appears in a list. Click a row or press `Enter` to open it and `Esc` to return. Each direction numbers messages from 1 and remembers its own page, selection, and scroll position. Scroll back to pause following, then choose **Jump to latest** to resume. |
+| A stream | Even a single message appears in a list. Click a row or press `Enter` to open it and `Esc` to return. Each direction numbers messages from 1 and remembers its own page, selection, and scroll position. |
 | An unresolved message | Choose **Configure Proto definitions** to import a definition or resolve a conflict in the [Proto Library](#proto-library). Saving a unique match updates both panes and open details in place. To inspect the original frame without a definition, choose **Message details** in the toolbar. |
 | Original bytes | **Save original frame** includes the five-byte prefix and works even for oversized or unsupported messages. For the entire request or response, use **Body > Hex** in that pane. |
+
+Use the arrows around the message range in the toolbar to change pages. Hover over the range to see the total and how many messages follow this page. Scrolling back pauses following. A dot on **Jump to latest** means there are later messages. Choose **Jump to latest** to resume following.
 
 ### Timing and Sizes
 
@@ -257,7 +259,7 @@ Open a new **HTTP Request Editor** or **WebSocket Client** tab using the **+** b
 
 You can edit the draft while a call runs. Changes to the endpoint, definition, method, metadata and settings apply to the next call. If you change the endpoint, definition or method, **Active call** shows the original destination. On an open stream, **Send** submits the current message to that destination using the original input type.
 
-**Cancel** stops both directions. **Sent** counts locally accepted inputs and **Responses** counts replies. When a list has multiple messages, use **Jump to latest** at the right of its toolbar to resume following that direction.
+**Cancel** stops both directions. **Sent** counts locally accepted inputs and **Responses** counts replies. Each list has the same [paging controls as Capture](#grpc) next to **Jump to latest** on the right of its toolbar.
 
 Check the final status even if replies arrived. When a call or message fails, **Error** opens with details you can copy. The response pane hides empty tabs and keeps any replies, **Initial metadata**, and **Trailing metadata** already received. If a stream rejects an input and stays open, correct the message and send it again.
 

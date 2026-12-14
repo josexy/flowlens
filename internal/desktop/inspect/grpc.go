@@ -186,6 +186,8 @@ type rpcPage struct {
 	rows  []proxyservice.GRPCRow
 }
 
+func (p *rpcPage) end() uint64 { return p.start + uint64(len(p.rows)) }
+
 // GRPCPositions keeps only navigation state for one selected call. The reader,
 // page rows and mounted list elements can all be released between tabs.
 type GRPCPositions struct {
@@ -194,7 +196,7 @@ type GRPCPositions struct {
 
 type rpcPosition struct {
 	start    uint64
-	follow   bool
+	follow   *ui.Signal[bool]
 	scroll   *ui.ScrollState
 	selected *ui.Signal[string]
 }
@@ -325,7 +327,7 @@ func (c *rpcList) atEnd(g *proxyservice.GRPCSnapshot) bool {
 	if p == nil || g == nil {
 		return true
 	}
-	if p.start+uint64(len(p.rows)) < g.Count[c.side] {
+	if p.end() < g.Count[c.side] {
 		return false
 	}
 	return c.scroll.Y() >= c.scroll.MaxY()
@@ -407,13 +409,13 @@ func (c *Conversation) resume() {
 }
 
 func (c *rpcList) refresh(previous, g *proxyservice.GRPCSnapshot) {
-	if previous == nil && !c.follow && c.start < g.Count[c.side] {
+	if previous == nil && !c.follow.Peek() && c.start < g.Count[c.side] {
 		c.fetch(c.start, false)
 		return
 	}
 	if previous != nil && c.page.Peek() != nil {
-		if !c.follow || !c.atEnd(previous) {
-			c.follow = false
+		if !c.follow.Peek() || !c.atEnd(previous) {
+			c.follow.Set(false)
 			return
 		}
 		if g.Count[c.side] == previous.Count[c.side] && c.pageErr.Peek() == "" {
@@ -445,7 +447,8 @@ func (c *rpcList) fetch(start uint64, end bool) {
 			c.pageErr.Set(err.Error())
 		} else {
 			c.pageErr.Set("")
-			c.start, c.follow = start, end
+			c.start = start
+			c.follow.Set(end)
 			c.page.Set(&rpcPage{start, rows})
 			if end {
 				c.scroll.ScrollTo(0, math.MaxFloat32)
