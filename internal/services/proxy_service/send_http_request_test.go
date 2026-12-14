@@ -743,75 +743,64 @@ func TestFillResponseTrailersUpdatesStoredEntry(t *testing.T) {
 	}
 }
 
-func TestSendHTTPRequestReencodesGzipRequestBody(t *testing.T) {
+func TestSendHTTPRequestReencodesGzipBody(t *testing.T) {
 	t.Parallel()
-
-	payload := []byte(`{"request":true}`)
-	type receivedRequest struct {
-		body            []byte
-		contentEncoding string
-		contentType     string
-		contentLength   int64
-	}
-	received := make(chan receivedRequest, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		bodyBytes, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Fatalf("read request body: %v", err)
-		}
-		received <- receivedRequest{
-			body:            bodyBytes,
-			contentEncoding: r.Header.Get("Content-Encoding"),
-			contentType:     r.Header.Get("Content-Type"),
-			contentLength:   r.ContentLength,
-		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer server.Close()
-
-	svc := newTestProxyService(t, &settingservice.ProxyConfig{})
-	resp, err := svc.SendHTTPRequest(
-		context.Background(),
-		SendRequestConfig{ProxyMode: SendRequestProxyModeNone},
-		http.MethodPost,
-		server.URL,
-		testHeaderFields(map[string][]string{
-			"Content-Encoding": {"gzip"},
-		}),
-		SendRequestBody{
-			BodyType: SendRequestBodyTypeJSON,
-			Text:     string(payload),
-		},
-		nil,
-	)
-	if err != nil {
-		t.Fatalf("SendHTTPRequest returned error: %v", err)
-	}
-	if resp.Body != "ok" {
-		t.Fatalf("response body = %q, want ok", resp.Body)
-	}
-
-	select {
-	case got := <-received:
-		if got.contentEncoding != "gzip" {
-			t.Fatalf("Content-Encoding = %q, want gzip", got.contentEncoding)
-		}
-		if got.contentType != "application/json" {
-			t.Fatalf("Content-Type = %q, want application/json", got.contentType)
-		}
-		if got.contentLength != -1 {
-			t.Fatalf("ContentLength = %d, want -1 for encoded streaming body", got.contentLength)
-		}
-		if bytes.Equal(got.body, payload) {
-			t.Fatal("request body was not gzip encoded")
-		}
-		decoded := decodeTestBodyWithContentEncoding(t, got.body, got.contentEncoding)
-		if !bytes.Equal(decoded, payload) {
-			t.Fatalf("decoded request body = %q, want %q", string(decoded), string(payload))
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for request body")
+	fileContent := bytes.Repeat([]byte("0123456789abcdef"), 8192)
+	filePath := writeTempFile(t, "encoded-upload-*.bin", fileContent)
+	const text = `{"request":true}`
+	for _, tc := range []struct {
+		name, contentType string
+		body              SendRequestBody
+		want              []byte
+	}{
+		{"JSON", "application/json", SendRequestBody{BodyType: SendRequestBodyTypeJSON, Text: text}, []byte(text)},
+		{"file", "application/octet-stream", SendRequestBody{BodyType: SendRequestBodyTypeFile, File: &SendRequestFile{
+			Path: filePath, Name: filepath.Base(filePath), Size: int64(len(fileContent)),
+		}}, fileContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			received := make(chan []byte, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("Content-Encoding"); got != "gzip" {
+					t.Errorf("Content-Encoding = %q, want gzip", got)
+				}
+				if got := r.Header.Get("Content-Type"); got != tc.contentType {
+					t.Errorf("Content-Type = %q, want %q", got, tc.contentType)
+				}
+				if r.ContentLength != -1 {
+					t.Errorf("ContentLength = %d, want -1 for streaming gzip", r.ContentLength)
+				}
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read request body: %v", err)
+					return
+				}
+				received <- body
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				_, _ = w.Write([]byte("ok"))
+			}))
+			defer server.Close()
+			svc := newTestProxyService(t, &settingservice.ProxyConfig{})
+			resp, err := svc.SendHTTPRequest(t.Context(), SendRequestConfig{ProxyMode: SendRequestProxyModeNone}, http.MethodPost, server.URL,
+				[]HTTPHeaderField{{Name: "Content-Encoding", Value: "gzip"}}, tc.body, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.Body != "ok" {
+				t.Fatalf("response body = %q, want ok", resp.Body)
+			}
+			select {
+			case got := <-received:
+				if bytes.Equal(got, tc.want) {
+					t.Fatal("request body was not gzip encoded")
+				}
+				if decoded := decodeTestBodyWithContentEncoding(t, got, "gzip"); !bytes.Equal(decoded, tc.want) {
+					t.Fatalf("decoded request body differs from input (%d bytes, want %d)", len(decoded), len(tc.want))
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for request body")
+			}
+		})
 	}
 }
 
@@ -870,57 +859,31 @@ func TestSendHTTPRequestURLEncodedBody(t *testing.T) {
 	}
 }
 
-func TestSendHTTPRequestUsesFallbackUAHeader(t *testing.T) {
+func TestSendHTTPRequestUserAgent(t *testing.T) {
 	t.Parallel()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("User-Agent"); got != UserAgentHeader {
-			t.Fatalf("user-agent = %q, want request-editor-ua", got)
-		}
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer server.Close()
-
-	svc := newTestProxyService(t, &settingservice.ProxyConfig{})
-	_, err := svc.SendHTTPRequest(
-		context.Background(),
-		SendRequestConfig{ProxyMode: SendRequestProxyModeNone},
-		http.MethodGet,
-		server.URL,
-		testHeaderFields(map[string][]string{}),
-		SendRequestBody{BodyType: SendRequestBodyTypeNone},
-		nil,
-	)
-	if err != nil {
-		t.Fatalf("SendHTTPRequest returned error: %v", err)
-	}
-}
-
-func TestSendHTTPRequestPrefersExplicitUserAgentOverUAFallback(t *testing.T) {
-	t.Parallel()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("User-Agent"); got != "explicit-ua" {
-			t.Fatalf("user-agent = %q, want explicit-ua", got)
-		}
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer server.Close()
-
-	svc := newTestProxyService(t, &settingservice.ProxyConfig{})
-	_, err := svc.SendHTTPRequest(
-		context.Background(),
-		SendRequestConfig{ProxyMode: SendRequestProxyModeNone},
-		http.MethodGet,
-		server.URL,
-		testHeaderFields(map[string][]string{
-			"User-Agent": {"explicit-ua"},
-		}),
-		SendRequestBody{BodyType: SendRequestBodyTypeNone},
-		nil,
-	)
-	if err != nil {
-		t.Fatalf("SendHTTPRequest returned error: %v", err)
+	for _, tc := range []struct {
+		name    string
+		headers []HTTPHeaderField
+		want    string
+	}{
+		{"fallback", nil, UserAgentHeader},
+		{"explicit", []HTTPHeaderField{{Name: "User-Agent", Value: "explicit-ua"}}, "explicit-ua"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("User-Agent"); got != tc.want {
+					t.Errorf("User-Agent = %q, want %q", got, tc.want)
+				}
+				_, _ = w.Write([]byte("ok"))
+			}))
+			defer server.Close()
+			svc := newTestProxyService(t, &settingservice.ProxyConfig{})
+			_, err := svc.SendHTTPRequest(t.Context(), SendRequestConfig{ProxyMode: SendRequestProxyModeNone},
+				http.MethodGet, server.URL, tc.headers, SendRequestBody{BodyType: SendRequestBodyTypeNone}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -976,84 +939,6 @@ func TestSendHTTPRequestFileBodyStreamsFile(t *testing.T) {
 	}
 	if !resp.BodyBinary {
 		t.Fatal("response body binary = false, want true")
-	}
-}
-
-func TestSendHTTPRequestReencodesGzipFileBody(t *testing.T) {
-	t.Parallel()
-
-	fileContent := bytes.Repeat([]byte("0123456789abcdef"), 8192)
-	filePath := writeTempFile(t, "encoded-upload-*.bin", fileContent)
-
-	type receivedRequest struct {
-		body            []byte
-		contentEncoding string
-		contentType     string
-		contentLength   int64
-	}
-	received := make(chan receivedRequest, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		bodyBytes, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Fatalf("read request body: %v", err)
-		}
-		received <- receivedRequest{
-			body:            bodyBytes,
-			contentEncoding: r.Header.Get("Content-Encoding"),
-			contentType:     r.Header.Get("Content-Type"),
-			contentLength:   r.ContentLength,
-		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("ok"))
-	}))
-	defer server.Close()
-
-	svc := newTestProxyService(t, &settingservice.ProxyConfig{})
-	resp, err := svc.SendHTTPRequest(
-		context.Background(),
-		SendRequestConfig{ProxyMode: SendRequestProxyModeNone},
-		http.MethodPost,
-		server.URL,
-		testHeaderFields(map[string][]string{
-			"Content-Encoding": {"gzip"},
-		}),
-		SendRequestBody{
-			BodyType: SendRequestBodyTypeFile,
-			File: &SendRequestFile{
-				Path: filePath,
-				Name: filepath.Base(filePath),
-				Size: int64(len(fileContent)),
-			},
-		},
-		nil,
-	)
-	if err != nil {
-		t.Fatalf("SendHTTPRequest returned error: %v", err)
-	}
-	if resp.Body != "ok" {
-		t.Fatalf("response body = %q, want ok", resp.Body)
-	}
-
-	select {
-	case got := <-received:
-		if got.contentEncoding != "gzip" {
-			t.Fatalf("Content-Encoding = %q, want gzip", got.contentEncoding)
-		}
-		if got.contentType != "application/octet-stream" {
-			t.Fatalf("Content-Type = %q, want application/octet-stream", got.contentType)
-		}
-		if got.contentLength != -1 {
-			t.Fatalf("ContentLength = %d, want -1 for encoded streaming body", got.contentLength)
-		}
-		if bytes.Equal(got.body, fileContent) {
-			t.Fatal("request body was not gzip encoded")
-		}
-		decoded := decodeTestBodyWithContentEncoding(t, got.body, got.contentEncoding)
-		if !bytes.Equal(decoded, fileContent) {
-			t.Fatal("decoded file body mismatch")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for request body")
 	}
 }
 

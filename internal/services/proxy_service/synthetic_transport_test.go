@@ -274,7 +274,10 @@ func TestSyntheticHTTPSProtocolNegotiation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.ProtoMajor == 1 {
+					w.Header().Set("Connection", "close")
+				}
 				w.WriteHeader(http.StatusNoContent)
 			}))
 			server.EnableHTTP2 = tt.enableH2
@@ -288,19 +291,23 @@ func TestSyntheticHTTPSProtocolNegotiation(t *testing.T) {
 				TLSClientHelloChromeAuto,
 			)
 			defer transport.CloseIdleConnections()
-			resp, err := (&http.Client{Transport: transport}).Get(server.URL)
-			if tt.wantErrPart != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErrPart) {
-					t.Fatalf("GET error = %v, want substring %q", err, tt.wantErrPart)
+			client := &http.Client{Transport: transport}
+			// The second request exercises a fresh HTTP/1.1 connection to the same origin.
+			for attempt := range 2 {
+				resp, err := client.Get(server.URL)
+				if tt.wantErrPart != "" {
+					if err == nil || !strings.Contains(err.Error(), tt.wantErrPart) {
+						t.Fatalf("GET error = %v, want substring %q", err, tt.wantErrPart)
+					}
+					return
 				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("GET: %v", err)
-			}
-			defer resp.Body.Close()
-			if resp.Proto != tt.wantProto {
-				t.Fatalf("response protocol = %q, want %q", resp.Proto, tt.wantProto)
+				if err != nil {
+					t.Fatalf("GET %d: %v", attempt+1, err)
+				}
+				resp.Body.Close()
+				if resp.Proto != tt.wantProto {
+					t.Fatalf("GET %d protocol = %q, want %q", attempt+1, resp.Proto, tt.wantProto)
+				}
 			}
 		})
 	}
