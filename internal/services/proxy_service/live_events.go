@@ -148,6 +148,9 @@ func (e TrafficPatchEvent) liveSize() int {
 }
 
 func (e TrafficLiveUpdateEvent) liveSize() int {
+	if e.Update.GRPC != nil {
+		return liveEventOverhead + 96
+	}
 	return liveEventOverhead + len(e.Update.Chunk) + webSocketMessageLiveSize(e.Update.Message)
 }
 

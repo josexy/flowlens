@@ -125,8 +125,18 @@ func (s *ProxyService) spillCaptureBatch(pass *spillPass) bool {
 		return false
 	}
 	written := make([]*TrafficEntry, 0, len(candidates))
+	var snapshots map[uint64]*GRPCSnapshot
 	for _, entry := range candidates {
 		bodyView, bodyErr := s.getTrafficBodyViewInner(entry.ID)
+		if IsGRPC(entry) {
+			if snap := s.grpcCapture.snapshot(entry.ID); snap != nil {
+				if snapshots == nil {
+					snapshots = make(map[uint64]*GRPCSnapshot)
+				}
+				snap.freeze(entry, &bodyView)
+				snapshots[entry.ID] = snap
+			}
+		}
 		if bodyErr != nil {
 			// As in the history save, a side that cannot be read is marked
 			// unavailable and the other side is kept.
@@ -156,7 +166,7 @@ func (s *ProxyService) spillCaptureBatch(pass *spillPass) bool {
 	if s.spillBatchHook != nil {
 		s.spillBatchHook()
 	}
-	s.replaceSpilledEntriesLocked(store, written)
+	s.replaceSpilledEntriesLocked(store, written, snapshots)
 	return !pass.writeFailed && len(candidates) == captureSpillBatch
 }
 
@@ -197,7 +207,7 @@ func (s *ProxyService) spillCandidatesLocked(skip map[uint64]bool) []*TrafficEnt
 // replaceSpilledEntriesLocked swaps written entries for their spilled copies.
 // An entry that changed, was deleted, or got a new producer since it was
 // written stays in memory, and its spilled copy is removed.
-func (s *ProxyService) replaceSpilledEntriesLocked(store *captureSpillStore, written []*TrafficEntry) {
+func (s *ProxyService) replaceSpilledEntriesLocked(store *captureSpillStore, written []*TrafficEntry, snapshots map[uint64]*GRPCSnapshot) {
 	moved := make([]uint64, 0, len(written))
 	var offs []func()
 	s.trafficAttributionMu.Lock()
@@ -221,6 +231,9 @@ func (s *ProxyService) replaceSpilledEntriesLocked(store *captureSpillStore, wri
 		off()
 	}
 	for _, id := range moved {
+		if snapshot := snapshots[id]; snapshot != nil {
+			s.grpcCapture.seal(id, snapshot)
+		}
 		if value, ok := s.trafficBodies.LoadAndDelete(id); ok {
 			abortTrafficBodies(value.(*TrafficBodies))
 		}

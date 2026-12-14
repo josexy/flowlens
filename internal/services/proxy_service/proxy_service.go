@@ -28,6 +28,7 @@ import (
 	bodycache "github.com/josexy/flowlens/internal/pkg/body_cache"
 	bodyspool "github.com/josexy/flowlens/internal/pkg/body_spool"
 	"github.com/josexy/flowlens/internal/pkg/fs"
+	"github.com/josexy/flowlens/internal/pkg/grpcwire"
 	"github.com/josexy/flowlens/internal/pkg/logger"
 	"github.com/josexy/flowlens/internal/pkg/orderedmap"
 	processattribution "github.com/josexy/flowlens/internal/pkg/process_attribution"
@@ -103,17 +104,20 @@ type ProxyService struct {
 	trafficEntries          *TrafficEntryWithStatics
 	trafficBodies           sync.Map
 	trafficWsMsgs           sync.Map
+	protoCatalog            ProtoCatalog
+	grpcCapture             grpcCapture
 	httpRequestStreams      sync.Map
 	webSocketSessions       sync.Map
 	requestDraftCacheOpsMu  sync.RWMutex
 	httpRequestPluginMu     sync.RWMutex
 	httpRequestPluginRunner HTTPRequestPluginRunner
 
-	historyMetadataMu             sync.RWMutex
-	currentHistoryMetadata        HistoryMetadata
-	bgSyncOnce                    sync.Once
-	enableFlushing                atomic.Bool
-	historyDirty                  atomic.Bool
+	historyMetadataMu      sync.RWMutex
+	currentHistoryMetadata HistoryMetadata
+	bgSyncOnce             sync.Once
+	enableFlushing         atomic.Bool
+	historyDirty           atomic.Bool
+
 	flushGeneration               atomic.Uint64
 	lastFlushGeneration           atomic.Uint64
 	emitWebSocketSessionEventHook func(WebSocketSessionEvent)
@@ -306,6 +310,7 @@ func (s *ProxyService) Shutdown() error {
 }
 
 func (s *ProxyService) shutdown() error {
+	defer s.grpcCapture.reset()
 	logger.G().Info("Proxy service stopping")
 	if s.baseCancel != nil {
 		s.baseCancel()
@@ -341,6 +346,7 @@ func (s *ProxyService) shutdown() error {
 		shutdownErr = errors.Join(shutdownErr, err)
 	} else {
 		s.bodyCacheMu.Lock()
+		s.grpcCapture.reset()
 		s.closeCaptureSpillNoLock()
 		removeBodyCacheSession(s.bodyCache)
 		s.bodyCache = nil
@@ -895,13 +901,20 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 				return nil, rewriteErr
 			}
 		}
+		var rpc *grpcTrack
 		if exchange != nil {
 			exchange.setRequestBodyless(req.Body == nil || req.Body == http.NoBody)
 			if !mitmproxy.ObserveHTTPExchangeTiming(ctx, exchange.observeHTTPExchangeTiming) {
 				logger.G().Warn("upstream HTTP timing observer is unavailable",
 					logx.String("host", req.Host))
 			}
-			capturedRequestBody := s.newCaptureStreamBodyReader(req.Body, entry, req.Header.Get("Content-Encoding"), true)
+			rpc = s.startGRPC(entry)
+			var capturedRequestBody io.ReadCloser
+			if rpc != nil {
+				capturedRequestBody = s.grpcBody(rpc, entry, grpcwire.Request, req.Body, req.Header.Get("Content-Type"), req.Header.Get("Content-Encoding"))
+			} else {
+				capturedRequestBody = s.newCaptureStreamBodyReader(req.Body, entry, req.Header.Get("Content-Encoding"), true)
+			}
 			req.Body = observeTransferBody(capturedRequestBody, req.ContentLength, exchange.requestBodyFinished)
 			exchange.observeRetryRequestBodies(req)
 		}
@@ -916,6 +929,7 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 				err = fmt.Errorf("upstream connection closed before response headers were received: %w", err)
 			}
 			logger.G().Error("error invoking request", logx.String("host", req.Host), logx.String("error", err.Error()))
+			s.endGRPC(rpc, entry, grpcwire.Response)
 			if exchange != nil {
 				exchange.fail(err)
 			}
@@ -981,10 +995,14 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 		}
 		if responseBodyless {
 			exchange.markBodylessResponseSize()
+			s.endGRPC(rpc, entry, grpcwire.Response)
 			return resp, nil
 		}
 
-		if shouldStreamSSEUpdates(
+		if rpc != nil {
+			body := s.grpcBody(rpc, entry, grpcwire.Response, resp.Body, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), func() { exchange.fillResponseTrailers(resp) })
+			resp.Body = observeTransferBody(body, resp.ContentLength, exchange.responseBodyFinished)
+		} else if shouldStreamSSEUpdates(
 			resp.Header.Get("Content-Type"),
 			resp.Header.Get("Content-Encoding"),
 		) {
@@ -993,6 +1011,7 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 				entry,
 				resp.Header.Get("Content-Encoding"),
 				false,
+				nil,
 				s.capturedSSEChunkPublisher(entry),
 				func() { exchange.fillResponseTrailers(resp) },
 			)
@@ -1593,6 +1612,10 @@ func (s *ProxyService) emitTrafficLiveUpdate(update TrafficLiveUpdate) {
 	if s.emitTrafficLiveUpdateHook != nil {
 		s.emitTrafficLiveUpdateHook(update)
 	}
+	if update.GRPC != nil && update.GRPC.Terminal {
+		s.publishLiveUnbounded(TrafficLiveUpdateEvent{Update: update})
+		return
+	}
 	s.publishLive(TrafficLiveUpdateEvent{Update: update})
 }
 
@@ -1867,6 +1890,7 @@ func (s *ProxyService) deleteTrafficEntryCaptureLocked(id uint64) {
 	if off != nil {
 		off()
 	}
+	s.grpcCapture.delete(id)
 	if !exist {
 		s.deleteSpilledTrafficEntry(id)
 		return
@@ -2172,6 +2196,9 @@ func isBinaryContentType(ct string) bool {
 	if strings.HasPrefix(ct, "audio/") || strings.HasPrefix(ct, "video/") {
 		return true
 	}
+	if grpcwire.Codec(ct) != "" {
+		return true
+	}
 	// common binary types
 	switch ct {
 	case "application/octet-stream",
@@ -2225,6 +2252,7 @@ func (s *ProxyService) ClearTraffic() error {
 }
 
 func (s *ProxyService) clearTrafficWithBodyCache(cache *bodycache.BodyCache) {
+	s.grpcCapture.reset()
 	s.liveTrafficDetailID.Store(0)
 	s.trafficAttributionMu.Lock()
 	offs := s.deactivateAllTrafficProcessBindings()
@@ -4871,7 +4899,14 @@ func (s *ProxyService) writeHistoryEntry(index *bufio.Writer, data *segmentWrite
 		_, err = index.Write(record)
 		return err
 	}
+	var cut *GRPCSnapshot
+	if IsGRPC(ref.entry) {
+		cut = s.grpcCapture.snapshot(ref.id)
+	}
 	bodyView, bodyViewErr := s.getTrafficBodyViewInner(ref.id)
+	if cut != nil {
+		cut.freeze(ref.entry, &bodyView)
+	}
 	if bodyViewErr != nil {
 		// getTrafficBodyViewInner returns any readable side together with
 		// per-side unavailability, so one corrupt cache file must not discard

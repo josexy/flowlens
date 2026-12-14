@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/josexy/flowlens/internal/pkg/grpcwire"
 	"github.com/josexy/flowlens/internal/pkg/logger"
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	"github.com/josexy/mitmproxy-go/v2"
@@ -63,6 +64,10 @@ func (r rewriteResult) block() http.HeaderBlock {
 }
 func (s *ProxyService) matchBreakpointRequest(req *http.Request) []breakpointservice.Rule {
 	if s.breakpointService == nil || req == nil || req.URL == nil || req.Method == http.MethodConnect || strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
+		return nil
+	}
+	// Never hold a live RPC open waiting to pre-read an unbounded body.
+	if grpcwire.Native(req.Method, req.ProtoMajor, req.Header.Get("Content-Type")) {
 		return nil
 	}
 	return s.breakpointService.Snapshot().Match(req.Method, req.URL.String())

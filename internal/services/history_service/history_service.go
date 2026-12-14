@@ -28,6 +28,7 @@ type HistoryService struct {
 	proxyService   historyProxyService
 
 	storageMu sync.RWMutex
+	grpc      grpcReaders
 	// mu guards histories and indexes.
 	mu sync.RWMutex
 	// histories holds the keys of the saved histories found by storage scans.
@@ -116,6 +117,9 @@ func (s *HistoryService) Shutdown() error {
 		s.importMu.Unlock()
 		s.importWG.Wait()
 		s.maintenanceWG.Wait()
+		s.storageMu.Lock()
+		s.grpc.close("")
+		s.storageMu.Unlock()
 	})
 	return nil
 }
@@ -578,6 +582,7 @@ func (s *HistoryService) DeleteHistory(key string) error {
 	if err != nil {
 		return err
 	}
+	s.grpc.close(key)
 	deletedFiles, deleteErr := deleteHistoryFiles(paths...)
 	if deleteErr != nil {
 		logger.G().Warnf("Delete history completed with errors: key=%s files=%d error=%v", key, deletedFiles, deleteErr)
@@ -675,6 +680,7 @@ func (s *HistoryService) ClearHistories() error {
 			clearErrors = append(clearErrors, fmt.Errorf("clear history %q: %w", key, pathErr))
 			continue
 		}
+		s.grpc.close(key)
 		deleted, deleteErr := deleteHistoryFiles(paths...)
 		deletedFiles += deleted
 		if deleteErr != nil {
