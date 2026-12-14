@@ -444,9 +444,7 @@ func TestQuickSettingSavesKeepFieldsStable(t *testing.T) {
 	}
 }
 
-// wheelOverFilterTabs turns a vertical wheel over the filter type tabs at
-// width and returns how far the Binary tab and the table's first visible row
-// moved.
+// wheelOverFilterTabs tracks the strip and the table across one wheel step.
 func wheelOverFilterTabs(t *testing.T, width int) (tabMoved float32, firstBefore, firstAfter int) {
 	t.Helper()
 	f := newFixtureSized(t, manyEntries(300), width, 800)
@@ -454,30 +452,34 @@ func wheelOverFilterTabs(t *testing.T, width int) (tabMoved float32, firstBefore
 	table.list.ScrollTo(100, s.Start)
 	f.settle()
 	firstBefore, _ = table.list.Visible()
-	before, ok := f.tester.Find("Binary")
-	if !ok {
-		t.Fatal("Binary tab")
+	// Find includes clipped tabs whose centers can land in the search box.
+	// Use the visible bounds of a tab that stays in view across the scroll.
+	tabBounds := func() ui.Rect {
+		t.Helper()
+		tab, ok := f.tester.AccessByRole(ui.RoleTab, locales.FilterSse())
+		if !ok || tab.Offscreen {
+			t.Fatalf("SSE filter tab is not visible at width %d", width)
+		}
+		return tab.Bounds
 	}
-	over, ok := f.tester.Find("JSON")
-	if !ok {
-		t.Fatal("JSON tab")
-	}
-	f.tester.Wheel(ui.Point{X: over.X + over.W/2, Y: over.Y + over.H/2}, 0, 120, false, 0)
+	before := tabBounds()
+	f.tester.Wheel(before.Center(), 0, 120, false, 0)
 	f.settle()
 	f.tester.Advance(time.Second)
 	f.settle()
 	firstAfter, _ = table.list.Visible()
-	after, _ := f.tester.Find("Binary")
-	return before.X - after.X, firstBefore, firstAfter
+	return before.X - tabBounds().X, firstBefore, firstAfter
 }
 
 func TestWheelScrollsOverflowingFilterTabs(t *testing.T) {
-	moved, before, after := wheelOverFilterTabs(t, 900)
-	if moved != 120 {
-		t.Fatalf("the tabs moved %v, want 120", moved)
-	}
-	if before != after {
-		t.Fatalf("the table scrolled from row %d to %d", before, after)
+	for _, width := range []int{800, 900} {
+		moved, before, after := wheelOverFilterTabs(t, width)
+		if moved != 120 {
+			t.Fatalf("width %d: the tabs moved %v, want 120", width, moved)
+		}
+		if before != after {
+			t.Fatalf("width %d: the table scrolled from row %d to %d", width, before, after)
+		}
 	}
 }
 
