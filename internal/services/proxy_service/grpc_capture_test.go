@@ -312,7 +312,7 @@ func TestGRPCJournalFailedAndPendingWrites(t *testing.T) {
 	c := &grpcTrack{journal: j}
 	c.info.Framed[0] = true
 	c.observe(grpcwire.Request, 0, raw)
-	<-c.pages[0][0].done
+	<-c.last[0].done
 	if !c.snapshot().Degraded {
 		t.Fatal("unavailable journal")
 	}

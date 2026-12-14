@@ -207,10 +207,10 @@ func (p *Panel) dropHiddenContent(entry *logic.TrafficEntry, ready bool) {
 	if tcp || p.responseTab != tabResponseRaw || !hasRawResponse(entry) {
 		p.responseRaw.set("")
 	}
-	if (tcp || !ready || p.requestTab != tabRequestBody) && p.requestBody.shown {
+	if (tcp || !ready || p.requestTab != tabRequestBody || p.showingRPC(entry, 0)) && p.requestBody.shown {
 		p.requestBody.Reset()
 	}
-	if (tcp || !ready || p.responseTab != tabResponseBody) && p.responseBody.shown {
+	if (tcp || !ready || p.responseTab != tabResponseBody || p.showingRPC(entry, 1)) && p.responseBody.shown {
 		p.responseBody.Reset()
 	}
 	if tcp || p.responseTab != tabWebSocket {

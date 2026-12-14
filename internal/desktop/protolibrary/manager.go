@@ -49,6 +49,7 @@ type page struct {
 	kind    string
 	set     protoservice.Set
 	preview *protoservice.Preview
+	changes []string
 	entries []entry
 	binding int
 }
@@ -236,7 +237,7 @@ func (m *Manager) preview(set protoservice.Set, raw []byte) {
 		return m.Library.Preview(ctx, set, raw)
 	}, func(p *protoservice.Preview, err error) {
 		if m.done(err) {
-			m.show(&page{kind: "preview", set: p.Proposed(), preview: p})
+			m.show(&page{kind: "preview", set: p.Proposed(), changes: p.Changes(), preview: p})
 		}
 	})
 }

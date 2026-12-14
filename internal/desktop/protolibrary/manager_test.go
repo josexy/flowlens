@@ -358,6 +358,21 @@ func TestRenderLibraryRowActions(t *testing.T) {
 		}
 		settle()
 	}
+	expiring := protoservice.NewSet("Expired", protoservice.Source{ReflectionEndpoint: "https://expired.test"})
+	if !m.PreviewReflection(expiring, schema.Data) {
+		t.Fatal("cannot preview")
+	}
+	settle()
+	tt.Advance(16 * time.Minute)
+	if p := m.page.Peek(); p == nil || p.preview != nil || len(p.set.Summary.Methods) == 0 {
+		t.Fatal("expired preview must retain only its displayed summary")
+	}
+	click(locales.GrpcCommit())
+	if m.problem.Peek() == "" || len(m.Sets()) != 0 {
+		t.Fatal("expired preview was accepted")
+	}
+	m.show(nil)
+	settle()
 	for _, name := range []string{"Production", "Stage A", "Stage B", "Stage C", "Stage D", "Stage E", "Stage F"} {
 		endpoint := fmt.Sprintf("https://api%d.example.test", len(m.Sets()))
 		draft := protoservice.NewSet(name, protoservice.Source{ReflectionEndpoint: endpoint})

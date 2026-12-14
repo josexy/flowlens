@@ -119,10 +119,13 @@ HBIN stores the captured bodies, including five-byte frame prefixes and per-mess
 
 | Stage | Behavior |
 | --- | --- |
-| Live capture | Each direction keeps one partial page. The session journal queues up to 4 MiB of completed pages, each with 256 offsets, lengths, compression flags, a direction, and a checksum. A window reads at most two pages. Spilling preserves the live match and page locations. A failed index can be rebuilt from captured bytes. |
+| Live capture | Each direction keeps one partial page and the completion signal for its latest write. A single worker drains up to 4 MiB of queued pages in order. Each direction's file contains contiguous pages of 256 offsets, lengths, compression flags, a direction, and a checksum. A window reads at most two pages. A failed index can be rebuilt from captured bytes. |
+| Spill and deletion | Spilling preserves the live match and full pages. The session journal stores metadata and partial pages together. Deletion removes the call's full pages and retires its record before the space can be reused. Removing the last call closes the journal. Clearing a capture detaches the old index from streams that continue forwarding. |
 | Save | Snapshot both byte counts under the call lock, then limit each reader to its captured prefix. Partial frames remain in the body. Later appends mark the next save dirty. |
-| Reopen | `InspectGRPC` scans only the selected call with bounded buffers and cancellation. It rebuilds temporary pages and uses the current Proto Library. Closing the reader releases its pages and decoder. |
+| Reopen | `InspectGRPC` scans only the selected call with bounded buffers and cancellation. It rebuilds temporary pages and uses the current Proto Library. Closing the reader releases its pages and decoder. When both gRPC panes are hidden, a completed inline document can survive without the reader. Opening message details or exporting the frame reopens the source as needed. |
 | Preview and export | A late seek may decode preceding zstd data. Forward reads reuse the decoder. The shared frame cache holds at most 512 frames and 32 MiB. Preview limits each payload to 16 MiB both before and after gzip decompression. Frame export streams the original bytes. |
+
+The gRPC client keeps a separate conversation log outside HBIN. The client encodes submitted messages before queuing them and stores validated, decompressed reply bytes. On completion, error or cancellation it closes the connection, drains the index writer, closes writable files and drops unsent input. The open tab retains the original definition, metadata, status and logged messages. Reads reopen spooled files on demand. Repeating a call or closing its tab invalidates the old result immediately and schedules file removal. Shutdown waits for pending removals.
 
 ## Recording Admission
 
@@ -138,7 +141,7 @@ HBIN stores the captured bodies, including five-byte frame prefixes and per-mess
 
 The live table shows up to 5,000 entries. The proxy also keeps older entries while an HTTP exchange, body producer, WebSocket connection, or process lookup is active. If forwarding fails before reading an upload, the interceptor closes the body so its decoder can exit and the entry can settle.
 
-Decoded HTTP bodies move to the session cache above the configured threshold (10 KiB by default). If the cache is unavailable or a write fails, capture falls back to memory.
+Decoded HTTP bodies move to the session cache above the configured threshold (10 KiB by default). After a write failure, the written prefix stays on disk. Capture buffers the unwritten tail and retries after another MiB arrives. Readers see the prefix and tail in order. If storage remains unavailable, the tail can grow for the lifetime of the stream.
 
 ### Spilling Settled Entries
 

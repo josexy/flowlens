@@ -41,6 +41,7 @@ func (g *GRPCSnapshot) Close() {
 	if p.release != nil {
 		p.release()
 	}
+	p.side, p.release = nil, nil
 }
 
 func (g *GRPCSnapshot) check(ctx context.Context) error {

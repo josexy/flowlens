@@ -1717,30 +1717,40 @@ func removeStaleBodyCacheSessions() {
 		logger.G().Warnf("body cache: get storage dir for stale session cleanup: %v", err)
 		return
 	}
-	removeStaleSessions(filepath.Join(baseDir, "cache"))
-	removeStaleSessions(filepath.Join(baseDir, "grpc-client-cache"))
+	if err := removeStaleSessions(filepath.Join(baseDir, "cache"), nil); err != nil {
+		logger.G().Warnf("body cache: remove stale sessions: %v", err)
+	}
+	if err := clearUnusedGRPCCaches(baseDir); err != nil {
+		logger.G().Warnf("clean up stale gRPC cache: %v", err)
+	}
 }
 
-func removeStaleSessions(cacheRoot string) {
+func removeStaleSessions(cacheRoot string, inUse func(string) bool) error {
 	info, err := os.Lstat(cacheRoot)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return
+		return err
 	}
 	entries, err := os.ReadDir(cacheRoot)
 	if err != nil {
-		if !os.IsNotExist(err) {
-			logger.G().Warnf("body cache: read %s for stale session cleanup: %v", cacheRoot, err)
-		}
-		return
+		return err
 	}
+	var errs []error
 	for _, entry := range entries {
 		if !entry.IsDir() || !isBodyCacheSessionName(entry.Name()) {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(cacheRoot, entry.Name())); err != nil {
-			logger.G().Warnf("body cache: remove stale session %s: %v", entry.Name(), err)
+		path := filepath.Join(cacheRoot, entry.Name())
+		if inUse != nil && inUse(path) {
+			continue
+		}
+		if err := os.RemoveAll(path); err != nil {
+			errs = append(errs, err)
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // isBodyCacheSessionName reports whether name has the canonical UUID form
@@ -4976,6 +4986,7 @@ func (s *ProxyService) GetLocalDataSize() (LocalDataSize, error) {
 		return result, err
 	}
 	result.CacheBytes = fs.DirSize(filepath.Join(baseDir, "cache"))
+	result.CacheBytes += fs.DirSize(filepath.Join(baseDir, grpcClientCache)) + fs.DirSize(filepath.Join(baseDir, grpcReaderCache))
 	s.requestDraftCacheOpsMu.RLock()
 	if requestDraftCacheDir, requestErr := getRequestDraftCacheStoragePath(); requestErr == nil {
 		result.CacheBytes += fs.DirSize(requestDraftCacheDir)
@@ -5156,6 +5167,9 @@ func (s *ProxyService) clearStoredCaptureDataLocked(includeHistory, preserveCurr
 	s.emitTrafficResetLocked()
 	s.captureLifecycleMu.Unlock()
 
+	if err := clearUnusedGRPCCaches(baseDir); err != nil {
+		clearErrors = append(clearErrors, err)
+	}
 	if err := s.resetProcessIconStore(baseDir); err != nil {
 		clearErrors = append(clearErrors, fmt.Errorf("reset process icon store: %w", err))
 	}

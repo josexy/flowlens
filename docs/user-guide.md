@@ -261,7 +261,7 @@ You can edit the draft while a call runs. Changes to the endpoint, definition, m
 
 Check the final status even if replies arrived. When a call or message fails, **Error** opens with details you can copy. The response pane hides empty tabs and keeps any replies, **Initial metadata**, and **Trailing metadata** already received. If a stream rejects an input and stays open, correct the message and send it again.
 
-Starting another call keeps your draft and resets both lists. On a repeat unary call the previous result may remain visible briefly with its actions disabled.
+Switching tabs leaves a running call connected. Closing its tab cancels the call. After completion or cancellation, keep the tab open to review the messages and metadata. Starting another call keeps your draft and resets both lists. On a repeat unary call the previous result may remain visible briefly with its actions disabled.
 
 Click the radar icon (**Discover services**) next to the Proto Library to discover services using the current draft. Click the stop icon that replaces it (**Cancel discovery**) to stop discovery without interrupting the call. Editing the draft or leaving the tab also stops discovery.
 
@@ -445,6 +445,7 @@ FlowLens stores all data in the operating system's user configuration directory:
 - `flowlens.db`: Settings, rewrite and breakpoint rules, API Collection drafts, Proto Library definitions and bindings, and the plugin registry.
 - History file pairs (`.hidx` index and `.hbin` data) and `api_collections/files`: Saved histories and managed request-body files.
 - `grpc-client-cache/` holds temporary gRPC client message pages and payloads that exceed the in-memory threshold.
+- `grpc-reader-cache/` holds temporary message indexes for history and rebuilt capture views.
 - `logs/` and `cache/` (including `cache/process-icons`): Application logs, session body caches, and process icons.
 
 On Unix-like systems, FlowLens creates directories with mode `0700` and database, history, log, and body-cache files with mode `0600`. Windows relies on the user's configuration directory permissions.
@@ -453,6 +454,7 @@ On Unix-like systems, FlowLens creates directories with mode `0700` and database
 
 - Capture session body caches are deleted automatically once no longer needed: after **Save and Restart** or **Discard and Restart**, after the final shutdown save succeeds, and on the next launch if a previous exit was unclean or the final save failed. Saved histories and cached process icons remain intact.
 - **Storage cleanup** (**Settings > Storage**) removes either caches only, or caches together with the current capture and readable saved histories. Cache-only cleanup archives a non-empty current capture to history first. History files in unsupported/unknown formats are preserved, and cleanup never deletes `flowlens.db`, API Collections, preferences, certificates, or logs.
+- Storage usage includes gRPC results and temporary indexes. Cleanup removes abandoned files and keeps results in open gRPC tabs, so the cache size can remain above zero. You can still read messages and metadata after a call ends or is canceled. Invoking again or closing the tab releases that result.
 - Open windows update immediately: the history list refreshes, a removed open history returns to live capture, Request Editor tabs drop references to deleted draft-cache files but keep the rest of each draft, and process icons reload. If cleanup partly fails, the error appears after the successful parts are applied.
 
 ### Check FlowLens Memory Use

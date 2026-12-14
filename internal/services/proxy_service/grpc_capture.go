@@ -129,7 +129,7 @@ type grpcTrack struct {
 	info    GRPCInfo
 	parsers [2]grpcwire.Parser
 	journal *grpcJournal
-	pages   [2][]*grpcPage
+	last    [2]*grpcPage
 	tail    [2][]grpcwire.Frame
 	failed  atomic.Bool
 	retired bool
@@ -157,10 +157,20 @@ func (c *grpcTrack) observe(side grpcwire.Direction, offset int64, data []byte) 
 		}
 		c.tail[side] = append(c.tail[side], f)
 		if len(c.tail[side]) == grpcPageRows {
+			if c.journal == nil {
+				c.failed.Store(true)
+				return
+			}
 			page := &grpcPage{done: make(chan struct{})}
-			raw := encodePage(c.tail[side], c.info.Count[side]-grpcPageRows)
-			if c.journal.enqueue(pageWrite{target: page, data: raw, failed: &c.failed}) {
-				c.pages[side] = append(c.pages[side], page)
+			if prev := c.last[side]; prev != nil {
+				page.file = prev.file
+			} else {
+				page.file = c.journal.next.Add(1)
+			}
+			first := c.info.Count[side] - grpcPageRows
+			raw := encodePage(c.tail[side], first)
+			if c.journal.enqueue(pageWrite{target: page, side: side, offset: int64(first/grpcPageRows) * grpcPageSize, data: raw, failed: &c.failed}) {
+				c.last[side] = page
 			} else {
 				c.failed.Store(true)
 			}
@@ -176,33 +186,39 @@ func (c *grpcTrack) snapshot() *GRPCSnapshot {
 	info := c.info
 	info.Degraded = c.failed.Load() || c.retired
 	// Published pages are immutable. Only the two unfinished pages need copies.
-	pages, j := c.pages, c.journal
+	last, j := c.last, c.journal
 	tail := [2][]grpcwire.Frame{slices.Clone(c.tail[0]), slices.Clone(c.tail[1])}
 	return &GRPCSnapshot{GRPCInfo: info, readPage: func(ctx context.Context, d grpcwire.Direction, n uint64, buf []byte) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if n < uint64(len(pages[d])) {
-			return pages[d][n].read(ctx, j, buf)
+		if n < info.Count[d]/grpcPageRows {
+			return last[d].read(ctx, j, n, buf)
 		}
 		copy(buf, encodePage(tail[d], n*grpcPageRows))
 		return nil
 	}}
 }
 
-func (c *grpcTrack) retire() {
+// detach drops references held by the forwarding callbacks. Whole-session
+// resets remove the directory once, without waiting on every individual page.
+func (c *grpcTrack) detach() (*grpcJournal, [2]*grpcPage) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	j, last := c.journal, c.last
 	c.retired = true
-	pages := c.pages
-	c.pages = [2][]*grpcPage{}
+	c.journal = nil
+	c.last = [2]*grpcPage{}
 	c.tail = [2][]grpcwire.Frame{}
-	c.mu.Unlock()
-	for _, side := range pages {
-		for _, p := range side {
+	return j, last
+}
+
+func (c *grpcTrack) retire() {
+	j, last := c.detach()
+	for _, p := range last {
+		if p != nil {
 			<-p.done
-			if p.err == nil {
-				c.journal.erase(p.offset, grpcPageSize)
-			}
+			j.removePages(p.file)
 		}
 	}
 }
@@ -217,15 +233,22 @@ type grpcCapture struct {
 
 func (g *grpcCapture) reset() {
 	g.mu.Lock()
-	j := g.journal
+	j, calls := g.journal, g.calls
 	g.journal = nil
 	g.calls = nil
 	g.sealed = nil
 	g.pendingRemoval = slices.DeleteFunc(g.pendingRemoval, func(path string) bool {
-		err := os.Remove(path)
+		err := os.RemoveAll(path)
 		return err == nil || os.IsNotExist(err)
 	})
 	g.mu.Unlock()
+	for _, c := range calls {
+		c.detach()
+	}
+	g.removeJournal(j)
+}
+
+func (g *grpcCapture) removeJournal(j *grpcJournal) {
 	if path := j.close(); path != "" {
 		g.mu.Lock()
 		g.pendingRemoval = append(g.pendingRemoval, path)
@@ -240,7 +263,18 @@ func (g *grpcCapture) delete(id uint64) {
 	ref, sealed := g.sealed[id]
 	delete(g.sealed, id)
 	j := g.journal
+	empty := len(g.calls) == 0 && len(g.sealed) == 0
+	if empty {
+		g.journal = nil
+	}
 	g.mu.Unlock()
+	if empty {
+		if call != nil {
+			call.detach()
+		}
+		g.removeJournal(j)
+		return
+	}
 	if call != nil {
 		call.retire()
 	}

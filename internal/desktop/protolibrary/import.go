@@ -83,6 +83,11 @@ func (m *Manager) sources(t nui.Theme, p *page) {
 }
 
 func (m *Manager) confirm(t nui.Theme, p *page) {
+	// Keep the review visible when the proposal expires, but release its
+	// descriptor bytes. Commit already reports ErrConflict for a nil preview.
+	if p.preview != nil {
+		ui.OnCleanup(ui.Current().After(p.preview.Remaining(), func() { p.preview = nil }))
+	}
 	sm := p.set.Summary
 	line(func() {
 		ui.Text(func() string {
@@ -93,10 +98,11 @@ func (m *Manager) confirm(t nui.Theme, p *page) {
 			label = locales.GrpcReplaceDefinition
 		}
 		m.saveButton(t, label, func() {
-			m.run(func(ctx context.Context) (protoservice.Set, error) { return m.Library.Commit(ctx, p.preview) })
+			preview := p.preview
+			m.run(func(ctx context.Context) (protoservice.Set, error) { return m.Library.Commit(ctx, preview) })
 		})
 	})
-	if changes := p.preview.Changes(); len(changes) > 0 {
+	if changes := p.changes; len(changes) > 0 {
 		ui.Text(locales.GrpcDiff).Style(s.FontWeight(600))
 		textList(t, changes)
 	}

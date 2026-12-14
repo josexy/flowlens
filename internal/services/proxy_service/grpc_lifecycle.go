@@ -52,5 +52,8 @@ func (g *grpcOperations) shutdown() {
 	g.mu.Unlock()
 	for c := range calls {
 		c.Close()
+		if c.log != nil {
+			c.log.close()
+		}
 	}
 }

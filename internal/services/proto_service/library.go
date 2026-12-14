@@ -212,12 +212,13 @@ type Preview struct {
 	owner    *Service
 	expires  time.Time
 	proposed Set
-	schema   *protoschema.Schema
+	data     []byte // compressed commit payload, without the linked descriptor graph
 	changes  []string
 }
 
-func (p *Preview) Proposed() Set     { return p.proposed.Clone() }
-func (p *Preview) Changes() []string { return slices.Clone(p.changes) }
+func (p *Preview) Proposed() Set            { return p.proposed.Clone() }
+func (p *Preview) Changes() []string        { return slices.Clone(p.changes) }
+func (p *Preview) Remaining() time.Duration { return max(0, time.Until(p.expires)) }
 
 func (s *Service) Preview(ctx context.Context, draft Set, reflected []byte) (*Preview, error) {
 	set := draft.Clone()
@@ -275,7 +276,14 @@ func (s *Service) Preview(ctx context.Context, draft Set, reflected []byte) (*Pr
 			changes = append(changes, "! "+binding.Endpoint+" "+binding.Scope)
 		}
 	}
-	return &Preview{owner: s, expires: time.Now().Add(15 * time.Minute), proposed: set, schema: schema, changes: changes}, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	data, err := encode(schema)
+	if err != nil {
+		return nil, err
+	}
+	return &Preview{owner: s, expires: time.Now().Add(15 * time.Minute), proposed: set, data: data, changes: changes}, ctx.Err()
 }
 
 func normalize(set *Set) error {
@@ -302,7 +310,7 @@ func (s *Service) Commit(ctx context.Context, p *Preview) (Set, error) {
 	if p == nil || p.owner != s || time.Now().After(p.expires) {
 		return Set{}, ErrConflict
 	}
-	return s.save(ctx, p.proposed, p.schema, false)
+	return s.save(ctx, p.proposed, p.data, false)
 }
 
 // Update changes labels, matching options or bindings without reading sources.

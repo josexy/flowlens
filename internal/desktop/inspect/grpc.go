@@ -207,6 +207,7 @@ type Conversation struct {
 	id               uint64
 	off              func()
 	disposed         bool
+	suspended        bool
 	again            bool
 	pending, release context.CancelFunc
 	snapshot         *ui.Signal[*proxyservice.GRPCSnapshot]
@@ -244,6 +245,7 @@ func NewConversation(deps Dependencies, src GRPCSource, positions *GRPCPositions
 }
 
 func (c *Conversation) listen() {
+	c.suspended = false
 	if c.src.Subscribe == nil || c.off != nil {
 		return
 	}
@@ -254,9 +256,10 @@ func (c *Conversation) listen() {
 	}
 }
 
-// Keep the selected call's last complete preview, but stop following live
-// progress while no gRPC body is visible. The pane scopes cancel their jobs.
+// Keep the document, selection and row metadata. No reader or frame cache
+// is needed to redisplay a decoded document.
 func (c *Conversation) suspend() {
+	c.suspended = true
 	if c.off != nil {
 		c.off()
 		c.off = nil
@@ -267,6 +270,33 @@ func (c *Conversation) suspend() {
 		c.pending()
 		c.pending = nil
 	}
+	if c.release != nil && (c.disposed || !c.saving.Peek() && !c.opened.Peek()) {
+		c.release()
+		c.release = nil
+	}
+}
+
+// A restored inline preview can be used immediately, before a live refresh.
+// Reopen its bytes only for an explicit action or a changed definition.
+func runRPCRead[T any](c *Conversation, key string, work func(context.Context, *proxyservice.GRPCSnapshot) (T, error), done func(T, error)) {
+	snap, load, reopen := c.snapshot.Peek(), c.src.Load, c.release == nil
+	runtime.Run(c.deps.Runtime.Jobs, key, func(ctx context.Context) (T, error) {
+		if !reopen {
+			return work(ctx, snap)
+		}
+		fresh, err := load(ctx)
+		if fresh != nil {
+			defer fresh.Close()
+		}
+		if err != nil || fresh == nil {
+			var zero T
+			if err == nil {
+				err = context.Canceled
+			}
+			return zero, err
+		}
+		return work(ctx, fresh)
+	}, done)
 }
 
 // Count reports only complete messages in this direction.
@@ -288,9 +318,6 @@ func (c *Conversation) Close() {
 	c.previews = [2]*rpcPreview{}
 	c.suspend()
 	c.deps.Runtime.Jobs.CancelPrefix(c.job())
-	if c.release != nil {
-		c.release()
-	}
 }
 
 func (c *rpcList) atEnd(g *proxyservice.GRPCSnapshot) bool {
@@ -317,7 +344,7 @@ func (c *Conversation) busy() bool {
 }
 
 func (c *Conversation) Refresh() {
-	if c.disposed {
+	if c.disposed || c.suspended {
 		return
 	}
 	if c.busy() {
@@ -352,6 +379,8 @@ func (c *Conversation) Refresh() {
 		previous := c.snapshot.Peek()
 		if c.release != nil {
 			c.release()
+		} else {
+			previous = nil
 		}
 		c.release = cancel
 		if previous == nil {
@@ -369,7 +398,10 @@ func (c *Conversation) Refresh() {
 }
 
 func (c *Conversation) resume() {
-	if c.again {
+	if c.suspended {
+		// An explicit export may have kept the reader alive while hidden.
+		c.suspend()
+	} else if c.again {
 		c.Refresh()
 	}
 }

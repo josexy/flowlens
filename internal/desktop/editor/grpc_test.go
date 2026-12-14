@@ -64,7 +64,7 @@ func newGRPCFixture(t *testing.T) (*fixture, protoschema.Ref) {
 }
 
 func grpcReplyServer(t *testing.T) *httptest.Server {
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return grpcTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/Talk") || strings.HasSuffix(r.URL.Path, "/Wait") {
 			<-r.Context().Done()
 			return
@@ -85,7 +85,11 @@ func grpcReplyServer(t *testing.T) *httptest.Server {
 			return
 		}
 		w.Header().Set("grpc-status", "0")
-	}))
+	})
+}
+
+func grpcTestServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	server := httptest.NewUnstartedServer(handler)
 	server.Config.Protocols = new(http.Protocols)
 	server.Config.Protocols.SetUnencryptedHTTP2(true)
 	server.Start()
@@ -540,8 +544,14 @@ func TestRenderGRPCStreamDirections(t *testing.T) {
 	ws.Activate(key)
 	f.settle()
 	checkSelected()
+	selectMessage("#2", locales.GrpcAccepted())
+	selectMessage("#1", locales.GrpcReceived())
+	previous := g.Call
 	ws.InvokeGRPC(key)
 	f.waitFor("restart", func() bool { return g.State.CanSend() })
+	if _, err := previous.Snapshot(t.Context()); err == nil {
+		t.Fatal("restarting retained the previous result")
+	}
 	f.settle()
 	if g.InputPane != "input" || f.tester.HasText(locales.GrpcSent()+" (2)") || !f.tester.HasText(locales.GrpcReplies()+" (0)") {
 		t.Fatal("previous messages survived a new invocation", f.tester.Texts())
@@ -859,7 +869,11 @@ func TestRenderGRPCErrorAfterReply(t *testing.T) {
 
 func TestGRPCSlowUnaryCancel(t *testing.T) {
 	f, ref := newGRPCFixture(t)
-	server := grpcReplyServer(t)
+	received := make(chan string, 1)
+	server := grpcTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		received <- r.Header.Get("x-tag")
+		<-r.Context().Done()
+	})
 	ws := f.data.Workspace
 	defer ws.Cleanup()
 	draft := proxyservice.NewGRPCDraft()
@@ -887,13 +901,24 @@ func TestGRPCSlowUnaryCancel(t *testing.T) {
 	f.click(locales.WorkspaceHttpRequestSkipVerifyTls())
 	f.click(locales.WorkspaceHttpRequestEnableMitmProxy())
 	if g.Metadata[0].Value != "after" || !g.Draft.SkipVerifyTLS || g.Draft.ProxyMode != proxyservice.SendRequestProxyModeMITM ||
-		g.Current.Metadata[0].Value != "before" || g.Current.SkipVerifyTLS || g.Current.ProxyMode != draft.ProxyMode || f.dispatch.Invoke(shortcuts.RequestEditorSend) {
+		len(g.Current.Metadata) != 0 || g.Current.JSON != "" || f.dispatch.Invoke(shortcuts.RequestEditorSend) {
 		t.Fatal("edits were blocked or affected the pending invocation", g.Snapshot(), g.Current)
+	}
+	select {
+	case value := <-received:
+		if value != "before" {
+			t.Fatal("draft edits affected the active call's metadata", value)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("server never received the original invocation")
 	}
 	f.click(locales.CommonCancel())
 	f.waitFor("cancel unary", func() bool { return g.State.Terminal })
 	if g.State.Code.Value != 1 || !f.tester.HasExactText(locales.GrpcInvoke()) || !g.Draft.SkipVerifyTLS || g.Metadata[0].Value != "after" {
 		t.Fatal("cancellation did not restore Invoke", g.State, f.tester.Texts())
+	}
+	if g.Current.JSON != "" || len(g.Current.Metadata) != 0 || g.Current.Method != draft.Method {
+		t.Fatal("terminal state must keep its method without the submitted draft")
 	}
 	badge := f.checkGRPCStatus(g.State.Code.Label())
 	f.tester.MoveTo(badge.Center())
@@ -935,8 +960,8 @@ func TestRenderGRPCEditDuringStream(t *testing.T) {
 	f.tester.Type(`{"name":"still here"}`)
 	f.tester.Key(ui.Cmd, ui.KeyEnter)
 	f.waitFor("stream input", func() bool { return g.State.CanSend() && g.State.Sequence == 1 })
-	if g.Call != call || g.Current.Method != draft.Method || g.Current.Endpoint != draft.Endpoint || g.Current.JSON != draft.JSON {
-		t.Fatal("sending retargeted the stream", g.Current)
+	if g.Call != call || g.Current.Method != draft.Method || g.Current.Endpoint != draft.Endpoint || g.Current.JSON != "" {
+		t.Fatal("sending retargeted the stream or retained its initial draft", g.Current)
 	}
 	f.tester.SetLocale("zh-Hans")
 	f.settle()
@@ -1048,12 +1073,18 @@ func TestGRPCTabsAndShutdown(t *testing.T) {
 	}
 	ws.Activate(a)
 	f.settle()
+	f.waitFor("connected stream", func() bool { return left.State().CanSend() })
+	ws.SendGRPC(a, false)
+	f.waitFor("message sent", func() bool { return left.State().Sequence == 1 })
 	ws.CloseTab(a)
 	f.settle()
 	select {
 	case <-left.Done():
 	case <-time.After(2 * time.Second):
 		t.Fatal("tab close left a stream open")
+	}
+	if _, err := left.Snapshot(t.Context()); err == nil {
+		t.Fatal("closed tab retained its result")
 	}
 	if right.State().Terminal {
 		t.Fatal("other tab canceled")

@@ -755,6 +755,37 @@ func TestGRPCPreviewSurvivesDetailTabs(t *testing.T) {
 	}
 }
 
+func TestGRPCRowSwitchDropsHiddenHex(t *testing.T) {
+	f := rpcFixture(t, "zh-Hans", false, 1200)
+	selectRPC(t, f, 2)
+	f.data.request = nil
+	f.data.body = grpcTestBody()
+	f.data.body.RequestBody = strings.Repeat("x", 1<<20)
+	f.data.publish()
+	f.click(locales.DetailHex())
+	// The other side continues demanding both HTTP bodies during handoff.
+	var right ui.Rect
+	for _, node := range f.tester.AccessAll() {
+		if node.Role == ui.RoleTab && node.Name == locales.DetailRaw() {
+			right = node.Bounds
+		}
+	}
+	f.tester.ClickAt(right.Center())
+	f.settle()
+	if f.panel.responseTab != tabResponseRaw || !viewerHoldsPayload(f.panel.requestBody) {
+		t.Fatal("expected Hex and Raw")
+	}
+	next := rpcEntry(t, f, 3)
+	beginRetainedSwitch(f, next)
+	f.data.pending, f.data.entry, f.data.body = nil, next, grpcTestBody()
+	f.data.publish()
+	f.settle()
+	f.settle()
+	if f.panel.entryID != next.ID || f.panel.rpcTab[0].Peek() != rpcMessages || viewerHoldsPayload(f.panel.requestBody) {
+		t.Fatal("new gRPC preview retained the previous row's HTTP viewer")
+	}
+}
+
 func TestGRPCPreviewSurvivesHex(t *testing.T) {
 	f := rpcFixture(t, "zh-Hans", false, 1100)
 	selectRPC(t, f, 2)
@@ -789,8 +820,20 @@ func TestGRPCPreviewSurvivesHex(t *testing.T) {
 		switchNext(locales.DetailHex())
 		f.settle()
 	}
-	if c.lists != [2]*rpcList{} || c.busy() {
-		t.Fatal("Hex kept a hidden cursor or job")
+	if c.lists != [2]*rpcList{} || c.busy() || c.release != nil {
+		t.Fatal("Hex kept a hidden cursor, job or reader")
+	}
+	// Closing the reader runs off the UI thread. Check the actual snapshot,
+	// including its frame cache, before reusing the document.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, err := snapshot.ReadFrame(t.Context(), views[0].row.Frame); err != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("hidden preview still had a readable snapshot")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	f.lacks(locales.GrpcCopyJSON())
 	for side, previous := range views {
@@ -803,6 +846,15 @@ func TestGRPCPreviewSurvivesHex(t *testing.T) {
 		}
 		f.settle()
 	}
+	// The document was restored without a reader. Details should reopen the
+	// original frame even after both panes have been hidden.
+	c.lists[0].open(views[0].row)
+	f.settle()
+	if d := c.detail.Peek(); d == nil || d.problem != "" || d.raw != f.data.body.RequestBody {
+		t.Fatal("restored preview lost access to the original frame", d)
+	}
+	f.tester.Key(0, ui.KeyEscape)
+	f.settle()
 	selectRPC(t, f, 3)
 	if !c.disposed || c.previews != [2]*rpcPreview{} || f.panel.rpc.Peek().lists[0].preview.Peek() == views[0] {
 		t.Fatal("a different call reused an old document")

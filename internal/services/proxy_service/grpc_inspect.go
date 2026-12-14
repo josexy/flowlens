@@ -23,7 +23,11 @@ func (g *GRPCSnapshot) rebuild(ctx context.Context) error {
 	g.Degraded = false
 	g.Count = [2]uint64{}
 	g.Pending = [2]grpcwire.Pending{}
-	j := newGRPCJournal(os.TempDir())
+	baseDir, err := fs.GetBaseStorageDir()
+	if err != nil {
+		return err
+	}
+	j := newGRPCJournal(filepath.Join(baseDir, grpcReaderCache))
 	release := g.source.release
 	g.source.release = func() {
 		j.close()
@@ -72,7 +76,7 @@ func (g *GRPCSnapshot) rebuild(ctx context.Context) error {
 			copy(b, last[d])
 			return nil
 		}
-		return j.readAt(b, base[d]+int64(page)*grpcPageSize)
+		return j.readAt(b, base[d]+int64(page)*grpcPageSize, nil)
 	}
 	return nil
 }
@@ -119,7 +123,7 @@ func (s *ProxyService) InspectGRPC(ctx context.Context, id, generation uint64) (
 			}
 			mu.RLock()
 			// Append-only memory retains the immutable prefix even after a spill.
-			if *body != nil && (*body).memory != nil {
+			if *body != nil && (*body).memory != nil && !(*body).diskPrefix {
 				data := (*body).memory.Bytes()
 				mu.RUnlock()
 				if from > uint64(len(data)) {

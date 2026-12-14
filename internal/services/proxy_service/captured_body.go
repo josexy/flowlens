@@ -3,7 +3,6 @@ package proxyservice
 import (
 	"bytes"
 	"io"
-	"os"
 	"unicode/utf8"
 
 	bodycache "github.com/josexy/flowlens/internal/pkg/body_cache"
@@ -19,8 +18,8 @@ import (
 //  4. release the memory buffer and stream later chunks directly to disk;
 //  5. Close commits the tmp cache file so readers can open it.
 //
-// If cache is unavailable or a disk write fails, capturedBody falls back to
-// memory so callers can still view/replay as much body data as possible.
+// On a disk error, keep the written prefix on disk and only buffer the
+// unwritten tail. Retry spooling as data arrives without dropping bytes.
 //
 // Once closed, the bytes of the memory buffer never change: Write returns
 // early, Abort only drops the reference, and nothing outside this file reaches
@@ -38,12 +37,13 @@ type capturedBody struct {
 	memory *bytes.Buffer
 	// writer is non-nil after the body crosses the threshold and subsequent
 	// chunks are being streamed directly to body cache.
-	writer        *bodycache.BodyCacheWriter
-	cacheDisabled bool
-	closed        bool
-	utf8Valid     bool
-	utf8Pending   [utf8.UTFMax]byte
-	utf8PendingN  int
+	writer       *bodycache.BodyCacheWriter
+	diskPrefix   bool
+	retryAt      int
+	closed       bool
+	utf8Valid    bool
+	utf8Pending  [utf8.UTFMax]byte
+	utf8PendingN int
 }
 
 func newCapturedBody(flowID uint64, kind string, threshold int64, cache *bodycache.BodyCache) *capturedBody {
@@ -71,79 +71,59 @@ func (b *capturedBody) Write(p []byte) {
 	}
 	b.observeUTF8(p)
 
-	// Spool mode: the body already crossed the threshold, so do not grow the
-	// in-memory buffer. Only the unexpected write-failure path falls back.
-	if b.writer != nil {
-		if n, err := b.writer.Write(p); err != nil {
-			logger.G().Warnf("[%d] body cache stream write failed: %v", b.flowID, err)
-			b.fallbackToMemory(p[n:])
+	if b.memory != nil {
+		size := b.memory.Len() + len(p)
+		if b.cache == nil || b.threshold <= 0 || b.retryAt == 0 && int64(size) <= b.threshold || size < b.retryAt {
+			b.memory.Write(p)
+			return
 		}
+		if b.writer == nil {
+			writer, err := b.cache.Writer(b.flowID, b.kind)
+			if err != nil {
+				logger.G().Warnf("[%d] body cache stream open failed: %v", b.flowID, err)
+				b.memory.Write(p)
+				b.deferRetry()
+				return
+			}
+			b.writer, b.diskPrefix = writer, true
+		}
+		if !b.flushTail() {
+			b.memory.Write(p)
+			b.deferRetry()
+			return
+		}
+	}
+	if b.writer == nil {
 		return
 	}
-	if b.memory == nil {
-		return
+	if n, err := b.writer.Write(p); err != nil {
+		logger.G().Warnf("[%d] body cache stream write failed: %v", b.flowID, err)
+		b.memory = new(bytes.Buffer)
+		b.memory.Write(p[n:])
+		b.deferRetry()
 	}
-
-	// Memory mode: stay in memory until this chunk would exceed the threshold
-	// or cache is unavailable/disabled.
-	if b.cache == nil || b.cacheDisabled || b.threshold <= 0 || int64(b.memory.Len()+len(p)) <= b.threshold {
-		b.memory.Write(p)
-		return
-	}
-
-	// Crossing the threshold: seed the cache writer with bytes already captured
-	// in memory, append the current chunk, then release the buffer.
-	writer, err := b.cache.Writer(b.flowID, b.kind)
-	if err != nil {
-		logger.G().Warnf("[%d] body cache stream open failed: %v", b.flowID, err)
-		b.cacheDisabled = true
-		b.memory.Write(p)
-		return
-	}
-	if _, err := writer.Write(b.memory.Bytes()); err != nil {
-		logger.G().Warnf("[%d] body cache stream seed write failed: %v", b.flowID, err)
-		writer.Abort()
-		b.cacheDisabled = true
-		b.memory.Write(p)
-		return
-	}
-	if _, err := writer.Write(p); err != nil {
-		logger.G().Warnf("[%d] body cache stream first chunk write failed: %v", b.flowID, err)
-		writer.Abort()
-		b.cacheDisabled = true
-		b.memory.Write(p)
-		return
-	}
-
-	b.writer = writer
-	b.memory = nil
 }
 
-func (b *capturedBody) fallbackToMemory(unwritten []byte) {
-	// This is an error recovery path. Preserve the tmp cache file first so the
-	// bytes already written to disk remain readable, then rebuild a memory copy
-	// and continue there. The normal large-body path does not keep this copy.
-	if b.writer != nil {
-		if err := b.writer.Preserve(); err != nil {
-			logger.G().Warnf("[%d] body cache stream preserve failed: %v", b.flowID, err)
-		}
-		b.writer = nil
-	}
+// Retry after another MiB, not on every small network read during a disk outage.
+func (b *capturedBody) deferRetry() {
+	b.retryAt = b.memory.Len() + (1 << 20)
+}
 
-	fallback := new(bytes.Buffer)
-	if b.cache != nil {
-		data, err := b.cache.Read(b.flowID, b.kind)
-		if err != nil && !os.IsNotExist(err) {
-			logger.G().Warnf("[%d] body cache stream fallback read failed: %v", b.flowID, err)
-		}
-		if len(data) > 0 {
-			fallback.Write(data)
-		}
-		b.cache.DeleteKind(b.flowID, b.kind)
+func (b *capturedBody) flushTail() bool {
+	if b.memory == nil {
+		return true
 	}
-	fallback.Write(unwritten)
-	b.memory = fallback
-	b.cacheDisabled = true
+	n, err := b.writer.Write(b.memory.Bytes())
+	if err != nil {
+		// A gRPC reader may still hold an immutable view of the old prefix.
+		if n > 0 {
+			b.memory = bytes.NewBuffer(bytes.Clone(b.memory.Bytes()[n:]))
+		}
+		logger.G().Warnf("[%d] body cache stream flush failed: %v", b.flowID, err)
+		return false
+	}
+	b.memory = nil
+	return true
 }
 
 func (b *capturedBody) UTF8Valid() bool {
@@ -202,27 +182,37 @@ func (b *capturedBody) Reader() (io.ReadCloser, int64, bool, error) {
 	if b == nil {
 		return nil, 0, false, nil
 	}
+	var data []byte
 	if b.memory != nil {
-		data := b.memory.Bytes()
+		data = b.memory.Bytes()
 		if !b.closed {
-			data = append([]byte(nil), data...)
+			data = bytes.Clone(data)
 		}
-		return io.NopCloser(bytes.NewReader(data)), int64(len(data)), false, nil
+		if !b.diskPrefix {
+			return io.NopCloser(bytes.NewReader(data)), int64(len(data)), false, nil
+		}
 	}
+	var reader io.ReadCloser
+	var size int64
+	var err error
 	if b.writer != nil {
-		// Read the bytes received so far straight from the tmp file instead of
-		// copying a large in-progress body into memory first.
-		reader, size, err := b.writer.SnapshotReader()
-		if err != nil {
-			return nil, 0, false, err
-		}
-		return reader, size, true, nil
-	}
-	if b.cache == nil || !b.cache.Has(b.flowID, b.kind) {
+		reader, size, err = b.writer.SnapshotReader()
+	} else if b.cache != nil && b.cache.Has(b.flowID, b.kind) {
+		reader, size, err = b.cache.Reader(b.flowID, b.kind)
+	} else {
 		return nil, 0, false, nil
 	}
-	reader, size, err := b.cache.Reader(b.flowID, b.kind)
-	return reader, size, true, err
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if len(data) > 0 {
+		reader = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(reader, bytes.NewReader(data)), reader}
+		size += int64(len(data))
+	}
+	return reader, size, true, nil
 }
 
 // Close finalizes capture after EOF or reader close.
@@ -231,12 +221,14 @@ func (b *capturedBody) Close() {
 		return
 	}
 	b.closed = true
+	b.onStored = nil
 	if b.utf8PendingN != 0 {
 		b.utf8Valid = false
 	}
 	if b.writer == nil {
 		return
 	}
+	b.flushTail()
 	// Close commits the tmp body file. If commit fails, BodyCacheWriter keeps a
 	// preserved tmp entry readable so callers do not silently lose the body.
 	if err := b.writer.Close(); err != nil {
@@ -251,6 +243,7 @@ func (b *capturedBody) Abort() {
 		return
 	}
 	b.closed = true
+	b.onStored = nil
 	// Abort is used when a traffic entry is deleted/cleared before normal EOF.
 	// In that case partial cached bytes should not remain visible.
 	if b.writer != nil {

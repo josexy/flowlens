@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -388,6 +389,52 @@ func requireReads(t *testing.T, reader io.ReadCloser, want string) {
 	if err != nil || string(got) != want {
 		t.Fatalf("read %q, %v; want %q", got, err, want)
 	}
+}
+
+func TestCapturedBodyWriteFailureRetainsOnlyUnwrittenTail(t *testing.T) {
+	cache, err := bodycache.NewWithDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := newCapturedBody(1, bodycache.KindResponse, 8, cache)
+	prefix := strings.Repeat("p", 1<<20)
+	body.Write([]byte(prefix))
+	// A preserved writer rejects new bytes while keeping the prefix readable.
+	if err := body.writer.Preserve(); err != nil {
+		t.Fatal(err)
+	}
+	body.Write([]byte("tail"))
+	snapshot := readCapturedBody(t, body)
+	body.Write([]byte("-2"))
+	body.Close()
+	if body.memory.String() != "tail-2" || body.writer != nil {
+		t.Fatal("copied the disk prefix into memory or leaked a writer")
+	}
+	requireReads(t, snapshot, prefix+"tail")
+	requireReads(t, readCapturedBody(t, body), prefix+"tail-2")
+}
+
+func TestCapturedBodyResumesAfterCacheUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	cache, err := bodycache.NewWithDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	body := newCapturedBody(2, bodycache.KindResponse, 8, cache)
+	body.Write([]byte("first chunk"))
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	next := strings.Repeat("b", 1<<20)
+	body.Write([]byte(next))
+	body.Close()
+	if body.memory != nil {
+		t.Fatal("did not resume spooling")
+	}
+	requireReads(t, readCapturedBody(t, body), "first chunk"+next)
 }
 
 func TestCapturedBodyReadersKeepTheirBytes(t *testing.T) {

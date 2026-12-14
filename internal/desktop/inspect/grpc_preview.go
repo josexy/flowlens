@@ -6,7 +6,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/josexy/flowlens/internal/desktop/runtime"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/internal/pkg/grpcwire"
 	"github.com/josexy/flowlens/internal/pkg/protoschema"
@@ -75,8 +74,8 @@ func (c *rpcList) watchPreview() {
 			return
 		}
 		g, lib := c.snapshot.Peek(), c.deps.Library.Library
-		runtime.Run(jobs, c.previewJob(), func(ctx context.Context) (protoschema.Decoded, error) {
-			_, payload, err := readRPCPayload(ctx, g, target.row)
+		runRPCRead(c.Conversation, c.previewJob(), func(ctx context.Context, source *proxyservice.GRPCSnapshot) (protoschema.Decoded, error) {
+			_, payload, err := readRPCPayload(ctx, source, target.row)
 			if err != nil {
 				return protoschema.Decoded{}, err
 			}

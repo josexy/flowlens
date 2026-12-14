@@ -8,7 +8,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
-	"github.com/josexy/flowlens/internal/desktop/runtime"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/internal/pkg/grpcwire"
 	"github.com/josexy/flowlens/internal/pkg/protoschema"
@@ -92,8 +91,8 @@ func (c *Conversation) decode(digest string) {
 		lib = c.deps.Library.Library
 	}
 	name, client := c.name(r.Direction), c.src.Client
-	runtime.Run(c.deps.Runtime.Jobs, c.job()+"decode", func(ctx context.Context) (*rpcDetail, error) {
-		return readRPCMessage(ctx, g, r, lib, ref, name, client), nil
+	runRPCRead(c, c.job()+"decode", func(ctx context.Context, source *proxyservice.GRPCSnapshot) (*rpcDetail, error) {
+		return readRPCMessage(ctx, source, r, lib, ref, name, client), nil
 	}, func(d *rpcDetail, err error) {
 		_, current := c.schemaInfo()
 		if c.disposed || current != digest || !c.opened.Peek() || c.match.Peek().Ref != ref || c.current.Peek() != r || g != c.snapshot.Peek() {
@@ -123,8 +122,8 @@ func (c *Conversation) saveFrame(r proxyservice.GRPCRow) {
 		return
 	}
 	c.saving.Set(true)
-	runtime.Run(c.deps.Runtime.Jobs, c.job()+"save", func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, g.SaveFrame(ctx, r.Frame, path)
+	runRPCRead(c, c.job()+"save", func(ctx context.Context, source *proxyservice.GRPCSnapshot) (struct{}, error) {
+		return struct{}{}, source.SaveFrame(ctx, r.Frame, path)
 	}, func(_ struct{}, err error) {
 		c.saving.Set(false)
 		if err != nil {

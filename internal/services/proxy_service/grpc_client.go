@@ -21,9 +21,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/dynamicpb"
 )
 
 // Each invocation holds one linked schema and one target. Metadata is
@@ -65,7 +63,7 @@ func (e GRPCClientEvent) Deliver() {
 }
 
 type grpcInput struct {
-	msg proto.Message
+	msg *grpcMessage
 	end bool
 }
 
@@ -106,7 +104,13 @@ func (c *GRPCCall) State() GRPCState {
 }
 func (c *GRPCCall) Done() <-chan struct{} { return c.done }
 func (c *GRPCCall) Cancel()               { c.cancel() }
-func (c *GRPCCall) Close() {
+func (c *GRPCCall) Close()                { c.dispose(false) }
+
+// CloseAsync invalidates the call immediately. The service owns any pending
+// disk cleanup so closing a tab or repeating a call cannot block the UI.
+func (c *GRPCCall) CloseAsync() { c.dispose(true) }
+
+func (c *GRPCCall) dispose(async bool) {
 	c.cancel()
 	c.mu.Lock()
 	if c.disposed {
@@ -115,31 +119,56 @@ func (c *GRPCCall) Close() {
 	}
 	c.disposed = true
 	c.sink = nil
-	release := c.state.Terminal
-	c.mu.Unlock()
+	release, unstarted := c.state.Terminal, !c.started
 	if release {
-		c.release()
+		c.schema, c.method = nil, nil
+	}
+	if c.log != nil {
+		c.log.disposed.Store(true)
+	}
+	c.mu.Unlock()
+	if unstarted {
+		c.finish(context.Canceled)
+	} else if release {
+		c.release(async)
 	}
 }
-func (c *GRPCCall) release() {
+
+func (c *GRPCCall) release(async bool) {
 	g := &c.service.grpcClients
 	g.mu.Lock()
+	if g.closed {
+		// Shutdown owns all remaining results after the last worker exits.
+		g.mu.Unlock()
+		return
+	}
 	delete(g.calls, c)
+	if c.log == nil {
+		g.mu.Unlock()
+		return
+	}
+	g.wg.Add(1)
 	g.mu.Unlock()
-	if c.log != nil {
+	cleanup := func() {
+		defer g.wg.Done()
 		c.log.close()
+	}
+	if async {
+		go cleanup()
+	} else {
+		cleanup()
 	}
 }
 func (c *GRPCCall) Snapshot(ctx context.Context) (*GRPCSnapshot, error) {
 	c.mu.Lock()
-	log, disposed := c.log, c.disposed
+	log, schema, disposed := c.log, c.schema, c.disposed
 	c.mu.Unlock()
 	if disposed || log == nil {
 		return nil, errors.New("gRPC conversation unavailable")
 	}
 	snap, err := log.snapshot(ctx)
 	if err == nil {
-		snap.ClientSchema = c.schema
+		snap.ClientSchema = schema
 	}
 	return snap, err
 }
@@ -185,6 +214,22 @@ func (c *GRPCCall) Start(ctx context.Context) (err error) {
 		c.finish(err)
 		return err
 	}
+	var conn *grpc.ClientConn
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			defer g.finish(c.ctx)
+			if conn != nil {
+				conn.Close()
+			}
+			// A panic during preparation is recovered by runtime.Run. Always
+			// settle the operation while unwinding, even without a return error.
+			if err == nil {
+				err = errors.New("gRPC startup interrupted")
+			}
+			c.finish(err)
+		}
+	}()
 	g.mu.Lock()
 	if g.calls == nil {
 		g.calls = make(map[*GRPCCall]struct{})
@@ -192,13 +237,7 @@ func (c *GRPCCall) Start(ctx context.Context) (err error) {
 	g.calls[c] = struct{}{}
 	g.mu.Unlock()
 	stop := context.AfterFunc(ctx, c.cancel)
-	defer func() {
-		stop()
-		if err != nil {
-			c.finish(err)
-			g.finish(c.ctx)
-		}
-	}()
+	defer stop()
 	if err = c.cfg.ValidateOptions(); err != nil {
 		return err
 	}
@@ -218,10 +257,12 @@ func (c *GRPCCall) Start(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
+	c.mu.Lock()
 	c.schema, c.method = schema, m
-	var initial proto.Message
+	c.mu.Unlock()
+	var initial *grpcMessage
 	if !m.IsStreamingClient() {
-		initial, err = c.prepare(c.cfg.JSON)
+		initial, err = c.prepare(ctx, c.cfg.JSON)
 		if err != nil {
 			return err
 		}
@@ -235,14 +276,15 @@ func (c *GRPCCall) Start(ctx context.Context) (err error) {
 	c.state.ServerStreaming = m.IsStreamingServer()
 	c.log = log
 	c.mu.Unlock()
-	conn, err := c.service.grpcConnection(c.cfg, nil, grpc.WithStatsHandler(&grpcStats{call: c}))
+	conn, err = c.service.grpcConnection(c.cfg, nil, grpc.WithStatsHandler(&grpcStats{call: c}))
 	if err != nil {
 		return err
 	}
 	if !stop() || ctx.Err() != nil || c.ctx.Err() != nil {
-		conn.Close()
 		return context.Canceled
 	}
+	c.cfg.JSON, c.cfg.Metadata, c.cfg.CustomProxy = "", nil, ""
+	handedOff = true
 	go func() {
 		defer g.finish(c.ctx)
 		err := c.invoke(conn, md, initial)
@@ -250,20 +292,6 @@ func (c *GRPCCall) Start(ctx context.Context) (err error) {
 		c.finish(err)
 	}()
 	return nil
-}
-
-func (c *GRPCCall) prepare(body string) (proto.Message, error) {
-	if len(body) > 128<<20 {
-		return nil, errors.New("gRPC JSON exceeds 128 MiB")
-	}
-	msg, err := c.schema.ParseJSON(string(c.method.Input().FullName()), []byte(body))
-	if err != nil {
-		return nil, err
-	}
-	if proto.Size(msg) > c.cfg.SendLimitMiB<<20 {
-		return nil, fmt.Errorf("gRPC input exceeds %d MiB", c.cfg.SendLimitMiB)
-	}
-	return msg, nil
 }
 
 func (c *GRPCCall) Send(ctx context.Context, body string) error { return c.enqueue(ctx, body, false) }
@@ -282,7 +310,7 @@ func (c *GRPCCall) enqueue(ctx context.Context, body string, end bool) error {
 	input := grpcInput{end: end}
 	var err error
 	if !end {
-		input.msg, err = c.prepare(body)
+		input.msg, err = c.prepare(ctx, body)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -305,7 +333,7 @@ func (c *GRPCCall) enqueue(ctx context.Context, body string, end bool) error {
 	}
 }
 
-func (c *GRPCCall) invoke(conn *grpc.ClientConn, md metadata.MD, initial proto.Message) error {
+func (c *GRPCCall) invoke(conn *grpc.ClientConn, md metadata.MD, initial *grpcMessage) error {
 	ctx := metadata.NewOutgoingContext(c.ctx, md)
 	if c.cfg.TimeoutMS > 0 {
 		var cancel context.CancelFunc
@@ -314,13 +342,13 @@ func (c *GRPCCall) invoke(conn *grpc.ClientConn, md metadata.MD, initial proto.M
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var options []grpc.CallOption
+	options := []grpc.CallOption{grpc.ForceCodecV2(grpcProtoCodec{output: c.method.Output()})}
 	if c.cfg.Compression == "gzip" {
 		options = append(options, grpc.UseCompressor(gzip.Name))
 	}
 	desc := &grpc.StreamDesc{ClientStreams: c.method.IsStreamingClient(), ServerStreams: c.method.IsStreamingServer()}
 	if !desc.ClientStreams && !desc.ServerStreams {
-		return conn.Invoke(ctx, c.cfg.Method, initial, dynamicpb.NewMessage(c.method.Output()), options...)
+		return conn.Invoke(ctx, c.cfg.Method, initial, new(grpcMessage), options...)
 	}
 	stream, err := conn.NewStream(ctx, desc, c.cfg.Method, options...)
 	if err != nil {
@@ -339,7 +367,7 @@ func (c *GRPCCall) invoke(conn *grpc.ClientConn, md metadata.MD, initial proto.M
 		sent <- err
 	}()
 	for {
-		err = stream.RecvMsg(dynamicpb.NewMessage(c.method.Output()))
+		err = stream.RecvMsg(new(grpcMessage))
 		if err != nil || !desc.ServerStreams {
 			break
 		}
@@ -355,7 +383,7 @@ func (c *GRPCCall) invoke(conn *grpc.ClientConn, md metadata.MD, initial proto.M
 	return err
 }
 
-func (c *GRPCCall) sendLoop(ctx context.Context, stream grpc.ClientStream, initial proto.Message) error {
+func (c *GRPCCall) sendLoop(ctx context.Context, stream grpc.ClientStream, initial *grpcMessage) error {
 	if initial != nil {
 		if err := stream.SendMsg(initial); err != nil {
 			return err
@@ -386,7 +414,19 @@ func (c *GRPCCall) sendLoop(ctx context.Context, stream grpc.ClientStream, initi
 }
 func (c *GRPCCall) finish(err error) {
 	c.cancel()
+	if c.log != nil {
+		if writeErr := c.log.finish(); writeErr != nil && err == nil {
+			err = writeErr
+		}
+	}
 	c.mu.Lock()
+	// The sender has exited. A concurrent preparation rechecks c.ctx
+	// under this lock before publishing its input.
+	c.input = nil
+	if c.log == nil || c.disposed {
+		c.schema, c.method = nil, nil
+	}
+	c.cfg.JSON, c.cfg.Metadata, c.cfg.CustomProxy = "", nil, ""
 	if c.failure != nil {
 		err = c.failure
 	}
@@ -407,7 +447,7 @@ func (c *GRPCCall) finish(err error) {
 	disposed := c.disposed
 	c.mu.Unlock()
 	if disposed {
-		c.release()
+		c.release(false)
 	} else {
 		c.notify(true)
 	}

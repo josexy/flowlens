@@ -78,6 +78,10 @@ func (c *Conversation) prepareList(side grpcwire.Direction) *rpcList {
 			// A snapshot can only append to an existing frame. watchPreview
 			// rechecks the method and schema before reusing the document.
 			view.page.Set(&rpcPage{rows: []proxyservice.GRPCRow{p.row}})
+		} else if c.release == nil {
+			if c.pending == nil {
+				c.Refresh()
+			}
 		} else {
 			view.refresh(nil, snapshot)
 		}

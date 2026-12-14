@@ -35,7 +35,7 @@ func (s *WorkspaceStore) releaseGRPC(tab *logic.WorkspaceTab) {
 	}
 	s.rt.Jobs.CancelPrefix(rpcKey(tab.Key))
 	if g.Call != nil {
-		g.Call.Close()
+		g.Call.CloseAsync()
 		g.Call = nil
 	}
 	g.Discovering = false
@@ -82,12 +82,14 @@ func (s *WorkspaceStore) InvokeGRPC(key string) {
 		return
 	}
 	if g.Call != nil {
-		g.Call.Close()
+		g.Call.CloseAsync()
 	}
 	cfg := g.Snapshot()
 	s.seed++
 	id := fmt.Sprintf("%s-%d", key, s.seed)
-	g.Current = cfg
+	// Only the original target and method are needed for the active call and
+	// its result. Old JSON and credentials can outlive many draft edits.
+	g.Current = proxyservice.GRPCDraft{Endpoint: cfg.Endpoint, Schema: cfg.Schema, Method: cfg.Method}
 	g.State = proxyservice.GRPCState{}
 	if g.InputPane == "sent" {
 		g.InputPane = "input"

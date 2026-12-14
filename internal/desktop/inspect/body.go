@@ -266,6 +266,8 @@ func (p *Panel) bodyPane(theme nui.Theme, read func() *logic.TrafficEntry, respo
 		}, func(v, _ BodyContent) {
 			if v.Body != "" && !v.Unavailable {
 				viewer.set(v)
+			} else if viewer.shown {
+				viewer.Reset()
 			}
 			content.Set(v)
 		})

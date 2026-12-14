@@ -77,31 +77,23 @@ func encode(schema *protoschema.Schema) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func (s *Service) save(ctx context.Context, draft Set, schema *protoschema.Schema, remove bool) (Set, error) {
+func (s *Service) save(ctx context.Context, draft Set, data []byte, remove bool) (Set, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	before := s.current.Load()
 	previous, exists := before.find(draft.ID)
-	if previous.Generation != draft.Generation || !exists && (schema == nil || remove) {
+	if previous.Generation != draft.Generation || !exists && (data == nil || remove) {
 		return Set{}, ErrConflict
 	}
 	next := draft.Clone()
-	if schema == nil && !remove {
+	if data == nil && !remove {
 		next.Source = previous.Source
 		next.Digest, next.Summary, next.Problem = previous.Digest, previous.Summary, previous.Problem
 	}
 	next.Generation++
-	var data []byte
 	if !remove {
 		if err := normalize(&next); err != nil {
 			return Set{}, err
-		}
-		if schema != nil {
-			var err error
-			data, err = encode(schema)
-			if err != nil {
-				return Set{}, err
-			}
 		}
 	}
 	sets := slices.Clone(before.sets)
