@@ -153,7 +153,7 @@ URL-encoded (`application/x-www-form-urlencoded`) request and response bodies op
 
 Select **gRPC** in Capture or History to find native HTTP/2 calls. The status column shows HTTP followed by the RPC code. For example, `200/7` means HTTP 200 with `PERMISSION_DENIED`. The suffix `…` means pending and `?` means the final code is missing or unreliable. Check **Headers** for metadata and trailers. Replies received before an error remain available.
 
-Open **Body > gRPC** on either side. Requests use the method’s input type and replies use its output type. Hover over the gRPC tab or stream summary to see the method, type, and definition.
+Open **Body > gRPC** on either side. Requests use the method’s input type and replies use its output type. Hover over the gRPC tab to see the method, type, and definition.
 
 | To inspect | What to do |
 | --- | --- |

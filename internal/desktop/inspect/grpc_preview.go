@@ -2,7 +2,6 @@ package inspect
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -102,22 +101,12 @@ func rpcJSONView(text string) *widgets.CodeView {
 	return view
 }
 
-func (c *rpcList) caption(t nui.Theme) {
+func (c *rpcList) unresolvedPath(t nui.Theme) {
 	ui.Show(func() bool {
-		return c.page.Get() != nil && (c.preview.Get() == nil || c.name(c.side) == "")
+		p := c.preview.Get()
+		return p != nil && p.name == ""
 	}, func() {
-		label := ui.Text(func() string {
-			name := c.name(c.side)
-			if name == "" {
-				name = c.path()
-			} else {
-				name = name[strings.LastIndexByte(name, '.')+1:]
-			}
-			if c.preview.Get() == nil {
-				return fmt.Sprintf("%s (%d) · %s", c.direction(c.side), c.Count(c.side), name)
-			}
-			return name
-		}).Style(s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0), s.TextColor(func() s.Color { return t.Get().Muted }))
+		label := ui.Text(c.path).Style(s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0), s.TextColor(func() s.Color { return t.Get().Muted }))
 		nui.Tooltip(t, label, c.info, nui.TooltipOptions{})
 	})
 }

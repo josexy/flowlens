@@ -700,8 +700,11 @@ func TestRenderGRPCPaneDirections(t *testing.T) {
 	if firstPage.start != 0 {
 		t.Fatal("request pane did not move to the first page")
 	}
-	f.has(locales.DetailRequestSize() + " (300) · Question")
-	f.has(locales.DetailResponseSize() + " (1) · Answer")
+	for _, label := range []string{locales.DetailRequestSize() + " (300) · Question", locales.DetailResponseSize() + " (1) · Answer"} {
+		if f.tester.HasExactText(label) {
+			t.Fatal("redundant stream summary in the body toolbar", label)
+		}
+	}
 	response.jump()
 	c.Refresh()
 	f.settle()
@@ -1077,13 +1080,14 @@ func TestRenderGRPCInspection(t *testing.T) {
 				if c == nil || c.snapshot.Peek() == nil || c.list == nil {
 					t.Fatal(f.tester.Texts())
 				}
-				label, ok := f.tester.Find(fmt.Sprintf("%s (300) · Question", locales.DetailRequestSize()))
+				label, ok := f.tester.Find("gRPC")
 				if !ok {
-					t.Fatal("missing request summary", f.tester.Texts())
+					t.Fatal("missing gRPC tab", f.tester.Texts())
 				}
 				f.tester.MoveTo(label.Center())
 				f.tester.Advance(time.Second)
 				f.has("/support.v1.Chat/Talk")
+				f.has("support.v1.Question")
 				f.has(locales.GrpcDuplex())
 				f.has(locales.GrpcLocal() + " · Customer support")
 				f.has("https://chat.test:443")

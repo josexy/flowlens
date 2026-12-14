@@ -275,14 +275,14 @@ func (p *Panel) bodyPane(theme nui.Theme, read func() *logic.TrafficEntry, respo
 					return []nui.TabItem{{ID: rpcMessages, Label: "gRPC"}, {ID: string(logic.BodyTabHex), Label: locales.DetailHex()}}
 				}, locales.DetailBodyViews)
 				nui.Tooltip(theme, tabs, func() string {
-					if v := pane.Get(); v != nil && v.preview.Get() != nil {
+					if v := pane.Get(); v != nil && v.page.Get() != nil {
 						return v.info()
 					}
 					return ""
 				}, nui.TooltipOptions{})
 				ui.DynamicOn(pane.Get, func(v *rpcList) {
 					if v != nil {
-						v.caption(theme)
+						v.unresolvedPath(theme)
 					}
 				})
 			}, func() {
