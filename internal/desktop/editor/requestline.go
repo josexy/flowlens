@@ -11,26 +11,27 @@ import (
 )
 
 // requestLine is the strip above an editor's panes.
-func requestLine(theme nui.Theme, key string, children func()) {
+func requestLine(theme nui.Theme, key string) ui.Element {
 	row := ui.Row().Key(key).Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(6), s.Padding(4, 8), s.Background(func() s.Color { return theme.Get().MutedBackground }))
-	row.Style(s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(children)
+	return row.Style(s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border }))
 }
 
-// urlField is the URL group of a request line: an optional method before
-// the URL, which shows its parts in color, and the MITM proxy toggle after it.
+// urlField groups the optional method or scheme, the highlighted address
+// and the MITM proxy toggle inside one border.
 type urlField struct {
 	url        *ui.Signal[string]
+	scheme     *ui.Signal[string] // Set when a separate control holds the scheme.
 	label      func() string
-	method     func()
+	leading    func()
 	mitm       func() bool
 	toggleMITM func()
 	submit     func(string)
 }
 
-func (f urlField) build(theme nui.Theme) {
-	widgets.RequestLineBox(theme).Key("url-group").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Stretch)).Children(func() {
-		if f.method != nil {
-			f.method()
+func (f urlField) build(theme nui.Theme) ui.Element {
+	return widgets.RequestLineBox(theme).Key("url-group").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Stretch)).Children(func() {
+		if f.leading != nil {
+			f.leading()
 		}
 		ui.Row().Key("url").Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Padding(0, 5, 0, 0)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
@@ -40,7 +41,12 @@ func (f urlField) build(theme nui.Theme) {
 						Decoration: nui.Decoration{Slots: nui.Slots{nui.Root: s.Padding(0, 12), nui.Editor: font}}}
 				})
 				widgets.ProtectInputSelection(input, f.url)
-				input.TextRanges(func() []ui.TextRange { return widgets.URLTextRanges(f.url.Get(), theme.Get()) }).Style(s.Width(s.Fill))
+				input.TextRanges(func() []ui.TextRange {
+					if f.scheme != nil {
+						return widgets.TargetTextRanges(f.scheme.Get()+"://", f.url.Get(), theme.Get())
+					}
+					return widgets.URLTextRanges(f.url.Get(), theme.Get())
+				}).Style(s.Width(s.Fill))
 			})
 			mitmButton(theme, f.mitm, f.toggleMITM)
 		})

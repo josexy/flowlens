@@ -481,7 +481,7 @@
   "grpcData": "消息体",
   "grpcOpening": "正在打开会话…",
   "grpcNew": "新建 gRPC",
-  "grpcEndpoint": "服务地址，例如 https://api.example.com:443",
+  "grpcEndpoint": "服务地址，例如 api.example.com:443",
   "grpcInvoke": "调用",
   "grpcStart": "开始流",
   "grpcEnd": "结束发送",

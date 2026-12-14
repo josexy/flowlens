@@ -2,9 +2,22 @@ package logic
 
 import (
 	"reflect"
+	"strings"
 
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 )
+
+// SplitGRPCEndpoint separates only the schemes the gRPC editor can select.
+// Leave incomplete addresses and unsupported schemes visible for editing.
+func SplitGRPCEndpoint(raw string) (scheme, address string) {
+	if prefix, rest, ok := strings.Cut(raw, "://"); ok {
+		prefix = strings.ToLower(prefix)
+		if prefix == "http" || prefix == "https" {
+			return prefix, rest
+		}
+	}
+	return "", raw
+}
 
 // GRPCEditorState keeps serializable draft data separate from tab-local calls.
 type GRPCEditorState struct {

@@ -98,18 +98,13 @@ func (c *rpcList) latestButton(t nui.Theme) {
 	})
 }
 
-// JumpToLatest resumes following the currently mounted list for this side.
-func (c *Conversation) JumpToLatest(side grpcwire.Direction) {
-	if c != nil && !c.disposed && c.lists[side] != nil {
-		c.lists[side].jump()
-	}
-}
-
 func (c *rpcList) build(t nui.Theme) {
-	ui.Column().Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0),
-		s.When(c.src.Client, s.Padding(8, 0, 0, 0)),
-	).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+		if c.src.Client {
+			widgets.PaneToolbar(func() {
+				ui.Text(func() string { return c.name(c.side) }).Style(s.MinWidth(0), s.SingleLine(true)).TooltipTruncated()
+			}, func() { c.latestButton(t) })
+		}
 		ui.Show(func() bool { return c.problem.Get() != "" }, func() { widgets.PaneWarning(t, c.problem.Get) })
 		ui.Show(func() bool { return c.pageErr.Get() != "" }, func() { widgets.PaneWarning(t, c.pageErr.Get) })
 		ui.Show(func() bool { return c.snapshot.Get() != nil }, func() {

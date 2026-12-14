@@ -106,14 +106,6 @@ func (p *grpcPane) presentation(t nui.Theme) grpcView {
 	return view
 }
 
-func (v grpcView) latestButton(t nui.Theme, selected *ui.Signal[string], tab string, side grpcwire.Direction) {
-	ui.Show(func() bool { return selected.Get() == tab && v.messages.Get().Count(side) > 1 }, func() {
-		iconAction(t, "grpc-latest", lucide.ArrowDownToLine(), locales.GrpcLatest, v.holding.Get, func() {
-			v.messages.Peek().JumpToLatest(side)
-		})
-	})
-}
-
 func (v grpcView) messageList(t nui.Theme, side grpcwire.Direction) {
 	ui.DynamicOn(v.messages.Get, func(c *inspect.Conversation) {
 		// Keep already mounted rows during a unary handoff, but never mount
@@ -127,7 +119,6 @@ func (v grpcView) messageList(t nui.Theme, side grpcwire.Direction) {
 func (p *grpcPane) input(t nui.Theme, view grpcView) {
 	g := p.g
 	ui.Column().Key("grpc-input").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0)).Children(func() {
-		p.selectors(t)
 		selected := p.activePane(&g.InputPane)
 		widgets.TabStrip(t, selected, func() []nui.TabItem {
 			p.observe()
@@ -137,10 +128,7 @@ func (p *grpcPane) input(t nui.Theme, view grpcView) {
 			}
 			return append(items, nui.TabItem{ID: "metadata", Label: fmt.Sprintf("%s (%d)", locales.GrpcMetadata(), enabledRowCount(g.Metadata))},
 				nui.TabItem{ID: "settings", Label: locales.WorkspaceHttpRequestSettings()})
-		}, widgets.TabStripOptions{
-			Label: locales.GrpcRequest, PaddingX: 10,
-			Trailing: func() { view.latestButton(t, selected, "sent", grpcwire.Request) },
-		})
+		}, widgets.TabStripOptions{Label: locales.GrpcRequest, PaddingX: 10})
 		ui.Column().Style(s.Width(s.Fill), s.MinHeight(0), s.Grow(1), s.Basis(0)).Children(func() {
 			ui.DynamicOn(selected.Get, func(tab string) {
 				switch tab {
@@ -230,10 +218,7 @@ func (p *grpcPane) result(t nui.Theme, view grpcView) {
 			}
 		}, widgets.TabStripOptions{
 			Label: locales.GrpcLocalOnly, PaddingX: 10,
-			Trailing: func() {
-				view.latestButton(t, selected, "messages", grpcwire.Response)
-				view.statusBadge(t)
-			},
+			Trailing: func() { view.statusBadge(t) },
 		})
 		ui.Show(func() bool { return problem() != "" }, func() { widgets.PaneWarning(t, problem) })
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Basis(0)).Disabled(view.holding).DimDisabled(false).Busy(view.holding).Children(func() {

@@ -5806,13 +5806,13 @@ func (msgs Messages) GrpcNew() string {
 	return Catalog.Format(msgs.locale, "grpcNew", nil)
 }
 
-// GrpcEndpoint says "Endpoint, e.g. https://api.example.com:443"
+// GrpcEndpoint says "Endpoint, e.g. api.example.com:443"
 // in the language the app shows.
 func GrpcEndpoint() string {
 	return i18n.Say(func(l string) string { return In(l).GrpcEndpoint() })
 }
 
-// GrpcEndpoint says "Endpoint, e.g. https://api.example.com:443"
+// GrpcEndpoint says "Endpoint, e.g. api.example.com:443"
 // in the language of msgs.
 func (msgs Messages) GrpcEndpoint() string {
 	return Catalog.Format(msgs.locale, "grpcEndpoint", nil)

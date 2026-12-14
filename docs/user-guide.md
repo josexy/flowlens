@@ -246,8 +246,9 @@ Open a new **HTTP Request Editor** or **WebSocket Client** tab using the **+** b
 ## gRPC Client
 
 1. Choose **+ > New gRPC** or **Open request** on a [Proto Library](#proto-library) method. To reuse one captured input and its eligible metadata, open that message and choose **Edit as gRPC request**. Check any warning about unknown fields before converting to JSON.
-2. Enter the endpoint, such as `https://api.example.com:443` or `http://localhost:50051` for cleartext HTTP/2. Select a definition and method, or use [server reflection](#proto-library).
-3. Enter ProtoJSON in **Request message** or choose **Insert template**. **Metadata** accepts repeated keys. Use Base64 for `-bin` values and printable ASCII for other values. Unknown JSON fields and invalid metadata block sending.
+2. Choose **TLS** or **Cleartext** and enter the host and port, such as `api.example.com:443` or `localhost:50051`. Pasting an endpoint with `https://` or `http://` sets the corresponding mode and removes the prefix from the field.
+3. Select a definition and method above the request and response tabs, or use [server reflection](#proto-library). Hover over a method to see its call type and full path.
+4. Enter ProtoJSON in **Request message** or choose **Insert template**. **Metadata** accepts repeated keys. Use Base64 for `-bin` values and printable ASCII for other values. Unknown JSON fields and invalid metadata block sending.
 
 | Method | How to send |
 | --- | --- |
@@ -256,9 +257,11 @@ Open a new **HTTP Request Editor** or **WebSocket Client** tab using the **+** b
 
 You can edit the draft while a call runs. Changes to the endpoint, definition, method, metadata and settings apply to the next call. If you change the endpoint, definition or method, **Active call** shows the original destination. On an open stream, **Send** submits the current message to that destination using the original input type.
 
-**Cancel** stops both directions. **Sent** counts locally accepted inputs and **Responses** counts replies. Check the final status, **Initial metadata**, and **Trailing metadata** even if replies arrived. Starting another call keeps your draft and resets both lists. On a repeat unary call the previous result may remain visible briefly with its actions disabled.
+**Cancel** stops both directions. **Sent** counts locally accepted inputs and **Responses** counts replies. When a list has multiple messages, use **Jump to latest** at the right of its toolbar to resume following that direction.
 
-**Discover services** uses the current draft. Choose **Cancel discovery** to stop discovery without interrupting the call. Editing the draft or leaving the tab also stops discovery.
+Check the final status, **Initial metadata**, and **Trailing metadata** even if replies arrived. Starting another call keeps your draft and resets both lists. On a repeat unary call the previous result may remain visible briefly with its actions disabled.
+
+Click the radar icon (**Discover services**) next to the Proto Library to discover services using the current draft. Click the stop icon that replaces it (**Cancel discovery**) to stop discovery without interrupting the call. Editing the draft or leaving the tab also stops discovery.
 
 Use **Settings** in the gRPC tab to configure gzip, TLS verification, routing, timeout, and per-message limits. Send and receive limits each default to 16 MiB and accept 1–64 MiB. The default timeout is 30,000 ms. Set it to `0` for a call without a deadline. Discovery still times out after 30 seconds in that case.
 

@@ -1469,7 +1469,7 @@
   "grpcData": "Payload",
   "grpcOpening": "Opening conversation…",
   "grpcNew": "New gRPC",
-  "grpcEndpoint": "Endpoint, e.g. https://api.example.com:443",
+  "grpcEndpoint": "Endpoint, e.g. api.example.com:443",
   "grpcInvoke": "Invoke",
   "grpcStart": "Start stream",
   "grpcEnd": "End sending",

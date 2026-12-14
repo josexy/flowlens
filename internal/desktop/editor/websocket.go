@@ -197,7 +197,7 @@ func (p *socketPane) build(theme nui.Theme) {
 
 func (p *socketPane) connectionLine(theme nui.Theme) {
 	state := p.state
-	requestLine(theme, "connection-line", func() {
+	requestLine(theme, "connection-line").Children(func() {
 		urlField{
 			url: bindField(&p.requestRows, &state.URL), label: locales.WorkspaceWebsocketClientUrlPlaceholder,
 			mitm: func() bool { p.observe(); return state.Settings.ProxyMode == logic.ProxyModeMITM },

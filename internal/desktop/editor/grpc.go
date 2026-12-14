@@ -138,151 +138,73 @@ func (p *grpcPane) build(t nui.Theme) {
 	})
 }
 
-func (p *grpcPane) connection(t nui.Theme, view grpcView) {
-	g, d := p.g, &p.g.Draft
-	requestLine(t, "grpc-connection", func() {
-		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Basis(0), s.Align(s.Center), s.Gap(5)).Children(func() {
-			scheme := widgets.EditValue(func() string {
-				p.observe()
-				if strings.HasPrefix(d.Endpoint, "http://") {
-					return "http"
-				}
-				return "https"
-			}, func(next string) {
-				_, rest, ok := strings.Cut(d.Endpoint, "://")
-				if !ok {
-					rest = d.Endpoint
-				}
-				d.Endpoint = next + "://" + rest
-				p.commit()
-			})
-			ctx := ui.Current()
-			schemeWidth := func() float32 {
-				if ctx.Locale() == locale.ChineseTag {
-					return 5.5 * t.Get().FontSize
-				}
-				return 7 * t.Get().FontSize
-			}
-			nui.Select(t, scheme, func() []nui.Option[string] {
-				return []nui.Option[string]{{Value: "https", Label: locales.GrpcTLS()}, {Value: "http", Label: locales.GrpcPlain()}}
-			}, func() nui.SelectOptions {
-				return nui.SelectOptions{Label: locales.GrpcTLS(), Size: nui.SM}
-			}).Style(s.Width(schemeWidth), s.Shrink(1))
-			urlField{url: bindField(&p.requestRows, &d.Endpoint), label: locales.GrpcEndpoint, mitm: func() bool { p.observe(); return d.ProxyMode == proxyservice.SendRequestProxyModeMITM },
-				toggleMITM: func() {
-					d.ProxyMode = proxyservice.SendRequestProxyMode(logic.ToggleMITMProxyMode(string(d.ProxyMode), &p.restoreProxy))
-					p.commit()
-				},
-			}.build(t)
-		})
-		ui.Show(func() bool {
-			p.activity()
-			return view.holding.Get() || !g.Running() || g.State.ClientStreaming && !g.State.HalfClosed
-		}, func() {
-			label := func() string {
-				p.activity()
-				if g.Running() {
-					if view.holding.Get() {
-						return locales.GrpcInvoke()
-					}
-					return locales.WorkspaceHttpRequestSend()
-				}
-				if m, ok := p.method(); ok && m.ClientStreaming {
-					return locales.GrpcStart()
-				}
-				return locales.GrpcInvoke()
-			}
-			b := requestLineButton(t, label, func() nui.ButtonOptions {
-				return nui.ButtonOptions{Color: nui.Primary, Leading: lucide.Send(), Disabled: !p.canSend()}
-			}).Key("grpc-invoke").Busy(view.holding).Style(s.When(view.holding, s.Disabled(s.Opacity(1)))).OnClick(p.send)
-			nui.Tooltip(t, b, label, func() nui.TooltipOptions { return nui.TooltipOptions{Kbds: p.editor.kbds(shortcuts.RequestEditorSend)} })
-		})
-		ui.Show(func() bool { p.activity(); return g.Running() && g.State.ClientStreaming && !g.State.HalfClosed }, func() {
-			requestLineButton(t, locales.GrpcEnd, func() nui.ButtonOptions {
-				return nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: !p.canSend()}
-			}).OnClick(func() { p.doc.SendGRPC(p.tabKey, true) })
-		})
-		ui.Show(func() bool { p.activity(); return g.Running() && !view.holding.Get() }, func() {
-			requestLineButton(t, locales.CommonCancel, func() nui.ButtonOptions {
-				return nui.ButtonOptions{Color: nui.Error, Variant: nui.Soft, Leading: lucide.Square()}
-			}).OnClick(func() { p.doc.CancelGRPC(p.tabKey) })
-		})
-	})
-}
-func (p *grpcPane) selectors(t nui.Theme) {
-	const none = "@none"
-	library := p.editor.Host.Inspect.Library
-	d := &p.g.Draft
-	requestLine(t, "grpc-schema", func() {
-		// Resolve against the live library without rewriting a saved draft.
-		current := widgets.EditValue(func() string {
-			if set, ok := p.definition(); ok {
-				return set.ID
-			}
-			return none
-		}, func(id string) {
-			if set, ok := library.Find(protoschema.Ref{SetID: id}); ok {
-				d.Schema = set.Ref()
-				p.commit()
-			}
-		})
-		nui.Select(t, current, func() []nui.Option[string] {
-			options := []nui.Option[string]{{Value: none, Label: locales.GrpcSelectDefinition(), Disabled: true}}
-			for _, set := range p.sets() {
-				options = append(options, nui.Option[string]{Label: set.Name, Value: set.ID, Disabled: set.Problem != ""})
-			}
-			return options
-		}, func() nui.SelectOptions {
-			return nui.SelectOptions{Label: locales.GrpcDefinition(), Size: nui.SM}
-		}).Style(s.Grow(1), s.MinWidth(0), s.Basis(0))
-		if library != nil {
-			iconAction(t, "grpc-library", lucide.BookOpen(), locales.GrpcLibrary, nil, library.Open)
-			nui.Button(t, func() string {
-				p.activity()
-				if p.g.Discovering {
-					return locales.GrpcCancelDiscovery()
-				}
-				return locales.GrpcDiscover()
-			}, func() nui.ButtonOptions {
-				p.activity()
-				if p.g.Discovering {
-					return nui.ButtonOptions{Size: nui.SM, Variant: nui.Outline, Color: nui.Error, Leading: lucide.Square()}
-				}
-				return nui.ButtonOptions{Size: nui.SM, Variant: nui.Outline, Color: nui.Neutral, Leading: lucide.Radar()}
-			}).OnClick(p.discover)
+// Both controls edit one endpoint. Only the address field omits the scheme.
+func (p *grpcPane) endpointFields() (scheme, address *ui.Signal[string]) {
+	endpoint := bindField(&p.requestRows, &p.g.Draft.Endpoint)
+	scheme = widgets.EditValue(func() string {
+		protocol, _ := logic.SplitGRPCEndpoint(endpoint.Get())
+		if protocol == "" {
+			return "https"
 		}
+		return protocol
+	}, func(next string) {
+		_, host := logic.SplitGRPCEndpoint(endpoint.Peek())
+		endpoint.Set(next + "://" + host)
 	})
-	requestLine(t, "grpc-method", func() {
-		selected := widgets.EditValue(func() string {
-			if m, ok := p.method(); ok {
-				return m.Path
+	address = widgets.EditValue(func() string {
+		_, host := logic.SplitGRPCEndpoint(endpoint.Get())
+		return host
+	}, func(next string) {
+		if _, current := logic.SplitGRPCEndpoint(endpoint.Peek()); next == current {
+			return
+		}
+		protocol, host := logic.SplitGRPCEndpoint(next)
+		if protocol == "" {
+			protocol = scheme.Peek()
+		}
+		endpoint.Set(protocol + "://" + host)
+		// Strip a pasted prefix even if the host itself did not change.
+		address.Set(host)
+	})
+	return scheme, address
+}
+
+func (p *grpcPane) connection(t nui.Theme, view grpcView) {
+	d := &p.g.Draft
+	line := requestLine(t, "grpc-connection").Style(s.Wrap(true))
+	size := line.Size()
+	line.Children(func() {
+		ctx := ui.Current()
+		schemeWidth := func() float32 {
+			if ctx.Locale() == locale.ChineseTag {
+				return 5.5 * t.Get().FontSize
 			}
-			return none
-		}, func(path string) {
-			if path == none {
-				return
-			}
-			d.Method = path
-			p.doc.UpdateRequestTabTitle(p.tabKey, d.Endpoint+path)
-			p.commit()
-		})
-		nui.Select(t, selected, func() []nui.Option[string] {
-			out := []nui.Option[string]{{Value: none, Label: locales.GrpcSelectMethod(), Disabled: true}}
-			if set, ok := p.definition(); ok {
-				for _, m := range set.Summary.Methods {
-					out = append(out, nui.Option[string]{Value: m.Path, Label: m.Path})
-				}
-			}
-			return out
-		}, func() nui.SelectOptions {
-			return nui.SelectOptions{Label: locales.GrpcSelectMethod(), Size: nui.SM}
-		}).Style(s.Grow(1), s.MinWidth(0), s.Basis(0))
-		ui.Text(func() string {
-			if m, ok := p.method(); ok {
-				return protolibrary.Shape(m)
-			}
-			return ""
-		}).Style(s.SingleLine(true), s.TextColor(func() s.Color { return t.Get().Muted }))
+			return 8 * t.Get().FontSize
+		}
+		// Reserve the scheme and proxy toggle before sharing the remaining space.
+		fixed := func() float32 { return schemeWidth() + 31 } // 26 for the shield and 5 for its inset.
+		scheme, address := p.endpointFields()
+		urlField{
+			url: address, scheme: scheme, label: locales.GrpcEndpoint,
+			leading: func() { widgets.GRPCSchemeSelect(t, scheme).Style(s.Width(schemeWidth)) },
+			mitm:    func() bool { p.observe(); return d.ProxyMode == proxyservice.SendRequestProxyModeMITM },
+			toggleMITM: func() {
+				d.ProxyMode = proxyservice.SendRequestProxyMode(logic.ToggleMITMProxyMode(string(d.ProxyMode), &p.restoreProxy))
+				p.commit()
+			},
+		}.build(t).Style(s.Basis(fixed))
+		choices := ui.Row().Key("grpc-selectors").Style(s.Grow(2), s.MinWidth(0), s.Basis(0), s.Align(s.Center), s.Gap(5))
+		actions := ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(6))
+		buttons := actions.Size()
+		// Move both selects together. Measure the actions separately because a
+		// stream adds buttons, and keep the controls mounted across resizes.
+		choices.Style(s.When(func() bool {
+			const minFieldWidthEm = 42
+			w := size.Get().Width
+			return w > 0 && w-buttons.Get().Width < minFieldWidthEm*t.Get().FontSize
+		}, s.Order(1), s.Basis(s.Fill)))
+		choices.Children(func() { p.selectors(t) })
+		actions.Children(func() { p.actions(t, view) })
 	})
 	ui.Show(func() bool {
 		p.activity()
@@ -297,6 +219,174 @@ func (p *grpcPane) selectors(t nui.Theme) {
 		hint := ui.Text(target).Style(s.Width(s.Fill), s.SingleLine(true), s.NoShrink(true), s.Padding(4, 8), s.TextColor(func() s.Color { return t.Get().Muted }))
 		nui.Tooltip(t, hint, target, nui.TooltipOptions{})
 	})
+}
+
+func (p *grpcPane) actions(t nui.Theme, view grpcView) {
+	g := p.g
+	ui.Show(func() bool {
+		p.activity()
+		return view.holding.Get() || !g.Running() || g.State.ClientStreaming && !g.State.HalfClosed
+	}, func() {
+		label := func() string {
+			p.activity()
+			if g.Running() {
+				if view.holding.Get() {
+					return locales.GrpcInvoke()
+				}
+				return locales.WorkspaceHttpRequestSend()
+			}
+			if m, ok := p.method(); ok && m.ClientStreaming {
+				return locales.GrpcStart()
+			}
+			return locales.GrpcInvoke()
+		}
+		b := requestLineButton(t, label, func() nui.ButtonOptions {
+			return nui.ButtonOptions{Color: nui.Primary, Leading: lucide.Send(), Disabled: !p.canSend()}
+		}).Key("grpc-invoke").Busy(view.holding).Style(s.When(view.holding, s.Disabled(s.Opacity(1)))).OnClick(p.send)
+		nui.Tooltip(t, b, label, func() nui.TooltipOptions { return nui.TooltipOptions{Kbds: p.editor.kbds(shortcuts.RequestEditorSend)} })
+	})
+	ui.Show(func() bool { p.activity(); return g.Running() && g.State.ClientStreaming && !g.State.HalfClosed }, func() {
+		requestLineButton(t, locales.GrpcEnd, func() nui.ButtonOptions {
+			return nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: !p.canSend()}
+		}).OnClick(func() { p.doc.SendGRPC(p.tabKey, true) })
+	})
+	ui.Show(func() bool { p.activity(); return g.Running() && !view.holding.Get() }, func() {
+		requestLineButton(t, locales.CommonCancel, func() nui.ButtonOptions {
+			return nui.ButtonOptions{Color: nui.Error, Variant: nui.Soft, Leading: lucide.Square()}
+		}).OnClick(func() { p.doc.CancelGRPC(p.tabKey) })
+	})
+}
+
+func (p *grpcPane) selectors(t nui.Theme) {
+	const none = "@none"
+	library := p.editor.Host.Inspect.Library
+	d := &p.g.Draft
+	// Resolve against the live library without rewriting a saved draft.
+	current := widgets.EditValue(func() string {
+		if set, ok := p.definition(); ok {
+			return set.ID
+		}
+		return none
+	}, func(id string) {
+		if set, ok := library.Find(protoschema.Ref{SetID: id}); ok {
+			d.Schema = set.Ref()
+			p.commit()
+		}
+	})
+	definition := nui.Select(t, current, func() []nui.Option[string] {
+		options := []nui.Option[string]{{Value: none, Label: locales.GrpcSelectDefinition(), Disabled: true}}
+		for _, set := range p.sets() {
+			options = append(options, nui.Option[string]{Label: set.Name, Value: set.ID, Disabled: set.Problem != ""})
+		}
+		return options
+	}, func() nui.SelectOptions {
+		return nui.SelectOptions{Label: locales.GrpcDefinition(), Size: nui.SM, Leading: lucide.FileCodeCorner()}
+	}).Key("grpc-schema").Style(s.Grow(2), s.MinWidth(0), s.Basis(0), s.MinHeight(widgets.RequestLineHeight))
+	definition.TooltipTruncated()
+
+	method := ui.NewMemo(func() protoschema.Method {
+		m, _ := p.method()
+		return m
+	})
+	selected := widgets.EditValue(func() string {
+		if path := method.Get().Path; path != "" {
+			return path
+		}
+		return none
+	}, func(path string) {
+		if path == none {
+			return
+		}
+		d.Method = path
+		p.doc.UpdateRequestTabTitle(p.tabKey, d.Endpoint+path)
+		p.commit()
+	})
+	slots := nui.Slots{
+		nui.Leading: s.TextColor(func() s.Color { return t.Get().Primary }),
+		nui.Label:   s.When(func() bool { return selected.Get() != none }, s.Collapse(true), s.Invisible(true)),
+	}
+	picker := nui.Select(t, selected, func() []nui.Option[string] {
+		out := []nui.Option[string]{{Value: none, Label: locales.GrpcSelectMethod(), Disabled: true}}
+		if set, ok := library.Find(protoschema.Ref{SetID: current.Get()}); ok {
+			for _, m := range set.Summary.Methods {
+				out = append(out, grpcMethodOption(m))
+			}
+		}
+		return out
+	}, func() nui.SelectOptions {
+		o := nui.SelectOptions{Label: locales.GrpcSelectMethod(), Size: nui.SM, Decoration: nui.Decoration{Slots: slots}}
+		if m := method.Get(); m.Path != "" {
+			o.Leading = grpcMethodIcon(m)
+		}
+		return o
+	}).Key("grpc-method").Style(s.Grow(3), s.MinWidth(0), s.Basis(0), s.MinHeight(widgets.RequestLineHeight))
+	// Replace only the trigger label so the path can ellipsize at the start.
+	// Select still owns the full value, keyboard search and the empty prompt.
+	picker.Children(func() {
+		ui.Show(func() bool { return selected.Get() != none }, func() {
+			grpcMethodLabel(t, picker, method.Get)
+		})
+	})
+	if library != nil {
+		iconAction(t, "grpc-library", lucide.BookOpen(), locales.GrpcLibrary, nil, library.Open)
+		p.discoveryButton(t)
+	}
+}
+
+func (p *grpcPane) discoveryButton(t nui.Theme) {
+	label := func() string {
+		p.activity()
+		if p.g.Discovering {
+			return locales.GrpcCancelDiscovery()
+		}
+		return locales.GrpcDiscover()
+	}
+	button := nui.Button(t, "", func() nui.ButtonOptions {
+		o := nui.ButtonOptions{Size: nui.SM, Variant: nui.Ghost, Color: nui.Neutral, Leading: lucide.Radar(), Square: true, AccessibleLabel: label()}
+		if p.g.Discovering {
+			o.Leading, o.Color, o.Variant = lucide.Square(), nui.Error, nui.Soft
+		}
+		return o
+	}).Key("grpc-discover").OnClick(p.discover)
+	nui.Tooltip(t, button, label, nui.TooltipOptions{})
+}
+
+func grpcMethodIcon(m protoschema.Method) *ui.SVG {
+	switch {
+	case m.ClientStreaming && m.ServerStreaming:
+		return lucide.ArrowRightLeft()
+	case m.ClientStreaming:
+		return lucide.ChevronsRight()
+	case m.ServerStreaming:
+		return lucide.ChevronsLeft()
+	default:
+		return lucide.ArrowRight()
+	}
+}
+
+func grpcMethodLabel(t nui.Theme, anchor ui.Element, method func() protoschema.Method) {
+	ui.Spans(func() []ui.Span {
+		value := method().Path
+		i := max(0, strings.LastIndexByte(value, '/'))
+		return []ui.Span{
+			{Text: value[:i], Style: s.TextColor(t.Get().Muted)},
+			{Text: value[i:], Style: s.Of(s.TextColor(t.Get().Highlighted), s.FontWeight(500))},
+		}
+	}).TruncateStart().Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+	nui.Tooltip(t, anchor, func() string {
+		m := method()
+		return protolibrary.Shape(m) + " · " + m.Path
+	}, nui.TooltipOptions{MaxWidth: nui.Set(float32(640)), Decoration: nui.Decoration{Slots: nui.Slots{nui.Label: s.SingleLine(false)}}})
+}
+
+func grpcMethodOption(m protoschema.Method) nui.Option[string] {
+	return nui.Option[string]{Value: m.Path, Label: m.Path, Description: protolibrary.Shape(m), Build: func(t nui.Theme) {
+		row := ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Grow(1), s.MinWidth(0))
+		row.Children(func() {
+			ui.Icon(grpcMethodIcon(m)).Style(s.Size(16), s.NoShrink(true))
+			grpcMethodLabel(t, row, func() protoschema.Method { return m })
+		})
+	}}
 }
 
 func (p *grpcPane) discover() {

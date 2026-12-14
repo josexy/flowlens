@@ -44,7 +44,8 @@ func newGRPCFixture(t *testing.T) (*fixture, protoschema.Ref) {
 	if err := os.WriteFile(filepath.Join(dir, "hello.proto"), []byte(`syntax="proto3";package demo.v1;
  message Input{string name=1;int64 id=2;}
  message Other{string text=1;}
- service Greeter{rpc Hello(Input)returns(Input);rpc Wait(Input)returns(Input);rpc Talk(stream Input)returns(stream Input);rpc Echo(stream Input)returns(stream Input);rpc Next(Other)returns(Other);}`), 0600); err != nil {
+ service Greeter{rpc Hello(Input)returns(Input);rpc Wait(Input)returns(Input);rpc Talk(stream Input)returns(stream Input);rpc Echo(stream Input)returns(stream Input);rpc Next(Other)returns(Other);rpc Upload(stream Input)returns(Input);}
+ service LongRunningTransferNotificationService{rpc Watch(Input)returns(stream Input);}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	p, err := lib.Preview(t.Context(), protoservice.NewSet("Greeter", protoservice.Source{Roots: []string{dir}, Entries: []string{"hello.proto"}}), nil)
@@ -107,6 +108,162 @@ func (f *fixture) checkGRPCStatus(label string) ui.Rect {
 	return badge
 }
 
+func (f *fixture) checkGRPCMethod(path, shape string) {
+	f.t.Helper()
+	method, ok := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcSelectMethod())
+	if !ok || method.Value != path || !strings.Contains(method.Description, shape) || f.tester.HasExactText(shape) {
+		f.t.Fatalf("expected %q with an icon described as %q, got %+v", path, shape, method)
+	}
+}
+
+func TestGRPCEndpointFields(t *testing.T) {
+	f, _ := newGRPCFixture(t)
+	ws := f.data.Workspace
+	key := ws.CreateGRPCTab(proxyservice.NewGRPCDraft())
+	g := ws.ActiveTab().GRPC
+	f.settle()
+	check := func(scheme, host, full string) {
+		t.Helper()
+		f.settle()
+		mode, ok := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcTLS())
+		field, found := f.tester.AccessByRole(ui.RoleTextField, locales.GrpcEndpoint())
+		if !ok || !found || mode.Value != scheme || field.Value != host || g.Snapshot().Endpoint != full {
+			t.Fatalf("mode %q, address %q, endpoint %q, want %q, %q, %q", mode.Value, field.Value, g.Draft.Endpoint, scheme, host, full)
+		}
+	}
+	paste := func(value string) {
+		t.Helper()
+		f.click(locales.GrpcEndpoint())
+		f.tester.Key(ui.Cmd, ui.KeyA)
+		f.tester.SetClipboard(value)
+		f.tester.Key(ui.Cmd, ui.KeyV)
+	}
+
+	check(locales.GrpcTLS(), "", "https://")
+	if ws.IsDirty(key) {
+		t.Fatal("displaying a new endpoint changed the draft")
+	}
+	f.click(locales.GrpcEndpoint())
+	f.tester.Type("api.example.com:443")
+	check(locales.GrpcTLS(), "api.example.com:443", "https://api.example.com:443")
+	f.click(locales.GrpcTLS())
+	f.click(locales.GrpcPlain())
+	check(locales.GrpcPlain(), "api.example.com:443", "http://api.example.com:443")
+	paste("[::1]:50051")
+	check(locales.GrpcPlain(), "[::1]:50051", "http://[::1]:50051")
+	paste("HTTPS://[::1]:50051")
+	check(locales.GrpcTLS(), "[::1]:50051", "https://[::1]:50051")
+	paste("https://[::1]:50051")
+	check(locales.GrpcTLS(), "[::1]:50051", "https://[::1]:50051")
+	paste("http://localhost:9090")
+	check(locales.GrpcPlain(), "localhost:9090", "http://localhost:9090")
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Key(0, ui.KeyBackspace)
+	check(locales.GrpcPlain(), "", "http://")
+	f.tester.Key(ui.Cmd, ui.KeyZ)
+	check(locales.GrpcPlain(), "localhost:9090", "http://localhost:9090")
+	ws.ActivateCapture()
+	f.settle()
+	ws.Activate(key)
+	check(locales.GrpcPlain(), "localhost:9090", "http://localhost:9090")
+}
+
+func TestRenderGRPCToolbar(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	f.tester.SetLocale("zh-Hans")
+	settings := f.data.Settings
+	settings.BeginEdit()
+	defer settings.EndEdit()
+	settings.Draft.CommonConfig.ThemePrimaryColor = "emerald"
+	settings.Draft.CommonConfig.ThemeNeutralColor = "neutral"
+	settings.PreviewDraftAppearance()
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = "http://127.0.0.1:9090", ref, "/demo.v1.Greeter/Echo"
+	f.data.Workspace.CreateGRPCTab(draft)
+	f.settle()
+	f.click(locales.GrpcEndpoint())
+	checkLayout := func(width float32, wrapped bool) {
+		t.Helper()
+		f.tester.Resize(width, 460)
+		f.settle()
+		endpoint, ok := f.tester.AccessByRole(ui.RoleTextField, locales.GrpcEndpoint())
+		if !ok || !endpoint.Focused || endpoint.Value != "127.0.0.1:9090" {
+			t.Fatalf("resizing lost the focused endpoint: %+v", endpoint)
+		}
+		mode, ok := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcTLS())
+		gap := endpoint.Bounds.X - (mode.Bounds.X + mode.Bounds.W)
+		if !ok || gap < 0 || gap > 1 || mode.Bounds.Center().Y != endpoint.Bounds.Center().Y {
+			t.Fatalf("width %v: scheme and address should share one field: %v, %v", width, mode.Bounds, endpoint.Bounds)
+		}
+		targetX, targetY := f.center(locales.GrpcStart())
+		definitionX, definitionY := f.center(locales.GrpcDefinition())
+		methodX, methodY := f.center(locales.GrpcSelectMethod())
+		if definitionY != methodY || methodY < targetY || (methodY > targetY) != wrapped {
+			t.Fatalf("width %v: target %v, definition %v, method %v", width, targetY, definitionY, methodY)
+		}
+		libraryX, libraryY := f.center(locales.GrpcLibrary())
+		discoverX, discoverY := f.center(locales.GrpcDiscover())
+		ordered := definitionX < methodX && methodX < libraryX && libraryX < discoverX && (wrapped || discoverX < targetX)
+		if !ordered || libraryY != methodY || discoverY != methodY {
+			t.Fatalf("width %v: expected library and discovery icons after the method and before the inline action", width)
+		}
+		_, requestY := f.center(locales.GrpcMsgInput())
+		_, responseY := f.center(locales.GrpcReplies() + " (0)")
+		if requestY != responseY || requestY <= methodY {
+			t.Fatalf("width %v: tabs at %v and %v below selector at %v", width, requestY, responseY, methodY)
+		}
+	}
+	checkLayout(1024, false)
+	checkLayout(680, true)
+	rendertest.ShootThemes(t, f.tester, "grpc-compact-narrow", f.setDark)
+	checkLayout(736, false)
+	rendertest.ShootThemes(t, f.tester, "grpc-compact-small", f.setDark)
+	checkLayout(1024, false)
+	f.checkGRPCMethod(draft.Method, locales.GrpcDuplex())
+	discover, ok := f.tester.AccessByRole(ui.RoleButton, locales.GrpcDiscover())
+	if !ok || discover.Bounds.W > discover.Bounds.H+1 || discover.Description != locales.GrpcDiscover() {
+		t.Fatalf("expected an icon with a discovery tooltip, got %+v", discover)
+	}
+	rendertest.ShootThemes(t, f.tester, "grpc-compact", f.setDark)
+	for _, tc := range []struct{ path, shape, action string }{
+		{"/demo.v1.Greeter/Hello", locales.GrpcUnary(), locales.GrpcInvoke()},
+		{"/demo.v1.Greeter/Upload", locales.GrpcClientStream(), locales.GrpcStart()},
+		{"/demo.v1.LongRunningTransferNotificationService/Watch", locales.GrpcServerStream(), locales.GrpcInvoke()},
+	} {
+		f.click(locales.GrpcSelectMethod())
+		option, ok := f.tester.AccessByRole(ui.RoleListItem, tc.path)
+		if !ok || option.Description != tc.shape {
+			t.Fatalf("missing method type in the options: %+v", option)
+		}
+		if tc.shape == locales.GrpcClientStream() {
+			rendertest.ShootThemes(t, f.tester, "grpc-method-options", f.setDark)
+			f.tester.MoveTo(option.Bounds.Center())
+			f.tester.Advance(time.Second)
+			if !f.tester.HasExactText(tc.shape + " · " + tc.path) {
+				t.Fatalf("missing option tooltip: %v", f.tester.Texts())
+			}
+		}
+		f.click(tc.path)
+		f.checkGRPCMethod(tc.path, tc.shape)
+		if !f.tester.HasExactText(tc.action) {
+			t.Fatalf("wrong action for %s: %v", tc.path, f.tester.Texts())
+		}
+	}
+	method, _ := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcSelectMethod())
+	f.tester.MoveTo(method.Bounds.Center())
+	f.tester.Advance(time.Second)
+	if !f.tester.HasExactText(method.Description) {
+		t.Fatalf("missing full method tooltip: %v", f.tester.Texts())
+	}
+	rendertest.ShootThemes(t, f.tester, "grpc-long-method", f.setDark)
+	f.tester.SetLocale("en")
+	settings.Draft.CommonConfig.AppFontSize = 24
+	settings.PreviewDraftAppearance()
+	f.settle()
+	f.checkGRPCMethod(method.Value, locales.GrpcServerStream())
+	rendertest.ShootThemes(t, f.tester, "grpc-large-text", f.setDark)
+}
+
 func TestRenderGRPCRequestActions(t *testing.T) {
 	f, ref := newGRPCFixture(t)
 	server := grpcReplyServer(t)
@@ -147,6 +304,13 @@ func TestRenderGRPCRequestActions(t *testing.T) {
 	check(locales.GrpcEnd())
 	check(locales.CommonCancel())
 	rendertest.ShootThemes(t, f.tester, "grpc-stream-actions", f.setDark)
+	f.tester.Resize(820, 460)
+	f.settle()
+	_, methodY := f.center(locales.GrpcSelectMethod())
+	if methodY <= button(locales.GrpcEnd()).Center().Y {
+		t.Fatal("the selectors did not move below the stream actions")
+	}
+	rendertest.ShootThemes(t, f.tester, "grpc-stream-narrow", f.setDark)
 }
 
 func TestRenderGRPCEditor(t *testing.T) {
@@ -217,6 +381,8 @@ func TestRenderGRPCEditor(t *testing.T) {
 }
 func TestRenderGRPCStreamDirections(t *testing.T) {
 	f, ref := newGRPCFixture(t)
+	f.tester.SetLocale("zh-Hans")
+	f.tester.Resize(1080, 420)
 	server := grpcReplyServer(t)
 	ws := f.data.Workspace
 	defer ws.Cleanup()
@@ -243,15 +409,46 @@ func TestRenderGRPCStreamDirections(t *testing.T) {
 	f.waitFor("echoes after half-close", func() bool {
 		return g.State.Terminal && f.tester.HasText(locales.GrpcReplies()+" (2)")
 	})
+	f.settle()
+	var editor ui.Rect
+	for _, item := range f.tester.AccessAll() {
+		if item.Role == ui.RoleTextField && item.Multiline {
+			editor = item.Bounds
+			break
+		}
+	}
+	if editor.H == 0 {
+		t.Fatal("missing request message editor")
+	}
+	_, toolbarY := f.center(locales.GrpcTemplate())
+	checkList := func(direction string) {
+		t.Helper()
+		row := f.grpcRow("#1", direction)
+		if row.Bounds.Y != editor.Y {
+			t.Fatalf("%s starts at %v, request editor starts at %v", direction, row.Bounds.Y, editor.Y)
+		}
+		right := ui.Point{X: row.Bounds.X + row.Bounds.W - 1, Y: toolbarY}
+		for _, item := range f.tester.AccessAll() {
+			if item.Role == ui.RoleButton && item.Name == locales.GrpcLatest() && item.Bounds.Contains(right) {
+				return
+			}
+		}
+		t.Fatalf("missing jump action at the right edge of the %s toolbar", direction)
+	}
+	checkList(locales.GrpcReceived())
+	rendertest.RequireTooltip(t, f.tester, locales.GrpcLatest(), locales.GrpcLatest())
+	rendertest.ShootThemes(t, f.tester, "grpc-draft-and-replies", f.setDark)
 	f.click(locales.GrpcSent() + " (2)")
+	checkList(locales.GrpcAccepted())
+	checkList(locales.GrpcReceived())
 	f.checkGRPCStatus("0 OK")
 	counts := make(map[string]int)
 	for _, text := range f.tester.Texts() {
 		counts[text]++
 	}
-	// Only the workspace tab and method selector name the method.
-	if counts[draft.Method] != 2 || counts[locales.GrpcLibrary()] != 1 || counts[locales.GrpcLatest()] != 2 ||
-		counts["Greeter"] != 1 || counts[locales.GrpcDuplex()] != 1 ||
+	f.checkGRPCMethod(draft.Method, locales.GrpcDuplex())
+	_, title := f.tester.AccessByRole(ui.RoleTab, draft.Method)
+	if !title || counts[locales.GrpcLibrary()] != 1 || counts[locales.GrpcLatest()] != 2 || counts["Greeter"] != 1 || counts["demo.v1.Input"] != 2 ||
 		counts["#1  ·  11 B  ·  demo.v1.Input"] != 2 || counts["#2  ·  11 B  ·  demo.v1.Input"] != 2 {
 		t.Fatal("unexpected client headers or message summaries", f.tester.Texts())
 	}
@@ -379,7 +576,7 @@ func TestRenderGRPCDeletedDefinition(t *testing.T) {
 	f.settle()
 	definition, _ := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcDefinition())
 	method, _ := f.tester.AccessByRole(ui.RolePopUpButton, locales.GrpcSelectMethod())
-	if definition.Value != locales.GrpcSelectDefinition() || method.Value != locales.GrpcSelectMethod() || f.tester.HasText(locales.GrpcUnavailable()) {
+	if definition.Value != locales.GrpcSelectDefinition() || method.Value != locales.GrpcSelectMethod() || method.Description != "" || f.tester.HasText(locales.GrpcUnavailable()) {
 		t.Fatal("deleted selection should fall back to the prompts", f.tester.Texts())
 	}
 	invoke, ok := f.tester.AccessByRole(ui.RoleButton, locales.GrpcInvoke())
@@ -544,8 +741,9 @@ func TestRenderGRPCEditDuringStream(t *testing.T) {
 	f.click(locales.GrpcSelectMethod())
 	f.click("/demo.v1.Greeter/Next")
 	target := draft.Endpoint + draft.Method
+	f.checkGRPCMethod("/demo.v1.Greeter/Next", locales.GrpcUnary())
 	if g.Draft.Method != "/demo.v1.Greeter/Next" || g.Draft.Endpoint != next.URL ||
-		!f.tester.HasExactText(locales.GrpcActiveCall(target)) || !f.tester.HasExactText(locales.GrpcUnary()) {
+		!f.tester.HasExactText(locales.GrpcActiveCall(target)) {
 		t.Fatal("missing draft or active destination", g.Draft, f.tester.Texts())
 	}
 	// Only the original stream's input type accepts the name field.

@@ -75,35 +75,48 @@ func TargetTextRanges(origin, target string, theme nui.Tokens) []ui.TextRange {
 
 // MethodSelect also offers custom verbs imported from a saved request.
 func MethodSelect(theme nui.Theme, method *ui.Signal[string], methods []string, disabled func() bool) {
-	color := func() s.Color { return apptheme.MethodColor(method.Get()) }
-	ui.Row().Style(s.Width(112), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(0, 1, 0, 0),
-		theme.Style(func(t nui.Tokens) s.Attr {
-			return s.Of(s.Background(color().Alpha(.05).Over(t.Background)), s.BorderColor(color().Alpha(.22).Over(t.Border)))
-		})).Children(func() {
-		extra := ui.NewMemo(func() string {
-			value := method.Get()
-			if !slices.Contains(methods, value) {
-				return value
-			}
-			return ""
-		})
-		choices := func() []nui.Option[string] {
-			items := make([]nui.Option[string], 0, len(methods)+1)
-			for _, verb := range methods {
-				items = append(items, nui.Option[string]{Value: verb, Label: verb})
-			}
-			if verb := extra.Get(); verb != "" {
-				items = append(items, nui.Option[string]{Value: verb, Label: verb})
-			}
-			return items
+	extra := ui.NewMemo(func() string {
+		value := method.Get()
+		if !slices.Contains(methods, value) {
+			return value
 		}
+		return ""
+	})
+	choices := func() []nui.Option[string] {
+		items := make([]nui.Option[string], 0, len(methods)+1)
+		for _, verb := range methods {
+			items = append(items, nui.Option[string]{Value: verb, Label: verb})
+		}
+		if verb := extra.Get(); verb != "" {
+			items = append(items, nui.Option[string]{Value: verb, Label: verb})
+		}
+		return items
+	}
+	color := func() s.Color { return apptheme.MethodColor(method.Get()) }
+	requestLineSelect(theme, method, choices, func() string { return "Method" }, color, disabled).Style(s.Width(112))
+}
+
+// GRPCSchemeSelect occupies the same leading segment as an HTTP method.
+func GRPCSchemeSelect(theme nui.Theme, scheme *ui.Signal[string]) ui.Element {
+	choices := func() []nui.Option[string] {
+		return []nui.Option[string]{{Value: "https", Label: locales.GrpcTLS()}, {Value: "http", Label: locales.GrpcPlain()}}
+	}
+	return requestLineSelect(theme, scheme, choices, locales.GrpcTLS, func() s.Color { return theme.Get().Primary }, nil)
+}
+
+func requestLineSelect(theme nui.Theme, value *ui.Signal[string], choices func() []nui.Option[string], label func() string, color func() s.Color, disabled func() bool) ui.Element {
+	return ui.Row().Style(s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.BorderWidth(0, 1, 0, 0),
+		theme.Style(func(t nui.Tokens) s.Attr {
+			accent := color()
+			return s.Of(s.Background(accent.Alpha(.05).Over(t.Background)), s.BorderColor(accent.Alpha(.22).Over(t.Border)))
+		})).Children(func() {
 		slots := nui.Slots{
 			nui.Root:     s.Padding(0, 12),
 			nui.Label:    s.Of(s.TextColor(color), s.FontWeight(700)),
 			nui.Trailing: s.TextColor(color),
 		}
-		nui.Select(theme, method, choices, func() nui.SelectOptions {
-			return nui.SelectOptions{Label: "Method", Size: nui.MD, Variant: nui.None, Disabled: disabled != nil && disabled(), Decoration: nui.Decoration{Slots: slots}}
+		nui.Select(theme, value, choices, func() nui.SelectOptions {
+			return nui.SelectOptions{Label: label(), Size: nui.MD, Variant: nui.None, Disabled: disabled != nil && disabled(), Decoration: nui.Decoration{Slots: slots}}
 		}).Style(s.Width(s.Fill))
 	})
 }

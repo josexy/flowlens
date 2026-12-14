@@ -354,6 +354,18 @@ A streaming editor response shown as binary SHALL grow by each received chunk, i
 ### Requirement: Typed gRPC drafts
 The gRPC tab SHALL support endpoint, TLS verification, proxy, deadline, compression, per-message limits, definition set, and method selection. It SHALL validate ProtoJSON against the declared input and support templates, repeated metadata, and Base64 `-bin` values. HTTP fingerprints, wire ordering, breakpoints, and Python hooks SHALL be unavailable.
 
+#### Scenario: Edit the gRPC endpoint
+- **WHEN** the user enters a host and optional port or opens an existing gRPC draft
+- **THEN** the TLS or cleartext selector and the address share one bordered field with a divider, and the address omits the scheme
+- **AND** pasting an HTTP or HTTPS endpoint updates the selector and displays the address without the scheme
+- **AND** calls, discovery and saved drafts retain the full endpoint including the scheme
+
+#### Scenario: Choose a method in the gRPC toolbar
+- **WHEN** the gRPC editor opens or its available width changes
+- **THEN** the definition and method selectors stay together above the aligned request and response tabs, sharing the endpoint row when space permits
+- **AND** method icons distinguish the four call types, with the type and full method path available on hover and to assistive technology
+- **AND** the discovery icon and its accessible label and tooltip distinguish discovery from cancellation
+
 #### Scenario: Validate against the declared input
 - **WHEN** the user supplies an unknown field, conflicting oneof alternatives, invalid binary metadata or an unresolved type
 - **THEN** the tab identifies the problem, keeps the draft and sends no RPC message
@@ -404,6 +416,7 @@ The selected method SHALL determine permitted request and response counts. Unary
 - **WHEN** the user sends one or more messages from a gRPC editor
 - **THEN** the request side keeps the editable draft and provides the submitted messages of that invocation separately
 - **AND** the response side lists and counts only received replies, including zero when the call ends without a reply
+- **AND** the sent and response lists align with the request editor below equal-height toolbars, each showing its message type and a right-aligned jump action when that direction has multiple messages
 - **AND** starting a new invocation clears both previous lists without copying their messages into the draft
 
 ### Requirement: Open one captured request as a gRPC draft

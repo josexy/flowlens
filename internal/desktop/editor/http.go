@@ -131,11 +131,11 @@ func (p *httpPane) build(theme nui.Theme) {
 
 func (p *httpPane) requestLine(theme nui.Theme) {
 	state := p.state
-	requestLine(theme, "request-line", func() {
+	requestLine(theme, "request-line").Children(func() {
 		urlField{
 			url: bindField(&p.requestRows, &state.URL), label: locales.WorkspaceHttpRequestUrlPlaceholder,
-			method: func() { widgets.MethodSelect(theme, bindField(&p.requestRows, &state.Method), requestMethods, nil) },
-			mitm:   func() bool { p.observe(); return state.Settings.ProxyMode == logic.ProxyModeMITM },
+			leading: func() { widgets.MethodSelect(theme, bindField(&p.requestRows, &state.Method), requestMethods, nil) },
+			mitm:    func() bool { p.observe(); return state.Settings.ProxyMode == logic.ProxyModeMITM },
 			toggleMITM: func() {
 				state.Settings.ProxyMode = logic.ToggleMITMProxyMode(state.Settings.ProxyMode, &p.restoreProxy)
 				p.commit()
