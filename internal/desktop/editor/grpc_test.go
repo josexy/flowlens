@@ -74,11 +74,16 @@ func grpcReplyServer(t *testing.T) *httptest.Server {
 		}
 		w.Header().Set("Content-Type", "application/grpc")
 		w.Header().Set("x-initial", "visible")
-		w.Header().Set("Trailer", "grpc-status, x-done")
+		w.Header().Set("Trailer", "grpc-status, grpc-message, x-done")
 		w.WriteHeader(200)
 		_, _ = w.Write(msg)
-		w.Header().Set("grpc-status", "0")
 		w.Header().Set("x-done", "ok")
+		if strings.HasSuffix(r.URL.Path, "/Watch") {
+			w.Header().Set("grpc-status", "7")
+			w.Header().Set("grpc-message", "access denied")
+			return
+		}
+		w.Header().Set("grpc-status", "0")
 	}))
 	server.Config.Protocols = new(http.Protocols)
 	server.Config.Protocols.SetUnencryptedHTTP2(true)
@@ -100,12 +105,30 @@ func (f *fixture) grpcRow(number, direction string) ui.AccessInfo {
 
 func (f *fixture) checkGRPCStatus(label string) ui.Rect {
 	f.t.Helper()
-	tab, hasTab := f.tester.Find(locales.GrpcTrailing())
+	strip, hasTab := f.tester.AccessByRole(ui.RoleTabList, locales.GrpcLocalOnly())
+	tab := strip.Bounds
 	badge, hasBadge := f.tester.Find(label)
 	if !hasTab || !hasBadge || badge.X < tab.X+tab.W || badge.Center().Y < tab.Y || badge.Center().Y > tab.Y+tab.H {
 		f.t.Fatalf("gRPC status %q should be beside the response tabs: tab=%v, badge=%v", label, tab, badge)
 	}
 	return badge
+}
+
+func (f *fixture) checkGRPCErrorOnly(details string) {
+	f.t.Helper()
+	if !f.tester.HasExactText(locales.CommonError()) || !f.tester.HasExactText(locales.GrpcCallFailed()) ||
+		!f.tester.HasExactText(locales.WorkspaceHttpRequestResponseErrorDetails()) || !f.tester.HasExactText(details) {
+		f.t.Fatal("missing gRPC error details", f.tester.Texts())
+	}
+	for _, label := range []string{locales.GrpcReplies() + " (0)", locales.GrpcInitial(), locales.GrpcTrailing()} {
+		if _, ok := f.tester.AccessByRole(ui.RoleTab, label); ok {
+			f.t.Fatalf("empty tab %q remained after failure", label)
+		}
+	}
+	f.click(locales.WorkspaceHttpRequestCopyResponseErrorDetails())
+	if got := f.tester.Clipboard(); got != details {
+		f.t.Fatalf("copied %q, want %q", got, details)
+	}
 }
 
 func (f *fixture) checkGRPCMethod(path, shape string) {
@@ -393,6 +416,15 @@ func TestRenderGRPCStreamDirections(t *testing.T) {
 	f.settle()
 	f.click(locales.GrpcStart())
 	f.waitFor("open stream", func() bool { return g.State.CanSend() })
+	g.Draft.JSON = `{"unknown":1}`
+	f.publish()
+	f.settle()
+	f.click(locales.WorkspaceHttpRequestSend())
+	if g.Problem == "" || !g.State.CanSend() || g.State.Sequence != 0 {
+		t.Fatal("invalid input should leave the stream open without sending", g.State)
+	}
+	f.checkGRPCErrorOnly(g.Problem)
+	f.tester.Advance(3 * time.Second)
 	for i := 1; i <= 2; i++ {
 		g.Draft.JSON = fmt.Sprintf(`{"name":"message %d"}`, i)
 		f.publish()
@@ -402,8 +434,8 @@ func TestRenderGRPCStreamDirections(t *testing.T) {
 			return g.State.CanSend() && f.tester.HasText(fmt.Sprintf("%s (%d)", locales.GrpcSent(), i))
 		})
 	}
-	if !f.tester.HasText(locales.GrpcReplies() + " (0)") {
-		t.Fatal("sends inflated the reply count", f.tester.Texts())
+	if !f.tester.HasText(locales.GrpcReplies()+" (0)") || f.tester.HasExactText(locales.CommonError()) {
+		t.Fatal("corrected sends should restore the empty response list", f.tester.Texts())
 	}
 	f.click(locales.GrpcEnd())
 	f.waitFor("echoes after half-close", func() bool {
@@ -672,6 +704,80 @@ func TestRenderGRPCInvokeTransition(t *testing.T) {
 		t.Fatal("invalid input should replace the result with its error", f.tester.Texts())
 	}
 	f.checkGRPCStatus(g.State.Code.Label())
+	f.checkGRPCErrorOnly(g.Problem)
+}
+
+func TestRenderGRPCProxyFailureAndRetry(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	f.tester.SetLocale("zh-Hans")
+	f.tester.Resize(1160, 480)
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = grpcReplyServer(t).URL, ref, "/demo.v1.Greeter/Hello"
+	draft.JSON, draft.ProxyMode = `{"name":"retry"}`, proxyservice.SendRequestProxyModeMITM
+	ws := f.data.Workspace
+	ws.CreateGRPCTab(draft)
+	g := ws.ActiveTab().GRPC
+	f.settle()
+	f.click(locales.GrpcTrailing())
+	f.click(locales.GrpcInvoke())
+	f.checkGRPCStatus("2 UNKNOWN")
+	rendertest.ShootThemes(t, f.tester, "grpc-proxy-error", f.setDark)
+	f.checkGRPCErrorOnly("MITM proxy is not running")
+	f.tester.Advance(3 * time.Second)
+	f.click(locales.WorkspaceHttpRequestDisableMitmProxy())
+	f.click(locales.GrpcInvoke())
+	f.waitFor("reply after disabling the proxy", func() bool {
+		return g.State.Terminal && f.grpcRow("#1", locales.GrpcReceived()).Name != ""
+	})
+	if g.ResultPane != "messages" || g.Draft.JSON != draft.JSON || f.tester.HasExactText(locales.CommonError()) ||
+		!f.tester.HasExactText(locales.GrpcInitial()) || !f.tester.HasExactText(locales.GrpcTrailing()) {
+		t.Fatal("retry did not restore the normal result tabs", f.tester.Texts())
+	}
+}
+
+func TestRenderGRPCErrorAfterReply(t *testing.T) {
+	f, ref := newGRPCFixture(t)
+	draft := proxyservice.NewGRPCDraft()
+	draft.Endpoint, draft.Schema, draft.Method = grpcReplyServer(t).URL, ref, "/demo.v1.LongRunningTransferNotificationService/Watch"
+	draft.JSON = `{"name":"first"}`
+	ws := f.data.Workspace
+	key := ws.CreateGRPCTab(draft)
+	g := ws.ActiveTab().GRPC
+	f.settle()
+	f.click(locales.GrpcInvoke())
+	f.waitFor("server failure after a reply", func() bool {
+		return g.State.Terminal && f.tester.HasText(locales.GrpcReplies()+" (1)")
+	})
+	f.settle()
+	if g.Problem != "" || !f.tester.HasExactText("access denied") || !f.tester.HasExactText(locales.GrpcCallFailed()) {
+		t.Fatal("missing server error", g.ResultPane, g.State, f.tester.Texts())
+	}
+	f.checkGRPCStatus("7 PERMISSION_DENIED")
+	rendertest.ShootThemes(t, f.tester, "grpc-partial-error", f.setDark)
+	f.click(locales.GrpcInitial())
+	if !f.tester.HasText("visible") {
+		t.Fatal("lost initial metadata", f.tester.Texts())
+	}
+	f.click(locales.GrpcTrailing())
+	if !f.tester.HasText("x-done") {
+		t.Fatal("lost trailing metadata", f.tester.Texts())
+	}
+	f.click(locales.GrpcReplies() + " (1)")
+	if f.grpcRow("#1", locales.GrpcReceived()).Name == "" {
+		t.Fatal("lost the complete reply", f.tester.Texts())
+	}
+	ws.ActivateCapture()
+	f.settle()
+	ws.Activate(key)
+	f.settle()
+	if f.grpcRow("#1", locales.GrpcReceived()).Name == "" {
+		t.Fatal("returning to a failed call lost the selected reply pane", f.tester.Texts())
+	}
+	f.click(locales.CommonError())
+	f.click(locales.WorkspaceHttpRequestCopyResponseErrorDetails())
+	if got := f.tester.Clipboard(); got != "access denied" {
+		t.Fatal("wrong server error copied", got)
+	}
 }
 
 func TestGRPCSlowUnaryCancel(t *testing.T) {

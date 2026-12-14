@@ -23,6 +23,7 @@ type grpcResult struct {
 	state    proxyservice.GRPCState
 	starting bool
 	problem  string
+	pane     string
 }
 
 type grpcView struct {
@@ -69,8 +70,9 @@ func (p *grpcPane) presentation(t nui.Theme) grpcView {
 			if g.Call != call || next.hold && g.Running() {
 				return
 			}
+			problem := g.ErrorDetails()
 			switch {
-			case call == nil || g.Starting || g.Problem != "" && g.State.Sequence == 0:
+			case call == nil || g.Starting || problem != "" && g.State.Sequence == 0:
 				messages.Close()
 				messages = nil
 			case messages == nil:
@@ -79,7 +81,7 @@ func (p *grpcPane) presentation(t nui.Theme) grpcView {
 				messages.Refresh()
 			}
 			sequence = g.State.Sequence
-			if next.hold && messages != nil {
+			if next.hold && messages != nil && problem == "" {
 				ui.Watch(messages.PrepareResponse(), func(ready, _ bool) {
 					if ready {
 						hold.Set(false)
@@ -89,7 +91,7 @@ func (p *grpcPane) presentation(t nui.Theme) grpcView {
 			}
 			shown.Set(grpcResult{
 				call: call, messages: messages, state: g.State,
-				starting: g.Starting, problem: g.Problem,
+				starting: g.Starting, problem: problem, pane: g.ResultPane,
 			})
 		})
 	})
@@ -207,22 +209,49 @@ func (v grpcView) statusBadge(t nui.Theme) {
 	})
 }
 
+func (g grpcResult) tabs() []nui.TabItem {
+	var items []nui.TabItem
+	failed := g.problem != ""
+	if failed {
+		items = append(items, nui.TabItem{ID: logic.ResponseTabError, Label: locales.CommonError()})
+	}
+	// Keep a selected reply pane while its snapshot reloads on remount.
+	if n := g.messages.Count(grpcwire.Response); !failed || n > 0 || g.messages != nil && g.pane == "messages" {
+		items = append(items, nui.TabItem{ID: "messages", Label: fmt.Sprintf("%s (%d)", locales.GrpcReplies(), n)})
+	}
+	if !failed || len(g.state.Header) > 0 {
+		items = append(items, nui.TabItem{ID: "initial", Label: locales.GrpcInitial()})
+	}
+	if !failed || len(g.state.Trailer) > 0 {
+		items = append(items, nui.TabItem{ID: "trailing", Label: locales.GrpcTrailing()})
+	}
+	return items
+}
+
 func (p *grpcPane) result(t nui.Theme, view grpcView) {
-	selected := p.activePane(&p.g.ResultPane)
-	problem := func() string { return view.shown.Get().problem }
+	// Switch panes with the displayed result, including a held unary reply.
+	selected := widgets.EditValue(func() string { return view.shown.Get().pane }, func(tab string) {
+		p.g.ResultPane = tab
+		p.doc.TabChanged(p.tabKey)
+	})
 	ui.Column().Key("grpc-results").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-		widgets.TabStrip(t, selected, func() []nui.TabItem {
-			return []nui.TabItem{
-				{ID: "messages", Label: fmt.Sprintf("%s (%d)", locales.GrpcReplies(), view.messages.Get().Count(grpcwire.Response))},
-				{ID: "initial", Label: locales.GrpcInitial()}, {ID: "trailing", Label: locales.GrpcTrailing()},
-			}
-		}, widgets.TabStripOptions{
+		widgets.TabStrip(t, selected, func() []nui.TabItem { return view.shown.Get().tabs() }, widgets.TabStripOptions{
 			Label: locales.GrpcLocalOnly, PaddingX: 10,
 			Trailing: func() { view.statusBadge(t) },
 		})
-		ui.Show(func() bool { return problem() != "" }, func() { widgets.PaneWarning(t, problem) })
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Basis(0)).Disabled(view.holding).DimDisabled(false).Busy(view.holding).Children(func() {
 			ui.DynamicOn(selected.Get, func(tab string) {
+				if tab == logic.ResponseTabError {
+					ui.Dynamic(func() {
+						result := view.shown.Get()
+						title := locales.GrpcCallFailed()
+						if result.state.Code.Value == 1 {
+							title = locales.WorkspaceHttpRequestRequestCancelledTitle()
+						}
+						requestErrorCard(t, p.editor, title, result.problem)
+					})
+					return
+				}
 				if tab == "initial" || tab == "trailing" {
 					ui.Dynamic(func() {
 						state := view.shown.Get().state

@@ -259,7 +259,9 @@ You can edit the draft while a call runs. Changes to the endpoint, definition, m
 
 **Cancel** stops both directions. **Sent** counts locally accepted inputs and **Responses** counts replies. When a list has multiple messages, use **Jump to latest** at the right of its toolbar to resume following that direction.
 
-Check the final status, **Initial metadata**, and **Trailing metadata** even if replies arrived. Starting another call keeps your draft and resets both lists. On a repeat unary call the previous result may remain visible briefly with its actions disabled.
+Check the final status even if replies arrived. When a call or message fails, **Error** opens with details you can copy. The response pane hides empty tabs and keeps any replies, **Initial metadata**, and **Trailing metadata** already received. If a stream rejects an input and stays open, correct the message and send it again.
+
+Starting another call keeps your draft and resets both lists. On a repeat unary call the previous result may remain visible briefly with its actions disabled.
 
 Click the radar icon (**Discover services**) next to the Proto Library to discover services using the current draft. Click the stop icon that replaces it (**Cancel discovery**) to stop discovery without interrupting the call. Editing the draft or leaving the tab also stops discovery.
 

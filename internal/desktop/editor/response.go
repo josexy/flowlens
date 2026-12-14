@@ -286,7 +286,11 @@ func (r *responseView) errorPane(theme nui.Theme) {
 	if r.state.Response != nil {
 		details = r.state.Response.ErrorMessage
 	}
-	errorCard(theme, r.editor, errorResponseTitle(r.state), "", locales.WorkspaceHttpRequestResponseErrorDetails(), details, locales.WorkspaceHttpRequestCopyResponseErrorDetails(), locales.WorkspaceHttpRequestResponseErrorDetailsCopied())
+	requestErrorCard(theme, r.editor, errorResponseTitle(r.state), details)
+}
+
+func requestErrorCard(theme nui.Theme, e *Editor, title, details string) {
+	errorCard(theme, e, title, "", locales.WorkspaceHttpRequestResponseErrorDetails(), details, locales.WorkspaceHttpRequestCopyResponseErrorDetails(), locales.WorkspaceHttpRequestResponseErrorDetailsCopied())
 }
 
 func errorCard(theme nui.Theme, e *Editor, title, description, heading, details, copyLabel, copied string) {

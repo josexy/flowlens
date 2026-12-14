@@ -49,10 +49,16 @@ func (s *WorkspaceStore) refreshGRPC(tab *logic.WorkspaceTab, id string) {
 	if g.Call == nil || g.Call.ID != id {
 		return
 	}
+	wasTerminal := g.State.Terminal
 	g.State = g.Call.State()
 	if g.State.Terminal {
 		g.Starting = false
 		g.Submitting = false
+		// Select the error once, so revisiting a partial reply or its
+		// metadata survives later notifications and tab switches.
+		if !wasTerminal && g.State.Code.Value != 0 {
+			g.ResultPane = logic.ResponseTabError
+		}
 	}
 	s.TabChanged(tab.Key)
 }
@@ -100,6 +106,7 @@ func (s *WorkspaceStore) InvokeGRPC(key string) {
 		g.Starting = false
 		if err != nil {
 			g.Problem = err.Error()
+			g.ResultPane = logic.ResponseTabError
 		}
 		s.refreshGRPC(tab, id)
 	})
@@ -129,6 +136,7 @@ func (s *WorkspaceStore) SendGRPC(key string, end bool) {
 		g.Submitting = false
 		if err != nil && !errors.Is(err, context.Canceled) {
 			g.Problem = err.Error()
+			g.ResultPane = logic.ResponseTabError
 		}
 		s.refreshGRPC(tab, call.ID)
 	})

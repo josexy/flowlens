@@ -50,5 +50,18 @@ func (s *GRPCEditorState) Snapshot() proxyservice.GRPCDraft {
 	}
 	return d
 }
+
+// ErrorDetails includes failures delivered asynchronously after Start returned.
+// A final RPC failure takes precedence over an earlier rejected stream input.
+func (s *GRPCEditorState) ErrorDetails() string {
+	if s.State.Terminal && s.State.Code.Value != 0 {
+		if s.State.Message != "" {
+			return s.State.Message
+		}
+		return s.State.Code.Label()
+	}
+	return s.Problem
+}
+
 func (s *GRPCEditorState) Running() bool         { return s.Starting || s.Call != nil && !s.State.Terminal }
 func equalGRPC(a, b proxyservice.GRPCDraft) bool { return reflect.DeepEqual(a, b) }

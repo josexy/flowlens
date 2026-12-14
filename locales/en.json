@@ -1471,6 +1471,7 @@
   "grpcNew": "New gRPC",
   "grpcEndpoint": "Endpoint, e.g. api.example.com:443",
   "grpcInvoke": "Invoke",
+  "grpcCallFailed": "gRPC call failed",
   "grpcStart": "Start stream",
   "grpcEnd": "End sending",
   "grpcMetadata": "Metadata",

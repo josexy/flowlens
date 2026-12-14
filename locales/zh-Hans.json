@@ -483,6 +483,7 @@
   "grpcNew": "新建 gRPC",
   "grpcEndpoint": "服务地址，例如 api.example.com:443",
   "grpcInvoke": "调用",
+  "grpcCallFailed": "gRPC 调用失败",
   "grpcStart": "开始流",
   "grpcEnd": "结束发送",
   "grpcMetadata": "元数据",

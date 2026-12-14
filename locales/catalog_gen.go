@@ -5830,6 +5830,18 @@ func (msgs Messages) GrpcInvoke() string {
 	return Catalog.Format(msgs.locale, "grpcInvoke", nil)
 }
 
+// GrpcCallFailed says "gRPC call failed"
+// in the language the app shows.
+func GrpcCallFailed() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcCallFailed() })
+}
+
+// GrpcCallFailed says "gRPC call failed"
+// in the language of msgs.
+func (msgs Messages) GrpcCallFailed() string {
+	return Catalog.Format(msgs.locale, "grpcCallFailed", nil)
+}
+
 // GrpcStart says "Start stream"
 // in the language the app shows.
 func GrpcStart() string {

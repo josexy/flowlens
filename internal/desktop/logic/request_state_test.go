@@ -21,6 +21,22 @@ func wsTab(state *WebSocketClientState) *WorkspaceTab {
 	return &WorkspaceTab{Key: "websocket-client:1", Type: TabTypeWebSocketClient, Closable: true, WebSocket: state}
 }
 
+func TestGRPCFinalStatusSupersedesRejectedInput(t *testing.T) {
+	g := GRPCEditorState{Problem: "invalid input"}
+	if got := g.ErrorDetails(); got != g.Problem {
+		t.Fatal(got)
+	}
+	g.State.Terminal = true
+	g.State.Code.Add("7")
+	if got := g.ErrorDetails(); got != "7 PERMISSION_DENIED" {
+		t.Fatal("an earlier input error masked the final status", got)
+	}
+	g.State.Message = "denied"
+	if got := g.ErrorDetails(); got != g.State.Message {
+		t.Fatal(got)
+	}
+}
+
 func TestTrafficEditRejectsMissingBodiesAndKeepsEmptyOnes(t *testing.T) {
 	entry := &TrafficEntry{ID: 1, Method: "POST", URL: "https://example.test/", Host: "example.test", Request: &proxyservice.HTTPMessage{HeaderFields: []HeaderField{}}}
 	body := &proxyservice.TrafficBodyView{RequestBodyUnavailable: true}

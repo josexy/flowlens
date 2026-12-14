@@ -385,6 +385,12 @@ The gRPC tab SHALL support endpoint, TLS verification, proxy, deadline, compress
 - **THEN** the tab shows the available initial and trailing metadata, received messages and final RPC result or transport diagnostic
 - **AND** no global or tab-local Python hook runs for that invocation
 
+#### Scenario: Report a failed call or message
+- **WHEN** a call fails or a message submission is rejected
+- **THEN** the response pane opens the Error tab with selectable, copyable details
+- **AND** only tabs with received replies or metadata remain alongside Error
+- **AND** a successful retry clears the error and restores the normal response tabs
+
 ### Requirement: Invoke all RPC shapes
 The selected method SHALL determine permitted request and response counts. Unary and server-streaming calls SHALL send one request on Invoke. Client-streaming and bidirectional calls SHALL start without sending input and allow repeated Send actions until End sending. Cancel SHALL terminate the whole operation. Headers, status and complete replies SHALL remain available after termination.
 
@@ -415,7 +421,7 @@ The selected method SHALL determine permitted request and response counts. Unary
 #### Scenario: Review submitted requests separately from replies
 - **WHEN** the user sends one or more messages from a gRPC editor
 - **THEN** the request side keeps the editable draft and provides the submitted messages of that invocation separately
-- **AND** the response side lists and counts only received replies, including zero when the call ends without a reply
+- **AND** the response side lists and counts only received replies, including zero when the call succeeds without a reply
 - **AND** the sent and response lists align with the request editor below equal-height toolbars, each showing its message type and a right-aligned jump action when that direction has multiple messages
 - **AND** starting a new invocation clears both previous lists without copying their messages into the draft
 
