@@ -27,13 +27,16 @@ func TestActivatingTheOpenSectionTogglesItsSidebar(t *testing.T) {
 	}
 }
 
-func TestSectionsMapToContent(t *testing.T) {
+func TestWorkbenchSectionContent(t *testing.T) {
+	w := NewWorkbenchStore()
 	for section, want := range map[WorkspaceSection]ContentSurface{
 		WorkspaceCapture: ContentTraffic, WorkspaceCategory: ContentTraffic, WorkspaceAPICollection: ContentTraffic,
-		WorkspaceRewriteRules: ContentRewriteRules, WorkspacePythonPlugins: ContentPythonPlugins, WorkspaceMemStats: ContentMemStats,
+		WorkspaceRewriteRules: ContentRewriteRules, WorkspaceBreakpoints: ContentBreakpoints,
+		WorkspacePythonPlugins: ContentPythonPlugins, WorkspaceMemStats: ContentMemStats,
 	} {
-		if got := contentForSection(section); got != want {
-			t.Errorf("%s: got %s", section, got)
+		w.ShowSection(section)
+		if w.ActiveSection != section || w.ActiveContent != want || !w.SecondarySidebarVisible {
+			t.Errorf("show %s: got %+v, want %s with sidebar", section, w, want)
 		}
 	}
 }

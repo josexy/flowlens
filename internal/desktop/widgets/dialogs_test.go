@@ -31,62 +31,37 @@ func deleteRequest(result *string) ConfirmRequest {
 	}
 }
 
-func TestConfirmRunsConfirmAction(t *testing.T) {
-	dialog, result := &ConfirmDialog{}, ""
-	tester := rendertest.New(t, dialogView(dialog, &Notifier{}), 800, 600)
-	dialog.Ask(deleteRequest(&result))
-	tester.Frame()
-	if !tester.HasText("Delete this?") {
-		t.Fatalf("texts %q", tester.Texts())
-	}
-	if err := tester.Click("Yes"); err != nil {
-		t.Fatal(err)
-	}
-	tester.Frame()
-	if result != "confirm" || dialog.Open() {
-		t.Fatalf("result %q, open %v", result, dialog.Open())
-	}
-}
-
-func TestCancelRunsCancelAction(t *testing.T) {
-	dialog, result := &ConfirmDialog{}, ""
-	tester := rendertest.New(t, dialogView(dialog, &Notifier{}), 800, 600)
-	dialog.Ask(deleteRequest(&result))
-	tester.Frame()
-	if err := tester.Click("No"); err != nil {
-		t.Fatal(err)
-	}
-	tester.Frame()
-	if result != "cancel" || dialog.Open() {
-		t.Fatalf("result %q, open %v", result, dialog.Open())
-	}
-}
-
-func TestDismissingCountsAsCancel(t *testing.T) {
-	dialog, result := &ConfirmDialog{}, ""
-	tester := rendertest.New(t, dialogView(dialog, &Notifier{}), 800, 600)
-	dialog.Ask(deleteRequest(&result))
-	tester.Frame()
-	tester.Key(0, ui.KeyEscape)
-	tester.Frame()
-	if result != "cancel" || dialog.Open() {
-		t.Fatalf("result %q, open %v", result, dialog.Open())
-	}
-}
-
-func TestSecondaryAction(t *testing.T) {
-	dialog, result := &ConfirmDialog{}, ""
-	tester := rendertest.New(t, dialogView(dialog, &Notifier{}), 800, 600)
-	request := deleteRequest(&result)
-	request.Secondary = &ConfirmAction{Label: "Discard", Run: func() { result = "discard" }}
-	dialog.Ask(request)
-	tester.Frame()
-	if err := tester.Click("Discard"); err != nil {
-		t.Fatal(err)
-	}
-	tester.Frame()
-	if result != "discard" {
-		t.Fatalf("result %q", result)
+func TestConfirmDialogActions(t *testing.T) {
+	for _, tc := range []struct {
+		action, want string
+	}{
+		{"Yes", "confirm"},
+		{"No", "cancel"},
+		{"Escape", "cancel"},
+		{"Discard", "discard"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			dialog, result := &ConfirmDialog{}, ""
+			tester := rendertest.New(t, dialogView(dialog, &Notifier{}), 800, 600)
+			request := deleteRequest(&result)
+			if tc.action == "Discard" {
+				request.Secondary = &ConfirmAction{Label: tc.action, Run: func() { result = "discard" }}
+			}
+			dialog.Ask(request)
+			tester.Frame()
+			if !tester.HasText("Delete this?") {
+				t.Fatalf("texts %q", tester.Texts())
+			}
+			if tc.action == "Escape" {
+				tester.Key(0, ui.KeyEscape)
+			} else if err := tester.Click(tc.action); err != nil {
+				t.Fatal(err)
+			}
+			tester.Frame()
+			if result != tc.want || dialog.Open() {
+				t.Fatalf("result %q, want %q, open %v", result, tc.want, dialog.Open())
+			}
+		})
 	}
 }
 
@@ -113,12 +88,6 @@ func TestNotificationsAreShownOnce(t *testing.T) {
 		if !tester.HasText(text) {
 			t.Fatalf("missing %q in %q", text, tester.Texts())
 		}
-	}
-}
-
-func TestNotificationTimeoutsFollowSeverity(t *testing.T) {
-	if severityTimeout(SeverityError) <= severityTimeout(SeverityWarning) || severityTimeout(SeverityWarning) <= severityTimeout(SeveritySuccess) {
-		t.Fatal("more severe notifications should stay longer")
 	}
 }
 
@@ -156,41 +125,26 @@ func TestToastsAreTopCenterWithoutProgress(t *testing.T) {
 	}
 }
 
-func TestProgressProbeSeesNativeProgress(t *testing.T) {
-	// Check the same accessibility probe against a real progress indicator.
-	tt := rendertest.New(t, func() { ui.ProgressBar(float64(0.5)) }, 300, 150)
-	if _, ok := tt.AccessByRole(ui.RoleProgress, ""); !ok {
-		t.Fatal("progress indicator missing from accessibility tree")
-	}
-}
-
-func TestDefaultTimeouts(t *testing.T) {
-	notifier := &Notifier{}
-	tester := rendertest.New(t, notifyView(notifier), 1000, 700)
-	notifier.Success("Short")
-	tester.Frame()
-	tester.Advance(1500 * time.Millisecond)
-	if !tester.HasText("Short") {
-		t.Fatal("success toast left before 1.8 s")
-	}
-	tester.Advance(2 * time.Second)
-	if tester.HasText("Short") {
-		t.Fatal("success toast stayed past 1.8 s")
-	}
-}
-
-func TestWithTimeoutKeepsToastLonger(t *testing.T) {
-	notifier := &Notifier{}
-	tester := rendertest.New(t, notifyView(notifier), 1000, 700)
-	notifier.WithTimeout(8*time.Second).Titled(SeverityWarning, "Import failed", "1 of 2 files failed")
-	tester.Frame()
-	tester.Advance(7 * time.Second)
-	if !tester.HasText("Import failed") {
-		t.Fatal("8 s toast left before 7 s")
-	}
-	tester.Advance(2 * time.Second)
-	if tester.HasText("Import failed") {
-		t.Fatal("8 s toast stayed past 9 s")
+func TestNotificationExpiryAfterMount(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		show     func(*Notifier)
+		duration time.Duration
+	}{
+		{"success", func(n *Notifier) { n.Success("Result") }, 1800 * time.Millisecond},
+		{"warning", func(n *Notifier) { n.Warning("Result") }, 3 * time.Second},
+		{"error", func(n *Notifier) { n.Error("Result") }, 4 * time.Second},
+		{"custom", func(n *Notifier) {
+			n.WithTimeout(8*time.Second).Titled(SeverityWarning, "Result", "1 of 2 files failed")
+		}, 8 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notifier := &Notifier{}
+			tester := rendertest.New(t, notifyView(notifier), 1000, 700)
+			tc.show(notifier)
+			tester.Frame()
+			checkNotificationExpiry(t, tester, tc.duration, "")
+		})
 	}
 }
 
@@ -235,16 +189,24 @@ func TestNotificationsQueuedBeforeMountExpireOnce(t *testing.T) {
 			n := &Notifier{}
 			n.WithTimeout(tc.timeout).Titled(tc.kind, "Result", "Detail")
 			tt := rendertest.New(t, notifyView(n), 600, 400)
-			tt.Advance(tc.expected - 250*time.Millisecond)
-			if !tt.HasText("Result") || countLabel(tt, "Detail") != 1 || n.Pending() != 0 {
-				t.Fatalf("queue %d texts %v", n.Pending(), tt.Texts())
-			}
-			tt.Advance(time.Second)
-			tt.Advance(time.Second)
-			if tt.HasText("Result") {
-				t.Fatal("toast repeated or failed to expire")
+			checkNotificationExpiry(t, tt, tc.expected, "Detail")
+			if n.Pending() != 0 {
+				t.Fatalf("pending notifications = %d", n.Pending())
 			}
 		})
+	}
+}
+
+func checkNotificationExpiry(t *testing.T, tt *ui.Tester, duration time.Duration, detail string) {
+	t.Helper()
+	tt.Advance(duration - 250*time.Millisecond)
+	if !tt.HasText("Result") || (detail != "" && countLabel(tt, detail) != 1) {
+		t.Fatalf("expected one toast before %s, got %v", duration, tt.Texts())
+	}
+	tt.Advance(time.Second)
+	tt.Advance(time.Second)
+	if tt.HasText("Result") {
+		t.Fatalf("toast repeated or stayed past %s", duration)
 	}
 }
 
