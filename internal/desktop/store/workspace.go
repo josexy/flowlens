@@ -528,7 +528,18 @@ func (s *WorkspaceStore) UpdateRequestTabTitle(key, rawURL string) {
 	if tab == nil || !isRequestTab(tab) || tab.APIID != "" {
 		return
 	}
-	title := logic.DeriveRequestTabTitle(rawURL)
+	s.setRequestTabTitle(tab, logic.DeriveRequestTabTitle(rawURL))
+}
+
+// A rename changes only the linked metadata, leaving the draft and its saved baseline intact.
+func (s *WorkspaceStore) renameAPITab(request *CollectionRequest) {
+	if tab := s.FindTabByAPIID(request.ID); tab != nil {
+		tab.APIUpdatedAt = request.UpdatedAt
+		s.setRequestTabTitle(tab, request.Name)
+	}
+}
+
+func (s *WorkspaceStore) setRequestTabTitle(tab *logic.WorkspaceTab, title string) {
 	changed := tab.Title != title
 	tab.Title = title
 	if tab.HTTP != nil {

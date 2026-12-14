@@ -612,6 +612,47 @@ func TestSavingALinkedTabUpdatesWithoutDialog(t *testing.T) {
 	}
 }
 
+func TestRenamingRequestUpdatesOpenTabWithoutReplacingDraft(t *testing.T) {
+	f := newFixture(t)
+	folder := f.folder("", "Folder")
+	id := f.request(folder, "Original", "https://example.test/")
+	f.request(folder, "Other", "https://other.test/")
+	f.reload()
+	f.click("Folder")
+	f.click("Original")
+	workspace := f.data.Workspace
+	tab := workspace.ActiveTab()
+	if tab.APIID != id || tab.HTTP == nil {
+		t.Fatal("the saved request did not open")
+	}
+	tab.HTTP.URL = "https://example.test/edited"
+	workspace.DraftChanged(tab.Key)
+	f.click("Other")
+	other := workspace.ActiveTab()
+	revision := workspace.Observe()
+	f.menu("Original", locales.ApiCollectionRename())
+	f.tester.Key(ui.Cmd, ui.KeyA)
+	f.tester.Type("  Renamed  ")
+	f.tester.Key(0, ui.KeyEnter)
+	f.settle()
+	saved := f.data.Collection.Request(id)
+	if saved == nil || saved.Name != "Renamed" {
+		t.Fatal("the collection did not accept the rename")
+	}
+	if tab.Title != saved.Name || tab.HTTP.Name != saved.Name || tab.APIUpdatedAt != saved.UpdatedAt {
+		t.Fatalf("tab title %q, draft name %q, updated at %d", tab.Title, tab.HTTP.Name, tab.APIUpdatedAt)
+	}
+	if workspace.Observe() == revision {
+		t.Fatal("the tab strip was not notified of the rename")
+	}
+	if workspace.ActiveTab() != other || other.Title != "Other" || workspace.FindTabByAPIID(id) != tab {
+		t.Fatal("rename replaced a tab or changed the active tab")
+	}
+	if tab.HTTP.URL != "https://example.test/edited" || !workspace.IsDirty(tab.Key) {
+		t.Fatal("rename changed the draft or its saved baseline")
+	}
+}
+
 func TestDeletingRequestClosesItsTab(t *testing.T) {
 	f := newFixture(t)
 	folder := f.folder("", "Folder")

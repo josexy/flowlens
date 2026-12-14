@@ -396,7 +396,12 @@ func (s *CollectionStore) Rename(id, name string, done func(error)) {
 			err = errors.New("rename node returned no entry")
 		}
 		return id, err
-	}, func(id string) string { return id }, func(_ string, err error) { done(err) })
+	}, func(id string) string { return id }, func(id string, err error) {
+		if request := s.requests[id]; err == nil && request != nil && s.workspace != nil {
+			s.workspace.renameAPITab(request)
+		}
+		done(err)
+	})
 }
 
 // Move places a node into a folder, or the root for "".
