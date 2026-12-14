@@ -5,7 +5,7 @@
 <h1 align="center">FlowLens</h1>
 
 <p align="center">
-  A local-first desktop MITM traffic inspector for HTTP, HTTPS, WebSocket, and SOCKS5 workflows.
+  A local-first desktop MITM traffic inspector for HTTP, HTTPS, gRPC, WebSocket, and SOCKS5 workflows.
 </p>
 
 <p align="center">
@@ -30,10 +30,11 @@ FlowLens captures proxy traffic and lets you inspect, edit, replay, and organize
 ## Highlights
 
 - **Capture:** HTTP/HTTPS MITM, SOCKS5, SSE, and WebSocket traffic. Pause recording without disconnecting clients.
+- **[gRPC inspection](docs/user-guide.md#grpc)** decodes HTTP/2 calls using definitions from `.proto` files or on-demand server reflection. [Send unary or streaming requests](docs/user-guide.md#grpc-client).
 - **Inspect:** Ordered headers and trailers, transport timings, transfer sizes, and text, form, image, and hex viewers.
 - **Send and replay:** HTTP Request Editor and WebSocket Client with proxy selection, TLS profiles, HTTP/2 fingerprints, and shared DNS caching.
 - **Rewrite:** Redirect URLs and edit headers, queries, and UTF-8 bodies on live HTTP/HTTPS traffic, with regex previews.
-- **Breakpoints:** Pause matching live requests and responses, edit them in a dedicated queue window, then execute or abort them.
+- **Breakpoints:** Pause matching live HTTP exchanges, edit them, then execute or abort. Native gRPC bypasses breakpoints.
 - **Organize and script:** API Collections, local history, traffic categories, and optional Python 3 hooks with a per-tab console.
 - **Import and export:** Import HAR files; export capture or history as CSV/HAR, or save individual requests, responses, headers, and bodies.
 - **Desktop integration:** Local process attribution, signed updates, shortcuts, themes, and English/Chinese localization. Windows and macOS also offer system-proxy and current-user CA trust controls.
@@ -82,7 +83,7 @@ See [Contributing](CONTRIBUTING.md) for development commands and [Building and P
 
 | Document | Contents |
 | --- | --- |
-| [User Guide](docs/user-guide.md) | Capture setup, certificates, inspection, history and HAR, Request Editor, API Collections, rewrite rules, breakpoints, shortcuts, settings, and storage |
+| [User Guide](docs/user-guide.md) | Capture setup, certificates, inspection, history and HAR, request clients, API Collections, Proto Library, rewrite rules, breakpoints, shortcuts, settings, and storage |
 | [Python Plugin Guide](docs/technical/python-plugins.md) · [简体中文](docs/technical/python-plugins.zh-CN.md) | Python setup, hook API, limits, troubleshooting, and [tested examples](docs/examples/python-plugins) |
 | [HTTP Rewrite Rules](docs/technical/http-rewrite-rules.md) | Matching semantics, body processing, limits, and lifecycle |
 | [Live HTTP Breakpoints](docs/technical/http-breakpoints.md) | Interactive pauses, editing, queue and body limits, timing, and cleanup |
@@ -99,7 +100,7 @@ FlowLens stores its data in the operating system's user configuration directory;
 - Use FlowLens only on traffic and systems you own or are authorized to inspect.
 - Listening on `ALL` (`0.0.0.0`) exposes the proxy to every device that can reach the host.
 - Protect the MITM CA private key and remove the CA from trust stores when you no longer need it.
-- Captures, history, exports, and logs can contain credentials and other sensitive data. Exports are not redacted unless you turn on HAR redaction in **Settings > Storage > Export**, which covers HAR files only and not every body format.
+- Captures, history, saved requests, exports, and logs can contain credentials. Optional redaction in **Settings > Storage > Export** applies only to HAR files and leaves binary Protobuf payloads intact.
 - Python plugins run as trusted local code with your user permissions and without a sandbox.
 
 See [Security](docs/user-guide.md#security) in the User Guide for more details, and report vulnerabilities through [SECURITY.md](SECURITY.md) rather than a public issue.

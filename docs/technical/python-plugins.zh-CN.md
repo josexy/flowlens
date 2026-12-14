@@ -9,7 +9,7 @@ FlowLens 仅在 **HTTP 请求编辑器** 内提供两种 Python 脚本作用域�
 1. **全局 Python 插件：** 在 **Python 插件** 工作台中管理，通过匹配规则自动触发。
 2. **当前请求脚本：** 绑定到单个 HTTP 请求编辑器标签页。
 
-两种作用域都可在请求发送前检查或修改请求，也可检查或修改返回的响应。Python Hook 绝不会作用于普通 MITM 抓包、重发或 WebSocket 客户端。当前请求脚本源码可随 **API Collections** 中的 HTTP 请求保存，但不会写入设置、HAR、历史记录或 HBIN 数据。
+两种作用域都可在请求发送前检查或修改请求，也可检查或修改返回的响应。Python Hook 绝不会作用于MITM 抓包、重发、WebSocket 会话、gRPC 调用或服务发现。当前请求脚本源码可随 **API Collections** 中的 HTTP 请求保存，但不会写入设置、HAR、历史记录或 HBIN 数据。
 
 Python 插件为可选功能，默认关闭。
 

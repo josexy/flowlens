@@ -9,7 +9,7 @@ FlowLens supports two Python scripting scopes exclusively inside the **HTTP Requ
 1. **Global Python plugins:** Managed in the **Python Plugins** workbench and selected automatically by matching rules.
 2. **Current-request scripts:** Bound to a single HTTP Request Editor tab.
 
-Both scopes can inspect or modify a request before transport and inspect or modify the returned response. Python hooks never run during MITM capture, resend, or in the WebSocket Client. A current-request script's source can be saved alongside an HTTP request in **API Collections**, but is never written to Settings, HAR, history, or HBIN data.
+Both scopes can inspect or modify a request before transport and inspect or modify the returned response. Python hooks never run during MITM capture, resend, WebSocket sessions, or gRPC calls and service discovery. A current-request script's source can be saved alongside an HTTP request in **API Collections**, but is never written to Settings, HAR, history, or HBIN data.
 
 Python plugin support is optional and disabled by default.
 

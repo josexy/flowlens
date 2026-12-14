@@ -5,7 +5,7 @@
 <h1 align="center">FlowLens</h1>
 
 <p align="center">
-  一款本地优先的桌面端 MITM 流量分析工具，支持 HTTP、HTTPS、WebSocket 与 SOCKS5 工作流。
+  一款本地优先的桌面端 MITM 流量分析工具，支持 HTTP、HTTPS、gRPC、WebSocket 与 SOCKS5 工作流。
 </p>
 
 <p align="center">
@@ -30,9 +30,11 @@ FlowLens 支持捕获代理流量，以及查看、编辑、重放和整理请�
 ## 核心特性
 
 - **流量捕获：** 支持 HTTP/HTTPS MITM、SOCKS5、SSE 和 WebSocket，可在不断开客户端连接的情况下暂停录制。
+- **[gRPC 检视](docs/user-guide.md#grpc)** 可使用 `.proto` 文件或按需通过服务端反射获取的定义解码 HTTP/2 调用。[gRPC 客户端](docs/user-guide.md#grpc-client) 支持一元和流式请求。
 - **流量检视：** 查看有序 Header 与 Trailer、传输耗时和体积，以及文本、图像和十六进制正文。
 - **发送与重放：** HTTP 请求编辑器和 WebSocket 客户端支持代理选择、TLS 指纹、HTTP/2 指纹及共享 DNS 缓存。
 - **实时重写：** 重定向 URL，修改实时 HTTP/HTTPS 流量的 Header、查询参数和 UTF-8 正文，并预览正则替换结果。
+- **[断点](docs/user-guide.md#breakpoints)** 可暂停匹配的 HTTP 请求和响应，编辑后放行或中止。原生 gRPC 调用会跳过断点。
 - **整理与脚本：** 使用 API Collections、本地历史、流量分类，以及带独立标签页控制台的可选 Python 3 Hook。
 - **导入与导出：** 导入 HAR；将抓包或历史导出为 CSV/HAR，或单独保存请求、响应、Header 和正文。
 - **桌面集成：** 支持本地进程归属、签名更新、快捷键、主题和中英文界面。Windows 与 macOS 还提供系统代理和当前用户 CA 信任管理。
@@ -81,7 +83,7 @@ task dev
 
 | 文档 | 内容说明 |
 | --- | --- |
-| [User Guide（English）](docs/user-guide.md) | 抓包配置、证书管理、流量检视、历史与 HAR、请求编辑器、API Collections、重写规则、快捷键、设置与本地存储 |
+| [User Guide（English）](docs/user-guide.md) | 抓包配置、证书管理、流量检视、历史与 HAR、请求客户端、API Collections、Proto 定义库、重写规则、断点、快捷键、设置与本地存储 |
 | [Python 插件指南（简体中文）](docs/technical/python-plugins.zh-CN.md) · [English](docs/technical/python-plugins.md) | Python 环境配置、Hook API、限制说明、故障排查及[已测试示例](docs/examples/python-plugins) |
 | [HTTP Rewrite Rules（English）](docs/technical/http-rewrite-rules.md) | 匹配语义、正文处理、资源限制与生命周期 |
 | [Traffic Metrics and HAR（English）](docs/technical/traffic-metrics-and-har.md) | 耗时与体积定义、HAR 映射规则、HBIN 历史格式、录制准入与内存管理 |
@@ -97,7 +99,7 @@ FlowLens 将所有本地数据保存在操作系统的用户配置目录中，�
 - 请仅在归你所有或已获授权的流量与系统上使用 FlowLens。
 - 监听 `ALL`（`0.0.0.0`）会将代理暴露给所有能够访问本机的网络设备。
 - 请妥善保管 MITM CA 私钥，不再使用时及时从系统信任库中移除该 CA 证书。
-- 抓包记录、历史、导出文件及日志可能包含凭据与其他敏感信息。导出内容默认不脱敏；可在 **设置 > 存储 > 导出** 中为 HAR 导出开启脱敏，但它仅适用于 HAR 文件，且不覆盖所有 Body 格式。
+- 抓包记录、历史、已保存的请求、导出文件及日志可能包含凭据。**设置 > 存储 > 导出** 中的脱敏选项仅适用于 HAR 文件，二进制 Protobuf 正文仍会原样导出。
 - Python 插件以可信本地代码运行，拥有与当前用户相同的权限，不提供安全沙箱。
 
 更多安全说明请参阅用户指南中的[安全章节](docs/user-guide.md#security)。如发现安全漏洞，请通过 [SECURITY.md](SECURITY.md) 上报，切勿公开提交 Issue。

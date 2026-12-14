@@ -10,6 +10,11 @@ Each `## <version>` section becomes the release notes that the Software Update w
 - If GTK 4 is missing, older than 4.14 or unconfirmed, defer the update and keep your current build. WebKitGTK is unnecessary.
 - If the new app cannot start, quit FlowLens and reinstall your previous compatible version from [Releases](https://github.com/josexy/flowlens/releases) using the same installation method. Keep the data directory intact. Older clients cannot automatically roll back this upgrade after a failed launch.
 
+### Native gRPC
+
+- Inspect HTTP/2 calls in Capture and History. See the RPC result alongside the HTTP status, browse requests and replies separately, and save original frames.
+- Import `.proto` files or discover services on demand. Use the definitions to decode messages, send unary or streaming calls, and save drafts in API Collections.
+
 ### Traffic inspection
 
 - Switching capture or history rows briefly keeps the previous details visible but disabled while the next preview loads. Hex opens at the correct width, and streaming Raw text stays aligned as line numbers grow.
