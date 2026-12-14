@@ -1,7 +1,7 @@
 # api-collections Specification
 
 ## Purpose
-Defines how saved HTTP and WebSocket requests are organized in folders, saved from editor tabs, and reopened with their settings intact.
+Defines how API Collections organize, save, and reopen HTTP, WebSocket, and gRPC drafts.
 
 ## Requirements
 
@@ -53,11 +53,11 @@ Editor tabs SHALL be savable into a chosen folder from the tab context menu, and
 - **THEN** the user is asked to create a folder first
 
 ### Requirement: Request round trip
-Saved requests SHALL retain protocol, redirect limit, TLS verification, TLS profile, HTTP/2 fingerprint, proxy selection, ordered headers, body, and current-request script source.
+HTTP and WebSocket drafts SHALL preserve the URL, query, ordered headers, proxy, timeout, TLS verification, and TLS profile. HTTP drafts SHALL also retain the protocol, redirect limit, HTTP/2 fingerprint, body, and current-request script source. WebSocket drafts SHALL retain the message type and text or file.
 
 #### Scenario: Reopening a saved request
-- **WHEN** the user opens a saved request
-- **THEN** all saved fields are restored and the script enable switch is off
+- **WHEN** the user opens a saved HTTP or WebSocket request
+- **THEN** all saved fields are restored and HTTP script switches default to off
 
 #### Scenario: Older saved request
 - **WHEN** a request saved before a setting existed is opened
@@ -75,7 +75,7 @@ Bodies saved with a collection entry SHALL be stored in managed files that stay 
 - **THEN** its managed file is removed and files of other requests remain
 
 ### Requirement: Collection tree row presentation
-Collection rows SHALL be rounded, with a hover background and vertical spacing based on theme density. Icons SHALL scale with the interface font (20 DIP by default). Folders SHALL show a folder icon, a pill with their child count, and, when they have children, an end-aligned chevron that rotates when open. Requests SHALL show the HTTP method or `WS` in semibold in the method's color before the name (14 DIP by default). Hovering a name SHALL show the full name in a tooltip to its right.
+Collection rows SHALL be rounded, with a hover background and vertical spacing based on theme density. Icons SHALL scale with the interface font (20 DIP by default). Folders SHALL show a folder icon, a pill with their child count, and, when they have children, an end-aligned chevron that rotates when open. Requests SHALL show the HTTP method, `WS` or `gRPC` in semibold in the method's color before the name (14 DIP by default). Hovering a name SHALL show the full name in a tooltip to its right.
 
 #### Scenario: Compact rows at a smaller font size
 - **WHEN** the user reduces the interface font size with a folder expanded
@@ -88,6 +88,10 @@ Collection rows SHALL be rounded, with a hover background and vertical spacing b
 #### Scenario: Truncated name
 - **WHEN** a request name is wider than the sidebar
 - **THEN** the name is cut with an ellipsis, and hovering shows the full name
+
+#### Scenario: Distinguish a gRPC draft
+- **WHEN** a folder contains HTTP, WebSocket and gRPC requests
+- **THEN** the gRPC row displays a gRPC label and opens the dedicated client
 
 ### Requirement: Collection row dragging and feedback
 In normal mode, users SHALL be able to drag a folder or request directly from its row without a separate handle. Multi-select mode SHALL disable dragging. While dragging, the source row SHALL be dimmed to half opacity. A valid target folder SHALL show a primary tint and ring. Move to Root SHALL appear as a dashed drop zone at the top of the tree.
@@ -107,3 +111,21 @@ In normal mode, users SHALL be able to drag a folder or request directly from it
 #### Scenario: Moving to the root
 - **WHEN** the user drags a nested folder onto the Move to Root zone
 - **THEN** the zone is highlighted, and releasing moves the folder to the top level
+
+### Requirement: Saved gRPC request
+API Collections SHALL support saving, copying, moving, updating, deleting and reopening gRPC requests. A saved draft SHALL retain the endpoint, connection options, timeout, limits, compression, all user metadata rows (including disabled rows), definition set ID, full method path, and editable input. It SHALL exclude connection state, stream events, captured replies and automatically acquired credentials.
+
+#### Scenario: Reopen a saved bidirectional request
+- **WHEN** the user opens a saved gRPC draft after an application restart
+- **THEN** the same method, definition set, metadata including repeated values, input and connection options appear without sending a message or initiating discovery
+- **AND** neither the old connection nor its message history returns
+
+#### Scenario: Missing definition
+- **WHEN** the saved definition or method cannot be resolved
+- **THEN** the draft remains readable and editable and Invoke stays disabled until the user selects a valid replacement and validates the input
+- **AND** replacing the definition changes the saved item only on Save
+
+#### Scenario: Existing database and interrupted upgrade
+- **WHEN** a user upgrades a database containing nested folders and saved HTTP and WebSocket requests
+- **THEN** identities, order, ownership, request settings and managed files survive the upgrade
+- **AND** a failed upgrade leaves the previous data intact and can be retried

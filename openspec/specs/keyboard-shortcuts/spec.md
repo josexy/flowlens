@@ -20,6 +20,11 @@ FlowLens SHALL provide these default bindings: Save `Primary+S`; Open Settings `
 - **WHEN** the user opens FlowLens with default shortcuts
 - **THEN** Capture through Memory Statistics retain `Primary+1` through `Primary+6`, Breakpoints is bound to `Primary+7`, and the Breakpoints Executor window binds no application shortcuts
 
+#### Scenario: Optional shortcut for a new gRPC request
+- **WHEN** the user opens Settings > Shortcuts with default bindings
+- **THEN** New gRPC Request appears under Workspace Tabs with no binding
+- **AND** assigning an application shortcut shows it in the New menu and lets the user open a blank gRPC tab without starting a call
+
 ### Requirement: Command scoping
 A shortcut SHALL run only while a FlowLens window has focus and an enabled handler exists for the current page, tab, and modal state.
 
