@@ -1,8 +1,7 @@
 ---
 import { Picture } from 'astro:assets';
-import screenshotDark from '../../../screenshots/screenshot_dark.png';
-import screenshotLight from '../../../screenshots/screenshot_light.png';
 import { dictionary, type Locale } from '../i18n';
+import { screenshots } from '../lib/screenshots';
 
 interface Props {
   locale: Locale;
@@ -10,6 +9,7 @@ interface Props {
 
 const { locale } = Astro.props;
 const t = dictionary(locale);
+const { light, dark } = screenshots[locale];
 const widths = [800, 1120, 1680, 2240];
 const sizes = '(min-width: 1160px) 1120px, calc(100vw - 40px)';
 ---
@@ -21,7 +21,7 @@ const sizes = '(min-width: 1160px) 1120px, calc(100vw - 40px)';
   </div>
   <div class="shot-frame">
     <Picture
-      src={screenshotLight}
+      src={light}
       alt={t.screenshot.altLight}
       widths={widths}
       sizes={sizes}
@@ -32,7 +32,7 @@ const sizes = '(min-width: 1160px) 1120px, calc(100vw - 40px)';
       pictureAttributes={{ class: 'shot-variant shot-light' }}
     />
     <Picture
-      src={screenshotDark}
+      src={dark}
       alt={t.screenshot.altDark}
       widths={widths}
       sizes={sizes}
@@ -86,7 +86,6 @@ const sizes = '(min-width: 1160px) 1120px, calc(100vw - 40px)';
   }
 
   .shot-frame {
-    aspect-ratio: 2560 / 1528;
     overflow: hidden;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);

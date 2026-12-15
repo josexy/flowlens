@@ -22,10 +22,21 @@ FlowLens captures proxy traffic and lets you inspect, edit, replay, and organize
 
 ## Screenshots
 
-| Platform | Light Theme | Dark Theme |
-| --- | --- | --- |
-| **Windows** | ![FlowLens traffic inspector in light theme on Windows](screenshots/screenshot_light.png) | ![FlowLens traffic inspector in dark theme on Windows](screenshots/screenshot_dark.png) |
-| **macOS** | ![FlowLens HTTP Request Editor with Python hooks and console in light theme on macOS](screenshots/screenshot_macos_light.jpg) | ![FlowLens traffic inspector and image preview in dark theme on macOS](screenshots/screenshot_macos_dark.jpg) |
+Filter captured traffic by [host, process, or path](docs/user-guide.md#categories). Here, the request headers for `POST /v1/orders` appear alongside the formatted JSON response.
+
+[![FlowLens traffic inspector showing a checkout request, its HTTP/2 headers, and the 201 response](screenshots/capture-en.png)](screenshots/capture-en.png)
+
+| [HTTP requests with Python hooks](docs/user-guide.md#python-plugins) | [Server-streaming gRPC calls](docs/user-guide.md#grpc-client) |
+| :---: | :---: |
+| [![Python hooks validate item quantities and add the cart ID to the order response](screenshots/http-python-en.png)](screenshots/http-python-en.png) | [![The gRPC client sends one tracking request and receives 13 delivery events](screenshots/grpc-stream-en.png)](screenshots/grpc-stream-en.png) |
+
+| [WebSocket messages](docs/user-guide.md#request-editor-and-websocket-client) | [API Collections and image previews](docs/user-guide.md#api-collections) |
+| :---: | :---: |
+| [![The WebSocket client shows a JSON subscription alongside sent and received order updates](screenshots/websocket-en.png)](screenshots/websocket-en.png) | [![A saved GET request opens from the collection tree and displays the store icon as a PNG](screenshots/api-collections-en.png)](screenshots/api-collections-en.png) |
+
+| [URL rewrite preview](docs/user-guide.md#rewrite-rules) | [Editing a paused HTTP request](docs/user-guide.md#inspect-and-edit-a-paused-exchange) |
+| :---: | :---: |
+| [![A rewrite rule captures the order ID and previews the matching URL on the staging server](screenshots/rewrite-en.png)](screenshots/rewrite-en.png) | [![The breakpoint queue and the editable JSON body of a paused order request](screenshots/breakpoints-en.png)](screenshots/breakpoints-en.png) |
 
 ## Highlights
 

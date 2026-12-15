@@ -2,8 +2,8 @@
 import { getImage } from 'astro:assets';
 import appIcon from '../../../assets/icons/app-icon.svg';
 import appIconPng from '../../../resources/icon.png';
-import screenshotLight from '../../../screenshots/screenshot_light.png';
 import { dictionary, homePath, LOCALES, type Locale } from '../i18n';
+import { screenshots } from '../lib/screenshots';
 import '../styles/global.css';
 
 interface Props {
@@ -17,7 +17,7 @@ if (!site) throw new Error('`site` must be set in astro.config.mjs for canonical
 const canonical = new URL(homePath(locale), site).href;
 
 const touchIcon = await getImage({ src: appIconPng, width: 180, height: 180, format: 'png' });
-const ogImage = await getImage({ src: screenshotLight, width: 1200, format: 'png' });
+const ogImage = await getImage({ src: screenshots[locale].light, width: 1200, format: 'png' });
 const ogImageUrl = new URL(ogImage.src, site).href;
 ---
 

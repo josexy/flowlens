@@ -22,10 +22,21 @@ FlowLens 支持捕获代理流量，以及查看、编辑、重放和整理请�
 
 ## 界面预览
 
-| 平台 | 浅色主题 | 深色主题 |
-| --- | --- | --- |
-| **Windows** | ![FlowLens Windows 浅色主题流量检视界面](screenshots/screenshot_light.png) | ![FlowLens Windows 深色主题流量检视界面](screenshots/screenshot_dark.png) |
-| **macOS** | ![FlowLens macOS 浅色主题 HTTP 请求编辑器与 Python 脚本控制台](screenshots/screenshot_macos_light.jpg) | ![FlowLens macOS 深色主题流量检视与图片预览界面](screenshots/screenshot_macos_dark.jpg) |
+按[域名、进程或路径](docs/user-guide.md#categories)筛选流量。下图并排展示了 `POST /v1/orders` 的请求头和格式化后的 JSON 响应。
+
+[![FlowLens 抓包界面中的下单请求、HTTP/2 请求头和 201 响应](screenshots/capture-zh-Hans.png)](screenshots/capture-zh-Hans.png)
+
+| [HTTP 请求编辑器与 Python 脚本](docs/user-guide.md#python-plugins) | [gRPC 服务端流式调用](docs/user-guide.md#grpc-client) |
+| :---: | :---: |
+| [![Python 脚本校验商品数量，并将购物车 ID 写入订单响应](screenshots/http-python-zh-Hans.png)](screenshots/http-python-zh-Hans.png) | [![gRPC 客户端发送一次订单跟踪请求，收到 13 条物流状态消息](screenshots/grpc-stream-zh-Hans.png)](screenshots/grpc-stream-zh-Hans.png) |
+
+| [WebSocket 消息收发](docs/user-guide.md#request-editor-and-websocket-client) | [API 集合与图片预览](docs/user-guide.md#api-collections) |
+| :---: | :---: |
+| [![WebSocket 客户端左侧是订阅订单动态的 JSON 消息，右侧是收发记录](screenshots/websocket-zh-Hans.png)](screenshots/websocket-zh-Hans.png) | [![从 API 集合打开已保存的 GET 请求，预览返回的 PNG 店铺图标](screenshots/api-collections-zh-Hans.png)](screenshots/api-collections-zh-Hans.png) |
+
+| [URL 重写规则与匹配预览](docs/user-guide.md#rewrite-rules) | [用断点暂停并编辑 HTTP 请求](docs/user-guide.md#inspect-and-edit-a-paused-exchange) |
+| :---: | :---: |
+| [![重写规则提取订单号，预览重定向到测试环境的目标 URL](screenshots/rewrite-zh-Hans.png)](screenshots/rewrite-zh-Hans.png) | [![断点执行器显示暂停队列，可在放行前编辑下单请求的 JSON 正文](screenshots/breakpoints-zh-Hans.png)](screenshots/breakpoints-zh-Hans.png) |
 
 ## 核心特性
 
