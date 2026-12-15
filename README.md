@@ -49,7 +49,7 @@ Download the latest release from [GitHub Releases](https://github.com/josexy/flo
 | macOS | Apple Silicon DMG or universal DMG |
 | Linux x64 / ARM64 | Debian package (`.deb`), RPM package (`.rpm`), or a `.tar.gz` archive with `install.sh` |
 
-**Linux builds from this branch require GTK 4.14 or later.** The 2.0.4 release uses GTK 3. Neither requires WebKitGTK.
+**Starting with FlowLens 2.1.0, Linux builds require GTK 4.14 or later.** FlowLens 2.0.4 uses GTK 3. Neither requires WebKitGTK.
 
 Older updaters can skip the installer check. [Check your GTK version](docs/technical/building.md#linux-runtime-transition) before upgrading. If you cannot confirm GTK 4.14 or later, keep your current build. If the upgrade fails to start, quit FlowLens and reinstall the [previous compatible release](https://github.com/josexy/flowlens/releases) without deleting your data.
 

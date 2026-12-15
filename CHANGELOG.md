@@ -2,7 +2,7 @@
 
 Each `## <version>` section becomes the release notes that the Software Update window shows for that version.
 
-## Unreleased
+## 2.1.0
 
 **Linux users, check for GTK 4.14 or later before installing.** An older FlowLens updater can replace the application directly from a signed archive and skip the installer check.
 
@@ -10,16 +10,12 @@ Each `## <version>` section becomes the release notes that the Software Update w
 - If GTK 4 is missing, older than 4.14 or unconfirmed, defer the update and keep your current build. WebKitGTK is unnecessary.
 - If the new app cannot start, quit FlowLens and reinstall your previous compatible version from [Releases](https://github.com/josexy/flowlens/releases) using the same installation method. Keep the data directory intact. Older clients cannot automatically roll back this upgrade after a failed launch.
 
-### Native gRPC
+### Highlights
 
-- Inspect HTTP/2 calls in Capture and History. See the RPC result alongside the HTTP status, browse requests and replies separately, and save original frames.
-- Import `.proto` files or discover services on demand. Use the definitions to decode messages, send unary or streaming calls, and save drafts in API Collections.
-
-### Traffic inspection
-
-- Switching capture or history rows briefly keeps the previous details visible but disabled while the next preview loads. Hex opens at the correct width, and streaming Raw text stays aligned as line numbers grow.
-- Large histories, WebSocket messages, and image previews use less memory. Opening a message or saving an image still gives you the original bytes.
-- Fixed canceled uploads that kept decoders running and unreadable cache entries that prevented later traffic from moving to disk.
+- Inspect native gRPC calls in Capture and History. Decode messages with the Proto Library using imported `.proto` files or server reflection.
+- Send unary and streaming calls from the new gRPC editor and save drafts in API Collections.
+- Switch between traffic previews with less flicker. Large histories, WebSocket messages, and image previews use less memory.
+- Fixed issues with canceled uploads, disk caching, and context menus.
 
 ## 2.0.4
 
