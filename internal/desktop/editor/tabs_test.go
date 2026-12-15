@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/menutest"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
@@ -250,6 +251,63 @@ func capsAfter(t *testing.T, f *fixture, label string) string {
 		t.Fatalf("no %q in %v", label, texts)
 	}
 	return strings.ToLower(strings.Join(texts[at+1:min(at+4, len(texts))], " "))
+}
+
+func TestRenderTabMenuLabels(t *testing.T) {
+	f := newFake(t)
+	var saved string
+	f.editor.Host.SaveTab = func(key string) { saved = key }
+	tab := f.titled(f.newHTTP(), "Menu test")
+	f.tester.Resize(680, 540)
+	check := func(lang string) {
+		t.Helper()
+		label := locales.In(lang).ApiCollectionSaveModalTitle()
+		item, ok := menutest.Item(f.tester, label)
+		keys := f.editor.kbds(shortcuts.AppSave)
+		if !ok || len(keys) == 0 {
+			t.Fatalf("missing %q or its shortcut", label)
+		}
+		key, ok := f.tester.Find(strings.ToUpper(nui.FormatKey(keys[0], runtime.GOOS)))
+		tk := f.data.Settings.Theme().Config.Light
+		text := ui.ShapeText(label, s.Of(s.Font(tk.Font), s.FontSize(tk.FontSize)), 0).Width
+		// Leave the row inset, column gap and keycap inset between the
+		// start of the item and the first shortcut glyph.
+		if !ok || !item.Bounds.Contains(key.Center()) || key.X-item.Bounds.X < text+16*tk.Density-0.5 {
+			t.Errorf("%q truncated beside %v: label width %v, item %v, key %v", label, keys, text, item.Bounds, key)
+		}
+	}
+	for _, lang := range []string{"en", "zh-Hans"} {
+		f.tester.SetLocale(lang)
+		f.settle()
+		openTabMenu(t, f, "Menu test")
+		check(lang)
+		rendertest.ShootThemes(t, f.tester, "tab-menu-"+lang, func(dark bool) {
+			f.setDark(dark)
+			openTabMenu(t, f, "Menu test")
+		})
+	}
+	// Changing the binding or text size while open must also resize the menu.
+	settings := f.data.Settings
+	binding := &settingservice.ShortcutBinding{Key: "s", Modifiers: []settingservice.ShortcutModifier{
+		settingservice.ShortcutModifierPrimary, settingservice.ShortcutModifierAlt, settingservice.ShortcutModifierShift,
+	}}
+	settings.ShortcutsChanged(shortcutservice.ShortcutApplyResult{Config: &settingservice.ShortcutConfig{
+		Overrides: map[string]settingservice.ShortcutOverride{shortcuts.AppSave: {Binding: binding, Scope: settingservice.ShortcutScopeApplication}},
+	}})
+	f.settle()
+	check("zh-Hans")
+	settings.BeginEdit()
+	defer settings.EndEdit()
+	for _, size := range []int{12, 24} {
+		settings.Draft.CommonConfig.AppFontSize = size
+		settings.PreviewDraftAppearance()
+		f.settle()
+		check("zh-Hans")
+	}
+	rendertest.Shoot(t, f.tester, "tab-menu-large")
+	if err := menutest.Choose(f.tester, f.settle, locales.In("zh-Hans").ApiCollectionSaveModalTitle()); err != nil || saved != tab.Key {
+		t.Fatalf("Save API selected %q, want %q: %v", saved, tab.Key, err)
+	}
 }
 
 func TestTabMenuShowsShortcuts(t *testing.T) {
