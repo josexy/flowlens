@@ -217,24 +217,3 @@ func (s *Schema) ParseJSON(name string, body []byte) (proto.Message, error) {
 	}
 	return msg, nil
 }
-
-// Template includes default scalar values, empty maps and lists. Optional
-// presence and oneof alternatives remain unset until the user chooses them.
-func (s *Schema) Template(path string) (string, error) {
-	m, err := s.Method(path)
-	if err != nil {
-		return "", err
-	}
-	mt, err := s.Types.FindMessageByName(m.Input().FullName())
-	if err != nil {
-		return "", err
-	}
-	if m.Input().Fields().Len() > MaxNodes {
-		return "", ErrExpansion
-	}
-	b, err := (protojson.MarshalOptions{Resolver: s.Types, EmitDefaultValues: true, AllowPartial: true, Indent: "  "}).Marshal(mt.New().Interface())
-	if len(b) > MaxJSON {
-		return "", ErrExpansion
-	}
-	return string(b), err
-}

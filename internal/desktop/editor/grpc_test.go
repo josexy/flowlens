@@ -44,7 +44,7 @@ func newGRPCFixture(t *testing.T) (*fixture, protoschema.Ref) {
 	}
 	backend.SetProtoCatalog(lib)
 	if err := os.WriteFile(filepath.Join(dir, "hello.proto"), []byte(`syntax="proto3";package demo.v1;
- message Input{string name=1;int64 id=2;}
+ message Input{string name=1;int64 id=2;repeated Other items=3;}
  message Other{string text=1;}
  service Greeter{rpc Hello(Input)returns(Input);rpc Wait(Input)returns(Input);rpc Talk(stream Input)returns(stream Input);rpc Echo(stream Input)returns(stream Input);rpc Next(Other)returns(Other);rpc Upload(stream Input)returns(Input);}
  service LongRunningTransferNotificationService{rpc Watch(Input)returns(stream Input);}`), 0600); err != nil {
@@ -368,12 +368,22 @@ func TestRenderGRPCEditor(t *testing.T) {
 	f.publish()
 	f.settle()
 	f.click(locales.GrpcTemplate())
-	if !strings.Contains(g.Draft.JSON, "name") {
+	if g.Call != nil || !strings.Contains(g.Draft.JSON, `"name"`) || !strings.Contains(g.Draft.JSON, `"text"`) {
 		t.Fatal(g.Draft.JSON)
 	}
-	g.Draft.JSON = `{"name":"FlowLens","id":"42"}`
+	const edited = `{"name":"FlowLens","id":"42"}`
+	g.Draft.JSON = edited
 	f.publish()
 	f.settle()
+	f.click(locales.GrpcTemplate())
+	if !f.confirm.Open() {
+		t.Fatal("missing template replacement confirmation")
+	}
+	f.confirm.Cancel()
+	f.settle()
+	if g.Draft.JSON != edited {
+		t.Fatal("canceling template insertion changed the draft", g.Draft.JSON)
+	}
 	if !f.dispatch.Invoke(shortcuts.RequestEditorSend) {
 		t.Fatal("Send shortcut did not run", f.tester.Texts())
 	}

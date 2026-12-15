@@ -252,6 +252,10 @@ Open a new **HTTP Request Editor** or **WebSocket Client** tab using the **+** b
 3. Select an enabled definition and method above the request and response tabs, or use [server reflection](#proto-library). Hover over a method to see its call type and full path.
 4. Enter ProtoJSON in **Request message** or choose **Insert template**. **Metadata** accepts repeated keys. Use Base64 for `-bin` values and printable ASCII for other values. Unknown JSON fields and invalid metadata block sending.
 
+**Insert template** expands nested messages and adds one example to each repeated field and map. For example, `repeated string tags` starts as `[""]`. Map keys start as `"key"`, `"0"` or `"false"` according to their type. Recursive references stop after one child example.
+
+The template leaves explicit `optional` fields out and selects the first declared field in each `oneof`. To switch alternatives, remove the example field before adding another. Edit or delete any examples you don't want to send.
+
 | Method | How to send |
 | --- | --- |
 | Unary or server streaming | **Invoke** sends one input. A server stream can return multiple replies. |
