@@ -1,5 +1,5 @@
 ---
-import { AppWindow, Library, Radio, Replace, ScanSearch, Send } from 'lucide-static';
+import { Library, Network, Radio, Replace, ScanSearch, Send } from 'lucide-static';
 import { dictionary, type Dictionary, type Locale } from '../i18n';
 import Icon from './Icon.astro';
 
@@ -12,8 +12,8 @@ const t = dictionary(locale);
 
 const order: [keyof Dictionary['features']['items'], string][] = [
   ['capture', Radio],
-  ['apps', AppWindow],
   ['inspect', ScanSearch],
+  ['grpc', Network],
   ['replay', Send],
   ['rewrite', Replace],
   ['organize', Library],

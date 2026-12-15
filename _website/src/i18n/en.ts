@@ -3,9 +3,9 @@ export const en = {
   /** Language tag for `<html lang>` and Intl formatting. */
   lang: 'en',
   meta: {
-    title: 'FlowLens: see every request your apps make',
+    title: 'FlowLens — HTTP, WebSocket, and gRPC traffic inspector',
     description:
-      'FlowLens is a free desktop app for Windows, macOS, and Linux that captures web traffic from your browser and apps, shows which app sent each request, and lets you inspect, edit, and replay it.',
+      'Capture HTTP, HTTPS, WebSocket, and gRPC traffic, inspect messages, and test APIs. FlowLens is free and open source for Windows, macOS, and Linux.',
   },
   nav: {
     skip: 'Skip to content',
@@ -19,8 +19,8 @@ export const en = {
     otherLanguageLabel: '简体中文版本',
   },
   hero: {
-    title: 'See every request your apps make.',
-    lead: 'FlowLens captures web traffic from your browser and apps, shows which app sent each request, and lets you inspect, edit, and replay it. Everything it records stays on your computer.',
+    title: 'See what your apps send and receive.',
+    lead: 'Capture HTTP and HTTPS requests, WebSocket messages, and gRPC calls with FlowLens. See which app sent a request and how the server responded. Your captures stay on your computer.',
     download: 'Download',
     downloadFor: {
       windows: 'Download for Windows',
@@ -39,32 +39,32 @@ export const en = {
     altDark: 'FlowLens in the dark theme, showing a list of captured requests and the details of one request',
   },
   features: {
-    title: 'Everything you need to understand your traffic',
-    lead: 'Capture, inspect, and replay requests in one desktop app.',
+    title: 'Capture traffic and test APIs',
+    lead: 'Find a request, inspect the response, and test your changes in one desktop app.',
     items: {
       capture: {
-        title: 'Capture web and app traffic',
-        body: 'Record HTTP and HTTPS requests, WebSocket messages, and live event streams. Pause recording any time without interrupting your apps.',
-      },
-      apps: {
-        title: 'See which app sent it',
-        body: 'Connections from your computer show the app that made them, with its icon. Filter by app, site, or path to find what you need.',
+        title: 'Find requests by app',
+        body: 'Identify local apps by name and icon. Filter traffic by app, host, or path. Pause recording without interrupting your connections.',
       },
       inspect: {
-        title: 'Inspect every detail',
-        body: 'Headers, cookies, timing, and sizes at a glance. View bodies as formatted text, images, or raw bytes.',
+        title: 'Inspect requests and responses',
+        body: 'Check headers, cookies, timing, and sizes. Follow live event streams, inspect form fields, and preview uploaded files as text, images, or hex.',
+      },
+      grpc: {
+        title: 'Inspect and test gRPC calls',
+        body: 'Spot failed gRPC calls even when HTTP returns 200. Use .proto files or server reflection to decode messages and make unary or streaming calls.',
       },
       replay: {
         title: 'Edit and replay',
-        body: 'Resend any request, or change it and send it again. A WebSocket client and optional Python scripting are built in.',
+        body: 'Edit and resend HTTP requests. Run Python scripts in the HTTP editor or exchange messages with a WebSocket server.',
       },
       rewrite: {
         title: 'Change traffic on the fly',
-        body: 'Rewrite rules redirect URLs and edit headers, queries, or text. Breakpoints pause live requests and responses so you can edit or abort them.',
+        body: 'Rewrite URLs, headers, queries, or text automatically. Use breakpoints to edit or abort live HTTP requests and responses. Native gRPC calls skip breakpoints.',
       },
       organize: {
         title: 'Save and share your work',
-        body: 'Keep requests in collections, reopen past sessions from history, import HAR files, and export to HAR or CSV.',
+        body: 'Save HTTP, WebSocket, and gRPC drafts in collections. Reopen past sessions, import HAR files, or export traffic to HAR or CSV.',
       },
     },
   },
@@ -81,7 +81,7 @@ export const en = {
       },
       {
         title: 'Explore and replay',
-        body: 'Click any request to see exactly what was sent and received. Resend it as is, or edit it first.',
+        body: 'Double-click a row to see the request and response. To try a change, right-click an HTTP request and choose Edit.',
       },
     ],
     guide: 'Need help? Read the user guide',
@@ -96,7 +96,7 @@ export const en = {
     platforms: {
       windows: { name: 'Windows', detail: 'Installer' },
       macos: { name: 'macOS', detail: 'macOS {minimum} or later' },
-      linux: { name: 'Linux', detail: 'Packages for Debian, Ubuntu, Fedora, and more' },
+      linux: { name: 'Linux', detail: 'Requires GTK 4.14 or later' },
     },
     assets: {
       'windows-x64': 'Most PCs (x64)',
@@ -129,8 +129,8 @@ export const en = {
       warning:
         "The Windows installer isn't code-signed and the Mac app isn't notarized by Apple, so your system may ask you to confirm the first time you open FlowLens.",
       updates:
-        'Use the update button in the status bar to check for new versions. Upgrading from 1.0.x? Install the latest version from this page once. Your data is kept.',
-      linux: 'FlowLens 2.0.4 for Linux uses GTK 3. Newer builds need GTK 4.14 or later. Neither requires WebKitGTK. Check your installed GTK version before updating. If your distribution cannot provide it, keep your compatible version.',
+        'Check for updates in the status bar. If you see “Open release page”, install the update manually. Upgrading from 1.0.x requires a one-time manual install. Your data is kept.',
+      linux: 'FlowLens 2.0.4 for Linux uses GTK 3. Starting with 2.1.0, Linux builds require GTK 4.14 or later. Neither requires WebKitGTK. Older updaters may skip the GTK check. Verify your GTK version before updating. If it’s too old or unknown, keep your current version.',
       checksums: { before: 'Want to verify your download? Compare it with the ', link: 'SHA-256 checksums', after: '.' },
     },
   },
@@ -139,7 +139,7 @@ export const en = {
     lead: 'FlowLens saves captures, history, collections, and settings on your computer. Please use it responsibly.',
     points: [
       'Only inspect traffic on devices and networks you own or have permission to inspect.',
-      'Captures and exported files can include passwords and other private data. HAR exports can redact common credentials; other files are exported as captured, so share files with care.',
+      'Review files for secrets before sharing. Optional HAR redaction masks common credentials but leaves Protobuf messages intact. Other exports are never redacted.',
       'Remove the FlowLens certificate from your system when you no longer need to see HTTPS traffic.',
     ],
     more: 'Read the security notes',

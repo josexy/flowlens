@@ -4,9 +4,9 @@ import type { Dictionary } from './en';
 export const zhCn: Dictionary = {
   lang: 'zh-Hans',
   meta: {
-    title: 'FlowLens：看清应用发出的每一个请求',
+    title: 'FlowLens — HTTP、WebSocket 与 gRPC 抓包工具',
     description:
-      'FlowLens 是一款免费的桌面应用，支持 Windows、macOS 与 Linux。它能捕获浏览器和应用的网络流量，显示每个请求来自哪个应用，并支持查看、编辑与重放请求。',
+      'FlowLens 是一款免费开源的桌面抓包工具，支持 Windows、macOS 和 Linux。可捕获 HTTP、HTTPS、WebSocket 和 gRPC 流量，查看消息并调试 API。',
   },
   nav: {
     skip: '跳到正文',
@@ -20,8 +20,8 @@ export const zhCn: Dictionary = {
     otherLanguageLabel: 'English version',
   },
   hero: {
-    title: '看清应用发出的每一个请求。',
-    lead: 'FlowLens 能捕获浏览器和应用的网络流量，显示每个请求来自哪个应用，并让你查看、编辑与重放请求。所有记录都保存在你自己的电脑上。',
+    title: '看清应用的网络流量。',
+    lead: '用 FlowLens 捕获 HTTP、HTTPS、WebSocket 和 gRPC 流量，查找发起请求的应用，查看服务器返回的内容。抓包记录保存在本机。',
     download: '下载',
     downloadFor: {
       windows: '下载 Windows 版',
@@ -40,32 +40,32 @@ export const zhCn: Dictionary = {
     altDark: 'FlowLens 深色主题界面，显示已捕获的请求列表和其中一个请求的详情',
   },
   features: {
-    title: '看懂网络流量所需的一切',
-    lead: '在一个桌面应用中完成请求的捕获、查看与重放。',
+    title: '抓包与接口调试',
+    lead: '在同一个桌面应用中定位请求、查看响应并验证修改。',
     items: {
       capture: {
-        title: '捕获网页与应用流量',
-        body: '记录 HTTP 和 HTTPS 请求、WebSocket 消息以及实时事件流。随时暂停录制，不会打断正在运行的应用。',
-      },
-      apps: {
-        title: '知道是哪个应用发出的',
-        body: '本机发出的连接会显示对应的应用及其图标。可按应用、网站或路径筛选，快速找到需要的请求。',
+        title: '按应用定位请求',
+        body: '通过名称和图标识别发起连接的本机应用，按应用、主机或路径筛选流量。随时暂停录制，不影响现有连接。',
       },
       inspect: {
-        title: '查看每一个细节',
-        body: '请求头、Cookie、耗时与大小一目了然。正文可按格式化文本、图片或原始字节查看。',
+        title: '查看请求与响应',
+        body: '查看请求头、响应头、Cookie、耗时和大小，跟踪实时事件流。还可以检查表单字段，以文本、图片或十六进制预览上传的文件。',
+      },
+      grpc: {
+        title: '查看与调试 gRPC 调用',
+        body: 'HTTP 返回 200 时，也能通过 gRPC 状态码判断调用是否成功。导入 .proto 文件或通过服务反射获取定义，解码消息并发起一元或流式调用。',
       },
       replay: {
         title: '编辑与重放',
-        body: '一键重发任意请求，或修改后再发送。内置 WebSocket 客户端，还可选用 Python 脚本。',
+        body: '在 HTTP 请求编辑器中修改并发送请求，也可使用 Python 脚本。用内置 WebSocket 客户端直接收发消息。',
       },
       rewrite: {
         title: '实时修改流量',
-        body: '通过重写规则重定向 URL，修改请求头、查询参数和文本内容；也可以用断点暂停实时请求与响应，编辑后再放行或中止。',
+        body: '用重写规则自动修改 URL、请求头、查询参数或文本。用断点暂停 HTTP 请求或响应，编辑后放行或中止。原生 gRPC 调用会跳过断点。',
       },
       organize: {
         title: '保存与分享',
-        body: '把请求保存到集合，从历史记录中重新打开以往的会话，导入 HAR 文件，或导出为 HAR、CSV。',
+        body: '将 HTTP、WebSocket 和 gRPC 请求草稿保存到集合。重新打开历史会话，导入 HAR 文件，或将流量导出为 HAR 或 CSV。',
       },
     },
   },
@@ -82,7 +82,7 @@ export const zhCn: Dictionary = {
       },
       {
         title: '查看与重放',
-        body: '点击任意请求，即可看到发送和收到的完整内容。可以直接重发，也可以修改后再发送。',
+        body: '双击一条记录查看请求和响应。要修改后再发送，请右键点击 HTTP 请求，选择“编辑”。',
       },
     ],
     guide: '需要帮助？阅读用户指南（英文）',
@@ -97,7 +97,7 @@ export const zhCn: Dictionary = {
     platforms: {
       windows: { name: 'Windows', detail: '安装程序' },
       macos: { name: 'macOS', detail: 'macOS {minimum} 及以上' },
-      linux: { name: 'Linux', detail: '适用于 Debian、Ubuntu、Fedora 等发行版' },
+      linux: { name: 'Linux', detail: '需要 GTK 4.14 或更高版本' },
     },
     assets: {
       'windows-x64': '大多数电脑（x64）',
@@ -127,8 +127,8 @@ export const zhCn: Dictionary = {
     notes: {
       title: '安装须知',
       warning: 'Windows 安装程序未进行代码签名，Mac 应用也未经 Apple 公证，因此首次打开 FlowLens 时，系统可能会要求你确认。',
-      updates: '可通过状态栏的更新按钮检查新版本。从 1.0.x 升级？请从本页手动安装一次最新版本，原有数据会保留。',
-      linux: 'Linux 版 2.0.4 使用 GTK 3，后续版本需要 GTK 4.14 或更高版本。两者均无需 WebKitGTK。升级前请检查已安装的 GTK 版本。如果发行版无法提供所需版本，请保留当前可用版本。',
+      updates: '点击状态栏的更新按钮检查新版本。如果提示打开发布页，请手动下载安装。从 1.0.x 升级需要手动安装一次新版，原有数据会保留。',
+      linux: 'Linux 版 FlowLens 2.0.4 使用 GTK 3，从 2.1.0 起需要 GTK 4.14 或更高版本。两者均无需 WebKitGTK。旧版应用内更新可能跳过检查，升级前请确认 GTK 版本。版本过低或无法确认时，请保留当前版本。',
       checksums: { before: '想校验下载的文件？请对照 ', link: 'SHA-256 校验值', after: '。' },
     },
   },
@@ -137,7 +137,7 @@ export const zhCn: Dictionary = {
     lead: 'FlowLens 会把捕获记录、历史、集合和设置保存在你的电脑上。请负责任地使用。',
     points: [
       '仅检查你拥有或已获授权的设备与网络上的流量。',
-      '捕获记录和导出文件可能包含密码等隐私信息。HAR 导出可脱敏常见凭据，其他文件按原样导出，分享文件时请谨慎。',
+      '分享前请检查文件中的敏感信息。开启 HAR 导出脱敏后，常见凭据会被隐藏，但 Protobuf 消息仍会原样保留。其他格式的导出文件不会脱敏。',
       '不再需要查看 HTTPS 流量时，请从系统中移除 FlowLens 证书。',
     ],
     more: '阅读安全说明（英文）',

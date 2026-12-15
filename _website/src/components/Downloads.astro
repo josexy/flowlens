@@ -312,9 +312,9 @@ const scriptParts = d.installScript.split(/(\{script\}|\{command\})/);
     font-weight: 600;
   }
 
-  /* Keep each label whole; the format moves to its own line when space runs out. */
+  /* Long distribution names can wrap independently of the file format. */
   .asset-name {
-    white-space: nowrap;
+    text-wrap: balance;
   }
 
   .asset-format {
