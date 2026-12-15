@@ -40,10 +40,10 @@ func (p *Panel) EditGRPCRequest(job string, id uint64, focus bool, current func(
 	valid := func() bool { return current() && service.Catalog() == catalog }
 	runtime.Run(p.deps.Runtime.Jobs, job, func(ctx context.Context) (*GRPCEdit, error) {
 		g, err := load(ctx)
-		defer g.Close()
 		if err != nil {
 			return nil, err
 		}
+		defer g.Close()
 		if g == nil || !proxyservice.IsGRPC(g.Entry) || g.Entry.ID != id {
 			return nil, grpcEditHint(locales.DetailRequestBodyUnavailable)
 		}
