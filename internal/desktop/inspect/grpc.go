@@ -9,9 +9,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
+	"github.com/josexy/flowlens/internal/desktop/protolibrary"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
 	"github.com/josexy/flowlens/internal/pkg/grpcwire"
 	"github.com/josexy/flowlens/internal/pkg/protoschema"
+	protoservice "github.com/josexy/flowlens/internal/services/proto_service"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 	"github.com/josexy/flowlens/locales"
 )
@@ -179,6 +181,12 @@ type GRPCEdit struct {
 	Ref        protoschema.Ref
 	Path, JSON string
 	Unknown    bool
+
+	// Row edits may pause a batch for confirmation. These callbacks run
+	// only on the main thread and are absent for explicit message edits.
+	Background bool
+	Current    func() bool
+	Done       func(key string, err error)
 }
 
 type rpcPage struct {
@@ -536,26 +544,29 @@ func (c *Conversation) resolveMatch(g *proxyservice.GRPCSnapshot, previous *prot
 	}
 	endpoint, path := proxyservice.GRPCTarget(g.Entry)
 	local := lib.Catalog().Resolve(endpoint, path)
-	if g.Match.Ref.SetID == "" {
-		return local
-	}
-	if local.State == protoschema.Unmatched {
-		// Preserve the missing-definition diagnostic and disabled recorded sets.
-		return g.Match
-	}
-	set, ok := lib.Find(g.Match.Ref)
-	if !ok {
-		return local
-	}
-	if _, usable := rpcMethod(set.Summary, path); !usable {
-		return local
-	}
-	if previous == nil || local.State != protoschema.Matched || local.Ref == g.Match.Ref {
-		return g.Match
+	initial := initialRPCMatch(g.Match, local, path, lib.Sets())
+	if previous == nil || local.State != protoschema.Matched || local.Ref == initial.Ref {
+		return initial
 	}
 	if local == previous.Resolve(endpoint, path) {
 		// Renames and unrelated imports must not switch the active definition.
 		return c.match.Peek()
+	}
+	return local
+}
+
+func initialRPCMatch(recorded, local protoschema.Match, path string, sets []protoservice.Set) protoschema.Match {
+	if recorded.Ref.SetID == "" {
+		return local
+	}
+	if local.State == protoschema.Unmatched {
+		// Preserve the missing-definition diagnostic and disabled recorded sets.
+		return recorded
+	}
+	if set, ok := protolibrary.FindSet(sets, recorded.Ref); ok {
+		if _, usable := rpcMethod(set.Summary, path); usable {
+			return recorded
+		}
 	}
 	return local
 }

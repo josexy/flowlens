@@ -2,6 +2,7 @@ package capture
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -466,6 +467,8 @@ func (t *Table) copyCurl(entries []*logic.TrafficEntry) {
 	})
 }
 
+func (t *Table) grpcEditJob() string { return fmt.Sprintf("capture:edit-grpc:%p", t) }
+
 func (t *Table) editEntries(entries []*logic.TrafficEntry) {
 	if t.deps.OpenEditor == nil {
 		return
@@ -474,38 +477,61 @@ func (t *Table) editEntries(entries []*logic.TrafficEntry) {
 		t.deps.Notifier.Warning(locales.ContextMenuTrafficTableEditLimit(strconv.Itoa(maxEditEntries)))
 		return
 	}
-	generation := t.source.Generation()
-	historyKey := ""
-	if t.HistoryKey != nil {
-		historyKey = t.HistoryKey()
-	}
-	var open func(int)
-	open = func(index int) {
-		if generation != t.source.Generation() {
-			return
-		}
-		if index == len(entries) {
+	generation, historyKey := t.source.Generation(), t.historyKey()
+	current := func() bool { return generation == t.source.Generation() && historyKey == t.historyKey() }
+	active, single := t.active.Peek(), len(entries) == 1
+	var open func(int, bool)
+	open = func(index int, focus bool) {
+		if index == len(entries) || !current() {
 			return
 		}
 		entry := entries[index]
+		if proxyservice.IsGRPC(entry) {
+			if t.GRPC == nil {
+				t.deps.Notifier.Warning(locales.GrpcUnavailable())
+				open(index+1, focus)
+				return
+			}
+			valid := func() bool {
+				if !current() || single && (t.active.Peek() != active || t.list == nil) {
+					return false
+				}
+				t.refreshRows()
+				return t.rowIndex(entry.ID) >= 0
+			}
+			t.GRPC.EditGRPCRequest(t.grpcEditJob(), entry.ID, focus, valid, func(key string, err error) {
+				if err != nil {
+					if single && valid() {
+						if !t.selection.PeekHas(entry.ID) {
+							t.replaceSelection(t.rowIndex(entry.ID))
+						}
+						t.GRPC.ShowGRPCRequest()
+						t.showDetails(entry)
+					}
+					t.deps.Notifier.Warning(err.Error())
+				}
+				open(index+1, focus && key == "")
+			})
+			return
+		}
 		t.source.LoadEntry(entry, func(entry *logic.TrafficEntry, view *proxyservice.TrafficBodyView) {
-			if generation != t.source.Generation() {
+			if !current() {
 				return
 			}
 			if entry == nil || view != nil && view.RequestBodyUnavailable {
 				t.deps.Notifier.Error(locales.DetailRequestBodyUnavailable())
-				open(index + 1)
+				open(index+1, focus)
 				return
 			}
-			t.deps.OpenEditor(entry, view, index == 0, historyKey, func(err error) {
+			t.deps.OpenEditor(entry, view, focus, historyKey, func(err error) {
 				if err != nil {
 					t.deps.Notifier.Error(err.Error())
 				}
-				open(index + 1)
+				open(index+1, focus && err != nil)
 			})
 		})
 	}
-	open(0)
+	open(0, true)
 }
 
 func (t *Table) resendMenuItem(entry *logic.TrafficEntry) nui.MenuItem {

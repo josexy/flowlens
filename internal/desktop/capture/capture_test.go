@@ -1385,6 +1385,91 @@ func TestResendStopKeepsDialog(t *testing.T) {
 	}
 }
 
+type editInspector struct {
+	open  func() (string, error)
+	valid func() bool
+	shown bool
+}
+
+func (i *editInspector) EditGRPCRequest(_ string, _ uint64, _ bool, current func() bool, done func(string, error)) {
+	i.valid = current
+	if i.open != nil {
+		done(i.open())
+	}
+}
+
+func (i *editInspector) ShowGRPCRequest() { i.shown = true }
+
+func rpcEntry(id uint64, host, protocol, media string) *logic.TrafficEntry {
+	row := entry(id, host)
+	row.Method = "POST"
+	row.Request = &proxyservice.HTTPMessage{Proto: protocol, HeaderFields: []proxyservice.HTTPHeaderField{{Name: "Content-Type", Value: media}}}
+	return row
+}
+
+func TestEditRoutesByRequestProtocol(t *testing.T) {
+	rpc := rpcEntry(1, "rpc.test", "HTTP/2.0", "application/grpc+proto")
+	web := rpcEntry(2, "web.test", "HTTP/2", "application/grpc-web")
+	plain := rpcEntry(3, "http.test", "HTTP/1.1", "application/grpc")
+	ws := entry(4, "ws.test")
+	ws.Type = "ws"
+	f := newFixture(t, rpc, web, plain, ws)
+	table, tabs := f.workspace.Table, f.data.Workspace
+	inspector := &editInspector{open: func() (string, error) { return tabs.CreateGRPCTab(proxyservice.NewGRPCDraft()), nil }}
+	table.GRPC = inspector
+	table.deps.OpenEditor = func(row *logic.TrafficEntry, body *proxyservice.TrafficBodyView, focus bool, _ string, done func(error)) {
+		previous := tabs.ActiveKey
+		tabs.OpenFromTraffic(row, body, logic.DraftCaptureEdit, "", func(_ string, err error) {
+			if !focus {
+				tabs.Activate(previous)
+			}
+			done(err)
+		})
+	}
+	table.editEntries([]*logic.TrafficEntry{rpc, web, plain, ws})
+	f.settle() // Two HTTP body reads and recoveries precede the WebSocket.
+	f.settle()
+	opened := tabs.Tabs[1:]
+	if len(opened) != 4 || opened[0].GRPC == nil || opened[1].HTTP == nil || opened[2].HTTP == nil || opened[3].WebSocket == nil || tabs.ActiveTab() != opened[0] {
+		t.Fatal("wrong protocol, order or active tab", tabs.ActiveKey, opened)
+	}
+	inspector.open = func() (string, error) { return "", errors.New(locales.GrpcEditSelect()) }
+	table.editEntries([]*logic.TrafficEntry{rpc, web})
+	f.settle()
+	if inspector.shown || tabs.ActiveTab().HTTP == nil || tabs.ActiveTab().HTTP.SourceEntryID != web.ID {
+		t.Fatal("a skipped call disrupted the batch")
+	}
+	openRowMenu(t, f, rpc.Host)
+	f.choose("Edit")
+	if !inspector.shown || !table.source.ShowDetail() || table.source.SelectedEntry().ID != rpc.ID {
+		t.Fatal("unresolved input did not open the request inspector")
+	}
+}
+
+func TestHistoryEditGRPCRejectsReplacedSession(t *testing.T) {
+	f := newHistoryFixture(t)
+	row := rpcEntry(11, "saved.test", "HTTP/2", "application/grpc")
+	f.history.entries["k1"][0] = row
+	f.click("session one")
+	inspector := &editInspector{}
+	f.workspace.HistoryTable.GRPC = inspector
+	openRowMenu(t, f.fixture, row.Host)
+	f.choose("Edit")
+	if inspector.valid == nil || !inspector.valid() {
+		t.Fatal("history summary did not start a gRPC edit")
+	}
+	f.clickRow(0, "other.test")
+	if inspector.valid() {
+		t.Fatal("a late result could restore the previous selection")
+	}
+	openRowMenu(t, f.fixture, row.Host)
+	f.choose("Edit")
+	f.data.History.Traffic.Load("replacement", []*logic.TrafficEntry{row})
+	if inspector.valid() {
+		t.Fatal("a reused ID was accepted in another session")
+	}
+}
+
 func TestEditLimit(t *testing.T) {
 	entries := make([]*logic.TrafficEntry, 51)
 	for index := range entries {

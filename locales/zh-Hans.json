@@ -474,6 +474,8 @@
   "grpcSavedFrame": "原始帧已保存",
   "grpcSelectDefinition": "选择定义",
   "grpcEditMessage": "编辑为 gRPC 请求",
+  "grpcEditConfigure": "请先在「请求体 → gRPC」中配置 Proto 定义。",
+  "grpcEditSelect": "请在「请求体 → gRPC」中打开一条消息，点击「编辑为 gRPC 请求」。",
   "grpcOtherCodec": "编码",
   "grpcStatusUnknown": "状态未知",
   "grpcApplicationPayload": "应用层消息",

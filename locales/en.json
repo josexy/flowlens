@@ -1476,6 +1476,8 @@
   "grpcSavedFrame": "Original frame saved",
   "grpcSelectDefinition": "Select a definition",
   "grpcEditMessage": "Edit as gRPC request",
+  "grpcEditConfigure": "Configure the Proto definition in Body → gRPC before editing.",
+  "grpcEditSelect": "Open a request message in Body → gRPC and choose “Edit as gRPC request”.",
   "grpcOtherCodec": "Codec",
   "grpcStatusUnknown": "Unknown status",
   "grpcApplicationPayload": "Application payload",

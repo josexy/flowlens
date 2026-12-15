@@ -75,6 +75,7 @@ func rpcFixture(t *testing.T, language string, dark bool, width int) *fixture {
 		record("Talk", 300, 1), record("Ask", 1, 1), record("Ask", 1, 1), record("Lookup", 1, 1),
 		record("Watch", 1, 1), record("Watch", 1, 1, 16, 42), record("Watch", 1, 1, 8, 128),
 		record("Talk", 300, 300), record("Talk", 350, 350),
+		record("Ask", 1, 0, []byte{}...), record("Ask", 0, 1), record("Watch", 1, 20),
 	}, ","))
 	if _, err := proxyservice.ImportHARHistory(t.Context(), strings.NewReader(har), filepath.Join(base, "histories"), proxyservice.HistoryMetadata{Key: key, CreatedAt: time.Now().UnixMilli()}); err != nil {
 		t.Fatal(err)
@@ -236,6 +237,107 @@ func liveRPCMatch(f *fixture, entry uint64, match protoschema.Match) {
 	}
 }
 
+// Exercise the same asynchronous row action for both live and saved calls.
+func (f *fixture) editRPC(id uint64) (GRPCEdit, error) {
+	f.t.Helper()
+	var edit GRPCEdit
+	var problem error
+	f.panel.deps.EditGRPC = func(e GRPCEdit) { edit = e; e.Done("grpc", nil) }
+	f.panel.EditGRPCRequest("edit", id, true, func() bool { return true }, func(_ string, err error) { problem = err })
+	f.settle()
+	if edit.Entry == nil && problem == nil {
+		f.t.Fatal("edit never finished", id)
+	}
+	return edit, problem
+}
+
+func TestGRPCEditSingleRequest(t *testing.T) {
+	f := rpcFixture(t, "en", true, 1080)
+	recorded := f.panel.rpc.Peek().match.Peek()
+	liveRPCMatch(f, 2, recorded)
+	for _, tc := range []struct {
+		id            uint64
+		method, input string
+	}{
+		{2, "Ask", "42"},    // live match
+		{3, "Ask", "42"},    // saved call
+		{6, "Watch", "{}"},  // unknown fields
+		{10, "Ask", "{}"},   // framed empty input
+		{12, "Watch", "42"}, // many replies
+	} {
+		e, err := f.editRPC(tc.id)
+		if err != nil || e.Entry.ID != tc.id || e.Ref != recorded.Ref || e.Path != "/support.v1.Chat/"+tc.method ||
+			!strings.Contains(e.JSON, tc.input) || e.Unknown != (tc.id == 6) {
+			t.Fatalf("row %d returned %+v, %v", tc.id, e, err)
+		}
+	}
+	for id, hint := range map[uint64]string{7: locales.GrpcDecodeFailure(), 11: locales.GrpcEmpty()} {
+		if _, err := f.editRPC(id); err == nil || err.Error() != hint {
+			t.Fatalf("row %d returned %v, want %s", id, err, hint)
+		}
+	}
+	if f.panel.rpc.Peek().snapshot.Peek().Entry.ID != 1 {
+		t.Fatal("editing another row replaced the inspector")
+	}
+}
+
+func TestGRPCEditReleasesObsoleteRead(t *testing.T) {
+	f := rpcFixture(t, "zh-Hans", false, 920)
+	p := f.panel
+	snap, err := p.deps.OpenGRPC(2).Load(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snap.Close()
+	p.deps.OpenGRPC = func(uint64) GRPCSource {
+		return GRPCSource{Load: func(context.Context) (*proxyservice.GRPCSnapshot, error) { return snap, nil }}
+	}
+	p.deps.EditGRPC = func(GRPCEdit) { t.Fatal("opened obsolete input") }
+	current := true
+	p.EditGRPCRequest("obsolete", 2, true, func() bool { return current }, func(key string, err error) {
+		if key != "" || err != nil {
+			t.Fatal("stale read surfaced", err)
+		}
+	})
+	f.rt.Jobs.Wait()
+	current = false
+	f.settle()
+	if _, err := snap.Rows(t.Context(), grpcwire.Request, 0); err == nil {
+		t.Fatal("edit leaked its reader")
+	}
+}
+
+func TestRenderGRPCEditShowsRequestPane(t *testing.T) {
+	f := rpcFixture(t, "zh-Hans", false, 920)
+	check := func(id uint64, hint string) {
+		t.Helper()
+		_, err := f.editRPC(id)
+		if err == nil || err.Error() != hint {
+			t.Fatal("unexpected edit result", err)
+		}
+		f.panel.ShowGRPCRequest()
+		f.panel.deps.Notifier.Warning(err.Error())
+		f.settle()
+		f.has(hint)
+		f.tester.Advance(300 * time.Millisecond)
+	}
+	selectRPC(t, f, 4)
+	f.click(locales.DetailOverview())
+	check(4, locales.GrpcEditConfigure())
+	f.has(locales.GrpcConfigureProto())
+	rendertest.Shoot(t, f.tester, "grpc-edit-configure")
+	f.tester.Advance(10 * time.Second)
+	f.setDark(true)
+	selectRPC(t, f, 1)
+	f.data.request = nil
+	f.click(locales.DetailHex())
+	check(1, locales.GrpcEditSelect())
+	if list := f.panel.rpc.Peek().lists[grpcwire.Request]; list == nil || list.list == nil {
+		t.Fatal("did not return from Hex to the request message list")
+	}
+	rendertest.Shoot(t, f.tester, "grpc-edit-select")
+}
+
 func TestRenderGRPCConfigureProto(t *testing.T) {
 	f := rpcFixture(t, "zh-Hans", false, 1080)
 	liveRPCMatch(f, 4, protoschema.Match{State: protoschema.Unmatched})
@@ -380,6 +482,10 @@ func TestGRPCRematchAfterBinding(t *testing.T) {
 	if c.match.Peek().State != protoschema.Ambiguous || c.lists[0].preview.Peek().view != nil {
 		t.Fatal("ambiguous input was assigned a definition")
 	}
+	_, guidance := f.editRPC(2)
+	if guidance == nil || guidance.Error() != locales.GrpcEditConfigure() {
+		t.Fatal("ambiguous edit did not request a definition", guidance)
+	}
 	label, ok := f.tester.Find("/support.v1.Chat/Ask")
 	if !ok {
 		t.Fatal(f.tester.Texts())
@@ -416,6 +522,13 @@ func TestGRPCRematchAfterBinding(t *testing.T) {
 	bind(library, "Ask")
 	if c.name(grpcwire.Request) != "support.v1.Query" || c.name(grpcwire.Response) != "support.v1.Reply" {
 		t.Fatal("both directions must use the bound method", c.match.Peek())
+	}
+	// A fresh reader can still carry the original decision after the
+	// user has rebound the currently visible call.
+	liveRPCMatch(f, 2, original)
+	edited, err := f.editRPC(2)
+	if err != nil || edited.Ref != c.match.Peek().Ref || !strings.Contains(edited.JSON, `"number"`) {
+		t.Fatal("row Edit ignored the displayed definition", edited.Ref)
 	}
 
 	selectRPC(t, f, 1)

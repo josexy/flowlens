@@ -22,18 +22,31 @@ import (
 )
 
 func (e *Editor) OpenGRPC(edit *inspect.GRPCEdit) {
+	if edit == nil {
+		e.Data.Workspace.CreateGRPCTab(proxyservice.NewGRPCDraft())
+		return
+	}
 	draft := proxyservice.NewGRPCDraft()
-	if edit != nil {
-		draft.Endpoint, _ = proxyservice.GRPCTarget(edit.Entry)
-		draft.Schema, draft.Method, draft.JSON = edit.Ref, edit.Path, edit.JSON
-		draft.Metadata = proxyservice.CapturedGRPCMetadata(edit.Entry)
-		if edit.Unknown {
-			e.Confirm.Ask(widgets.ConfirmRequest{Title: locales.GrpcConfirmation(), Message: locales.GrpcTransfer(), CancelLabel: locales.CommonCancel(),
-				Confirm: widgets.ConfirmAction{Label: locales.GrpcOpenRequest(), Color: nui.Warning, Run: func() { e.Data.Workspace.CreateGRPCTab(draft) }}})
-			return
+	draft.Endpoint, _ = proxyservice.GRPCTarget(edit.Entry)
+	draft.Schema, draft.Method, draft.JSON = edit.Ref, edit.Path, edit.JSON
+	draft.Metadata = proxyservice.CapturedGRPCMetadata(edit.Entry)
+	// Wait for confirmation before advancing to the next selected row.
+	finish := func(accept bool) {
+		var key string
+		if accept && (edit.Current == nil || edit.Current()) {
+			key = e.Data.Workspace.CreateGRPCTab(draft)
+		}
+		if edit.Done != nil {
+			edit.Done(key, nil)
 		}
 	}
-	e.Data.Workspace.CreateGRPCTab(draft)
+	if !edit.Unknown {
+		finish(true)
+		return
+	}
+	e.Confirm.Ask(widgets.ConfirmRequest{Title: locales.GrpcConfirmation(), Message: locales.GrpcTransfer(), CancelLabel: locales.CommonCancel(),
+		Confirm:  widgets.ConfirmAction{Label: locales.GrpcOpenRequest(), Color: nui.Warning, Run: func() { finish(true) }},
+		OnCancel: func() { finish(false) }})
 }
 
 // Opening a saved definition is local. Even a reflected source requires

@@ -57,6 +57,13 @@ type TableDependencies struct {
 	MacOS          bool
 }
 
+// GRPCInspector reads a request independently of the mounted panes. An error
+// means that the user needs the request view to resolve or choose the input.
+type GRPCInspector interface {
+	EditGRPCRequest(job string, id uint64, focus bool, current func() bool, done func(string, error))
+	ShowGRPCRequest()
+}
+
 // Only mounted rows own a position and record signal. A large history
 // requires one numeric ID per entry besides the borrowed sorted view.
 type visibleRecord struct {
@@ -97,6 +104,7 @@ type Table struct {
 	resend                   resendDialog
 	clipboard                *ui.Signal[*string]
 	HistoryKey, HistoryAlias func() string
+	GRPC                     GRPCInspector
 	CellBuilds               int
 }
 
@@ -113,6 +121,9 @@ func NewTable(source Source, deps TableDependencies) *Table {
 // Reset releases a discarded source immediately, including hidden views.
 // A new native list also discards the previous Shift anchor and drag.
 func (t *Table) Reset() {
+	if t.GRPC != nil {
+		t.deps.Runtime.Jobs.Cancel(t.grpcEditJob())
+	}
 	t.cancelDetailDelay()
 	t.rows, t.rowsComputed, t.rowsVersion, t.rowsSort = nil, false, 0, logic.TrafficSort{}
 	t.sorter = logic.NewTrafficTableSorter(t.source.Filter().ProcessingPolicy())

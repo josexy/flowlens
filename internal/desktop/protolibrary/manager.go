@@ -78,11 +78,17 @@ func (m *Manager) Sets() []protoservice.Set { m.catalog.Get(); return m.sets }
 // Find follows the current contents of a set, including disabled sets
 // referenced by existing captures or drafts.
 func (m *Manager) Find(ref protoschema.Ref) (protoservice.Set, bool) {
-	if m != nil {
-		for _, set := range m.Sets() {
-			if set.ID == ref.SetID {
-				return set, set.Problem == ""
-			}
+	if m == nil {
+		return protoservice.Set{}, false
+	}
+	return FindSet(m.Sets(), ref)
+}
+
+// FindSet looks up a definition in a read-only snapshot, including disabled sets.
+func FindSet(sets []protoservice.Set, ref protoschema.Ref) (protoservice.Set, bool) {
+	for _, set := range sets {
+		if set.ID == ref.SetID {
+			return set, set.Problem == ""
 		}
 	}
 	return protoservice.Set{}, false

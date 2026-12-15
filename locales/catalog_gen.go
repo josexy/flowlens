@@ -5722,6 +5722,30 @@ func (msgs Messages) GrpcEditMessage() string {
 	return Catalog.Format(msgs.locale, "grpcEditMessage", nil)
 }
 
+// GrpcEditConfigure says "Configure the Proto definition in Body → gRPC before editing."
+// in the language the app shows.
+func GrpcEditConfigure() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcEditConfigure() })
+}
+
+// GrpcEditConfigure says "Configure the Proto definition in Body → gRPC before editing."
+// in the language of msgs.
+func (msgs Messages) GrpcEditConfigure() string {
+	return Catalog.Format(msgs.locale, "grpcEditConfigure", nil)
+}
+
+// GrpcEditSelect says "Open a request message in Body → gRPC and choose “Edit as gRPC request”."
+// in the language the app shows.
+func GrpcEditSelect() string {
+	return i18n.Say(func(l string) string { return In(l).GrpcEditSelect() })
+}
+
+// GrpcEditSelect says "Open a request message in Body → gRPC and choose “Edit as gRPC request”."
+// in the language of msgs.
+func (msgs Messages) GrpcEditSelect() string {
+	return Catalog.Format(msgs.locale, "grpcEditSelect", nil)
+}
+
 // GrpcOtherCodec says "Codec"
 // in the language the app shows.
 func GrpcOtherCodec() string {

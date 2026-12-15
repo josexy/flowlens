@@ -9,6 +9,7 @@ import (
 	"github.com/josexy/flowlens/internal/desktop/widgets"
 	"github.com/josexy/flowlens/internal/pkg/grpcwire"
 	"github.com/josexy/flowlens/internal/pkg/protoschema"
+	protoservice "github.com/josexy/flowlens/internal/services/proto_service"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 	"github.com/josexy/flowlens/locales"
 	"github.com/josexy/nuxt-ui-go/icons/lucide"
@@ -48,6 +49,15 @@ func (c *rpcList) previewTarget() rpcPreviewTarget {
 
 func (c *rpcList) previewJob() string { return c.pageJob + ":preview" }
 
+// Previews and drafts need the decoded message without the detail dialog's Hex copy.
+func decodeRPCRow(ctx context.Context, g *proxyservice.GRPCSnapshot, row proxyservice.GRPCRow, lib *protoservice.Service, ref protoschema.Ref, name string) (protoschema.Decoded, error) {
+	_, payload, err := readRPCPayload(ctx, g, row)
+	if err != nil {
+		return protoschema.Decoded{}, err
+	}
+	return decodeRPCPayload(ctx, lib, ref, name, payload)
+}
+
 func (c *rpcList) watchPreview() {
 	ui.Watch(c.previewTarget, func(target, _ rpcPreviewTarget) {
 		// Mounting a prepared pane takes over its existing decode or result.
@@ -75,11 +85,7 @@ func (c *rpcList) watchPreview() {
 		}
 		g, lib := c.snapshot.Peek(), c.deps.Library.Library
 		runRPCRead(c.Conversation, c.previewJob(), func(ctx context.Context, source *proxyservice.GRPCSnapshot) (protoschema.Decoded, error) {
-			_, payload, err := readRPCPayload(ctx, source, target.row)
-			if err != nil {
-				return protoschema.Decoded{}, err
-			}
-			return decodeRPCPayload(ctx, lib, target.ref, target.name, payload)
+			return decodeRPCRow(ctx, source, target.row, lib, target.ref, target.name)
 		}, func(d protoschema.Decoded, err error) {
 			defer c.resume()
 			if c.disposed || c.lists[c.side] != c || c.snapshot.Peek() != g || c.previewTarget() != target {

@@ -155,6 +155,8 @@ Select **gRPC** in Capture or History to find native HTTP/2 calls. The status co
 
 Open **Body > gRPC** on either side. Requests use the method’s input type and replies use its output type. Hover over the gRPC tab to see the method, type, and definition.
 
+Right-click a call in Capture or History and choose **Edit**. A single decodable request opens in the [gRPC client](#grpc-client) with its endpoint, method, ProtoJSON and eligible metadata. If the call needs a definition, has several inputs or cannot be decoded, Edit opens **Body > gRPC** on the request side. Resolve the definition if needed, then open a message and choose **Edit as gRPC request**. When editing multiple rows, FlowLens skips calls that need attention and continues with the remaining rows.
+
 | To inspect | What to do |
 | --- | --- |
 | A non-streaming input or reply | Read, wrap, or copy the inline ProtoJSON. **Message details** lets you expand **Fields** and compare the JSON with the original frame in **Hex**. Unknown fields may be absent from JSON. |
@@ -247,7 +249,7 @@ Open a new **HTTP Request Editor** or **WebSocket Client** tab using the **+** b
 
 ## gRPC Client
 
-1. Choose **+ > New gRPC** or **Open request** on a [Proto Library](#proto-library) method. To reuse one captured input and its eligible metadata, open that message and choose **Edit as gRPC request**. Check any warning about unknown fields before converting to JSON.
+1. Choose **+ > New gRPC**, **Open request** on a [Proto Library](#proto-library) method, or **Edit** on a [captured call](#grpc). Check any warning about unknown fields before converting to JSON.
 2. Choose **TLS** or **Cleartext** and enter the host and port, such as `api.example.com:443` or `localhost:50051`. Pasting an endpoint with `https://` or `http://` sets the corresponding mode and removes the prefix from the field.
 3. Select an enabled definition and method above the request and response tabs, or use [server reflection](#proto-library). Hover over a method to see its call type and full path.
 4. Enter ProtoJSON in **Request message** or choose **Insert template**. **Metadata** accepts repeated keys. Use Base64 for `-bin` values and printable ASCII for other values. Unknown JSON fields and invalid metadata block sending.

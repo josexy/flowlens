@@ -392,6 +392,19 @@ func openMainWindow(started *launched, shown func()) {
 	app.Host.OpenBreakpoints = func() { breakpointWindow.open(0) }
 	icons := widgets.NewProcessIcons(data.Runtime.Jobs, all.proxy.GetProcessIcon)
 	data.ClearProcessIcons = icons.Clear
+	// A batch opens subsequent tabs in the background, regardless of protocol.
+	afterEdit := func(focus bool, done func(string, error)) func(string, error) {
+		if focus {
+			return done
+		}
+		previous := data.Workspace.ActiveKey
+		return func(key string, err error) {
+			if key != "" {
+				data.Workspace.Activate(previous)
+			}
+			done(key, err)
+		}
+	}
 	captureWorkspace := capture.New(data, capture.Host{
 		OpenBreakpoint: breakpointWindow.openTraffic,
 		ListLocalIPs:   all.setting.ListLocalIPv4Addresses,
@@ -411,17 +424,11 @@ func openMainWindow(started *launched, shown func()) {
 			},
 		},
 		OpenEditor: func(entry *logic.TrafficEntry, body *proxyservice.TrafficBodyView, focus bool, historyKey string, done func(error)) {
-			previous := data.Workspace.ActiveKey
 			source := logic.DraftCaptureEdit
 			if historyKey != "" {
 				source = logic.DraftHistoryEdit
 			}
-			data.Workspace.OpenFromTraffic(entry, body, source, historyKey, func(_ string, err error) {
-				if !focus {
-					data.Workspace.Activate(previous)
-				}
-				done(err)
-			})
+			data.Workspace.OpenFromTraffic(entry, body, source, historyKey, afterEdit(focus, func(_ string, err error) { done(err) }))
 		},
 		PickHARFiles: func() ([]string, error) {
 			return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: window, Multiple: true, Filters: []mygo.FileFilter{{Name: locales.HarImportFileFilter(), Extensions: []string{"har"}}}})
@@ -433,7 +440,10 @@ func openMainWindow(started *launched, shown func()) {
 	})
 	libraryWindow.library = library
 	var requestEditor *editor.Editor
-	editRPC := func(edit inspect.GRPCEdit) { requestEditor.OpenGRPC(&edit) }
+	editRPC := func(edit inspect.GRPCEdit) {
+		edit.Done = afterEdit(!edit.Background, edit.Done)
+		requestEditor.OpenGRPC(&edit)
+	}
 	detail := inspect.NewPanel(inspect.LiveData{Traffic: data.Traffic}, inspect.Dependencies{
 		Library: library, EditGRPC: editRPC, OpenGRPC: func(id uint64) inspect.GRPCSource {
 			generation := all.proxy.GetTrafficExportGeneration()
@@ -452,6 +462,7 @@ func openMainWindow(started *launched, shown func()) {
 	})
 	detail.OnClose = captureWorkspace.Table.CloseDetails
 	captureWorkspace.Detail = detail.Build
+	captureWorkspace.Table.GRPC = detail
 	captureWorkspace.ReleaseDetail = detail.Release
 	historyDetail := inspect.NewPanel(store.HistoryDetailData{History: data.History}, inspect.Dependencies{
 		Library: library, EditGRPC: editRPC, OpenGRPC: func(id uint64) inspect.GRPCSource {
@@ -468,6 +479,7 @@ func openMainWindow(started *launched, shown func()) {
 	})
 	historyDetail.OnClose = captureWorkspace.HistoryTable.CloseDetails
 	captureWorkspace.HistoryDetail = historyDetail.Build
+	captureWorkspace.HistoryTable.GRPC = historyDetail
 	captureWorkspace.ReleaseHistoryDetail = historyDetail.Release
 	collections := collection.New(data, &app.Notifier, &app.Confirm)
 	requestEditor = editor.New(data, editor.Host{

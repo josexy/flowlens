@@ -659,6 +659,23 @@ func TestGRPCNewAndCapturedDraft(t *testing.T) {
 		t.Fatal("missing confirmation")
 	}
 	f.confirm.Cancel()
+	// A pending edit cannot open a tab if its source changes during confirmation.
+	var finished int
+	batch := edit
+	batch.Current = func() bool { return false }
+	batch.Done = func(key string, err error) {
+		if key != "" || err != nil {
+			t.Fatal("unexpected canceled edit result", key, err)
+		}
+		finished++
+	}
+	f.editor.OpenGRPC(&batch)
+	f.confirm.Cancel()
+	f.editor.OpenGRPC(&batch)
+	f.confirm.Accept()
+	if finished != 2 || old != ws.ActiveKey {
+		t.Fatal("canceled or stale edit did not finish correctly")
+	}
 	f.editor.OpenGRPC(&edit)
 	f.confirm.Accept()
 	f.settle()

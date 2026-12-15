@@ -143,15 +143,20 @@ The WebSocket Client SHALL connect with ordered headers and the same proxy and T
 - **THEN** the state is shown and the user can reconnect
 
 ### Requirement: Opening captured traffic in the editor
-Edit on a traffic entry SHALL open an editor tab populated from that entry, retaining header order and body.
+Capture and History SHALL offer one Edit action that chooses the editor for each selected request using the same native gRPC classification as the traffic table. It SHALL preserve WebSocket client editing and recover ordered headers and bodies for other HTTP requests.
 
 #### Scenario: Editing a captured request
-- **WHEN** the user chooses Edit on a captured HTTP entry
+- **WHEN** the user chooses Edit on an ordinary HTTP entry, including gRPC-Web
 - **THEN** a tab opens with its method, URL, ordered headers, and body
 
 #### Scenario: Editing a large captured body
-- **WHEN** the captured request body is available only from the body cache
-- **THEN** the complete body is recovered into the editor
+- **WHEN** the captured HTTP request body is available only from the body cache
+- **THEN** the complete body is recovered into the HTTP editor
+
+#### Scenario: Mixed selection
+- **WHEN** the user edits several rows within the existing 50-entry limit
+- **THEN** each editable request opens in table order and the first opened tab keeps focus
+- **AND** an unresolved gRPC row gives guidance without replacing the selection or stopping the batch
 
 ### Requirement: Request file bodies
 The editor SHALL accept files for File and Form Data bodies through a picker or by dropping files onto the file control.
@@ -330,7 +335,7 @@ The HTTP Request Editor SHALL show, copy, and save a response body as the exact 
 - **THEN** the Formatted and Raw views show its text as before, and no Base64 appears
 
 ### Requirement: Byte-exact request recovery
-Edit on a captured or historical entry with a binary request body SHALL recover a file body that holds exactly the captured request bytes.
+Edit on a captured or historical entry routed to the HTTP editor with a binary request body SHALL recover a file body that holds exactly the captured request bytes.
 
 #### Scenario: Editing a binary captured request
 - **WHEN** the user chooses Edit on an entry whose request body is `application/octet-stream`
@@ -438,7 +443,16 @@ The selected method SHALL determine permitted request and response counts. Unary
 - **AND** starting a new invocation clears both previous lists without copying their messages into the draft
 
 ### Requirement: Open one captured request as a gRPC draft
-A complete supported captured request message SHALL offer an explicit action to create a gRPC draft from the selected definition, endpoint, method, input and eligible metadata. This SHALL leave the original HTTP Edit and byte-oriented actions independent. An incomplete, unavailable or ambiguous input SHALL require resolution before creating a typed draft. Opening a draft SHALL send nothing.
+Edit on a native gRPC row SHALL open a gRPC draft when exactly one complete request message is available with a resolved definition and supported decoding. The draft SHALL use the same endpoint, method, input and eligible metadata as the explicit action on a request message. Opening a draft SHALL send nothing. Original bytes and byte-oriented actions SHALL remain available.
+
+#### Scenario: One request with any number of replies
+- **WHEN** the user edits a live or saved call with one decodable input, including a framed empty Protobuf message
+- **THEN** the editor opens the typed input without loading the full HTTP body or waiting for replies
+
+#### Scenario: Input needs attention
+- **WHEN** a single selected call has several inputs, a missing or ambiguous definition, unavailable bytes, incomplete framing, or unsupported or failed decoding
+- **THEN** Edit directs the user to the gRPC request body to inspect the issue, configure definitions or select a message
+- **AND** it creates no HTTP tab or guessed draft
 
 #### Scenario: Choose one request in a conversation
 - **WHEN** the user opens the second of three client messages as a gRPC draft
@@ -447,6 +461,10 @@ A complete supported captured request message SHALL offer an explicit action to 
 #### Scenario: Original data includes fields outside the schema
 - **WHEN** the selected message contains unknown fields that a JSON draft would omit
 - **THEN** the UI identifies the loss and requires explicit confirmation before conversion, while the original remains available
+
+#### Scenario: Source changes
+- **WHEN** a read or confirmation becomes obsolete because the source was replaced, a row removed or a definition changed
+- **THEN** the obsolete input cannot open a tab and the snapshot is released
 
 ### Requirement: Edit a gRPC draft during a call
 The gRPC editor SHALL keep the draft and pane navigation available while a call starts and runs. Each tab SHALL allow one active invocation. That invocation SHALL retain its endpoint, connection options, metadata, definition and method until it ends.
