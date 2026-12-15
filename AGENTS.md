@@ -121,7 +121,7 @@ Run the smallest checks that match the risk, including affected consumers of sha
 ## Docs, Releases, and Completion
 
 - Update documentation whose content is affected. Keep the user guide task-oriented and details in `docs/technical/`. For Python behavior changes, check both plugin guides, examples, README, and `internal/desktop/pythonapi/data`; update the affected descriptions and examples consistently.
-- Use an OpenSpec change for new capabilities, protocol/storage contract changes, and substantial interaction changes; archive after implementation and verification. Low-risk copy or presentation changes may directly update existing specs and docs. Fixes restoring specified behavior, behavior-preserving refactors, and documentation corrections need no new change.
+- Create an OpenSpec change only for new standalone features, changes to protocol/storage contracts or compatibility guarantees, or major workflow changes across modules. Archive after implementation and verification. Otherwise, edit directly and update existing specs and docs as needed.
 - Commits use English Conventional Commits (`<type>(<scope>): <summary>`), one logical change with verified in-scope files. Describe the concrete change; for fixes, explain the problem and resolution in the summary or body.
 - The version lives only in `mygo.json`; releases need a matching tag and a `## <version>` section in `CHANGELOG.md`. Follow [Building and Packaging](docs/technical/building.md) for platform metadata and native acceptance requirements.
 - When release assets change, keep `_website/src/lib/release.ts`, its tests, and the `check-assets` job consistent.
