@@ -211,6 +211,8 @@ func (v *View) duplicate(id string) {
 	if v.copying {
 		return
 	}
+	// Opening the copy supersedes any pending request open.
+	v.openSequence++
 	v.copying = true
 	v.Data.Collection.Duplicate(id, func(err error) {
 		v.copying = false
@@ -225,14 +227,14 @@ func (v *View) duplicate(id string) {
 func (v *View) open(id string) {
 	collection, workspace := v.Data.Collection, v.Data.Workspace
 	v.openSequence++
-	sequence := v.openSequence
+	sequence, activeKey := v.openSequence, workspace.ActiveKey
 	collection.SelectNode(id)
 	if tab := workspace.FindTabByAPIID(id); tab != nil {
 		workspace.Activate(tab.Key)
 		return
 	}
 	collection.GetRequest(id, func(request *store.CollectionRequest, err error) {
-		if sequence != v.openSequence || !collection.Exists(id) || collection.SelectedNodeID != id {
+		if sequence != v.openSequence || workspace.ActiveKey != activeKey || !collection.Exists(id) || collection.SelectedNodeID != id {
 			return
 		}
 		if err == nil {

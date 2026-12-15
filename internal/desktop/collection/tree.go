@@ -127,6 +127,12 @@ func (v *View) choose(id string, mods ui.Modifiers) {
 func (v *View) tree(theme nui.Theme) {
 	collection := v.Data.Collection
 	data := treeData(collection, false)
+	// Follow tab changes without undoing manual tree navigation on refresh.
+	ui.Watch(func() string { return v.Data.Workspace.ActiveTab().APIID }, func(id, _ string) {
+		if collection.Request(id) != nil {
+			collection.SelectNode(id)
+		}
+	})
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
 		// This slot is outside the scroller so a root drop cannot obscure
 		// the first folder, even during edge scrolling.

@@ -166,7 +166,7 @@ func TestRenderGRPCCollection(t *testing.T) {
 	coll.Duplicate(id, check)
 	f.settle()
 	copy := coll.SelectedNodeID
-	if copy == id || coll.Request(copy) == nil {
+	if copy == id || coll.Request(copy) == nil || ws.ActiveTab().APIID != copy || ws.ActiveTab().GRPC == nil {
 		t.Fatal(copy)
 	}
 	f.sidebarWidth.Set(270)

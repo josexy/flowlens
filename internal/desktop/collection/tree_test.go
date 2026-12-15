@@ -10,6 +10,59 @@ import (
 	"github.com/josexy/flowlens/locales"
 )
 
+func TestTreeFollowsActiveSavedTab(t *testing.T) {
+	f := newFixture(t)
+	parent := f.folder("", "Parent")
+	nested := f.folder(parent, "Nested")
+	first := f.request(nested, "First", "https://example.test/1")
+	second := f.request(parent, "Second", "https://example.test/2")
+	f.reload()
+	f.click("Parent")
+	f.click("Nested")
+	f.click("First")
+	f.click("Second")
+	f.click("Nested")
+
+	ws, collection := f.data.Workspace, f.data.Collection
+	check := func(id string) {
+		t.Helper()
+		f.settle()
+		if ws.ActiveTab().APIID != id || collection.SelectedNodeID != id || f.view.cursor.Peek() != id || !f.has(collection.NodeName(id)) {
+			t.Fatalf("active request %q, selected %q, cursor %q, want %q", ws.ActiveTab().APIID, collection.SelectedNodeID, f.view.cursor.Peek(), id)
+		}
+	}
+	ws.Activate(ws.FindTabByAPIID(first).Key)
+	check(first)
+	ws.ActivateNext()
+	check(second)
+	ws.CloseTab(ws.ActiveKey)
+	check(first)
+
+	f.click("Nested")
+	f.reload()
+	if collection.SelectedNodeID != nested || collection.Expanded.PeekHas(nested) {
+		t.Fatal("refresh overrode a manual folder selection without a tab switch")
+	}
+}
+
+func TestSwitchingTabsSupersedesPendingOpen(t *testing.T) {
+	f := newFixture(t)
+	folder := f.folder("", "Folder")
+	first := f.request(folder, "First", "https://example.test/1")
+	f.request(folder, "Second", "https://example.test/2")
+	third := f.request(folder, "Third", "https://example.test/3")
+	f.reload()
+	f.click("Folder")
+	f.click("First")
+	f.click("Second")
+	f.view.open(third)
+	f.data.Workspace.Activate(f.data.Workspace.FindTabByAPIID(first).Key)
+	f.settle()
+	if f.data.Workspace.ActiveTab().APIID != first || f.data.Collection.SelectedNodeID != first || f.data.Workspace.FindTabByAPIID(third) != nil {
+		t.Fatal("a late request open replaced the newly activated tab")
+	}
+}
+
 func TestTreeRefreshPreservesExpansionSelectionAndKeyboardPosition(t *testing.T) {
 	f := newFixture(t)
 	parent := f.folder("", "Parent")

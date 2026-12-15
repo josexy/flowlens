@@ -283,6 +283,10 @@ Use a request tab’s menu to save it into an API Collection folder. The dialog 
 
 Saving a linked tab updates its existing entry. Saved HTTP requests preserve transport settings, ordered headers, body, and Python script source. Script enable switches default to off when reopened.
 
+Switch to a saved request’s tab to reveal and select it in **API Collections**. Tabs without a linked request leave the selection unchanged.
+
+Right-click a saved request and choose **Copy** to open the copy in a new tab. The sidebar selects the copy. Any unsaved edits stay in the original tab.
+
 A saved gRPC draft includes the endpoint, options, definition reference, method, input, and all metadata rows. **Remove secrets before sharing the database.** Disabled rows, authorization values, and proxy credentials are stored too. Opening a draft restores no replies and starts no network activity. If a definition or method is missing, choose a replacement and save again. Back up your profile before downgrading because older builds cannot open gRPC entries.
 
 - **Request types:** HTTP entries show a braces (`{}`) icon and their method (such as `GET` or `POST`). WebSocket entries show a chat icon and `WS`. gRPC entries show a network icon and `gRPC`.

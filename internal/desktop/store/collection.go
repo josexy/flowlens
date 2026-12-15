@@ -464,10 +464,9 @@ func (s *CollectionStore) DeleteNodes(ids []string, done func(error)) {
 	})
 }
 
-// Duplicate copies a request beside itself.
+// Duplicate copies a saved request and opens the copy unless the user has moved on.
 func (s *CollectionStore) Duplicate(id string, done func(error)) {
-	summary := s.requests[id]
-	if summary == nil {
+	if s.requests[id] == nil {
 		done(errors.New("request node not found"))
 		return
 	}
@@ -476,10 +475,15 @@ func (s *CollectionStore) Duplicate(id string, done func(error)) {
 		done(errors.New("request parent folder not found"))
 		return
 	}
-	mutateCollection(s, func() (string, error) {
+	selected := s.SelectedNodeID
+	var activeKey string
+	if s.workspace != nil {
+		activeKey = s.workspace.ActiveKey
+	}
+	mutateCollection(s, func() (*CollectionRequest, error) {
 		node, err := s.backend.GetRequest(id)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		var copied *CollectionRequest
 		switch {
@@ -490,14 +494,27 @@ func (s *CollectionStore) Duplicate(id string, done func(error)) {
 		case node != nil && node.Type == apicollectionservice.APICollectionNodeTypeGRPC && node.GRPC != nil:
 			copied, err = s.backend.SaveGRPCRequest(parent, node.Name, node.GRPC)
 		default:
-			return "", errors.New("unsupported request type")
+			return nil, errors.New("unsupported request type")
 		}
+		if err == nil && copied == nil {
+			err = errors.New("copy request returned no request")
+		}
+		return copied, err
+	}, nil, func(copied *CollectionRequest, err error) {
 		if err != nil {
-			return "", err
+			done(err)
+			return
 		}
-		if copied == nil {
-			return "", errors.New("copy request returned no request")
+		if s.requests[copied.ID] == nil || s.SelectedNodeID != selected || (s.workspace != nil && s.workspace.ActiveKey != activeKey) {
+			done(nil)
+			return
 		}
-		return copied.ID, nil
-	}, func(id string) string { return id }, func(_ string, err error) { done(err) })
+		if s.workspace != nil {
+			_, err = s.workspace.OpenSavedAPI(copied)
+		}
+		if err == nil {
+			s.SelectNode(copied.ID)
+		}
+		done(err)
+	})
 }

@@ -174,8 +174,8 @@ func (v *View) submitSave() {
 	}
 	workspace, collection := v.Data.Workspace, v.Data.Collection
 	d.busy.Set(true)
-	parent := d.parent.Peek()
-	workspace.SaveTabAsAPI(d.key, parent, name, func(request *store.CollectionRequest, err error) {
+	key, parent := d.key, d.parent.Peek()
+	workspace.SaveTabAsAPI(key, parent, name, func(request *store.CollectionRequest, err error) {
 		d.busy.Set(false)
 		if err != nil {
 			v.Notifier.Error(locales.ApiCollectionSaveFailed(err.Error()))
@@ -183,7 +183,11 @@ func (v *View) submitSave() {
 		}
 		d.open.Set(false)
 		id := request.ID
-		collection.Load(func(error) { collection.SelectNode(id) })
+		collection.Load(func(err error) {
+			if err == nil && workspace.ActiveKey == key && collection.Request(id) != nil {
+				collection.SelectNode(id)
+			}
+		})
 		v.Notifier.Success(locales.ApiCollectionSaved())
 	})
 }

@@ -16,8 +16,22 @@ The API Collections section SHALL show folders and saved requests in a tree that
 - **WHEN** the collection cannot be loaded
 - **THEN** an error message is shown and no partial tree is presented as complete
 
+#### Scenario: Switching to a saved request tab
+- **WHEN** a linked request tab becomes active by click, shortcut or closing another tab
+- **THEN** the collection tree reveals and selects the request by its saved ID
+- **AND** switching to a tab without a linked request leaves the selection unchanged
+
 ### Requirement: Tree management
 The user SHALL be able to create folders and child folders, rename items, copy requests, move items by dragging or to the root, and delete items after confirmation.
+
+#### Scenario: Copying a saved request
+- **WHEN** the user copies a saved request
+- **THEN** the tree selects the copy and the workspace activates a new tab linked to it
+- **AND** the copy uses the saved request while any unsaved edits stay in the original tab
+
+#### Scenario: Navigating during a copy
+- **WHEN** the user selects another node or switches tabs before the copy finishes
+- **THEN** the copy appears in the tree without changing the user's new selection or active tab
 
 #### Scenario: Deleting a folder
 - **WHEN** the user confirms deleting a folder

@@ -510,6 +510,25 @@ func TestSavingANewTabLinksIt(t *testing.T) {
 	}
 }
 
+func TestSavingInactiveTabKeepsActiveRequestSelected(t *testing.T) {
+	f := newFixture(t)
+	folder := f.folder("", "Folder")
+	id := f.request(folder, "Linked", "https://example.test/linked")
+	f.reload()
+	ws := f.data.Workspace
+	key := ws.CreateHTTPRequestTab(logic.DraftNew, nil)
+	ws.FindTab(key).HTTP.URL = "https://example.test/new"
+	f.click("Folder")
+	f.click("Linked")
+
+	f.view.SaveTab(key)
+	f.settle()
+	f.click(locales.CommonSave())
+	if ws.FindTab(key).APIID == "" || ws.ActiveTab().APIID != id || f.data.Collection.SelectedNodeID != id {
+		t.Fatal("saving a background tab lost the active request selection")
+	}
+}
+
 func TestSaveDialogPicksFolderFromTree(t *testing.T) {
 	f := newFixture(t)
 	parent := f.folder("", "Parent")
@@ -609,6 +628,79 @@ func TestSavingALinkedTabUpdatesWithoutDialog(t *testing.T) {
 	f.click("Linked")
 	if len(workspace.Tabs) != 2 || workspace.ActiveKey != tab.Key {
 		t.Fatalf("existing tab reused: %d", len(workspace.Tabs))
+	}
+}
+
+func TestCopyOpensSelectedRequestWithoutReplacingOriginalDraft(t *testing.T) {
+	f := newFixture(t)
+	folder := f.folder("", "Folder")
+	const savedURL = "https://example.test/saved"
+	id := f.request(folder, "Original", savedURL)
+	f.reload()
+	f.click("Folder")
+	f.click("Original")
+	workspace := f.data.Workspace
+	original := workspace.ActiveTab()
+	original.HTTP.URL = "https://example.test/edited"
+	workspace.DraftChanged(original.Key)
+
+	f.menu("Original", locales.CommonCopy())
+	selected := f.data.Collection.SelectedNodeID
+	tab := workspace.ActiveTab()
+	if selected == id || tab.APIID != selected || tab.Title != "Original (1)" || tab.Title != f.data.Collection.NodeName(selected) {
+		t.Fatalf("selected %q, active tab %q linked to %q", selected, tab.Title, tab.APIID)
+	}
+	if tab.HTTP == nil || tab.HTTP.URL != savedURL || workspace.IsDirty(tab.Key) {
+		t.Fatal("copy did not open with the saved request")
+	}
+	if workspace.FindTabByAPIID(id) != original || original.HTTP.URL != "https://example.test/edited" || !workspace.IsDirty(original.Key) {
+		t.Fatal("copy replaced the original tab or changed its unsaved draft")
+	}
+	f.click("Original (1)")
+	if workspace.ActiveTab() != tab || len(workspace.Tabs) != 3 {
+		t.Fatal("opening the copy again did not reuse its tab")
+	}
+}
+
+func TestCopyDoesNotOverrideNewerSelection(t *testing.T) {
+	f := newFixture(t)
+	folder := f.folder("", "Folder")
+	id := f.request(folder, "Original", "https://example.test/")
+	other := f.request(folder, "Other", "https://other.test/")
+	f.reload()
+	f.click("Folder")
+	f.click("Original")
+
+	f.view.duplicate(id)
+	// Choose another row before the main thread receives the copy result.
+	f.click("Other")
+	if !f.has("Original (1)") || f.data.Collection.SelectedNodeID != other || f.data.Workspace.ActiveTab().APIID != other {
+		t.Fatal("copy did not preserve the newer selection and active tab")
+	}
+
+	f.view.duplicate(other)
+	f.data.Workspace.ActivateCapture()
+	f.settle()
+	if !f.has("Other (1)") || f.data.Collection.SelectedNodeID != other || f.data.Workspace.ActiveKey != logic.CaptureTabKey {
+		t.Fatal("copy took focus back after switching tabs")
+	}
+}
+
+func TestCopySupersedesPendingOpen(t *testing.T) {
+	f := newFixture(t)
+	folder := f.folder("", "Folder")
+	socket, err := f.service.SaveWebSocketRequest(folder, "Socket", &apicollectionservice.SavedWebSocketRequest{URL: "wss://example.test/socket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.reload()
+	f.view.open(socket.ID)
+	f.data.Runtime.Jobs.Wait() // The original's result is queued for the main thread.
+	f.view.duplicate(socket.ID)
+	f.settle()
+	tab := f.data.Workspace.ActiveTab()
+	if tab.APIID != f.data.Collection.SelectedNodeID || tab.APIID == socket.ID || tab.WebSocket == nil || tab.WebSocket.URL != socket.WebSocket.URL {
+		t.Fatalf("expected the WebSocket copy to open, got %q", tab.Title)
 	}
 }
 
