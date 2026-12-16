@@ -328,6 +328,41 @@ The WebSocket tab SHALL list sent and received messages in order and open a mess
 ### Requirement: Overview details
 The Overview SHALL show connection metadata, timing, TLS and server certificate details, and process details, and SHALL display unknown numeric values as `—`.
 
+#### Scenario: Inspecting an exchange with timing metrics
+- **WHEN** the user opens Overview for a live or saved exchange with message metrics
+- **THEN** a collapsible Timeline immediately above Size shows request, waiting, response, and HTTP total durations on a shared time axis without reading a body or requiring a separate Timing section
+- **AND** for a complete serial exchange the three phases meet without gaps in the total bar at any display scale, with connection setup never added separately
+
+#### Scenario: Inspecting precise timeline measurements
+- **WHEN** a user hovers over a timeline row or focuses it with the keyboard
+- **THEN** its tooltip shows measured local start and end times and the duration to microsecond precision, leaving unknown values as `—`
+- **AND** hovering over a colored or gray segment of a summary bar shows its phase, overlap, or interval between phases using the displayed boundaries
+- **AND** hovering over a phase in either its individual row or its summary enlarges both matching segments vertically, leaving time boundaries and row positions fixed and restoring both heights on exit
+- **AND** a gray gap highlights only itself, and the phase tooltip stays outside the linked rows
+- **AND** the setup summary tooltip lists the durations of gaps even when too small to draw and explains gray only when a gray segment is visible
+- **AND** an open phase tooltip follows incoming measurements for that exchange
+
+#### Scenario: Inspecting upstream connection setup
+- **WHEN** a live or saved exchange has upstream connection measurements and no earlier recorded use of that connection
+- **THEN** the timeline shows DNS, TCP, and applicable TLS durations on a separate connection scale
+- **AND** the setup bar spans complete ordered phases, distinguishing intervening time without assigning it to DNS, TCP, or TLS
+- **AND** missing or unfinished observations stay unknown and a measured zero DNS duration remains zero
+
+#### Scenario: Inspecting a reused upstream connection
+- **WHEN** multiple exchanges share a local connection identity and the same completed upstream TCP interval
+- **THEN** the earliest measured upstream request start owns the setup display, breaking ties by entry ID independently of table filtering, ordering, or arrival order
+- **AND** subsequent exchanges show Reused in place of setup bars and expose the original phase durations in its tooltip
+- **AND** a new TCP interval on the same local connection is evaluated separately
+
+#### Scenario: Waiting for an upstream reply
+- **WHEN** the proxy has finished writing an ordinary live request upstream and has yet to receive a response byte
+- **THEN** the timeline shows the request duration from the first upstream attempt through the write completion, and marks Waiting in progress
+- **AND** the upstream first byte ends Waiting even if the full response headers have yet to arrive
+
+#### Scenario: Response overlaps an upload
+- **WHEN** the response starts before the request finishes and both intervals are known
+- **THEN** the timeline identifies their overlap in place of waiting, shows both directions during that interval, and keeps HTTP total measured from request start to response end
+
 #### Scenario: Incomplete timing
 - **WHEN** an exchange failed before completing
 - **THEN** unknown timing and size values show `—` and no completion value is invented

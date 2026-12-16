@@ -189,7 +189,21 @@ func TestCaptureExchangeUsesInitialEntryAndTypedPatches(t *testing.T) {
 	exchange := newCaptureExchange(svc, ctx, entry)
 	startCaptureAttempt(exchange, started, 1, true)
 	emitHTTPExchangeTiming(exchange, mitmproxy.HTTPExchangeRequestEnded, started.Add(time.Microsecond), 1, true, nil)
+	if len(patches) != 2 || patches[1].Metrics == nil || patches[1].Metrics.Request == nil {
+		t.Fatalf("upstream write did not publish the request end before the reply: %+v", patches)
+	}
+	write := patches[1].Metrics
+	if write.Request.State != HTTPMessageStateCompleted || write.Request.EndedAtMicros != started.UnixMicro()+1 || write.Response != nil {
+		t.Fatalf("wrong metrics while waiting for the first byte: %+v", write)
+	}
 	emitHTTPExchangeTiming(exchange, mitmproxy.HTTPExchangeResponseStarted, started.Add(2*time.Microsecond), 1, false, nil)
+	if len(patches) != 3 || patches[2].Metrics == nil || patches[2].Metrics.Response == nil || patches[2].ResponseHeaders != nil {
+		t.Fatalf("first byte did not end the wait before the headers: %+v", patches)
+	}
+	firstByte := patches[2].Metrics.Response
+	if firstByte.StartedAtMicros != started.UnixMicro()+2 || firstByte.EndedAtMicros != -1 || firstByte.HeaderSize != -1 {
+		t.Fatalf("first byte supplied incorrect timing or header size: %+v", firstByte)
+	}
 	exchange.responseHeaders(&http.Response{
 		StatusCode: http.StatusNoContent,
 		Status:     "204 No Content",
@@ -202,15 +216,15 @@ func TestCaptureExchangeUsesInitialEntryAndTypedPatches(t *testing.T) {
 	if len(fullEntries) != 1 {
 		t.Fatalf("full traffic events = %d, want only the initial request snapshot", len(fullEntries))
 	}
-	if len(patches) != 3 {
-		t.Fatalf("traffic patches = %d, want request start, response headers and terminal metrics", len(patches))
+	if len(patches) != 5 {
+		t.Fatalf("traffic patches = %d, want request start, write, first byte, response headers and terminal metrics", len(patches))
 	}
 	startPatch := patches[0]
 	if !fullEntries[0].StartedAt.IsZero() || startPatch.StartedAt == nil || !startPatch.StartedAt.Equal(started) ||
 		startPatch.Metrics == nil || startPatch.Metrics.Request.StartedAtMicros != started.UnixMicro() {
 		t.Fatalf("initial time was fabricated or actual start was not patched: initial=%+v patch=%+v", fullEntries[0], startPatch)
 	}
-	responsePatch := patches[1]
+	responsePatch := patches[3]
 	if responsePatch.TrafficID != entry.ID || responsePatch.ResponseHeaders == nil || responsePatch.Metrics == nil {
 		t.Fatalf("response-header patch = %+v", responsePatch)
 	}
@@ -226,9 +240,12 @@ func TestCaptureExchangeUsesInitialEntryAndTypedPatches(t *testing.T) {
 	if last.Metrics.Response.State != HTTPMessageStateCompleted || last.Metrics.Response.BodySize != 0 {
 		t.Fatalf("last response metrics = %+v", last.Metrics.Response)
 	}
-	if fullEntries[0].Revision == 0 || responsePatch.Revision <= fullEntries[0].Revision ||
-		last.Revision <= responsePatch.Revision {
-		t.Fatalf("event revisions = full:%d response:%d metrics:%d", fullEntries[0].Revision, responsePatch.Revision, last.Revision)
+	previous := fullEntries[0].Revision
+	for _, patch := range patches {
+		if previous == 0 || patch.Revision <= previous {
+			t.Fatalf("event revision %d followed %d", patch.Revision, previous)
+		}
+		previous = patch.Revision
 	}
 }
 

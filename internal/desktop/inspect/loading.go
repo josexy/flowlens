@@ -199,7 +199,7 @@ func (b *BodyViewer) prepare(pending *BodyViewer, content BodyContent, visible b
 // Mounted viewers replace their own documents. Hidden panes have no binding
 // that can release payloads left over from a different record.
 func (p *Panel) dropHiddenContent(entry *logic.TrafficEntry, ready bool) {
-	p.overview = overviewState{}
+	p.overview = overviewState{timeline: p.overview.timeline}
 	tcp := logic.IsRawTCP(entry)
 	if tcp || p.requestTab != tabRequestRaw {
 		p.requestRaw.set("")

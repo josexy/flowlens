@@ -168,9 +168,17 @@ Use the arrows around the message range in the toolbar to change pages. Hover ov
 
 ### Timing and Sizes
 
-The **Timing** panel reports the request and response timeline measured at the upstream transport boundary, along with DNS, TCP connect, and TLS handshake durations for the underlying connection:
+Open a request in live capture or history and select **Overview**. In **Timeline** above **Size**, hover over a row or focus it with Tab to see its local start and end times and duration down to the microsecond. A positive **Start Offset** shows how long after the start of that group the phase began.
 
-- Connection-setup phases are shared across requests that reuse a connection and are not added to an individual request's **Total Duration**.
+- **Upstream Connection** shows DNS lookup, TCP connection, and TLS handshake when available. It uses its own scale. Hover over a gray segment in **Setup** to inspect the interval between two phases. The **Setup** label lists even the intervals too short to see.
+- **Reused** appears when an earlier recorded request used the same upstream connection. Hover over **Reused** to see the original connection measurements. If capture started partway through a connection, the first recorded request can still show setup.
+- **HTTP Total** shows the request in blue, waiting for the first response byte in amber, and the response in green. If the response started during the upload, **Overlap** replaces **Waiting** and the two colors share that interval. For WebSocket entries the timeline covers the opening handshake.
+
+Hover over a phase in its own row or in the summary bar to highlight both together. The two segments grow taller while their widths and neighboring segments stay fixed. Gray intervals appear only in **Setup**. Hover over a summary label or duration to inspect the whole interval.
+
+**Request** runs from the proxy starting its upstream attempt to finishing the write to the server. During a streaming upload, a slow client can delay that write. Once the write finishes, **Waiting** shows the wait for the first response byte. Responses modified by a rewrite or paused at a breakpoint use downstream send timings, so the wait can include the pause.
+
+- Setup can happen before or during the request. FlowLens never adds it separately to **HTTP Total**.
 - Unavailable or incomplete values display `—`.
 - A shared DNS cache hit reports a DNS duration of `0`.
 - Header sizes measure the UTF-8 text displayed in the **Raw** panel (excluding HPACK compression and HTTP/2 frame overhead). Body sizes measure bytes as transferred on the wire before decompression.

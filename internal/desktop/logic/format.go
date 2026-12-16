@@ -68,6 +68,21 @@ func FormatDurationMicros(startedAt, endedAt int64) string {
 	return strconv.FormatInt(int64(math.Round(float64(duration)/1000)), 10) + " ms"
 }
 
+// FormatExactDurationMicros keeps the microseconds that compact labels round off.
+func FormatExactDurationMicros(startedAt, endedAt int64) string {
+	if startedAt < 0 || endedAt < startedAt {
+		return UnknownValue
+	}
+	us := endedAt - startedAt
+	if us < 1000 {
+		return strconv.FormatInt(us, 10) + " μs"
+	}
+	if us%1000 == 0 {
+		return strconv.FormatInt(us/1000, 10) + " ms"
+	}
+	return fmt.Sprintf("%d.%03d ms", us/1000, us%1000)
+}
+
 // FormatElapsedMicros formats a running duration in whole seconds as m:ss, or
 // h:mm:ss from one hour.
 func FormatElapsedMicros(micros int64) string {

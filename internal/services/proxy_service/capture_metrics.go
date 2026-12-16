@@ -185,7 +185,9 @@ func (x *captureExchange) requestEnded(ended time.Time, complete bool, writeErr 
 		metrics.State = HTTPMessageStateCompleted
 	}
 
-	x.publishMetricsLocked(false)
+	// The upstream write can finish long before the server replies. Publish
+	// its boundary even when no response headers are available yet.
+	x.publishMetricsLocked(true)
 }
 
 func (x *captureExchange) responseStarted(started time.Time) {
@@ -195,14 +197,15 @@ func (x *captureExchange) responseStarted(started time.Time) {
 		x.entry.Response = &HTTPMessage{}
 	}
 	metrics := ensureHTTPMessageMetrics(x.entry.Response)
-	// Header bytes are not known until the complete response header block is
-	// parsed. An empty field list at first-byte time must not be presented as a
-	// known zero-byte header.
-	metrics.HeaderSize = -1
+	// Deferred timing can arrive after rewrite processing has already
+	// published the header block. Otherwise its size is still unknown.
+	if x.entry.StatusCode == 0 {
+		metrics.HeaderSize = -1
+	}
 	metrics.StartedAtMicros = started.UnixMicro()
 	metrics.EndedAtMicros = -1
 	metrics.State = HTTPMessageStatePending
-	x.publishMetricsLocked(false)
+	x.publishMetricsLocked(true)
 }
 
 func (x *captureExchange) responseHeaders(response *http.Response) {

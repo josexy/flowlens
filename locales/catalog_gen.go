@@ -3694,30 +3694,6 @@ func (msgs Messages) DetailRequestBodyUnavailable() string {
 	return Catalog.Format(msgs.locale, "detailRequestBodyUnavailable", nil)
 }
 
-// DetailRequestDuration says "Request Duration"
-// in the language the app shows.
-func DetailRequestDuration() string {
-	return i18n.Say(func(l string) string { return In(l).DetailRequestDuration() })
-}
-
-// DetailRequestDuration says "Request Duration"
-// in the language of msgs.
-func (msgs Messages) DetailRequestDuration() string {
-	return Catalog.Format(msgs.locale, "detailRequestDuration", nil)
-}
-
-// DetailRequestEnd says "Request End"
-// in the language the app shows.
-func DetailRequestEnd() string {
-	return i18n.Say(func(l string) string { return In(l).DetailRequestEnd() })
-}
-
-// DetailRequestEnd says "Request End"
-// in the language of msgs.
-func (msgs Messages) DetailRequestEnd() string {
-	return Catalog.Format(msgs.locale, "detailRequestEnd", nil)
-}
-
 // DetailRequestHeaderSize says "Request Header"
 // in the language the app shows.
 func DetailRequestHeaderSize() string {
@@ -3790,18 +3766,6 @@ func (msgs Messages) DetailRequestSize() string {
 	return Catalog.Format(msgs.locale, "detailRequestSize", nil)
 }
 
-// DetailRequestStart says "Request Start"
-// in the language the app shows.
-func DetailRequestStart() string {
-	return i18n.Say(func(l string) string { return In(l).DetailRequestStart() })
-}
-
-// DetailRequestStart says "Request Start"
-// in the language of msgs.
-func (msgs Messages) DetailRequestStart() string {
-	return Catalog.Format(msgs.locale, "detailRequestStart", nil)
-}
-
 // DetailRequestTime says "Request Time"
 // in the language the app shows.
 func DetailRequestTime() string {
@@ -3836,30 +3800,6 @@ func DetailResponseBodySize() string {
 // in the language of msgs.
 func (msgs Messages) DetailResponseBodySize() string {
 	return Catalog.Format(msgs.locale, "detailResponseBodySize", nil)
-}
-
-// DetailResponseDuration says "Response Duration"
-// in the language the app shows.
-func DetailResponseDuration() string {
-	return i18n.Say(func(l string) string { return In(l).DetailResponseDuration() })
-}
-
-// DetailResponseDuration says "Response Duration"
-// in the language of msgs.
-func (msgs Messages) DetailResponseDuration() string {
-	return Catalog.Format(msgs.locale, "detailResponseDuration", nil)
-}
-
-// DetailResponseEnd says "Response End"
-// in the language the app shows.
-func DetailResponseEnd() string {
-	return i18n.Say(func(l string) string { return In(l).DetailResponseEnd() })
-}
-
-// DetailResponseEnd says "Response End"
-// in the language of msgs.
-func (msgs Messages) DetailResponseEnd() string {
-	return Catalog.Format(msgs.locale, "detailResponseEnd", nil)
 }
 
 // DetailResponseHeaderSize says "Response Header"
@@ -3932,18 +3872,6 @@ func DetailResponseSize() string {
 // in the language of msgs.
 func (msgs Messages) DetailResponseSize() string {
 	return Catalog.Format(msgs.locale, "detailResponseSize", nil)
-}
-
-// DetailResponseStart says "Response Start"
-// in the language the app shows.
-func DetailResponseStart() string {
-	return i18n.Say(func(l string) string { return In(l).DetailResponseStart() })
-}
-
-// DetailResponseStart says "Response Start"
-// in the language of msgs.
-func (msgs Messages) DetailResponseStart() string {
-	return Catalog.Format(msgs.locale, "detailResponseStart", nil)
 }
 
 // DetailResponseTrailerList says "Trailer List"
@@ -4366,16 +4294,196 @@ func (msgs Messages) DetailSupportedTlsVersions() string {
 	return Catalog.Format(msgs.locale, "detailSupportedTlsVersions", nil)
 }
 
-// DetailTiming says "Timing"
+// DetailTimeline says "Timeline"
 // in the language the app shows.
-func DetailTiming() string {
-	return i18n.Say(func(l string) string { return In(l).DetailTiming() })
+func DetailTimeline() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimeline() })
 }
 
-// DetailTiming says "Timing"
+// DetailTimeline says "Timeline"
 // in the language of msgs.
-func (msgs Messages) DetailTiming() string {
-	return Catalog.Format(msgs.locale, "detailTiming", nil)
+func (msgs Messages) DetailTimeline() string {
+	return Catalog.Format(msgs.locale, "detailTimeline", nil)
+}
+
+// DetailTimelineConnection says "Upstream Connection"
+// in the language the app shows.
+func DetailTimelineConnection() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineConnection() })
+}
+
+// DetailTimelineConnection says "Upstream Connection"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineConnection() string {
+	return Catalog.Format(msgs.locale, "detailTimelineConnection", nil)
+}
+
+// DetailTimelineConnectionScale says "Separate Scale"
+// in the language the app shows.
+func DetailTimelineConnectionScale() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineConnectionScale() })
+}
+
+// DetailTimelineConnectionScale says "Separate Scale"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineConnectionScale() string {
+	return Catalog.Format(msgs.locale, "detailTimelineConnectionScale", nil)
+}
+
+// DetailTimelineDns says "DNS"
+// in the language the app shows.
+func DetailTimelineDns() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineDns() })
+}
+
+// DetailTimelineDns says "DNS"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineDns() string {
+	return Catalog.Format(msgs.locale, "detailTimelineDns", nil)
+}
+
+// DetailTimelineEnd says "End"
+// in the language the app shows.
+func DetailTimelineEnd() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineEnd() })
+}
+
+// DetailTimelineEnd says "End"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineEnd() string {
+	return Catalog.Format(msgs.locale, "detailTimelineEnd", nil)
+}
+
+// DetailTimelineHttpTotal says "HTTP Total"
+// in the language the app shows.
+func DetailTimelineHttpTotal() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineHttpTotal() })
+}
+
+// DetailTimelineHttpTotal says "HTTP Total"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineHttpTotal() string {
+	return Catalog.Format(msgs.locale, "detailTimelineHttpTotal", nil)
+}
+
+// DetailTimelineOffset says "Start Offset"
+// in the language the app shows.
+func DetailTimelineOffset() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineOffset() })
+}
+
+// DetailTimelineOffset says "Start Offset"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineOffset() string {
+	return Catalog.Format(msgs.locale, "detailTimelineOffset", nil)
+}
+
+// DetailTimelineOriginalSetup says "Original Connection Setup"
+// in the language the app shows.
+func DetailTimelineOriginalSetup() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineOriginalSetup() })
+}
+
+// DetailTimelineOriginalSetup says "Original Connection Setup"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineOriginalSetup() string {
+	return Catalog.Format(msgs.locale, "detailTimelineOriginalSetup", nil)
+}
+
+// DetailTimelineOverlap says "Overlap"
+// in the language the app shows.
+func DetailTimelineOverlap() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineOverlap() })
+}
+
+// DetailTimelineOverlap says "Overlap"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineOverlap() string {
+	return Catalog.Format(msgs.locale, "detailTimelineOverlap", nil)
+}
+
+// DetailTimelineReused says "Reused"
+// in the language the app shows.
+func DetailTimelineReused() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineReused() })
+}
+
+// DetailTimelineReused says "Reused"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineReused() string {
+	return Catalog.Format(msgs.locale, "detailTimelineReused", nil)
+}
+
+// DetailTimelineSetup says "Setup"
+// in the language the app shows.
+func DetailTimelineSetup() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineSetup() })
+}
+
+// DetailTimelineSetup says "Setup"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineSetup() string {
+	return Catalog.Format(msgs.locale, "detailTimelineSetup", nil)
+}
+
+// DetailTimelineSetupHint says "Gray shows time between phases."
+// in the language the app shows.
+func DetailTimelineSetupHint() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineSetupHint() })
+}
+
+// DetailTimelineSetupHint says "Gray shows time between phases."
+// in the language of msgs.
+func (msgs Messages) DetailTimelineSetupHint() string {
+	return Catalog.Format(msgs.locale, "detailTimelineSetupHint", nil)
+}
+
+// DetailTimelineStart says "Start"
+// in the language the app shows.
+func DetailTimelineStart() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineStart() })
+}
+
+// DetailTimelineStart says "Start"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineStart() string {
+	return Catalog.Format(msgs.locale, "detailTimelineStart", nil)
+}
+
+// DetailTimelineTcp says "TCP"
+// in the language the app shows.
+func DetailTimelineTcp() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineTcp() })
+}
+
+// DetailTimelineTcp says "TCP"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineTcp() string {
+	return Catalog.Format(msgs.locale, "detailTimelineTcp", nil)
+}
+
+// DetailTimelineTls says "TLS"
+// in the language the app shows.
+func DetailTimelineTls() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineTls() })
+}
+
+// DetailTimelineTls says "TLS"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineTls() string {
+	return Catalog.Format(msgs.locale, "detailTimelineTls", nil)
+}
+
+// DetailTimelineWait says "Waiting"
+// in the language the app shows.
+func DetailTimelineWait() string {
+	return i18n.Say(func(l string) string { return In(l).DetailTimelineWait() })
+}
+
+// DetailTimelineWait says "Waiting"
+// in the language of msgs.
+func (msgs Messages) DetailTimelineWait() string {
+	return Catalog.Format(msgs.locale, "detailTimelineWait", nil)
 }
 
 // DetailTlsInfo says "TLS Information"
@@ -4414,18 +4522,6 @@ func (msgs Messages) DetailTlsVersion() string {
 	return Catalog.Format(msgs.locale, "detailTlsVersion", nil)
 }
 
-// DetailTotalDuration says "Total Duration"
-// in the language the app shows.
-func DetailTotalDuration() string {
-	return i18n.Say(func(l string) string { return In(l).DetailTotalDuration() })
-}
-
-// DetailTotalDuration says "Total Duration"
-// in the language of msgs.
-func (msgs Messages) DetailTotalDuration() string {
-	return Catalog.Format(msgs.locale, "detailTotalDuration", nil)
-}
-
 // DetailTotalSize says "Total"
 // in the language the app shows.
 func DetailTotalSize() string {
@@ -4448,42 +4544,6 @@ func DetailTrailerFieldsTruncated() string {
 // in the language of msgs.
 func (msgs Messages) DetailTrailerFieldsTruncated() string {
 	return Catalog.Format(msgs.locale, "detailTrailerFieldsTruncated", nil)
-}
-
-// DetailUpstreamConnect says "Upstream TCP"
-// in the language the app shows.
-func DetailUpstreamConnect() string {
-	return i18n.Say(func(l string) string { return In(l).DetailUpstreamConnect() })
-}
-
-// DetailUpstreamConnect says "Upstream TCP"
-// in the language of msgs.
-func (msgs Messages) DetailUpstreamConnect() string {
-	return Catalog.Format(msgs.locale, "detailUpstreamConnect", nil)
-}
-
-// DetailUpstreamDns says "Upstream DNS"
-// in the language the app shows.
-func DetailUpstreamDns() string {
-	return i18n.Say(func(l string) string { return In(l).DetailUpstreamDns() })
-}
-
-// DetailUpstreamDns says "Upstream DNS"
-// in the language of msgs.
-func (msgs Messages) DetailUpstreamDns() string {
-	return Catalog.Format(msgs.locale, "detailUpstreamDns", nil)
-}
-
-// DetailUpstreamTls says "Upstream TLS"
-// in the language the app shows.
-func DetailUpstreamTls() string {
-	return i18n.Say(func(l string) string { return In(l).DetailUpstreamTls() })
-}
-
-// DetailUpstreamTls says "Upstream TLS"
-// in the language of msgs.
-func (msgs Messages) DetailUpstreamTls() string {
-	return Catalog.Format(msgs.locale, "detailUpstreamTls", nil)
 }
 
 // DetailUrl says "URL"

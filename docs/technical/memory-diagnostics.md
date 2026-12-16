@@ -107,6 +107,8 @@ These limits apply to pending updates. A visible SSE stream still grows with inc
 
 ### Live and Snapshot Policies
 
+The [Overview timeline](traffic-metrics-and-har.md#overview-timeline) tracks the earliest request per observed upstream connection using metadata only. When the live index exceeds twice the row cap, it retains only connections represented in the current window. The history loader builds the index during validation and retains only connections shared by multiple rows until the history closes or is replaced.
+
 Live capture uses `logic.TrafficLive`: the filter caches per-entry matches and reuses its buffers, and the sorter caches comparison values by ID. History uses `logic.TrafficSnapshot`:
 
 - A successful `ListHistoryEntries` hands its result array to the store, which compacts nil entries in place. Duplicate IDs fail the load and keep the previous history. Published records are immutable, so test backends return clones of their fixtures.

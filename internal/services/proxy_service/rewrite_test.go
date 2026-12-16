@@ -661,8 +661,8 @@ func TestRewriteNoOpResponsePreservesHeaderSize(t *testing.T) {
 	x := newCaptureExchange(svc, context.Background(), entry)
 	x.deferResponseTiming = true
 	x.observeHTTPExchangeTiming(mitmproxy.HTTPExchangeTimingEvent{Phase: mitmproxy.HTTPExchangeResponseStarted, Timestamp: time.Now()})
-	x.resolveRewriteResponseTiming(false)
 	x.installRewrittenResponse(&http.Response{StatusCode: 200, Status: "200 OK", Proto: "HTTP/1.1"}, rewriteResult{fields: []HTTPHeaderField{{Name: "Content-Length", Value: "0"}}})
+	x.resolveRewriteResponseTiming(false)
 	if entry.Response.Metrics.HeaderSize != logicalHTTPResponseHeaderSize(entry) {
 		t.Fatal(entry.Response.Metrics)
 	}

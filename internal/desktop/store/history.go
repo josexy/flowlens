@@ -246,9 +246,18 @@ func (t *HistoryTraffic) GetEntry(id uint64, done func(*logic.TrafficEntry, *pro
 
 // Load replaces the entries.
 func (t *HistoryTraffic) Load(key string, entries []*logic.TrafficEntry) {
+	var connections historyConnections
+	for _, entry := range entries {
+		connections.observe(entry)
+	}
+	t.load(key, entries, connections.shared)
+}
+
+func (t *HistoryTraffic) load(key string, entries []*logic.TrafficEntry, connections connectionOwners) {
 	t.Reset()
 	t.Key = key
 	t.Entries = entries
+	t.connections = connections
 	t.EntriesVersion++
 	defer t.entries.publish()
 }
@@ -265,6 +274,7 @@ func (t *HistoryTraffic) Reset() {
 	}
 	t.clearBody()
 	t.Key, t.Entries, t.Selected, t.SelectedCount, t.ShowDetailPanel, t.PendingFocusID = "", nil, nil, 0, false, 0
+	t.connections = nil
 	t.EntriesVersion++
 	defer t.entries.publish()
 	t.Highlights = map[uint64]string{}
@@ -409,28 +419,34 @@ func (s *HistoryStore) Select(key string) {
 	}
 	s.SelectedKey, s.LoadingHistory, s.LoadingHistoryKey = key, true, key
 	s.publish()
-	runtime.Run(s.rt.Jobs, jobHistoryLoad, func(ctx context.Context) ([]*logic.TrafficEntry, error) {
+	type historyRows struct {
+		entries     []*logic.TrafficEntry
+		connections connectionOwners
+	}
+	runtime.Run(s.rt.Jobs, jobHistoryLoad, func(ctx context.Context) (historyRows, error) {
 		entries, err := s.backend.ListHistoryEntries(ctx, key)
 		if err != nil {
-			return nil, err
+			return historyRows{}, err
 		}
 		// Decoded identities can differ from the file's index keys. Validate
 		// once, before publication; never retain a second identity index.
 		seen := make(map[uint64]struct{}, len(entries))
+		var connections historyConnections
 		for i, entry := range entries {
 			if i%1024 == 0 && ctx.Err() != nil {
-				return nil, ctx.Err()
+				return historyRows{}, ctx.Err()
 			}
 			if entry == nil {
 				continue
 			}
 			if _, duplicate := seen[entry.ID]; duplicate {
-				return nil, fmt.Errorf("history contains duplicate row ID %d", entry.ID)
+				return historyRows{}, fmt.Errorf("history contains duplicate row ID %d", entry.ID)
 			}
 			seen[entry.ID] = struct{}{}
+			connections.observe(entry)
 		}
-		return entries, ctx.Err()
-	}, func(entries []*logic.TrafficEntry, err error) {
+		return historyRows{entries, connections.shared}, ctx.Err()
+	}, func(rows historyRows, err error) {
 		s.LoadingHistory, s.LoadingHistoryKey = false, ""
 		defer s.publish()
 		if err != nil {
@@ -451,7 +467,7 @@ func (s *HistoryStore) Select(key string) {
 		s.Filter.Release()
 		// Successful reads transfer their array. DeleteFunc compacts in place
 		// and clears the removed tail without cloning the full pointer list.
-		s.Traffic.Load(key, slices.DeleteFunc(entries, func(entry *logic.TrafficEntry) bool { return entry == nil }))
+		s.Traffic.load(key, slices.DeleteFunc(rows.entries, func(entry *logic.TrafficEntry) bool { return entry == nil }), rows.connections)
 	})
 }
 

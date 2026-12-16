@@ -573,12 +573,11 @@ func TestOverviewUnknownValues(t *testing.T) {
 	entry := httpEntry()
 	entry.Request.Metrics = &proxyservice.HTTPMessageMetrics{StartedAtMicros: 1, EndedAtMicros: -1, HeaderSize: -1, BodySize: -1, State: proxyservice.HTTPMessageStateFailed}
 	f := newFixture(t, entry, &proxyservice.TrafficBodyView{})
-	f.click(locales.DetailTiming())
+	f.lacks("Timing")
 	f.has(locales.DetailMetricStateFailed())
 	f.has(logic.UnknownValue)
 	f.click(locales.DetailMessageSize())
-	// Overview labels show in capitals.
-	f.has(strings.ToUpper(locales.DetailTotalSize()))
+	f.has(locales.DetailTotalSize())
 }
 
 func TestLegacyEntryHasNoMetrics(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 )
 
 type overviewState struct {
-	timing, size, process, tls, cert bool
+	timeline, size, process, tls, cert bool
 }
 
 const labelColumnWidth = 120
@@ -34,7 +34,7 @@ func overviewRow(theme nui.Theme, key string) ui.Element {
 
 // overviewLabel is the label column of an overview row.
 func overviewLabel(theme nui.Theme, label string) ui.Element {
-	return ui.Text(strings.ToUpper(label)).Style(s.Width(labelColumnWidth), s.NoShrink(true), desktoptheme.FontSize(14), s.FontWeight(600), s.LetterSpacing(0.5), s.TextColor(func() s.Color { return theme.Get().Toned })).Selectable()
+	return ui.Text(label).Style(s.Width(labelColumnWidth), s.NoShrink(true), desktoptheme.FontSize(14), s.FontWeight(600), s.LetterSpacing(0.5), s.TextColor(func() s.Color { return theme.Get().Toned })).Selectable()
 }
 
 // overviewValue is the value column of an overview row.
@@ -134,17 +134,20 @@ func section(theme nui.Theme, key, title string, open *bool, body func()) {
 	})
 }
 
-func (p *Panel) overviewPane(theme nui.Theme, entry *logic.TrafficEntry) {
+func (p *Panel) overviewPane(theme nui.Theme, read func() *logic.TrafficEntry) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
 		widgets.PaneTitle(theme, locales.DetailOverview(), nil)
 		widgets.PaneContent(func() {
 			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-					p.basicRows(theme, entry)
-					p.processSection(theme, entry)
-					p.tlsSection(theme, entry)
-					p.certificateSection(theme, entry)
-					p.metricsSections(theme, entry)
+					ui.Dynamic(func() {
+						entry := read()
+						p.basicRows(theme, entry)
+						p.processSection(theme, entry)
+						p.tlsSection(theme, entry)
+						p.certificateSection(theme, entry)
+					})
+					p.metricsSections(theme, read)
 				})
 			})
 		})
@@ -352,9 +355,9 @@ func hasMetrics(message *proxyservice.HTTPMessage) bool {
 	return message != nil && message.Metrics != nil
 }
 
-func stateBadge(theme nui.Theme, metrics *proxyservice.HTTPMessageMetrics) {
+func stateBadge(theme nui.Theme, state proxyservice.HTTPMessageState) {
 	label, color := "", nui.Neutral
-	switch metrics.State {
+	switch state {
 	case proxyservice.HTTPMessageStatePending:
 		label, color = locales.DetailMetricStatePending(), nui.Warning
 	case proxyservice.HTTPMessageStateFailed:
@@ -367,57 +370,35 @@ func stateBadge(theme nui.Theme, metrics *proxyservice.HTTPMessageMetrics) {
 	}
 }
 
-func metricRow(theme nui.Theme, key, label, value string, badge func()) {
-	overviewRow(theme, key).Style(s.Align(s.Center)).Children(func() {
-		overviewLabel(theme, label)
-		if value != logic.UnknownValue || badge == nil {
-			ui.Text(value).Style(desktoptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Text })).Selectable()
-		}
-		if badge != nil {
-			badge()
-		}
-	})
-}
-
-func (p *Panel) metricsSections(theme nui.Theme, entry *logic.TrafficEntry) {
-	if !hasMetrics(entry.Request) && !hasMetrics(entry.Response) {
-		if entry.Type != "tcp" {
-			ui.Row().Key("no-metrics").Style(s.Width(s.Fill), s.Gap(8), s.Padding(8), s.Align(s.Center)).Children(func() {
-				ui.Icon(lucide.Info()).Style(s.Width(14), s.Height(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
-				ui.Text(locales.DetailLegacyMetricsUnavailable).Style(desktoptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
-			})
-		}
-		return
-	}
-	request, response := metricsOf(entry.Request), metricsOf(entry.Response)
-	timings := proxyservice.HTTPConnectionTimings{DNSStartedAtMicros: -1, DNSEndedAtMicros: -1, ConnectStartedAtMicros: -1, ConnectEndedAtMicros: -1, TLSStartedAtMicros: -1, TLSEndedAtMicros: -1}
-	if entry.Metadata != nil && entry.Metadata.ConnectionTimings != nil {
-		timings = *entry.Metadata.ConnectionTimings
-	}
-	section(theme, "timing", locales.DetailTiming(), &p.overview.timing, func() {
-		metricRow(theme, "dns", locales.DetailUpstreamDns(), logic.FormatDurationMicros(timings.DNSStartedAtMicros, timings.DNSEndedAtMicros), nil)
-		metricRow(theme, "connect", locales.DetailUpstreamConnect(), logic.FormatDurationMicros(timings.ConnectStartedAtMicros, timings.ConnectEndedAtMicros), nil)
-		metricRow(theme, "tls", locales.DetailUpstreamTls(), logic.FormatDurationMicros(timings.TLSStartedAtMicros, timings.TLSEndedAtMicros), nil)
-		metricRow(theme, "req-start", locales.DetailRequestStart(), logic.FormatUnixMicrosLocal(request.StartedAtMicros), nil)
-		metricRow(theme, "req-end", locales.DetailRequestEnd(), logic.FormatUnixMicrosLocal(request.EndedAtMicros), nil)
-		metricRow(theme, "req-duration", locales.DetailRequestDuration(), logic.FormatDurationMicros(request.StartedAtMicros, request.EndedAtMicros), func() { stateBadge(theme, request) })
-		metricRow(theme, "res-start", locales.DetailResponseStart(), logic.FormatUnixMicrosLocal(response.StartedAtMicros), nil)
-		metricRow(theme, "res-end", locales.DetailResponseEnd(), logic.FormatUnixMicrosLocal(response.EndedAtMicros), nil)
-		metricRow(theme, "res-duration", locales.DetailResponseDuration(), logic.FormatDurationMicros(response.StartedAtMicros, response.EndedAtMicros), func() { stateBadge(theme, response) })
-		metricRow(theme, "total", locales.DetailTotalDuration(), logic.FormatDurationMicros(request.StartedAtMicros, response.EndedAtMicros), nil)
-	})
-	requestSize := logic.SummarizeHTTPMessageSize(request.HeaderSize, request.BodySize, entry.Request != nil && entry.Request.HeadersTruncated)
-	responseSize := logic.SummarizeHTTPMessageSize(response.HeaderSize, response.BodySize, entry.Response != nil && entry.Response.HeadersTruncated)
-	section(theme, "size", locales.DetailMessageSize(), &p.overview.size, func() {
-		size := func(key, label string, value int64) {
-			metricRow(theme, key, label, logic.FormatFileSize(value), nil)
-		}
-		size("req-total", locales.DetailRequestSize(), requestSize.Total)
-		size("req-header", locales.DetailRequestHeaderSize(), requestSize.Header)
-		size("req-body", locales.DetailRequestBodySize(), requestSize.Body)
-		size("res-total", locales.DetailResponseSize(), responseSize.Total)
-		size("res-header", locales.DetailResponseHeaderSize(), responseSize.Header)
-		size("res-body", locales.DetailResponseBodySize(), responseSize.Body)
-		size("total", locales.DetailTotalSize(), logic.SumKnownByteSizes(requestSize.Total, responseSize.Total))
+func (p *Panel) metricsSections(theme nui.Theme, read func() *logic.TrafficEntry) {
+	ui.Show(func() bool {
+		entry := read()
+		return hasMetrics(entry.Request) || hasMetrics(entry.Response)
+	}, func() {
+		section(theme, "timeline", locales.DetailTimeline(), &p.overview.timeline, func() {
+			p.connectionTimeline(theme, read)
+			timelineRows(theme, func() []timelineTrack { return p.exchangeTracks(read()) })
+		})
+		section(theme, "size", locales.DetailMessageSize(), &p.overview.size, func() {
+			entry := read()
+			request, response := metricsOf(entry.Request), metricsOf(entry.Response)
+			requestSize := logic.SummarizeHTTPMessageSize(request.HeaderSize, request.BodySize, entry.Request != nil && entry.Request.HeadersTruncated)
+			responseSize := logic.SummarizeHTTPMessageSize(response.HeaderSize, response.BodySize, entry.Response != nil && entry.Response.HeadersTruncated)
+			size := func(key, label string, value int64) {
+				detailRow(theme, key, label, logic.FormatFileSize(value))
+			}
+			size("req-total", locales.DetailRequestSize(), requestSize.Total)
+			size("req-header", locales.DetailRequestHeaderSize(), requestSize.Header)
+			size("req-body", locales.DetailRequestBodySize(), requestSize.Body)
+			size("res-total", locales.DetailResponseSize(), responseSize.Total)
+			size("res-header", locales.DetailResponseHeaderSize(), responseSize.Header)
+			size("res-body", locales.DetailResponseBodySize(), responseSize.Body)
+			size("total", locales.DetailTotalSize(), logic.SumKnownByteSizes(requestSize.Total, responseSize.Total))
+		})
+	}, func() {
+		ui.Row().Key("no-metrics").Style(s.Width(s.Fill), s.Gap(8), s.Padding(8), s.Align(s.Center)).Children(func() {
+			ui.Icon(lucide.Info()).Style(s.Width(14), s.Height(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
+			ui.Text(locales.DetailLegacyMetricsUnavailable).Style(desktoptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Muted }))
+		})
 	})
 }

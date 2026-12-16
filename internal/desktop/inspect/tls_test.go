@@ -99,6 +99,7 @@ func TestTLSLabelsAreLocalized(t *testing.T) {
 	f.settle()
 	for _, english := range []string{"ALPN", "CIPHER SUITE", "SUPPORTED", "SHA-1", "SHA-256", "SHA1 FINGERPRINT", "SHA256 FINGERPRINT"} {
 		for _, text := range f.tester.Texts() {
+			text = strings.ToUpper(text)
 			if text == english || strings.HasPrefix(text, "SUPPORTED") || strings.HasPrefix(text, "CIPHER") {
 				t.Fatalf("English label %q under zh-Hans in %v", text, f.tester.Texts())
 			}
@@ -108,7 +109,7 @@ func TestTLSLabelsAreLocalized(t *testing.T) {
 		if !strings.ContainsAny(label, "协议加密支持证书") {
 			t.Fatalf("label %q is not Chinese", label)
 		}
-		f.has(strings.ToUpper(label))
+		f.has(label)
 	}
 }
 

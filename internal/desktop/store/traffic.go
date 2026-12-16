@@ -217,6 +217,7 @@ func (s *TrafficStore) setBodyView(view *proxyservice.TrafficBodyView) {
 type trafficChanges struct {
 	entries, marks, focus, counts changes
 	sourceEpoch                   uint64
+	connections                   connectionOwners
 }
 
 func (t *trafficChanges) ObserveEntries() uint64 { return t.entries.Observe() }
@@ -679,6 +680,7 @@ func (s *TrafficStore) ResetState() {
 	s.terminalRefresh.Cancel()
 	s.resetEntryBatch()
 	s.Entries = nil
+	s.connections = nil
 	s.entriesChanged()
 	clear(s.index)
 	s.evictedThrough = 0
@@ -919,6 +921,7 @@ func (s *TrafficStore) mergeRecoveredSnapshot(snapshot normalizedSnapshot) {
 		recovered = recovered[over:]
 	}
 	s.Entries = recovered
+	s.observeConnections(recovered)
 	s.advanceEviction(evicted, snapshot.evicted)
 	s.entriesChanged()
 	s.rebuildIndex()
@@ -1101,6 +1104,7 @@ func (s *TrafficStore) applyBatch(batch []*logic.TrafficEntry) {
 				continue
 			}
 			s.Entries[position] = entry
+			s.connections.observe(entry)
 			changed = true
 			if s.selectedID() == entry.ID {
 				s.Selected = entry
@@ -1119,6 +1123,7 @@ func (s *TrafficStore) applyBatch(batch []*logic.TrafficEntry) {
 		}
 		s.index[entry.ID] = len(s.Entries)
 		s.Entries = append(s.Entries, entry)
+		s.connections.observe(entry)
 		changed = true
 	}
 	// Snapshot recovery can fill gaps before entries already received; ordered
@@ -1139,6 +1144,7 @@ func (s *TrafficStore) applyBatch(batch []*logic.TrafficEntry) {
 		s.rebuildIndex()
 	}
 	if changed {
+		s.trimConnections()
 		s.entriesChanged()
 	}
 	if previousSelection != s.Selected && !s.deferred {
@@ -1427,6 +1433,8 @@ func (s *TrafficStore) loadInitialSnapshot(generation uint64, buffer *initialTra
 
 func (s *TrafficStore) finishInitialSnapshot(generation uint64, buffer *initialTrafficBuffer, snapshot normalizedSnapshot) {
 	s.Entries = slices.DeleteFunc(snapshot.entries, func(entry *logic.TrafficEntry) bool { return buffer.deletedIDs.Has(entry.ID) })
+	s.connections = nil
+	s.observeConnections(s.Entries)
 	s.advanceEviction(snapshot.evicted, buffer.evicted)
 	s.entriesChanged()
 	s.rebuildIndex()
@@ -1476,6 +1484,7 @@ func (s *TrafficStore) finishInitialSnapshot(generation uint64, buffer *initialT
 
 // Cleanup stops listening and abandons work in progress.
 func (s *TrafficStore) Cleanup() {
+	s.connections = nil
 	s.generation++
 	s.deferred = false
 	s.rt.Jobs.Cancel(jobTrafficInitial)

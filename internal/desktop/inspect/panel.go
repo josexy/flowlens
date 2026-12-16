@@ -164,6 +164,7 @@ type Panel struct {
 func NewPanel(data DetailSource, deps Dependencies) *Panel {
 	return &Panel{
 		data: data, deps: deps, requestTab: tabOverview, responseTab: tabResponseHeaders,
+		overview:    overviewState{timeline: true},
 		requestBody: NewBodyViewer(deps, false), responseBody: NewBodyViewer(deps, true),
 		requestRaw: newRawPane(), responseRaw: newRawPane(), messages: NewMessageStream(deps),
 		requestChoice: ui.NewSignal(tabOverview), responseChoice: ui.NewSignal(tabResponseHeaders),
@@ -515,7 +516,8 @@ func (p *Panel) requestPane(theme nui.Theme, read func() *logic.TrafficEntry) {
 				case tabRequestBody:
 					p.bodyPane(theme, read, false)
 				default:
-					p.overviewPane(theme, read())
+					id.Get()
+					p.overviewPane(theme, read)
 				}
 			})
 		})

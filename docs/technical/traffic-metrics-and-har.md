@@ -8,11 +8,23 @@ FlowLens captures request-attempt start, request-write end, response first-byte,
 
 - **Breakpoint pauses:** A paused response stays incomplete until release; its downstream send timestamps then include the pause in total duration and HAR `wait`. Paused requests keep their real upstream transport timestamps. Breakpoint state and execution records are memory-only and never reach spilled entries, HBIN, or HAR; see [Live HTTP Breakpoints](http-breakpoints.md).
 - **Released streams:** When the client stops a streaming response (`text/event-stream`, `ndjson`, `json-seq`) after sending has started, the captured response stays, with a canceled downstream state and no traffic error. Timestamps are the observed send events and an unknown body size stays `-1`. Timeouts, EOF or truncation, and breakpoint Abort keep their errors.
-- **Retries:** A retry replaces the timestamps of the stale attempt.
+- **Request phase:** The first upstream transport invocation starts the interval. The upstream writer's `WroteRequest` event ends a successful send. Client arrival and body capture callbacks supply neither boundary. Acquiring a connection during the attempt and waiting for more input during a streaming upload can extend this interval.
+- **Live updates:** The proxy publishes request-write completion and the first response byte as separate metrics updates. The interface can show the wait before response headers arrive. Response rewrites and breakpoints retain their timing rules above.
+- **Retries:** Retrying preserves the first invocation's start and clears the previous write end and response times. The request interval includes retry overhead.
 - **Unknown values:** Failed, canceled, pending, and incomplete exchanges keep `-1` rather than fabricating completion timings.
 - **Connection phases:** DNS, TCP connect, and TLS handshake durations come from `mitmproxy-go` connection metadata. They belong to the underlying connection, are shared by every request reusing that connection, and are **not** added to an exchange's Total Duration.
 - **DNS cache hits:** A shared DNS cache hit records a DNS duration of `0`. Initial lookups, expired entries, and coalesced in-flight queries keep their measured durations; cache-lookup overhead remains inside the connection setup interval.
 - **Clock alignment on Windows:** Connection setup and HTTP exchange timestamps share a single high-resolution monotonic clock.
+
+### Overview timeline
+
+The upstream connection and HTTP exchange use separate scales. Setup may precede or overlap the first upstream attempt. Its bar spans the first measured phase through the last, with gray for intervals between phases. It requires a completed TCP connect, a completed handshake for TLS, and complete, ordered observations for the phases present. Direct IP connections can omit DNS. Partial or overlapping measurements keep their individual values without a combined setup bar.
+
+FlowLens infers reuse from the unfiltered capture or history. It matches the local connection addresses and establishment time together with the upstream TCP start and end timestamps. Within each match, the earliest upstream request start owns setup, with the smaller entry ID breaking ties. Later requests show **Reused** with the original connection durations in its tooltip. A redial has a different TCP interval. Neither a zero DNS duration nor setup preceding the request establishes reuse by itself. With no earlier matching observation, the timeline shows available phases even if the connection predates capture.
+
+The HTTP bar spans request start to response end. Adjacent phases share pixel boundaries. Concurrent upload and response intervals share the same horizontal space and contribute only once to the total.
+
+Tooltips use the same pixel boundaries as the summary bars. They display local timestamps and durations at microsecond precision, including the time from the start of each group's measured axis to a later phase. The compact row values continue to round durations of at least one millisecond. A live wait begins at the observed upstream write completion. Its end and duration stay unknown until the first response byte arrives.
 
 ## Header and Body Sizes
 

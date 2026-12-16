@@ -164,6 +164,21 @@ func TestDurationsKeepMicrosecondsBelowOneMillisecond(t *testing.T) {
 	}
 }
 
+func TestExactDurationMicros(t *testing.T) {
+	for _, test := range []struct {
+		start, end int64
+		want       string
+	}{
+		{0, 0, "0 μs"}, {123, 999, "876 μs"}, {100, 1100, "1 ms"},
+		{100, 1103, "1.003 ms"}, {1000, 8550, "7.550 ms"},
+		{-1, 123, UnknownValue}, {543, 123, UnknownValue}, {0, -1, UnknownValue},
+	} {
+		if got := FormatExactDurationMicros(test.start, test.end); got != test.want {
+			t.Errorf("%d-%d: got %q, want %q", test.start, test.end, got, test.want)
+		}
+	}
+}
+
 func TestElapsedUsesClockFormat(t *testing.T) {
 	for _, test := range []struct {
 		micros int64
