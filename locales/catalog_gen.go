@@ -4318,18 +4318,6 @@ func (msgs Messages) DetailTimelineConnection() string {
 	return Catalog.Format(msgs.locale, "detailTimelineConnection", nil)
 }
 
-// DetailTimelineConnectionScale says "Separate Scale"
-// in the language the app shows.
-func DetailTimelineConnectionScale() string {
-	return i18n.Say(func(l string) string { return In(l).DetailTimelineConnectionScale() })
-}
-
-// DetailTimelineConnectionScale says "Separate Scale"
-// in the language of msgs.
-func (msgs Messages) DetailTimelineConnectionScale() string {
-	return Catalog.Format(msgs.locale, "detailTimelineConnectionScale", nil)
-}
-
 // DetailTimelineDns says "DNS"
 // in the language the app shows.
 func DetailTimelineDns() string {

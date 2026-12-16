@@ -339,19 +339,20 @@ The Overview SHALL show connection metadata, timing, TLS and server certificate 
 - **AND** hovering over a colored or gray segment of a summary bar shows its phase, overlap, or interval between phases using the displayed boundaries
 - **AND** hovering over a phase in either its individual row or its summary enlarges both matching segments vertically, leaving time boundaries and row positions fixed and restoring both heights on exit
 - **AND** a gray gap highlights only itself, and the phase tooltip stays outside the linked rows
-- **AND** the setup summary tooltip lists the durations of gaps even when too small to draw and explains gray only when a gray segment is visible
+- **AND** the setup summary tooltip lists the durations of gaps even when too small to draw and explains gray as a gap only when a gap is visible between colored phases
 - **AND** an open phase tooltip follows incoming measurements for that exchange
 
 #### Scenario: Inspecting upstream connection setup
 - **WHEN** a live or saved exchange has upstream connection measurements and no earlier recorded use of that connection
-- **THEN** the timeline shows DNS, TCP, and applicable TLS durations on a separate connection scale
+- **THEN** the timeline shows DNS, TCP, and applicable TLS durations in color on a separate connection scale without an extra scale label
 - **AND** the setup bar spans complete ordered phases, distinguishing intervening time without assigning it to DNS, TCP, or TLS
 - **AND** missing or unfinished observations stay unknown and a measured zero DNS duration remains zero
 
 #### Scenario: Inspecting a reused upstream connection
 - **WHEN** multiple exchanges share a local connection identity and the same completed upstream TCP interval
-- **THEN** the earliest measured upstream request start owns the setup display, breaking ties by entry ID independently of table filtering, ordering, or arrival order
-- **AND** subsequent exchanges show Reused in place of setup bars and expose the original phase durations in its tooltip
+- **THEN** the earliest measured upstream request shows setup in color, breaking ties by entry ID independently of table filtering, ordering, or arrival order
+- **AND** subsequent exchanges show Reused and keep the original phase and setup durations visible with gray bars, distinct gaps, tooltips, and linked highlighting
+- **AND** reuse leaves the colors and duration of the HTTP exchange unchanged
 - **AND** a new TCP interval on the same local connection is evaluated separately
 
 #### Scenario: Waiting for an upstream reply

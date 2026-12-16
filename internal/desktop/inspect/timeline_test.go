@@ -154,7 +154,8 @@ func TestRenderOverviewTimelineConnection(t *testing.T) {
 	f.settings.ToggleTrafficDetailLayout(nil)
 	open(first)
 	f.lacks(locales.DetailTimelineReused())
-	for _, label := range []string{"Request Time", "SSL Handshake", "Upstream Connection", "Separate Scale", "HTTP Total"} {
+	f.lacks("Separate Scale")
+	for _, label := range []string{"Request Time", "SSL Handshake", "Upstream Connection", "HTTP Total"} {
 		f.has(label)
 	}
 	for _, text := range []string{"DNS", "TCP", "TLS", "2 ms", "6 ms", "12 ms", "21 ms", "999 μs"} {
@@ -173,6 +174,7 @@ func TestRenderOverviewTimelineConnection(t *testing.T) {
 	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
 	f.tester.SetLocale("zh-Hans")
 	f.settle()
+	f.lacks("单独计时")
 	for _, text := range []string{"上游连接", "DNS 解析", "TCP 连接", "TLS 握手", "建连耗时", "HTTP 总计"} {
 		f.has(text)
 	}
@@ -203,12 +205,26 @@ func TestRenderOverviewTimelineConnection(t *testing.T) {
 	open(next)
 	f.tester.SetLocale("zh-Hans")
 	f.settle()
-	f.has("已复用")
-	f.has("999 μs")
-	f.lacks("12 ms")
-	f.lacks("21 ms")
-	f.lacks("DNS 解析")
+	for _, text := range []string{"已复用", "DNS 解析", "TCP 连接", "TLS 握手", "2 ms", "6 ms", "12 ms", "21 ms", "999 μs"} {
+		f.has(text)
+	}
+	f.lacks("单独计时")
 	rendertest.ShootThemes(t, f.tester, "overview-reused-zh", f.setDark)
+	for _, dark := range []bool{false, true} {
+		f.setDark(dark)
+		rendertest.SettleTheme(f.tester)
+		tokens := f.settings.Theme().Config.Resolve(dark, ui.Preferences{})
+		f.checkTimelineBar("建连耗时", 1, []s.Color{tokens.Dimmed, tokens.Muted, tokens.BorderAccented, tokens.Toned}, []float64{2, 8, 9, 21})
+		f.checkTimelineBar("HTTP 总计", 1, []s.Color{tokens.Info, tokens.Warning, tokens.Success}, []float64{123, 456, 999})
+	}
+	f.hoverTimeline("建连耗时", 0, "21 ms", "TCP 连接 → TLS 握手", "1 ms")
+	f.lacks(locales.DetailTimelineSetupHint())
+	f.hoverTimeline("建连耗时", 190, "TCP 连接", "6 ms", logic.FormatUnixMicrosLocal(times.ConnectStartedAtMicros))
+	f.checkTimelineRaised("TCP 连接", 190, true)
+	f.checkTimelineRaised("建连耗时", 190, true)
+	rendertest.Shoot(t, f.tester, "overview-reused-tcp-zh")
+	f.hoverTimeline("TLS 握手", 320, "12 ms", "+9 ms")
+	f.checkTimelineRaised("建连耗时", 320, true)
 	if f.tester.HasExactText("时间") {
 		t.Fatal("unexpected standalone timing section")
 	}
@@ -333,16 +349,21 @@ func TestTimelineConnectionLiveEarlierRequest(t *testing.T) {
 		traffic.SetShowDetailPanel(true)
 		f.panel.data = LiveData{Traffic: traffic}
 		f.panel.Build(apptheme.Begin(func() nui.AppConfig { return f.settings.Theme().Config }))
-	}, 760, 1000)
+	}, 760, 1500)
 	t.Cleanup(traffic.Cleanup)
 	f.tester.SetLocale("en")
 	f.settle()
 	f.has("21 ms")
+	f.setDark(false)
+	rendertest.SettleTheme(f.tester)
+	f.checkTimelineBar("Setup", 1, []s.Color{nui.VioletPalette().Shade(500), nui.CyanPalette().Shade(500), f.settings.Theme().Config.Light.Dimmed, nui.PinkPalette().Shade(500)}, []float64{2, 8, 9, 21})
 	traffic.AddOrUpdate(first)
 	traffic.FlushPending()
 	f.settle()
 	f.has(locales.DetailTimelineReused())
-	f.lacks("21 ms")
+	f.has("21 ms")
+	tokens := f.settings.Theme().Config.Light
+	f.checkTimelineBar("Setup", 1, []s.Color{tokens.Dimmed, tokens.Muted, tokens.BorderAccented, tokens.Toned}, []float64{2, 8, 9, 21})
 	f.has("999 μs")
 }
 

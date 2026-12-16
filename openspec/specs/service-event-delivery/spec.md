@@ -19,12 +19,18 @@ Live traffic events SHALL reach the interface in the order they were published.
 - **WHEN** a traffic entry and later patches to it are published in one flush interval
 - **THEN** the interface applies the entry before its patches and in publication order
 
+#### Scenario: Repeated measurements in one pending batch
+- **WHEN** a newer timing update for the same request covers every earlier timing section and preserves the timing source and rule state
+- **THEN** the pending batch keeps only the newer timing update at its publication position before applying event and byte limits, without counting a drop
+- **AND** unrelated requests retain their relative order
+- **AND** a flush, capture reset, or intervening non-timing event for that request ends the group
+
 ### Requirement: Bounded high-frequency events
 Pending high-frequency events SHALL be bounded, with events beyond the bound dropped and counted per event kind.
 
 #### Scenario: Burst exceeds the bound
 - **WHEN** traffic events are published faster than the interface consumes them and the pending limit is reached
-- **THEN** further high-frequency events are dropped, the drop count is reported, and process memory stays within the limit
+- **THEN** further high-frequency events that require additional capacity are dropped, the drop count is reported, and process memory stays within the limit
 
 #### Scenario: Large payloads reach the byte limit first
 - **WHEN** pending live body chunks reach the 4 MiB pending byte limit before the 512-event limit

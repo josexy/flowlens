@@ -79,6 +79,8 @@ type liveEventBatcher struct {
 	mu           sync.Mutex
 	pending      []LiveEvent
 	pendingBytes int
+	timings      map[uint64]int // traffic ID -> replaceable timing update in pending
+	superseded   int            // empty slots left by interleaved timing updates
 	dropped      map[LiveEventKind]uint64
 	closed       bool
 
@@ -160,7 +162,30 @@ func (b *liveEventBatcher) publish(event LiveEvent, enforceLimits bool) error {
 		b.mu.Unlock()
 		return errLiveBatcherClosed
 	}
-	if enforceLimits && (len(b.pending) >= b.options.MaxPendingEvents ||
+	// Only combine successive timing snapshots of the same exchange.
+	var timingID uint64
+	switch e := event.(type) {
+	case TrafficResetEvent:
+		clear(b.timings)
+	case TrafficEntryEvent:
+		if e.Entry != nil {
+			delete(b.timings, e.Entry.ID)
+		}
+	case TrafficLiveUpdateEvent:
+		delete(b.timings, e.Update.TrafficID)
+	case TrafficPatchEvent:
+		if enforceLimits && e.Patch.timingOnly() {
+			// Replacements need no extra slot or bytes, even in a full batch.
+			if b.replaceTimingLocked(&e.Patch, event) {
+				b.mu.Unlock()
+				return nil
+			}
+			timingID = e.Patch.TrafficID
+		} else {
+			delete(b.timings, e.Patch.TrafficID)
+		}
+	}
+	if enforceLimits && (len(b.pending)-b.superseded >= b.options.MaxPendingEvents ||
 		size > b.options.MaxPendingBytes ||
 		b.pendingBytes > b.options.MaxPendingBytes-size) {
 		b.recordDropLocked(event.liveKind())
@@ -168,11 +193,67 @@ func (b *liveEventBatcher) publish(event LiveEvent, enforceLimits bool) error {
 		b.signal()
 		return errLiveEventDropped
 	}
+	if timingID != 0 {
+		if b.timings == nil {
+			b.timings = make(map[uint64]int)
+		}
+		b.timings[timingID] = len(b.pending)
+	}
 	b.pending = append(b.pending, event)
 	b.pendingBytes += size
 	b.mu.Unlock()
 	b.signal()
 	return nil
+}
+
+// Keep the newer event at its publication position, including when updates
+// for other requests arrived between the two measurements.
+func (b *liveEventBatcher) replaceTimingLocked(next *TrafficEntryPatch, event LiveEvent) bool {
+	id := next.TrafficID
+	i, found := b.timings[id]
+	if !found {
+		return false
+	}
+	prev := b.pending[i].(TrafficPatchEvent)
+	if !next.replacesTiming(&prev.Patch) {
+		return false
+	}
+	if i == len(b.pending)-1 {
+		b.pending[i] = event
+		return true
+	}
+	b.pending[i] = nil
+	b.superseded++
+	b.timings[id] = len(b.pending)
+	b.pending = append(b.pending, event)
+	// A stalled consumer can receive any number of replacements. Never
+	// retain an unbounded list of empty slots or shift the queue per update.
+	if b.superseded >= b.options.MaxPendingEvents {
+		b.compactLocked()
+	}
+	return true
+}
+
+func (b *liveEventBatcher) compactLocked() {
+	if b.superseded == 0 {
+		return
+	}
+	kept := b.pending[:0]
+	for i, event := range b.pending {
+		if event == nil {
+			continue
+		}
+		if e, ok := event.(TrafficPatchEvent); ok {
+			id := e.Patch.TrafficID
+			if index, found := b.timings[id]; found && index == i {
+				b.timings[id] = len(kept)
+			}
+		}
+		kept = append(kept, event)
+	}
+	clear(b.pending[len(kept):])
+	b.pending = kept
+	b.superseded = 0
 }
 
 func (b *liveEventBatcher) recordDropLocked(kind LiveEventKind) {
@@ -195,6 +276,7 @@ func (b *liveEventBatcher) Close() {
 		// shutdown, or cause one more batch to enter the stalled UI queue.
 		b.mu.Lock()
 		b.pending, b.dropped, b.pendingBytes = nil, nil, 0
+		b.timings, b.superseded = nil, 0
 		b.mu.Unlock()
 	})
 }
@@ -251,6 +333,8 @@ func (b *liveEventBatcher) emitPending() *liveBatchClaim {
 		b.mu.Unlock()
 		return nil
 	}
+	clear(b.timings)
+	b.compactLocked()
 	batch := LiveBatch{
 		Events:  b.pending,
 		Dropped: b.dropped,

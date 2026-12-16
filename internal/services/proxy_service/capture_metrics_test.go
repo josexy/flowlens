@@ -249,6 +249,62 @@ func TestCaptureExchangeUsesInitialEntryAndTypedPatches(t *testing.T) {
 	}
 }
 
+func TestCaptureExchangeBatchesInterleavedTimingUpdates(t *testing.T) {
+	setTestConfigDir(t)
+	svc := newTestProxyService(t, nil)
+	t.Cleanup(svc.baseCancel)
+	recorder := newClaimingBatchRecorder(false)
+	// Hold one batch open with the production event and byte limits.
+	svc.liveBatcher = newLiveEventBatcher(liveEventBatcherOptions{FlushInterval: time.Hour}, recorder.emit)
+	t.Cleanup(svc.liveBatcher.Close)
+
+	const count = 100
+	ctx := newRawTCPMetadataContext()
+	start := time.Now()
+	exchanges := make([]*captureExchange, count)
+	for i := range exchanges {
+		entry := svc.registerTrafficEntry(ctx, TrafficEntry{Type: "https", Method: http.MethodGet, Request: &HTTPMessage{}})
+		exchanges[i] = newCaptureExchange(svc, ctx, entry)
+		startCaptureAttempt(exchanges[i], start, 1, true)
+	}
+	for _, x := range exchanges {
+		emitHTTPExchangeTiming(x, mitmproxy.HTTPExchangeRequestEnded, start.Add(time.Microsecond), 1, true, nil)
+	}
+	for _, x := range exchanges {
+		emitHTTPExchangeTiming(x, mitmproxy.HTTPExchangeResponseStarted, start.Add(20*time.Microsecond), 1, false, nil)
+	}
+	for _, x := range exchanges {
+		x.responseHeaders(&http.Response{StatusCode: http.StatusNoContent, Status: "204 No Content", Proto: "HTTP/2.0", Body: http.NoBody})
+		emitHTTPExchangeTiming(x, mitmproxy.HTTPExchangeResponseEnded, start.Add(21*time.Microsecond), 1, true, nil)
+		x.markBodylessResponseSize()
+	}
+	svc.liveBatcher.Close()
+	batch := recorder.next(t, time.Second)
+	if len(batch.Events) != 4*count || len(batch.Dropped) != 0 {
+		t.Fatalf("got %d events and drops %v, want %d events without drops", len(batch.Events), batch.Dropped, 4*count)
+	}
+	for i, x := range exchanges {
+		entry := batch.Events[i].(TrafficEntryEvent).Entry
+		timing := batch.Events[count+i].(TrafficPatchEvent).Patch
+		headers := batch.Events[2*count+2*i].(TrafficPatchEvent).Patch
+		end := batch.Events[2*count+2*i+1].(TrafficPatchEvent).Patch
+		if entry.ID != x.entry.ID || timing.TrafficID != entry.ID || headers.TrafficID != entry.ID || end.TrafficID != entry.ID ||
+			entry.Revision >= timing.Revision || timing.Revision >= headers.Revision || headers.Revision >= end.Revision {
+			t.Fatalf("out-of-order events for request %d", entry.ID)
+		}
+		m := timing.Metrics
+		if timing.StartedAt == nil || !timing.StartedAt.Equal(start) || m == nil || m.Request == nil || m.Response == nil ||
+			m.Request.EndedAtMicros != start.UnixMicro()+1 || m.Response.StartedAtMicros != start.UnixMicro()+20 || m.Response.EndedAtMicros != -1 {
+			t.Fatalf("merged timing for request %d = %+v", entry.ID, timing)
+		}
+		if headers.ResponseHeaders == nil || headers.ResponseHeaders.StatusCode != http.StatusNoContent ||
+			end.Metrics == nil || end.Metrics.Response == nil || end.Metrics.Response.State != HTTPMessageStateCompleted ||
+			end.Metrics.Response.BodySize != 0 || end.Metrics.Response.EndedAtMicros != start.UnixMicro()+21 {
+			t.Fatalf("missing response headers or completion for request %d", entry.ID)
+		}
+	}
+}
+
 func TestMetricSnapshotReusesImmutableCollections(t *testing.T) {
 	entry := &TrafficEntry{
 		Metadata: &Metadata{

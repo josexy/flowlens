@@ -1,6 +1,9 @@
 package proxyservice
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // LiveEventKind names a kind of live event, so that drops can be counted and
 // recovered from per kind.
@@ -60,6 +63,31 @@ type TrafficEntryEvent struct{ Entry *TrafficEntry }
 
 // TrafficPatchEvent updates a live capture entry.
 type TrafficPatchEvent struct{ Patch TrafficEntryPatch }
+
+func (p *TrafficEntryPatch) timingOnly() bool {
+	return p.TrafficID != 0 && p.Revision != 0 && p.Metrics != nil &&
+		p.ResponseHeaders == nil && p.ResponseTrailers == nil && p.Process == nil && p.Error == nil
+}
+
+// Capture publishes cumulative snapshots. Only discard a previous snapshot
+// when all its sections are present and the accompanying non-timing fields
+// (and hence the byte charge) are unchanged. A new attempt's explicit -1
+// values supersede the earlier attempt without carrying over its endpoints.
+func (p *TrafficEntryPatch) replacesTiming(old *TrafficEntryPatch) bool {
+	if p.Revision <= old.Revision || p.ResponseMetricsSource != old.ResponseMetricsSource ||
+		(p.BreakpointState == nil) != (old.BreakpointState == nil) ||
+		p.BreakpointState != nil && *p.BreakpointState != *old.BreakpointState ||
+		(p.BreakpointExecutions == nil) != (old.BreakpointExecutions == nil) ||
+		(p.RewriteExecutions == nil) != (old.RewriteExecutions == nil) ||
+		!slices.Equal(p.BreakpointExecutions, old.BreakpointExecutions) ||
+		!slices.Equal(p.RewriteExecutions, old.RewriteExecutions) {
+		return false
+	}
+	return (old.StartedAt == nil || p.StartedAt != nil) &&
+		(old.Metrics.Request == nil || p.Metrics.Request != nil) &&
+		(old.Metrics.Response == nil || p.Metrics.Response != nil) &&
+		(old.Metrics.Connection == nil || p.Metrics.Connection != nil)
+}
 
 // TrafficLiveUpdateEvent streams SSE or WebSocket data of the entry shown in
 // the capture detail panel.

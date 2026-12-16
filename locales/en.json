@@ -1359,7 +1359,6 @@
   "detailSupportedTlsVersions": "Supported TLS Versions",
   "detailTimeline": "Timeline",
   "detailTimelineConnection": "Upstream Connection",
-  "detailTimelineConnectionScale": "Separate Scale",
   "detailTimelineDns": "DNS",
   "detailTimelineEnd": "End",
   "detailTimelineHttpTotal": "HTTP Total",

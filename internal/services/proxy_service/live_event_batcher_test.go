@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -12,6 +13,108 @@ import (
 
 // entryEvent is a traffic entry event identified only by its ID.
 func entryEvent(id uint64) TrafficEntryEvent { return TrafficEntryEvent{Entry: &TrafficEntry{ID: id}} }
+
+func timingEvent(id, revision uint64) TrafficPatchEvent {
+	return TrafficPatchEvent{Patch: TrafficEntryPatch{
+		TrafficID: id, Revision: revision,
+		Metrics: &TrafficMetricsPatch{Request: newPendingHTTPMessageMetrics(-1)},
+	}}
+}
+
+func TestLiveEventBatcherCoalescesTimingsAtCapacity(t *testing.T) {
+	recorder := newClaimingBatchRecorder(false)
+	batcher := newLiveEventBatcher(liveEventBatcherOptions{
+		FlushInterval:    time.Hour,
+		MaxPendingEvents: 3,
+		MaxPendingBytes:  3 * liveEventOverhead,
+	}, recorder.emit)
+	t.Cleanup(batcher.Close)
+	publish := func(event LiveEvent) {
+		t.Helper()
+		if err := batcher.Publish(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(entryEvent(1))
+	// Alternate two requests long enough to compact the pending queue repeatedly.
+	for rev := uint64(2); rev <= 100; rev++ {
+		publish(timingEvent(1, rev))
+		publish(timingEvent(2, rev))
+	}
+	if err := batcher.Publish(entryEvent(3)); !errors.Is(err, errLiveEventDropped) {
+		t.Fatalf("extra entry at capacity: %v", err)
+	}
+	publish(timingEvent(1, 101))
+	batcher.emitPending()
+	first := recorder.next(t, time.Second)
+	publish(timingEvent(1, 102))
+	batcher.Close()
+	second := recorder.next(t, time.Second)
+	want := []LiveEvent{entryEvent(1), timingEvent(2, 100), timingEvent(1, 101)}
+	if !reflect.DeepEqual(first.Events, want) || len(first.Dropped) != 1 || first.Dropped[LiveTrafficEntry] != 1 {
+		t.Fatalf("first batch = %+v, want latest timings in publication order and one dropped entry", first)
+	}
+	if !reflect.DeepEqual(second.Events, []LiveEvent{timingEvent(1, 102)}) || len(second.Dropped) != 0 {
+		t.Fatalf("timings crossed a batch boundary: %+v", second)
+	}
+}
+
+func TestLiveEventBatcherPreservesInterveningTrafficEvents(t *testing.T) {
+	paused := "paused"
+	for name, between := range map[string]LiveEvent{
+		"reset":    TrafficResetEvent{CaptureGeneration: 2},
+		"snapshot": entryEvent(1),
+		"stream":   TrafficLiveUpdateEvent{Update: TrafficLiveUpdate{TrafficID: 1}},
+		"headers":  TrafficPatchEvent{Patch: TrafficEntryPatch{TrafficID: 1, Revision: 3, Metrics: &TrafficMetricsPatch{}, ResponseHeaders: &TrafficResponseHeadersPatch{}}},
+		"trailers": TrafficPatchEvent{Patch: TrafficEntryPatch{TrafficID: 1, Revision: 3, ResponseTrailers: &TrafficResponseTrailersPatch{}}},
+		"process":  TrafficPatchEvent{Patch: TrafficEntryPatch{TrafficID: 1, Revision: 3, Process: &ProcessInfo{}}},
+		"error":    TrafficPatchEvent{Patch: TrafficEntryPatch{TrafficID: 1, Revision: 3, Metrics: &TrafficMetricsPatch{}, Error: &TrafficError{}}},
+		"paused":   TrafficPatchEvent{Patch: TrafficEntryPatch{TrafficID: 1, Revision: 3, BreakpointState: &paused}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			recorder := newClaimingBatchRecorder(false)
+			batcher := newLiveEventBatcher(liveEventBatcherOptions{FlushInterval: time.Hour}, recorder.emit)
+			t.Cleanup(batcher.Close)
+			for _, event := range []LiveEvent{timingEvent(1, 2), between, timingEvent(1, 4), timingEvent(1, 5)} {
+				if err := batcher.publish(event, event.liveKind() != LiveTrafficReset); err != nil {
+					t.Fatal(err)
+				}
+			}
+			batcher.Close()
+			batch := recorder.next(t, time.Second)
+			if !reflect.DeepEqual(batch.Events, []LiveEvent{timingEvent(1, 2), between, timingEvent(1, 5)}) {
+				t.Fatalf("timings combined across %s: %+v", name, batch.Events)
+			}
+		})
+	}
+}
+
+func TestTimingReplacementRequiresCumulativeMetricsAndUnchangedState(t *testing.T) {
+	old := timingEvent(1, 2).Patch
+	old.Metrics.Request.EndedAtMicros = 10
+	old.Metrics.Request.State = HTTPMessageStateFailed
+	retry := timingEvent(1, 3).Patch
+	if !retry.replacesTiming(&old) {
+		t.Fatal("explicitly unknown retry endpoints must supersede the failed attempt")
+	}
+	for _, change := range []func(*TrafficEntryPatch){
+		func(p *TrafficEntryPatch) { p.Revision = old.Revision },
+		func(p *TrafficEntryPatch) { p.Revision = old.Revision - 1 },
+		func(p *TrafficEntryPatch) {
+			p.Metrics = &TrafficMetricsPatch{Response: newPendingHTTPMessageMetrics(-1)}
+		},
+		func(p *TrafficEntryPatch) { p.ResponseMetricsSource = "downstream" },
+		func(p *TrafficEntryPatch) { p.BreakpointState = new("paused") },
+		func(p *TrafficEntryPatch) { p.BreakpointExecutions = []BreakpointExecution{} },
+		func(p *TrafficEntryPatch) { p.RewriteExecutions = []RewriteExecution{{RuleID: "changed"}} },
+	} {
+		next := retry
+		change(&next)
+		if next.replacesTiming(&old) {
+			t.Fatalf("incompatible patch superseded previous metrics: %+v", next)
+		}
+	}
+}
 
 func TestLiveEventBatcherBatchesInOrder(t *testing.T) {
 	batches := make(chan LiveBatch, 1)

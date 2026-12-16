@@ -22,7 +22,7 @@ type timelineRow struct {
 
 func (r timelineRow) summary() bool { return r.key == "total" || r.key == "setup" }
 
-func connectionTracks(entry *logic.TrafficEntry) []timelineTrack {
+func connectionTracks(entry *logic.TrafficEntry, reused bool) []timelineTrack {
 	if entry.Metadata == nil || entry.Metadata.ConnectionTimings == nil {
 		return nil
 	}
@@ -44,23 +44,31 @@ func connectionTracks(entry *logic.TrafficEntry) []timelineTrack {
 	if setup := logic.ConnectionSetupSpan(dns, tcp, tls, encrypted); setup.Known() {
 		rows = append(rows, timelineRow{"setup", locales.DetailTimelineSetup(), setup, ""})
 	}
-	return timelineTracks(logic.TimelineBounds(dns, tcp, tls), rows)
+	tracks := timelineTracks(logic.TimelineBounds(dns, tcp, tls), rows)
+	for i := range tracks {
+		tracks[i].reused = reused
+	}
+	return tracks
 }
 
 func (p *Panel) connectionTimeline(theme nui.Theme, read func() *logic.TrafficEntry) {
-	tracks := ui.NewMemoFunc(func() []timelineTrack { return connectionTracks(read()) }, nil)
-	ui.Show(func() bool { return len(tracks.Get()) > 0 }, func() {
-		reused := ui.NewMemo(func() bool {
-			switch data := p.data.(type) {
-			case LiveData:
-				// An earlier request can acquire its timings in a later batch.
-				data.Traffic.ObserveEntries()
-				return data.Traffic.ConnectionReused(read())
-			case store.HistoryDetailData:
-				return data.History.Traffic.ConnectionReused(read())
-			}
+	reused := ui.NewMemo(func() bool {
+		entry := read()
+		if entry.Metadata == nil || entry.Metadata.ConnectionTimings == nil {
 			return false
-		})
+		}
+		switch data := p.data.(type) {
+		case LiveData:
+			// An earlier request can acquire its timings in a later batch.
+			data.Traffic.ObserveEntries()
+			return data.Traffic.ConnectionReused(entry)
+		case store.HistoryDetailData:
+			return data.History.Traffic.ConnectionReused(entry)
+		}
+		return false
+	})
+	tracks := ui.NewMemoFunc(func() []timelineTrack { return connectionTracks(read(), reused.Get()) }, nil)
+	ui.Show(func() bool { return len(tracks.Get()) > 0 }, func() {
 		ui.Column().Key("upstream").Style(s.Width(s.Fill), s.Gap(2), s.Padding(2, 0, 5, 0), s.Margin(0, 0, 4, 0),
 			s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
 			header := ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(4),
@@ -68,16 +76,11 @@ func (p *Panel) connectionTimeline(theme nui.Theme, read func() *logic.TrafficEn
 			header.Children(func() {
 				ui.Text(locales.DetailTimelineConnection).Style(s.FontWeight(600))
 				ui.Show(reused, func() {
-					nui.Badge(theme, locales.DetailTimelineReused, nui.BadgeOptions{Color: nui.Info, Variant: nui.Subtle, Size: nui.SM})
-				}, func() {
-					ui.Text(locales.DetailTimelineConnectionScale)
+					badge := nui.Badge(theme, locales.DetailTimelineReused, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Subtle, Size: nui.SM})
+					nui.Tooltip(theme, badge.Focusable(), func() string { return reusedConnectionTip(tracks.Get()) }, timelineTipOptions())
 				})
 			})
-			ui.Show(reused, func() {
-				nui.Tooltip(theme, header.Focusable(), func() string { return reusedConnectionTip(tracks.Get()) }, timelineTipOptions())
-			}, func() {
-				timelineRows(theme, tracks.Get)
-			})
+			timelineRows(theme, tracks.Get)
 		})
 	})
 }
@@ -155,7 +158,7 @@ func timelineTip(row timelineTrack, hovered timelineRow, gapVisible bool) string
 				lines = append(lines, part.durationLine())
 			}
 		}
-		if gapVisible {
+		if gapVisible && !row.reused {
 			lines = append(lines, locales.DetailTimelineSetupHint())
 		}
 	}
@@ -165,8 +168,9 @@ func timelineTip(row timelineTrack, hovered timelineRow, gapVisible bool) string
 // Each row keeps its tooltip anchor while live measurements change.
 type timelineTrack struct {
 	timelineRow
-	axis  logic.TimelineSpan
-	parts []timelineRow
+	axis   logic.TimelineSpan
+	parts  []timelineRow
+	reused bool
 }
 
 func timelineTracks(axis logic.TimelineSpan, rows []timelineRow) []timelineTrack {
@@ -176,7 +180,7 @@ func timelineTracks(axis logic.TimelineSpan, rows []timelineRow) []timelineTrack
 		if row.summary() {
 			parts = summaryParts(rows[:i], row.key == "setup")
 		}
-		tracks[i] = timelineTrack{row, axis, parts}
+		tracks[i] = timelineTrack{timelineRow: row, axis: axis, parts: parts}
 	}
 	return tracks
 }
@@ -393,6 +397,21 @@ func (b *timelineBar) draw(p *ui.Painter, r ui.Rect, colors nui.Tokens, track ti
 		overlap = track.parts[n-1].span
 	}
 	paint := func(rect ui.Rect, key string) {
+		if track.reused {
+			// Keep phases distinguishable on the combined bar while showing
+			// that setup belongs to the original connection.
+			color := colors.BorderAccented
+			switch key {
+			case "dns":
+				color = colors.Dimmed
+			case "tcp":
+				color = colors.Muted
+			case "tls":
+				color = colors.Toned
+			}
+			p.Fill(rect, color, 0)
+			return
+		}
 		shade := 500
 		if colors.Dark {
 			shade = 400

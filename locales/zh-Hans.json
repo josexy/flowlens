@@ -357,7 +357,6 @@
   "detailSupportedTlsVersions": "支持 TLS 版本",
   "detailTimeline": "时间线",
   "detailTimelineConnection": "上游连接",
-  "detailTimelineConnectionScale": "单独计时",
   "detailTimelineDns": "DNS 解析",
   "detailTimelineEnd": "结束",
   "detailTimelineHttpTotal": "HTTP 总计",
