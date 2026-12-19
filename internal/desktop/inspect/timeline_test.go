@@ -70,6 +70,16 @@ func (f *fixture) hoverTimeline(label string, x float32, want ...string) {
 	f.t.Fatalf("hover over %s at %v: want %q in a tooltip, got %q", label, point, want, f.tester.Texts())
 }
 
+func timelineRGBA(c s.Color) color.RGBA {
+	return color.RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
+}
+
+// Rounded clips can blend even the center of a one-pixel marker on macOS.
+func nearTimelineColor(a, b color.RGBA) bool {
+	close := func(x, y uint8) bool { return max(x, y)-min(x, y) <= 2 }
+	return close(a.R, b.R) && close(a.G, b.G) && close(a.B, b.B) && a.A == b.A
+}
+
 // Compare both halves independently so the same check covers a striped overlap.
 func (f *fixture) checkTimelineRaised(label string, x int, raised bool) {
 	f.t.Helper()
@@ -81,9 +91,7 @@ func (f *fixture) checkTimelineRaised(label string, x int, raised bool) {
 	for _, side := range []int{-1, 1} {
 		inner := frame.RGBAAt(x, y+side*2)
 		outer := frame.RGBAAt(x, y+side*6)
-		// The rounded clip can blend the outer pixels by a shade.
-		close := func(a, b uint8) bool { return max(a, b)-min(a, b) <= 2 }
-		if (close(outer.R, inner.R) && close(outer.G, inner.G) && close(outer.B, inner.B)) != raised {
+		if nearTimelineColor(outer, inner) != raised {
 			f.t.Fatalf("%s x=%d side=%d: want raised=%v, inner=%v outer=%v", label, x, side, raised, inner, outer)
 		}
 	}
@@ -518,40 +526,38 @@ func TestRenderOverviewTimelineShortRequest(t *testing.T) {
 	f.has("123 μs")
 	rendertest.Shoot(t, f.tester, "overview-timeline-short")
 	frame, tokens := f.tester.Image(), f.settings.Theme().Config.Light
-	count := func(label string, c s.Color) int {
+	markers := func(label string, want color.RGBA) []int {
 		t.Helper()
 		row, ok := f.tester.Find(label)
 		if !ok {
 			t.Fatalf("missing %s", label)
 		}
-		n := 0
+		y := int(row.Center().Y)
+		var columns []int
 		for x := range frame.Bounds().Dx() {
-			got := frame.RGBAAt(x, int(row.Center().Y))
-			if got.R == c.R && got.G == c.G && got.B == c.B {
-				n++
+			if nearTimelineColor(frame.RGBAAt(x, y), want) {
+				columns = append(columns, x)
 			}
 		}
-		return n
+		return columns
 	}
-	if count(locales.DetailRequestSize(), tokens.Info) != 1 || count(locales.DetailResponseSize(), tokens.Success) != 0 ||
-		count(locales.DetailTimelineHttpTotal(), tokens.Info) != 0 {
-		t.Fatal("only the positive subpixel phase should have a marker on its own row")
+	info := timelineRGBA(tokens.Info)
+	request := markers(locales.DetailRequestSize(), info)
+	response := markers(locales.DetailResponseSize(), timelineRGBA(tokens.Success))
+	summary := markers(locales.DetailTimelineHttpTotal(), info)
+	if len(request) != 1 || len(response) != 0 || len(summary) != 0 {
+		t.Fatalf("expected one marker pixel only on the request row, got columns request=%v response=%v summary=%v", request, response, summary)
 	}
 	// The short request is one pixel wide and must still respond to hover.
-	request, _ := f.tester.Find(locales.DetailRequestSize())
-	for x := range frame.Bounds().Dx() {
-		got := frame.RGBAAt(x, int(request.Center().Y))
-		if got.R == tokens.Info.R && got.G == tokens.Info.G && got.B == tokens.Info.B {
-			f.hoverTimeline(locales.DetailRequestSize(), float32(x)+0.5, "123 μs")
-			f.checkTimelineRaised(locales.DetailRequestSize(), x, true)
-			total, _ := f.tester.Find(locales.DetailTimelineHttpTotal())
-			linked := f.tester.Image()
-			y := int(total.Center().Y)
-			if linked.RGBAAt(x, y) != frame.RGBAAt(x, y) || linked.RGBAAt(x, y-6) != got || linked.RGBAAt(x, y+6) != got {
-				t.Fatal("short phase should mark its position without shifting the summary")
-			}
-			break
-		}
+	x := request[0]
+	f.hoverTimeline(locales.DetailRequestSize(), float32(x)+0.5, "123 μs")
+	f.checkTimelineRaised(locales.DetailRequestSize(), x, true)
+	total, _ := f.tester.Find(locales.DetailTimelineHttpTotal())
+	linked := f.tester.Image()
+	y := int(total.Center().Y)
+	// The summary ticks are drawn outside the clip, at full color.
+	if linked.RGBAAt(x, y) != frame.RGBAAt(x, y) || linked.RGBAAt(x, y-6) != info || linked.RGBAAt(x, y+6) != info {
+		t.Fatal("short phase should mark its position without shifting the summary")
 	}
 	f.hoverTimeline(locales.DetailRequestSize(), 180, "123 μs")
 	f.hoverTimeline(locales.DetailTimelineWait(), 0, "5000.333 ms")
@@ -598,16 +604,15 @@ func (f *fixture) checkTimelineBar(label string, scale float32, phases []s.Color
 	}
 	frame := f.tester.Image()
 	y := int(total.Center().Y * scale)
-	rgba := func(c s.Color) color.RGBA { return color.RGBA{R: c.R, G: c.G, B: c.B, A: c.A} }
 	x := 0
-	for x < frame.Bounds().Dx() && frame.RGBAAt(x, y) != rgba(phases[0]) {
+	for x < frame.Bounds().Dx() && frame.RGBAAt(x, y) != timelineRGBA(phases[0]) {
 		x++
 	}
 	start := x
 	ends := make([]int, len(phases))
 	for i, phase := range phases {
 		before := x
-		for x < frame.Bounds().Dx() && frame.RGBAAt(x, y) == rgba(phase) {
+		for x < frame.Bounds().Dx() && frame.RGBAAt(x, y) == timelineRGBA(phase) {
 			x++
 		}
 		if x == before {
