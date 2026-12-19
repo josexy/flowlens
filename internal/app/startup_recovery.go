@@ -29,10 +29,8 @@ type startupRecovery struct {
 	started *launched
 
 	// Main thread only.
-	window   *mygo.Window
-	view     *startupfailure.View
-	quitting bool
-	offs     []func()
+	window *mygo.Window
+	view   *startupfailure.View
 }
 
 func newStartupRecovery(first *launched, attempt startupAttempt) *startupRecovery {
@@ -120,25 +118,16 @@ func (r *startupRecovery) showWindow(failure *startupError) {
 	// An attempt has to finish before closing, so it can release what it
 	// opened; quitting from the system waits for it after the event loop.
 	r.window.OnClose(func(event *mygo.CloseEvent) {
-		if r.view.Retrying() && !r.quitting {
+		if r.view.Retrying() && !event.Quitting {
 			event.PreventDefault()
 		}
 	})
-	r.offs = append(r.offs,
-		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { r.quitting = true }),
-		mygo.App.OnQuitCanceled(func() { r.quitting = false }),
-		mygo.App.OnSecondInstance(func([]string, string) { mygo.RunOnMain(show) }),
-	)
+	off := mygo.App.OnSecondInstance(func([]string, string) { mygo.RunOnMain(show) })
+	r.window.OnClosed(off)
 }
 
 // replaceWindow opens the main window and closes the failure window once the
 // main window shows.
 func (r *startupRecovery) replaceWindow(started *launched) {
-	openMainWindow(started, func() {
-		for _, off := range r.offs {
-			off()
-		}
-		r.offs = nil
-		r.window.Destroy()
-	})
+	openMainWindow(started, r.window.Destroy)
 }
