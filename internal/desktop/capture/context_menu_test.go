@@ -2,12 +2,14 @@ package capture
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 
 	"github.com/egoist/mygo/ui"
@@ -133,6 +135,40 @@ func openHighlightSubmenu(t *testing.T, f *fixture) {
 	f.settle()
 }
 
+func TestRenderHighlightMenuWidth(t *testing.T) {
+	f := newFixture(t, entry(1, "a.test"))
+	for _, lang := range []string{"zh-Hans", "en"} {
+		i18n.SetLocaleFunc(func() string { return lang })
+		f.tester.SetLocale(lang)
+		f.settle()
+		openRowMenu(t, f, "a.test")
+		openHighlightSubmenu(t, f)
+		menu, ok := f.tester.AccessByRole(ui.RoleMenu, locales.ContextMenuTrafficTableHighlight())
+		if !ok || menu.Bounds.W > 110 {
+			t.Errorf("%s: expected a compact highlight menu, got %+v", lang, menu.Bounds)
+		}
+		rendertest.ShootThemes(t, f.tester, "highlight-menu-"+lang, f.setDark)
+		menutest.Close(f.tester, f.settle)
+	}
+
+	// At the largest interface size the English names need more room.
+	settings := f.data.Settings
+	settings.BeginEdit()
+	defer settings.EndEdit()
+	settings.Draft.CommonConfig.AppFontSize = 24
+	settings.PreviewDraftAppearance()
+	f.settle()
+	openRowMenu(t, f, "a.test")
+	openHighlightSubmenu(t, f)
+	menu, ok := f.tester.AccessByRole(ui.RoleMenu, locales.ContextMenuTrafficTableHighlight())
+	tk := settings.Theme().Config.Light
+	text := ui.ShapeText(locales.ContextMenuTrafficTableHighlightOrange(), s.Of(s.Font(tk.Font), s.FontSize(tk.FontSize)), 0).Width
+	if !ok || menu.Bounds.W < text+40 || menu.Bounds.W > text+60 {
+		t.Errorf("highlight menu %+v does not fit the swatch and %g DIP label", menu.Bounds, text)
+	}
+	rendertest.Shoot(t, f.tester, "highlight-menu-large")
+}
+
 func TestRenderHighlightSwatchesUse105Colors(t *testing.T) {
 	want := []string{"#ef4444", "#f97316", "#eab308", "#22c55e", "#3b82f6", "#a855f7"}
 	var got []string
@@ -145,33 +181,35 @@ func TestRenderHighlightSwatchesUse105Colors(t *testing.T) {
 	f := newFixture(t, entry(1, "a.test"))
 	openRowMenu(t, f, "a.test")
 	openHighlightSubmenu(t, f)
-	image := f.tester.Image()
+	frame := f.tester.Image()
 	for _, option := range highlightColors {
 		item, ok := menutest.Item(f.tester, option.label())
 		if !ok {
 			t.Fatalf("no %q in %v", option.label(), f.tester.Texts())
 		}
-		swatch, ok := f.tester.Find("swatch " + option.color)
-		if !ok || swatch.W != 12 || swatch.H != 12 {
-			t.Fatalf("swatch of %s at %v", option.color, swatch)
-		}
-		if dy := item.Bounds.Center().Y - swatch.Center().Y; dy < -1 || dy > 1 {
-			t.Errorf("swatch %v is not centered on item %v", swatch, item.Bounds)
-		}
 		var r, g, b uint8
 		if _, err := fmt.Sscanf(option.color, "#%02x%02x%02x", &r, &g, &b); err != nil {
 			t.Fatal(err)
 		}
-		// The swatch is drawn in its own color, not the text's.
-		center := image.RGBAAt(int(swatch.X+swatch.W/2), int(swatch.Y+swatch.H/2))
-		if !sameRGB(center, color.RGBA{r, g, b, 0xff}) {
-			t.Fatalf("the swatch of %s is %v", option.color, center)
+		// The 12 DIP decorative avatar has a 1 DIP outline around its fill.
+		var fill image.Rectangle
+		for y := int(item.Bounds.Y); y < int(item.Bounds.Y+item.Bounds.H); y++ {
+			for x := int(item.Bounds.X); x < int(item.Bounds.X+25); x++ {
+				if sameRGB(frame.RGBAAt(x, y), color.RGBA{r, g, b, 0xff}) {
+					fill = fill.Union(image.Rect(x, y, x+1, y+1))
+				}
+			}
+		}
+		if fill.Dx() < 9 || fill.Dx() > 10 || fill.Dy() < 9 || fill.Dy() > 10 {
+			t.Fatalf("swatch of %s has unexpected fill %v", option.color, fill)
+		}
+		if dy := item.Bounds.Center().Y - float32(fill.Min.Y+fill.Max.Y)/2; dy < -1 || dy > 1 {
+			t.Errorf("swatch %v is not centered on item %v", fill, item.Bounds)
 		}
 	}
 	if _, ok := menutest.Item(f.tester, locales.CommonClear()); !ok {
 		t.Fatal("no Clear")
 	}
-	rendertest.ShootThemes(t, f.tester, "highlight-menu", f.setDark)
 }
 
 func sameRGB(a, b color.RGBA) bool {
