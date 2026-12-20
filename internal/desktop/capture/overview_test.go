@@ -416,6 +416,10 @@ func TestOverviewWorkspaceTabReturn(t *testing.T) {
 	f.data.Settings.SetTrafficDetailSplit(settings.TrafficOverviewSplit, 58)
 	f.settle()
 	f.click("session one")
+	// The saved split can replace the initial width while the first history
+	// job is running. Finish the throttled resize before dragging on the chart.
+	f.tester.Advance(categoryRefreshInterval)
+	f.settle()
 	ws := f.data.Workspace
 	for _, key := range []string{logic.HistoryTabKey, logic.CaptureTabKey} {
 		table := f.workspace.HistoryTable

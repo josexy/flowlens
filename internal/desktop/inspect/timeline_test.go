@@ -74,7 +74,8 @@ func timelineRGBA(c s.Color) color.RGBA {
 	return color.RGBA{R: c.R, G: c.G, B: c.B, A: c.A}
 }
 
-// Rounded clips can blend even the center of a one-pixel marker on macOS.
+// Rounded clips on macOS can blend the ends of a bar and even the center
+// of a one-pixel marker.
 func nearTimelineColor(a, b color.RGBA) bool {
 	close := func(x, y uint8) bool { return max(x, y)-min(x, y) <= 2 }
 	return close(a.R, b.R) && close(a.G, b.G) && close(a.B, b.B) && a.A == b.A
@@ -605,14 +606,14 @@ func (f *fixture) checkTimelineBar(label string, scale float32, phases []s.Color
 	frame := f.tester.Image()
 	y := int(total.Center().Y * scale)
 	x := 0
-	for x < frame.Bounds().Dx() && frame.RGBAAt(x, y) != timelineRGBA(phases[0]) {
+	for x < frame.Bounds().Dx() && !nearTimelineColor(frame.RGBAAt(x, y), timelineRGBA(phases[0])) {
 		x++
 	}
 	start := x
 	ends := make([]int, len(phases))
 	for i, phase := range phases {
 		before := x
-		for x < frame.Bounds().Dx() && frame.RGBAAt(x, y) == timelineRGBA(phase) {
+		for x < frame.Bounds().Dx() && nearTimelineColor(frame.RGBAAt(x, y), timelineRGBA(phase)) {
 			x++
 		}
 		if x == before {

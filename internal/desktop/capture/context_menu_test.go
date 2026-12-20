@@ -191,17 +191,23 @@ func TestRenderHighlightSwatchesUse105Colors(t *testing.T) {
 		if _, err := fmt.Sscanf(option.color, "#%02x%02x%02x", &r, &g, &b); err != nil {
 			t.Fatal(err)
 		}
-		// The 12 DIP decorative avatar has a 1 DIP outline around its fill.
+		// The 12 DIP swatch has a 1 DIP outline. Continuous corners on
+		// macOS blend the outermost fill pixels with that outline.
+		want := color.RGBA{r, g, b, 0xff}
 		var fill image.Rectangle
 		for y := int(item.Bounds.Y); y < int(item.Bounds.Y+item.Bounds.H); y++ {
 			for x := int(item.Bounds.X); x < int(item.Bounds.X+25); x++ {
-				if sameRGB(frame.RGBAAt(x, y), color.RGBA{r, g, b, 0xff}) {
+				if nearSwatchColor(frame.RGBAAt(x, y), want) {
 					fill = fill.Union(image.Rect(x, y, x+1, y+1))
 				}
 			}
 		}
 		if fill.Dx() < 9 || fill.Dx() > 10 || fill.Dy() < 9 || fill.Dy() > 10 {
 			t.Fatalf("swatch of %s has unexpected fill %v", option.color, fill)
+		}
+		center := fill.Min.Add(fill.Max).Div(2)
+		if got := frame.RGBAAt(center.X, center.Y); got != want {
+			t.Errorf("swatch of %s has center color %v, want %v", option.color, got, want)
 		}
 		if dy := item.Bounds.Center().Y - float32(fill.Min.Y+fill.Max.Y)/2; dy < -1 || dy > 1 {
 			t.Errorf("swatch %v is not centered on item %v", fill, item.Bounds)
@@ -212,9 +218,9 @@ func TestRenderHighlightSwatchesUse105Colors(t *testing.T) {
 	}
 }
 
-func sameRGB(a, b color.RGBA) bool {
-	near := func(x, y uint8) bool { return x-y < 3 || y-x < 3 }
-	return near(a.R, b.R) && near(a.G, b.G) && near(a.B, b.B)
+func nearSwatchColor(a, b color.RGBA) bool {
+	near := func(x, y uint8) bool { return max(x, y)-min(x, y) <= 4 }
+	return near(a.R, b.R) && near(a.G, b.G) && near(a.B, b.B) && a.A == b.A
 }
 
 // As 1.0.5's: a right-click on a row not selected selects it alone and
