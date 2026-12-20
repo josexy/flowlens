@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -207,6 +208,67 @@ func TestStatusBarShowsCounts(t *testing.T) {
 	want := locales.StatusTotal("12") + " " + locales.StatusSelected("3")
 	if !f.tester.HasText(want) {
 		t.Fatalf("texts %q", f.tester.Texts())
+	}
+}
+
+func TestOverviewControls(t *testing.T) {
+	f := prepareFixture(t)
+	f.app.Counts = func() (int, int) { return 12345, 2 }
+	f.data.BreakpointQueue = &store.BreakpointQueueStore{CapacityWarning: true}
+	f.mount(t)
+	f.tester.Resize(1024, 768)
+	f.settle()
+	first, _ := f.tester.AccessByRole(ui.RoleSwitch, locales.OverviewShowDistribution())
+	second, _ := f.tester.AccessByRole(ui.RoleSwitch, locales.OverviewShowTimeline())
+	env, _ := f.tester.Find(locales.StatusActionEnvironment())
+	counts, _ := f.tester.Find(locales.StatusTotal("12345") + " " + locales.StatusSelected("2"))
+	if first.Bounds.W != 24 || first.Bounds.X >= second.Bounds.X || second.Bounds.X >= env.X || !f.tester.HasText(locales.BreakpointsQueueFull()) || counts.Center().X < 511 || counts.Center().X > 513 {
+		t.Fatalf("status layout %v %v %v %v", first.Bounds, second.Bounds, env, counts)
+	}
+	for _, tc := range []struct {
+		label string
+		d, t  bool
+	}{
+		{locales.OverviewShowDistribution(), true, false}, {locales.OverviewShowTimeline(), true, true},
+		{locales.OverviewHideDistribution(), false, true}, {locales.OverviewHideTimeline(), false, false},
+	} {
+		if err := f.tester.Focus(tc.label); err != nil {
+			t.Fatal(err)
+		}
+		f.tester.Key(0, ui.KeySpace)
+		f.settle()
+		got := f.data.Settings.TrafficOverview()
+		if got.Distribution != tc.d || got.Timeline != tc.t {
+			t.Fatal(tc.label, got)
+		}
+	}
+	f.data.Workbench.ShowSection(store.WorkspaceRewriteRules)
+	f.settle()
+	if f.tester.HasText(locales.OverviewShowDistribution()) || f.tester.HasText(locales.OverviewShowTimeline()) {
+		t.Fatal("overview in non-traffic section")
+	}
+}
+
+type layoutFailure struct{ *settingservice.SettingService }
+
+func (layoutFailure) SaveTrafficDetailConfig(*settingservice.TrafficDetailConfig) error {
+	return os.ErrPermission
+}
+
+func TestOverviewStatusWriteFailure(t *testing.T) {
+	f := prepareFixture(t)
+	f.data.Settings = store.NewSettingsStore(f.data.Runtime, store.SettingsDependencies{Backend: layoutFailure{f.service}})
+	if err := f.data.Settings.Load(); err != nil {
+		t.Fatal(err)
+	}
+	f.mount(t)
+	if err := f.tester.Click(locales.OverviewShowTimeline()); err != nil {
+		t.Fatal(err)
+	}
+	f.settle()
+	f.tester.Frame()
+	if !f.tester.HasText(locales.OverviewShowTimeline()) || !f.tester.HasText(locales.StatusLayoutSaveFailed(os.ErrPermission.Error())) {
+		t.Fatal(f.tester.Texts())
 	}
 }
 
@@ -533,7 +595,7 @@ func TestTabChangesKeepSidebarAndUpdateLayoutAction(t *testing.T) {
 		check := func(traffic bool) {
 			t.Helper()
 			f.tester.Frame()
-			if f.tester.HasText(locales.StatusSwitchHorizontalLayout()) != traffic || w.SecondarySidebarVisible != visible || w.SecondarySidebarPercent != 32 || w.ActiveSection != store.WorkspaceCategory {
+			if f.tester.HasText(locales.OverviewShowTimeline()) != traffic || f.tester.HasText(locales.OverviewShowDistribution()) != traffic || f.tester.HasText(locales.StatusSwitchHorizontalLayout()) != traffic || w.SecondarySidebarVisible != visible || w.SecondarySidebarPercent != 32 || w.ActiveSection != store.WorkspaceCategory {
 				t.Fatalf("sidebar=%+v, traffic=%v, texts=%q", w, traffic, f.tester.Texts())
 			}
 		}

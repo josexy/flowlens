@@ -26,6 +26,16 @@ The HTTP bar spans request start to response end. Adjacent phases share pixel bo
 
 Tooltips use the same pixel boundaries as the summary bars. They display local timestamps and durations at microsecond precision, including the time from the start of each group's measured axis to a later phase. The compact row values continue to round durations of at least one millisecond. A live wait begins at the observed upstream write completion. Its end and duration stay unknown until the first response byte arrives.
 
+### Traffic timeline across requests
+
+The optional **Traffic timeline** above the table uses filtered row metadata. A bar counts exchanges active at any point in its time interval. Each request contributes once to every bucket it overlaps, from measured request start up to but excluding response end. A measured point contributes once. For example, requests spanning [0, 3) and [1, 2) seconds plus a point at 2 seconds produce totals of 1, 2 and 2 across three one-second buckets. If the second request failed, the middle bar contains one other and one abnormal request.
+
+Transport failures, HTTP 400–599 and valid final nonzero native gRPC codes mark an exchange abnormal across its interval. Multiple causes count once. Cancellation alone and absent RPC status do not establish failure. A deadline or incomplete transfer reported as EOF takes precedence over a simultaneous cancellation. For older canceled records, the timeline also recognizes a preserved deadline or EOF error, including a wrapped cause at the end of the message.
+
+The chart extends an in-progress live HTTP request to the refresh time for display only. WebSocket timing covers the handshake. Missing or inverted intervals, including unfinished saved streams and raw TCP tunnels, count separately as unavailable. The chart never writes measurements back to the record. A single point displays its own timestamp. Pointer inspection follows the time beneath the cursor across refreshes, while keyboard inspection follows the selected time.
+
+The chart always uses search, tab and category matches before time selection. A drag previews against the axis at pointer press. Release applies a half-open interval in absolute Unix microseconds to the table and distribution. A request counts once if it overlaps, including a request already active at the left edge. Points at the right edge and unavailable intervals are excluded. The same entry can contribute to multiple bars.
+
 ## Header and Body Sizes
 
 - **Header size (`metrics.headerSize`):** Computed once as the UTF-8 byte length of the complete head rendered in the **Raw** panel: the start line plus `CRLF`, each displayed header line plus `CRLF`, and the trailing blank `CRLF`. Detail views, traffic totals, HAR `headersSize`, and HBIN all consume this value directly.

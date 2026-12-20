@@ -457,13 +457,12 @@ func (w *Workspace) historyPane(theme nui.Theme) {
 		})
 	}, func() {
 		BuildFilterBar(theme, history.Filter, &w.historyFilterFocus)
-		area := ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
+		w.overviewAndTable(theme, w.HistoryTable, func() {
 			w.buildSplit(theme, "history", func() bool {
 				store.HistoryDetailData{History: history}.ObserveDetail()
 				return w.HistoryDetail == nil || history.Traffic.Selected == nil || !history.Traffic.ShowDetailPanel
 			}, func() { w.historyTable(theme) }, func() { w.HistoryDetail(theme) })
 		})
-		w.dropTarget(theme, area)
 	})
 }
 

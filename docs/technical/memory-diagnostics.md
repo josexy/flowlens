@@ -112,7 +112,7 @@ The [Overview timeline](traffic-metrics-and-har.md#overview-timeline) tracks the
 Live capture uses `logic.TrafficLive`: the filter caches per-entry matches and reuses its buffers, and the sorter caches comparison values by ID. History uses `logic.TrafficSnapshot`:
 
 - A successful `ListHistoryEntries` hands its result array to the store, which compacts nil entries in place. Duplicate IDs fail the load and keep the previous history. Published records are immutable, so test backends return clones of their fixtures.
-- Filtering borrows the source when no search, tab, or category filter applies and owns a result buffer only for the filters in use. A category change reuses the current search result. Buffers are compacted when their capacity exceeds `max(64, 4 * length)` and released when empty or on release.
+- Filtering borrows the source when no search, tab, category or time filter applies. A category change reuses the current search result. A contiguous time selection over a large history borrows the matching range. Disjoint matches use a buffer that appends consecutive rows in runs. Owned filter buffers are compacted when their capacity exceeds `max(64, 4 * length)` and released when empty or on release.
 - `Version` changes with every snapshot result, even when IDs and lengths match. `BaseVersion` changes only with the source or search/tab, so category facets can follow data outside the selected subset.
 - Sorting keeps only the ordered pointers. Sort keys, including lowercase copies of long text, are temporary, so text sorts still have a transient peak.
 
@@ -121,6 +121,7 @@ Every filter and sort result is borrowed until the next refresh or release. Back
 ## Sidebar Cache Lifetimes
 
 - **Categories** — Facets follow the source, `BaseVersion`, selected hosts and processes, and locale. The structure tree follows `Version`. Category search filters the prepared items. Live data changes are coalesced over 250 ms. User edits refresh immediately. The three groups use one outer scroll range, with each native list or tree laying out a bounded viewport.
+- **Structure** — Collapsing this group cancels pending work and drops the tree. In histories with more than 5,000 matching rows a cancelable worker builds the host list and the paths needed for expanded branches and the active leaf. A new selection supersedes the previous calculation. The job borrows immutable summaries through a private copy of the pointer slice.
 - **Hiding Categories** — Leaving the page or collapsing the sidebar releases the derived rows, summaries, tree, menus and pending refresh. The same source keeps search, filters, expansion and scroll position. Reopening prunes invalid expansion keys. A temporary table filter preserves expansion. Closing or replacing the source clears the previous source's navigation even while hidden.
 - **Saved sessions** — The history store owns immutable metadata. The sidebar creates visible rows plus overscan. The keyboard cursor uses the session key independently of which history is installed. A new metadata revision, scrolling away or hiding the sidebar dismisses the menu.
 
@@ -134,6 +135,10 @@ Run allocation benchmarks separately from profiling. For PowerShell or existing 
 export CGO_ENABLED=0 GOFLAGS=-tags=mygo_nowebview
 go test ./internal/desktop/capture -run '^$' -bench '^BenchmarkTraffic(TableStorage|TableStress|TableLive|TableLongPathScroll|TableViewport)$' -benchmem -benchtime=20x -count=3
 go test ./internal/desktop/capture -run '^$' -bench '^Benchmark(HistorySidebar|CategorySidebar)$' -benchmem -benchtime=20x -count=3
+go test ./internal/desktop/capture -run '^$' -bench '^Benchmark(TrafficOverview|TimelineSelection)$' -benchmem -benchtime=20x -count=5
+
+# Keep one window open for the whole run. Use 1x to measure the first selection.
+go test ./internal/desktop/capture -run '^$' -bench '^BenchmarkTimelineSelection$/^Rows100000$/^Table$' -benchmem -benchtime=3000x -count=1
 
 # Heap profile of one warmed workload, written to FLOWLENS_TABLE_HEAP_DIR.
 FLOWLENS_TABLE_HEAP_DIR=/tmp/flowlens-profiles go test ./internal/desktop/capture -run '^$' -bench '^BenchmarkTrafficTableStress$/^Rows50000$/^Idle$' -benchtime=1x -memprofilerate=1 -count=1
@@ -149,6 +154,22 @@ go tool pprof -sample_index=inuse_space -top /tmp/flowlens-profiles/BenchmarkTra
 | `TableViewport` | Mounted rows, new cells per frame and UI heap at 1160 DIP wide, three heights and 5k/50k/100k rows. The tester reports cumulative nodes made and binding evaluations before timing. |
 | `HistorySidebar` | UI for 100 and 1000 sessions at 240 × 714 DIP, excluding metadata. |
 | `CategorySidebar` | Derived data and UI for 100k rows, with and without search changes, excluding records. |
+| `TrafficOverview` | Compare hidden, distribution, timeline and both panels during a live update at 5,000 rows or a filter change over 100,000 history summaries. |
+| `TimelineSelection` | Alternate two 80,000-row selections across 100,000 history rows with Categories hidden, Structure collapsed or Structure open. `ui-us/op` measures the selection edit through its first frame. Total time includes pending jobs and result delivery. |
+
+The timeline uses search, tab and category matches. A drag preview changes only the overlay. On release, the table and distribution share the selected rows. Live arrivals, clock ticks and resizing share a 250 ms refresh interval. History resize events coalesce over 100 ms even while a previous calculation is pending. A history job temporarily owns a slice of immutable row pointers.
+
+For more than 5,000 immutable timeline rows, the first selection records the earliest and latest starts and ends for each group of 128 rows. These bounds take about 25 KiB per 100,000 rows and hold no record references. Later selections can accept or skip whole groups. Partial matches and groups with missing times still get an exact check where needed. Unordered or highly overlapping data can require a full scan. Ordinary filters and source changes invalidate the bounds. Clearing the selection or closing the history releases them.
+
+An unsorted, contiguous selection above 5,000 rows covering at least half of the timeline can also borrow the matching part of the table's immutable ID array at the same revision. A smaller or disjoint result uses its own IDs. Sorting disables reuse.
+
+For repeated benchmarks, compare a single long run with multiple fresh windows in one process. `TestClosedTesterReleasesHistoryBetweenRounds` checks that completed cleanup callbacks release the window's rows and chart. On hybrid CPUs, record which core class runs each batch or restrict only the test process to one class for matched comparisons. A scheduling change can double elapsed time even during a batch with zero collections. See the [Windows measurements](../../openspec/changes/add-traffic-overview-panels/tasks.md#consecutive-selection-runs).
+
+Distribution counts process identities by their existing components and formats a filter key per group. It drops the frequency maps after reducing them to at most eight nodes per side and 64 links. Visible labels use the table's 256-byte preview limit. Tooltips and filters retain the full values. The timeline keeps up to 160 buckets. A live patch that leaves the displayed data unchanged can reuse the ribbon geometry or chart series while still advancing the source revision. Closing a panel cancels its job and timer and releases the drawing data. No chart reads payloads or spilled entries.
+
+While MyGo reports the main window hidden, the overview keeps the last drawing mounted, cancels refresh timers and history jobs, and stops observing traffic and filter revisions for aggregation. Restoring the window triggers one refresh per open panel using current matches. Updates received while hidden do not queue individual chart rebuilds.
+
+Switching to a request tab removes the chart views and their subscriptions. The table keeps the previous layout measurements for the first frame on return. An open history also keeps one compact summary per enabled panel, without references to rows or UI elements. Reuse requires the same session, data and filter revisions, time range and grouping limit. Closing a panel releases its summary. Closing or replacing the history releases both. Live capture always calculates from current rows on return.
 
 A warmed idle frame can create zero rows or cells. Use `mounted-rows` to measure the retained viewport, and `TestVisibleCellBuildsDoNotGrowWithTotalRows` to verify the displayed status changes under repeated patches. The optional `BenchmarkTrafficSetRows` alternates two row positions to measure structural updates including native key validation. Its workload changed in MyGo 1.0.
 

@@ -85,7 +85,7 @@ func (c *TrafficDetailConfig) Clone() *TrafficDetailConfig {
 	if c == nil {
 		return nil
 	}
-	return &TrafficDetailConfig{Layout: c.Layout, Splits: maps.Clone(c.Splits)}
+	return &TrafficDetailConfig{Layout: c.Layout, Splits: maps.Clone(c.Splits), Overview: c.Overview}
 }
 
 // Clone returns a copy of the section.

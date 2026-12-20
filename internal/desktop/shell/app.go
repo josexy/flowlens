@@ -65,8 +65,9 @@ type App struct {
 	// MacOS selects the platform's title bar layout.
 	MacOS bool
 
-	environment environmentDialog
-	shutdownUI  bool
+	environment     environmentDialog
+	overviewToggles [2]ui.Element
+	shutdownUI      bool
 }
 
 // New returns the main window's interface.

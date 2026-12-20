@@ -158,9 +158,13 @@ type SettingsStore struct {
 	// user's edits count as unsaved.
 	baseline *settingservice.Settings
 
-	dirtySections  map[SettingsSection]bool
-	clock          Clock
-	stopDetailSave func()
+	dirtySections                map[SettingsSection]bool
+	clock                        Clock
+	stopDetailSave               func()
+	layoutPending                layoutEdits
+	layoutWriting, layoutPreview *settingservice.TrafficDetailConfig
+	afterLayoutSave              func()
+	OnLayoutError                func(error)
 	// The table previews the latest layout while Current stays at the last
 	// successful write. Changes during a write share the next save.
 	pendingTable *settingservice.TrafficTableConfig
@@ -264,15 +268,6 @@ func (s *SettingsStore) Language() string {
 // UsesCustomFrame reports whether the running windows draw their own title bar.
 func (s *SettingsStore) UsesCustomFrame() bool {
 	return s.ActiveFrameMode == settingservice.WindowFrameModeCustom
-}
-
-// TrafficDetailLayout returns the saved detail panel layout.
-func (s *SettingsStore) TrafficDetailLayout() settingservice.TrafficDetailLayout {
-	s.detailChanges.Observe()
-	if s.Current == nil || s.Current.TrafficDetailConfig == nil {
-		return settingservice.TrafficDetailLayoutVertical
-	}
-	return normalizeDetailLayout(s.Current.TrafficDetailConfig.Layout)
 }
 
 func (s *SettingsStore) trafficTableConfig() *settingservice.TrafficTableConfig {
@@ -430,12 +425,13 @@ func (s *SettingsStore) Save(done func(SaveResult, error)) bool {
 	s.publish()
 	draft := s.Draft.Clone()
 	sections := s.DirtySections()
+	layout := s.Current.TrafficDetailConfig
 	runtime.Run(s.rt.Jobs, settingsSaveJob, func(context.Context) (saveOutcome, error) {
 		return s.persist(draft, sections)
 	}, func(outcome saveOutcome, err error) {
 		s.Saving = false
 		defer s.publish()
-		s.applySaveOutcome(outcome, err)
+		s.applySaveOutcome(outcome, layout, err)
 		if done != nil {
 			done(SaveResult{Complete: outcome.complete}, err)
 		}
@@ -558,7 +554,7 @@ func (s *SettingsStore) failSave(outcome saveOutcome, shortcuts *settingservice.
 	return outcome, err
 }
 
-func (s *SettingsStore) applySaveOutcome(outcome saveOutcome, err error) {
+func (s *SettingsStore) applySaveOutcome(outcome saveOutcome, layout *settingservice.TrafficDetailConfig, err error) {
 	if outcome.pythonUpdated {
 		s.PythonStatus = outcome.pythonStatus
 	}
@@ -580,7 +576,7 @@ func (s *SettingsStore) applySaveOutcome(outcome saveOutcome, err error) {
 	} else if s.Draft != nil {
 		s.dirtySections = map[SettingsSection]bool{SectionShortcuts: true}
 	}
-	s.Current = outcome.persisted
+	s.acceptPreferences(outcome.persisted, layout)
 	s.tableChanges.publish()
 	if s.Draft != nil {
 		NormalizeSettings(s.Draft)
@@ -630,36 +626,6 @@ func (s *SettingsStore) SetLanguage(language string) error {
 	s.languageChanges.publish()
 	s.rt.Dispatcher.InvalidateAll()
 	return nil
-}
-
-// ToggleTrafficDetailLayout switches the detail panel layout and saves it. On
-// failure the previous layout returns and done receives the error.
-func (s *SettingsStore) ToggleTrafficDetailLayout(done func(error)) bool {
-	if s.Current == nil || s.SavingTrafficDetailConfig {
-		return false
-	}
-	previous := s.TrafficDetailLayout()
-	next := settingservice.TrafficDetailLayoutVertical
-	if previous == settingservice.TrafficDetailLayoutVertical {
-		next = settingservice.TrafficDetailLayoutHorizontal
-	}
-	splits := s.trafficDetailSplits()
-	s.Current.TrafficDetailConfig = &settingservice.TrafficDetailConfig{Layout: next, Splits: splits}
-	s.SavingTrafficDetailConfig = true
-	s.detailChanges.publish()
-	runtime.Run(s.rt.Jobs, trafficDetailJob, func(context.Context) (struct{}, error) {
-		return struct{}{}, s.deps.Backend.SaveTrafficDetailConfig(&settingservice.TrafficDetailConfig{Layout: next, Splits: splits})
-	}, func(_ struct{}, err error) {
-		s.SavingTrafficDetailConfig = false
-		if err != nil {
-			s.Current.TrafficDetailConfig = &settingservice.TrafficDetailConfig{Layout: previous, Splits: splits}
-		}
-		s.detailChanges.publish()
-		if done != nil {
-			done(err)
-		}
-	})
-	return true
 }
 
 // SetTrafficColumnVisible shows or hides a column and saves the choice. The
@@ -766,6 +732,7 @@ func (s *SettingsStore) UpdateProxyConfig(mutate func(*settingservice.ProxyConfi
 	draft := s.Current.Clone()
 	NormalizeSettings(draft)
 	mutate(draft.ProxyConfig)
+	layout := s.Current.TrafficDetailConfig
 	s.Saving = true
 	s.publish()
 	runtime.Run(s.rt.Jobs, settingsSaveJob, func(context.Context) (saveOutcome, error) {
@@ -775,7 +742,8 @@ func (s *SettingsStore) UpdateProxyConfig(mutate func(*settingservice.ProxyConfi
 		defer s.publish()
 		if err == nil {
 			s.LastProxyApplyResult = outcome.proxyResult
-			s.Current = outcome.persisted
+			s.acceptPreferences(outcome.persisted, layout)
+			s.detailChanges.publish()
 			s.tableChanges.publish()
 			s.shortcutChanges.publish()
 			if s.unedited(SectionProxy) {
@@ -789,60 +757,6 @@ func (s *SettingsStore) UpdateProxyConfig(mutate func(*settingservice.ProxyConfi
 		}
 	})
 	return true
-}
-
-func (s *SettingsStore) trafficDetailSplits() map[string]float32 {
-	if s.Current == nil || s.Current.TrafficDetailConfig == nil {
-		return nil
-	}
-	return maps.Clone(s.Current.TrafficDetailConfig.Splits)
-}
-
-// TrafficDetailSplit returns a saved split percentage, or fallback.
-func (s *SettingsStore) TrafficDetailSplit(name string, fallback float32) float32 {
-	if s.Current != nil && s.Current.TrafficDetailConfig != nil {
-		if percent, ok := s.Current.TrafficDetailConfig.Splits[name]; ok {
-			return percent
-		}
-	}
-	return fallback
-}
-
-// SetTrafficDetailSplit records a split percentage and saves it shortly after
-// the last change, so dragging a divider writes once.
-func (s *SettingsStore) SetTrafficDetailSplit(name string, percent float32) {
-	if s.Current == nil {
-		return
-	}
-	splits := s.trafficDetailSplits()
-	if splits == nil {
-		splits = map[string]float32{}
-	}
-	if splits[name] == percent {
-		return
-	}
-	splits[name] = percent
-	s.Current.TrafficDetailConfig = &settingservice.TrafficDetailConfig{Layout: s.TrafficDetailLayout(), Splits: splits}
-	s.scheduleDetailSave()
-}
-
-func (s *SettingsStore) scheduleDetailSave() {
-	if s.stopDetailSave != nil {
-		s.stopDetailSave()
-	}
-	s.stopDetailSave = s.clock.After(detailSaveDelay, func() {
-		s.stopDetailSave = nil
-		if s.SavingTrafficDetailConfig || s.Current == nil {
-			s.scheduleDetailSave()
-			return
-		}
-		config := settingservice.TrafficDetailConfig{Layout: s.TrafficDetailLayout(), Splits: s.trafficDetailSplits()}
-		s.SavingTrafficDetailConfig = true
-		s.detailChanges.publish()
-		runtime.Run(s.rt.Jobs, trafficDetailJob, func(context.Context) (struct{}, error) {
-			return struct{}{}, s.deps.Backend.SaveTrafficDetailConfig(&config)
-		}, func(_ struct{}, _ error) { s.SavingTrafficDetailConfig = false; s.detailChanges.publish() })
-	})
 }
 
 // MergeSettingsForSave starts from the latest saved settings and takes only

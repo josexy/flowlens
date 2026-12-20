@@ -2,6 +2,7 @@ package logic
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"net/url"
 	"slices"
@@ -65,23 +66,25 @@ func compareProcessItems(left, right ProcessSummaryItem) int {
 // BuildProcessSummary counts entries per process, sorted by name, with
 // unidentified processes last.
 func BuildProcessSummary(entries []*TrafficEntry, unavailableLabel string, keepUnavailable bool) []ProcessSummaryItem {
-	summaries := map[string]*ProcessSummaryItem{}
+	summaries := map[processIdentity]*ProcessSummaryItem{}
 	unavailable := 0
 	for _, entry := range entries {
-		process := TrafficProcessCategory(entry)
-		if !process.Resolved {
+		id := trafficProcessIdentity(entry)
+		if id.prefix == "" {
 			unavailable++
 			continue
 		}
-		item, ok := summaries[process.Key]
+		item, ok := summaries[id]
 		if !ok {
-			summaries[process.Key] = &ProcessSummaryItem{
+			process := processCategory(entry, id.key())
+			summaries[id] = &ProcessSummaryItem{
 				Kind: ProcessResolved, ProcessKey: process.Key, Label: process.Label,
 				DisplayName: process.DisplayName, ProcessName: process.ProcessName, IconKey: process.IconKey, Count: 1,
 			}
 			continue
 		}
 		item.Count++
+		process := processCategory(entry, item.ProcessKey)
 		if item.DisplayName == "" && process.DisplayName != "" {
 			item.DisplayName, item.Label = process.DisplayName, process.DisplayName
 		}
@@ -228,17 +231,37 @@ func entryContentType(entry *TrafficEntry) string {
 	return value
 }
 
-func sortStructure(nodes []*StructureNode) {
+func sortStructure(ctx context.Context, nodes []*StructureNode) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	slices.SortFunc(nodes, func(a, b *StructureNode) int { return localeCompare(a.Label, b.Label) })
 	for _, node := range nodes {
-		sortStructure(node.Children)
+		node.childByIdentity = nil
+		if len(node.Children) > 0 {
+			if err := sortStructure(ctx, node.Children); err != nil {
+				return err
+			}
+		}
 	}
+	return ctx.Err()
 }
 
 // BuildStructureTree groups entries by host and URL path.
 func BuildStructureTree(entries []*TrafficEntry) []*StructureNode {
+	roots, _ := BuildStructureBranches(context.Background(), entries, nil)
+	return roots
+}
+
+// BuildStructureBranches builds paths for the requested host keys. A nil set
+// requests all paths. Deferred roots remain expandable (non-nil children)
+// without keeping the source rows or constructing their URL trees.
+func BuildStructureBranches(ctx context.Context, entries []*TrafficEntry, paths map[string]bool) ([]*StructureNode, error) {
 	hosts := map[string]*StructureNode{}
-	for _, entry := range entries {
+	for i, entry := range entries {
+		if i%512 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		host := TrafficCategoryHost(entry)
 		if host == "" {
 			continue
@@ -249,8 +272,11 @@ func BuildStructureTree(entries []*TrafficEntry) []*StructureNode {
 		}
 		current, ok := hosts[host]
 		if !ok {
-			current = &StructureNode{Key: "host:" + host, Label: host, Type: StructureHost, Host: host, childByIdentity: map[string]*StructureNode{}}
+			current = &StructureNode{Key: "host:" + host, Label: host, Type: StructureHost, Host: host, Children: []*StructureNode{}}
 			hosts[host] = current
+		}
+		if paths != nil && !paths[current.Key] {
+			continue
 		}
 		current.EntryIDs = append(current.EntryIDs, entry.ID)
 		segments := pathSegments(entry)
@@ -264,13 +290,16 @@ func BuildStructureTree(entries []*TrafficEntry) []*StructureNode {
 			if next == nil {
 				next = &StructureNode{
 					Key: fmt.Sprintf("%s/%s:%d:%d", current.Key, identity, entry.ID, index), Label: segment, Host: host,
-					Depth: current.Depth + 1, TrafficKind: kind, Type: StructureSegment, childByIdentity: map[string]*StructureNode{},
+					Depth: current.Depth + 1, TrafficKind: kind, Type: StructureSegment,
 				}
 				if leaf {
 					next.Type, next.ContentType = StructureLeaf, entryContentType(entry)
 				}
 				current.Children = append(current.Children, next)
 				if !leaf {
+					if current.childByIdentity == nil {
+						current.childByIdentity = make(map[string]*StructureNode)
+					}
 					current.childByIdentity[identity] = next
 				}
 			}
@@ -282,8 +311,10 @@ func BuildStructureTree(entries []*TrafficEntry) []*StructureNode {
 	for _, node := range hosts {
 		roots = append(roots, node)
 	}
-	sortStructure(roots)
-	return roots
+	if err := sortStructure(ctx, roots); err != nil {
+		return nil, err
+	}
+	return roots, nil
 }
 
 // FilterHostSummary keeps hosts containing query.

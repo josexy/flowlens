@@ -1,6 +1,8 @@
 package capture
 
 import (
+	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
+	"github.com/josexy/flowlens/internal/desktop/runtime"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	apptheme "github.com/josexy/flowlens/internal/desktop/theme"
 	"github.com/josexy/flowlens/internal/desktop/widgets"
@@ -49,10 +52,14 @@ type categoryView struct {
 	selectedProcessKeys                 []string
 	entryCount                          int
 	roots                               []*logic.StructureNode
+	structureOpen                       bool
+	pathHosts                           map[string]bool
+	cancelTree                          func()
 	baseVersion                         uint64
 	ready                               bool
 	fallback                            string
 	query, sourceSearch, sourceTab      string
+	sourceInterval                      logic.TimelineSpan
 	hosts                               []logic.HostSummaryItem
 	processes                           []logic.ProcessSummaryItem
 	filteredHosts                       []logic.HostSummaryItem
@@ -98,7 +105,7 @@ func (w *Workspace) categoryDataset() *categorySource {
 	return &categorySource{key: "capture", label: locales.CategorySourceCapture(), fallback: fallback, filter: w.Data.Filter, focus: traffic.FocusEntry}
 }
 
-func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
+func (v *categoryView) refresh(c *ui.Context, source *categorySource, jobs *runtime.Jobs) {
 	filter := source.filter
 	version, baseVersion := filter.Version(), filter.BaseVersion()
 	query := strings.ToLower(strings.TrimSpace(v.search.Peek()))
@@ -107,12 +114,16 @@ func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
 		!slices.Equal(v.selectedProcessKeys, filter.SelectedProcessKeys)
 	changedLocale := source.fallback != v.fallback
 	changedQuery := query != v.query
-	changedFilter := filter.SearchText != v.sourceSearch || filter.ActiveTab != v.sourceTab
-	if v.ready && !changedContext && !changedSelection && !changedLocale && !changedQuery && version == v.version && baseVersion == v.baseVersion {
+	open := slices.Contains(v.sections.Peek(), sectionStructure)
+	changedStructure := open != v.structureOpen
+	interval := filter.TimeSelection()
+	changedFilter := filter.SearchText != v.sourceSearch || filter.ActiveTab != v.sourceTab || interval != v.sourceInterval
+	changePaths := open && v.pathHosts != nil && !maps.Equal(v.pathHosts, v.structureHosts())
+	if v.ready && !changedContext && !changedSelection && !changedLocale && !changedQuery && !changedStructure && !changePaths && version == v.version && baseVersion == v.baseVersion {
 		return
 	}
 	now := c.Now()
-	if v.ready && !changedContext && !changedSelection && !changedLocale && !changedQuery && !changedFilter && source.key == "capture" {
+	if v.ready && !changedContext && !changedSelection && !changedLocale && !changedQuery && !changedFilter && !changedStructure && source.key == "capture" {
 		if remaining := categoryRefreshInterval - now.Sub(v.computed); remaining > 0 {
 			if v.timer == nil {
 				v.timer = c.After(remaining, func() { v.timer = nil; v.wake.Set(v.wake.Peek() + 1) })
@@ -129,7 +140,7 @@ func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
 	}
 	reopened := !v.ready
 	facetsChanged := reopened || changedContext || changedSelection || changedLocale || baseVersion != v.baseVersion
-	rootsChanged := reopened || changedContext || version != v.version
+	rootsChanged := changedStructure || open && (reopened || version != v.version || changePaths)
 
 	// Base is borrowed until the filter's next refresh; keep only its size.
 	base := filter.Base()
@@ -142,14 +153,15 @@ func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
 		v.processSelection.Replace(filter.SelectedProcessKeys...)
 	}
 	if rootsChanged {
-		v.roots = logic.BuildStructureTree(filter.Filtered())
-		v.rootBuilds++
-		if reopened {
-			// Data may have changed while hidden. While visible, a table filter
-			// can hide nodes only temporarily, so their intent must survive.
-			v.pruneIntent()
+		v.stopTree()
+		if !changePaths || version != v.version || !open {
+			v.roots = nil
+		}
+		if open {
+			v.buildTree(jobs, source, version, reopened)
 		}
 	}
+	v.structureOpen = open
 	if facetsChanged || changedQuery {
 		v.filteredHosts = logic.FilterHostSummary(v.hosts, query)
 		v.filteredProcesses = logic.FilterProcessSummary(v.processes, query)
@@ -163,13 +175,71 @@ func (v *categoryView) refresh(c *ui.Context, source *categorySource) {
 	}
 	v.context, v.version, v.baseVersion, v.computed = source.key, version, baseVersion, now
 	v.fallback, v.query = source.fallback, query
+	v.sourceInterval = interval
 	v.sourceSearch, v.sourceTab, v.ready = filter.SearchText, filter.ActiveTab, true
 	v.versionUI.Set(v.versionUI.Peek() + 1)
+}
+
+// Remember the host of a collapsed descendant too, so temporarily filtering
+// its parent out doesn't discard the user's expansion or active leaf.
+func (v *categoryView) structureHosts() map[string]bool {
+	hosts := make(map[string]bool)
+	for _, key := range append(v.expanded.PeekKeys(), v.activeLeaf.Peek()) {
+		if key != "" {
+			host, _, _ := strings.Cut(key, "/")
+			hosts[host] = true
+		}
+	}
+	return hosts
+}
+
+func (v *categoryView) stopTree() {
+	if v.cancelTree != nil {
+		v.cancelTree()
+		v.cancelTree = nil
+	}
+	v.pathHosts = nil
+}
+
+func (v *categoryView) buildTree(jobs *runtime.Jobs, source *categorySource, version uint64, reopened bool) {
+	rows := source.filter.Filtered()
+	v.rootBuilds++
+	if source.filter.ProcessingPolicy() != logic.TrafficSnapshot || len(rows) <= store.TrafficEntryCap {
+		v.roots = logic.BuildStructureTree(rows)
+		if reopened {
+			v.pruneIntent()
+		}
+		return
+	}
+	const job = "capture/category/structure"
+	paths := v.structureHosts()
+	v.pathHosts = paths
+	v.cancelTree = func() { jobs.Cancel(job) }
+	// Snapshot only immutable pointers. The filter owns and reuses the slice.
+	rows = slices.Clone(rows)
+	runtime.Run(jobs, job, func(ctx context.Context) ([]*logic.StructureNode, error) {
+		return logic.BuildStructureBranches(ctx, rows, paths)
+	}, func(roots []*logic.StructureNode, err error) {
+		v.cancelTree = nil
+		if err != nil || !v.ready || !v.structureOpen || v.context != source.key || source.filter.Version() != version {
+			return
+		}
+		v.roots = roots
+		if reopened {
+			v.pruneIntent()
+		}
+		v.filteredRoots = logic.FilterStructureByHost(roots, v.query)
+		v.closeMenu()
+		v.treeVersion.Set(v.treeVersion.Peek() + 1)
+		v.versionUI.Set(v.versionUI.Peek() + 1)
+	})
 }
 
 // releaseDerived preserves same-source navigation, but retains no derived
 // records, tree nodes, prepared item data, list callbacks or anchor handles.
 func (v *categoryView) releaseDerived() {
+	v.stopTree()
+	v.structureOpen = false
 	v.ready = false
 	v.entryCount, v.roots, v.filteredRoots = 0, nil, nil
 	v.hosts, v.filteredHosts, v.processes, v.filteredProcesses = nil, nil, nil, nil
@@ -259,11 +329,17 @@ func (w *Workspace) CategorySidebar(theme nui.Theme) {
 	ui.WatchFunc(func() *categorySource {
 		v.wake.Get()
 		v.search.Get()
+		v.sections.Get()
+		if w.Data.ShuttingDown() {
+			return nil
+		}
 		source := dataset.Get()
 		if source != nil {
 			source.filter.Observe()
 			if source.key == "capture" {
 				w.Data.Traffic.ObserveEntries()
+			} else {
+				v.expanded.Len()
 			}
 		}
 		return source
@@ -273,7 +349,7 @@ func (w *Workspace) CategorySidebar(theme nui.Theme) {
 			v.versionUI.Set(v.versionUI.Peek() + 1)
 			return
 		}
-		v.refresh(c, source)
+		v.refresh(c, source, w.Data.Runtime.Jobs)
 	}, nil)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0)).Children(func() {
 		bg := s.Background(func() s.Color { return theme.Get().Elevated })
@@ -440,9 +516,6 @@ func (w *Workspace) categoryStructure(theme nui.Theme, source *categorySource, o
 	}
 	v.structureView.build(theme, outer, v.scroll, n.Get, func() (ui.Element, func(int, s.Alignment, ...ui.Animation)) {
 		tree := ui.TreeBase(nodes, func(node *logic.StructureNode) string { return node.Key }, func(node *logic.StructureNode) []*logic.StructureNode {
-			if len(node.Children) == 0 {
-				return nil
-			}
 			return node.Children
 		}, func(node *logic.StructureNode, r ui.TreeRow) {
 			active := func() bool { return v.activeLeaf.Get() == node.Key }

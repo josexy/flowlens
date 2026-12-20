@@ -12574,6 +12574,378 @@ func (msgs Messages) StartupFailureTitle() string {
 	return Catalog.Format(msgs.locale, "startupFailureTitle", nil)
 }
 
+// OverviewDistribution says "Traffic distribution"
+// in the language the app shows.
+func OverviewDistribution() string {
+	return Catalog.Say("overviewDistribution", nil)
+}
+
+// OverviewDistribution says "Traffic distribution"
+// in the language of msgs.
+func (msgs Messages) OverviewDistribution() string {
+	return Catalog.Format(msgs.locale, "overviewDistribution", nil)
+}
+
+// OverviewCloseDistribution says "Close traffic distribution"
+// in the language the app shows.
+func OverviewCloseDistribution() string {
+	return Catalog.Say("overviewCloseDistribution", nil)
+}
+
+// OverviewCloseDistribution says "Close traffic distribution"
+// in the language of msgs.
+func (msgs Messages) OverviewCloseDistribution() string {
+	return Catalog.Format(msgs.locale, "overviewCloseDistribution", nil)
+}
+
+// OverviewCloseTimeline says "Close traffic timeline"
+// in the language the app shows.
+func OverviewCloseTimeline() string {
+	return Catalog.Say("overviewCloseTimeline", nil)
+}
+
+// OverviewCloseTimeline says "Close traffic timeline"
+// in the language of msgs.
+func (msgs Messages) OverviewCloseTimeline() string {
+	return Catalog.Format(msgs.locale, "overviewCloseTimeline", nil)
+}
+
+// OverviewTimeline says "Traffic timeline"
+// in the language the app shows.
+func OverviewTimeline() string {
+	return Catalog.Say("overviewTimeline", nil)
+}
+
+// OverviewTimeline says "Traffic timeline"
+// in the language of msgs.
+func (msgs Messages) OverviewTimeline() string {
+	return Catalog.Format(msgs.locale, "overviewTimeline", nil)
+}
+
+// OverviewChart says "Active requests by interval"
+// in the language the app shows.
+func OverviewChart() string {
+	return Catalog.Say("overviewChart", nil)
+}
+
+// OverviewChart says "Active requests by interval"
+// in the language of msgs.
+func (msgs Messages) OverviewChart() string {
+	return Catalog.Format(msgs.locale, "overviewChart", nil)
+}
+
+// OverviewClearSelection says "Clear time selection"
+// in the language the app shows.
+func OverviewClearSelection() string {
+	return Catalog.Say("overviewClearSelection", nil)
+}
+
+// OverviewClearSelection says "Clear time selection"
+// in the language of msgs.
+func (msgs Messages) OverviewClearSelection() string {
+	return Catalog.Format(msgs.locale, "overviewClearSelection", nil)
+}
+
+// OverviewDragHint says "Drag to filter by time. Drag the band to move it or an edge to resize."
+// in the language the app shows.
+func OverviewDragHint() string {
+	return Catalog.Say("overviewDragHint", nil)
+}
+
+// OverviewDragHint says "Drag to filter by time. Drag the band to move it or an edge to resize."
+// in the language of msgs.
+func (msgs Messages) OverviewDragHint() string {
+	return Catalog.Format(msgs.locale, "overviewDragHint", nil)
+}
+
+// OverviewShowDistribution says "Show traffic distribution"
+// in the language the app shows.
+func OverviewShowDistribution() string {
+	return Catalog.Say("overviewShowDistribution", nil)
+}
+
+// OverviewShowDistribution says "Show traffic distribution"
+// in the language of msgs.
+func (msgs Messages) OverviewShowDistribution() string {
+	return Catalog.Format(msgs.locale, "overviewShowDistribution", nil)
+}
+
+// OverviewHideDistribution says "Hide traffic distribution"
+// in the language the app shows.
+func OverviewHideDistribution() string {
+	return Catalog.Say("overviewHideDistribution", nil)
+}
+
+// OverviewHideDistribution says "Hide traffic distribution"
+// in the language of msgs.
+func (msgs Messages) OverviewHideDistribution() string {
+	return Catalog.Format(msgs.locale, "overviewHideDistribution", nil)
+}
+
+// OverviewShowTimeline says "Show traffic timeline"
+// in the language the app shows.
+func OverviewShowTimeline() string {
+	return Catalog.Say("overviewShowTimeline", nil)
+}
+
+// OverviewShowTimeline says "Show traffic timeline"
+// in the language of msgs.
+func (msgs Messages) OverviewShowTimeline() string {
+	return Catalog.Format(msgs.locale, "overviewShowTimeline", nil)
+}
+
+// OverviewHideTimeline says "Hide traffic timeline"
+// in the language the app shows.
+func OverviewHideTimeline() string {
+	return Catalog.Say("overviewHideTimeline", nil)
+}
+
+// OverviewHideTimeline says "Hide traffic timeline"
+// in the language of msgs.
+func (msgs Messages) OverviewHideTimeline() string {
+	return Catalog.Format(msgs.locale, "overviewHideTimeline", nil)
+}
+
+// OverviewHeight says "Overview height"
+// in the language the app shows.
+func OverviewHeight() string {
+	return Catalog.Say("overviewHeight", nil)
+}
+
+// OverviewHeight says "Overview height"
+// in the language of msgs.
+func (msgs Messages) OverviewHeight() string {
+	return Catalog.Format(msgs.locale, "overviewHeight", nil)
+}
+
+// OverviewShare says "Panel widths"
+// in the language the app shows.
+func OverviewShare() string {
+	return Catalog.Say("overviewShare", nil)
+}
+
+// OverviewShare says "Panel widths"
+// in the language of msgs.
+func (msgs Messages) OverviewShare() string {
+	return Catalog.Format(msgs.locale, "overviewShare", nil)
+}
+
+// OverviewRange says "Time range"
+// in the language the app shows.
+func OverviewRange() string {
+	return Catalog.Say("overviewRange", nil)
+}
+
+// OverviewRange says "Time range"
+// in the language of msgs.
+func (msgs Messages) OverviewRange() string {
+	return Catalog.Format(msgs.locale, "overviewRange", nil)
+}
+
+// OverviewAllTime says "All time"
+// in the language the app shows.
+func OverviewAllTime() string {
+	return Catalog.Say("overviewAllTime", nil)
+}
+
+// OverviewAllTime says "All time"
+// in the language of msgs.
+func (msgs Messages) OverviewAllTime() string {
+	return Catalog.Format(msgs.locale, "overviewAllTime", nil)
+}
+
+// OverviewSeconds says "Last {count}s"
+// in the language the app shows.
+func OverviewSeconds(count string) string {
+	return Catalog.Say("overviewSeconds", map[string]any{"count": count})
+}
+
+// OverviewSeconds says "Last {count}s"
+// in the language of msgs.
+func (msgs Messages) OverviewSeconds(count string) string {
+	return Catalog.Format(msgs.locale, "overviewSeconds", map[string]any{"count": count})
+}
+
+// OverviewMinutes says "Last {count}m"
+// in the language the app shows.
+func OverviewMinutes(count string) string {
+	return Catalog.Say("overviewMinutes", map[string]any{"count": count})
+}
+
+// OverviewMinutes says "Last {count}m"
+// in the language of msgs.
+func (msgs Messages) OverviewMinutes(count string) string {
+	return Catalog.Format(msgs.locale, "overviewMinutes", map[string]any{"count": count})
+}
+
+// OverviewOther says "Other"
+// in the language the app shows.
+func OverviewOther() string {
+	return Catalog.Say("overviewOther", nil)
+}
+
+// OverviewOther says "Other"
+// in the language of msgs.
+func (msgs Messages) OverviewOther() string {
+	return Catalog.Format(msgs.locale, "overviewOther", nil)
+}
+
+// OverviewUnknownHost says "Unknown host"
+// in the language the app shows.
+func OverviewUnknownHost() string {
+	return Catalog.Say("overviewUnknownHost", nil)
+}
+
+// OverviewUnknownHost says "Unknown host"
+// in the language of msgs.
+func (msgs Messages) OverviewUnknownHost() string {
+	return Catalog.Format(msgs.locale, "overviewUnknownHost", nil)
+}
+
+// OverviewActive says "Other active"
+// in the language the app shows.
+func OverviewActive() string {
+	return Catalog.Say("overviewActive", nil)
+}
+
+// OverviewActive says "Other active"
+// in the language of msgs.
+func (msgs Messages) OverviewActive() string {
+	return Catalog.Format(msgs.locale, "overviewActive", nil)
+}
+
+// OverviewAbnormal says "Abnormal"
+// in the language the app shows.
+func OverviewAbnormal() string {
+	return Catalog.Say("overviewAbnormal", nil)
+}
+
+// OverviewAbnormal says "Abnormal"
+// in the language of msgs.
+func (msgs Messages) OverviewAbnormal() string {
+	return Catalog.Format(msgs.locale, "overviewAbnormal", nil)
+}
+
+// OverviewEmpty says "No traffic yet"
+// in the language the app shows.
+func OverviewEmpty() string {
+	return Catalog.Say("overviewEmpty", nil)
+}
+
+// OverviewEmpty says "No traffic yet"
+// in the language of msgs.
+func (msgs Messages) OverviewEmpty() string {
+	return Catalog.Format(msgs.locale, "overviewEmpty", nil)
+}
+
+// OverviewNoMatches says "No matching traffic"
+// in the language the app shows.
+func OverviewNoMatches() string {
+	return Catalog.Say("overviewNoMatches", nil)
+}
+
+// OverviewNoMatches says "No matching traffic"
+// in the language of msgs.
+func (msgs Messages) OverviewNoMatches() string {
+	return Catalog.Format(msgs.locale, "overviewNoMatches", nil)
+}
+
+// OverviewNoTiming says "No usable timing data"
+// in the language the app shows.
+func OverviewNoTiming() string {
+	return Catalog.Say("overviewNoTiming", nil)
+}
+
+// OverviewNoTiming says "No usable timing data"
+// in the language of msgs.
+func (msgs Messages) OverviewNoTiming() string {
+	return Catalog.Format(msgs.locale, "overviewNoTiming", nil)
+}
+
+// OverviewQuiet says "No activity in this range"
+// in the language the app shows.
+func OverviewQuiet() string {
+	return Catalog.Say("overviewQuiet", nil)
+}
+
+// OverviewQuiet says "No activity in this range"
+// in the language of msgs.
+func (msgs Messages) OverviewQuiet() string {
+	return Catalog.Format(msgs.locale, "overviewQuiet", nil)
+}
+
+// OverviewHistory says "History · {count} matches"
+// in the language the app shows.
+func OverviewHistory(count string) string {
+	return Catalog.Say("overviewHistory", map[string]any{"count": count})
+}
+
+// OverviewHistory says "History · {count} matches"
+// in the language of msgs.
+func (msgs Messages) OverviewHistory(count string) string {
+	return Catalog.Format(msgs.locale, "overviewHistory", map[string]any{"count": count})
+}
+
+// OverviewLive says "Live window · {count} matches"
+// in the language the app shows.
+func OverviewLive(count string) string {
+	return Catalog.Say("overviewLive", map[string]any{"count": count})
+}
+
+// OverviewLive says "Live window · {count} matches"
+// in the language of msgs.
+func (msgs Messages) OverviewLive(count string) string {
+	return Catalog.Format(msgs.locale, "overviewLive", map[string]any{"count": count})
+}
+
+// OverviewCoverage says "{count} in range · {missing} without timing ({abnormal} abnormal)"
+// in the language the app shows.
+func OverviewCoverage(count string, missing string, abnormal string) string {
+	return Catalog.Say("overviewCoverage", map[string]any{"count": count, "missing": missing, "abnormal": abnormal})
+}
+
+// OverviewCoverage says "{count} in range · {missing} without timing ({abnormal} abnormal)"
+// in the language of msgs.
+func (msgs Messages) OverviewCoverage(count string, missing string, abnormal string) string {
+	return Catalog.Format(msgs.locale, "overviewCoverage", map[string]any{"count": count, "missing": missing, "abnormal": abnormal})
+}
+
+// OverviewActivity says "{total} active · {abnormal} abnormal"
+// in the language the app shows.
+func OverviewActivity(total string, abnormal string) string {
+	return Catalog.Say("overviewActivity", map[string]any{"total": total, "abnormal": abnormal})
+}
+
+// OverviewActivity says "{total} active · {abnormal} abnormal"
+// in the language of msgs.
+func (msgs Messages) OverviewActivity(total string, abnormal string) string {
+	return Catalog.Format(msgs.locale, "overviewActivity", map[string]any{"total": total, "abnormal": abnormal})
+}
+
+// OverviewFailed says "Unable to display traffic"
+// in the language the app shows.
+func OverviewFailed() string {
+	return Catalog.Say("overviewFailed", nil)
+}
+
+// OverviewFailed says "Unable to display traffic"
+// in the language of msgs.
+func (msgs Messages) OverviewFailed() string {
+	return Catalog.Format(msgs.locale, "overviewFailed", nil)
+}
+
+// OverviewRetry says "Retry"
+// in the language the app shows.
+func OverviewRetry() string {
+	return Catalog.Say("overviewRetry", nil)
+}
+
+// OverviewRetry says "Retry"
+// in the language of msgs.
+func (msgs Messages) OverviewRetry() string {
+	return Catalog.Format(msgs.locale, "overviewRetry", nil)
+}
+
 // StatusActionEnvironment says "Environment information"
 // in the language the app shows.
 func StatusActionEnvironment() string {

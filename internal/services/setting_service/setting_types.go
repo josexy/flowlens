@@ -180,8 +180,24 @@ const (
 	TrafficDetailLayoutHorizontal TrafficDetailLayout = "horizontal"
 )
 
+const (
+	TrafficOverviewSplit  = "overview:distribution"
+	DefaultOverviewHeight = 200
+	MinOverviewHeight     = 144
+	MaxOverviewHeight     = 360
+	MinDistributionShare  = 30
+	MaxDistributionShare  = 70
+)
+
+type TrafficOverviewConfig struct {
+	Distribution bool    `json:"distribution"`
+	Timeline     bool    `json:"timeline"`
+	Height       float32 `json:"height"`
+}
+
 type TrafficDetailConfig struct {
-	Layout TrafficDetailLayout `json:"layout"`
+	Overview TrafficOverviewConfig `json:"overview,omitzero"`
+	Layout   TrafficDetailLayout   `json:"layout"`
 	// Splits holds the percentage of each adjustable split, by split name.
 	Splits map[string]float32 `json:"splits,omitempty"`
 }

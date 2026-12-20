@@ -2047,6 +2047,88 @@
   "startupFailureStageServices": "Start services",
   "startupFailureStageSettings": "Load settings",
   "startupFailureTitle": "Startup Failed",
+  "overviewDistribution": "Traffic distribution",
+  "overviewCloseDistribution": "Close traffic distribution",
+  "overviewCloseTimeline": "Close traffic timeline",
+  "overviewTimeline": "Traffic timeline",
+  "overviewChart": "Active requests by interval",
+  "overviewClearSelection": "Clear time selection",
+  "overviewDragHint": "Drag to filter by time. Drag the band to move it or an edge to resize.",
+  "overviewShowDistribution": "Show traffic distribution",
+  "overviewHideDistribution": "Hide traffic distribution",
+  "overviewShowTimeline": "Show traffic timeline",
+  "overviewHideTimeline": "Hide traffic timeline",
+  "overviewHeight": "Overview height",
+  "overviewShare": "Panel widths",
+  "overviewRange": "Time range",
+  "overviewAllTime": "All time",
+  "@overviewSeconds": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewSeconds": "Last {count}s",
+  "@overviewMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewMinutes": "Last {count}m",
+  "overviewOther": "Other",
+  "overviewUnknownHost": "Unknown host",
+  "overviewActive": "Other active",
+  "overviewAbnormal": "Abnormal",
+  "overviewEmpty": "No traffic yet",
+  "overviewNoMatches": "No matching traffic",
+  "overviewNoTiming": "No usable timing data",
+  "overviewQuiet": "No activity in this range",
+  "@overviewHistory": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewHistory": "History · {count} matches",
+  "@overviewLive": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewLive": "Live window · {count} matches",
+  "@overviewCoverage": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      },
+      "missing": {
+        "type": "String"
+      },
+      "abnormal": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewCoverage": "{count} in range · {missing} without timing ({abnormal} abnormal)",
+  "@overviewActivity": {
+    "placeholders": {
+      "total": {
+        "type": "String"
+      },
+      "abnormal": {
+        "type": "String"
+      }
+    }
+  },
+  "overviewActivity": "{total} active · {abnormal} abnormal",
+  "overviewFailed": "Unable to display traffic",
+  "overviewRetry": "Retry",
   "statusActionEnvironment": "Environment information",
   "statusActionGithub": "GitHub project",
   "statusEnvironmentAppVersion": "App version",

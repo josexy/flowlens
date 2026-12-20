@@ -1142,15 +1142,22 @@ func cloneAndSanitizeTrafficTableConfig(config *TrafficTableConfig) *TrafficTabl
 }
 
 func cloneAndSanitizeTrafficDetailConfig(config *TrafficDetailConfig) *TrafficDetailConfig {
-	clone := &TrafficDetailConfig{Layout: TrafficDetailLayoutVertical}
+	clone := &TrafficDetailConfig{Layout: TrafficDetailLayoutVertical, Overview: TrafficOverviewConfig{Height: DefaultOverviewHeight}}
 	if config == nil {
 		return clone
+	}
+	clone.Overview = config.Overview
+	if h := clone.Overview.Height; !(h >= MinOverviewHeight && h <= MaxOverviewHeight) {
+		clone.Overview.Height = DefaultOverviewHeight
 	}
 	if config.Layout == TrafficDetailLayoutHorizontal {
 		clone.Layout = TrafficDetailLayoutHorizontal
 	}
 	for name, percent := range config.Splits {
-		if len(name) == 0 || len(name) > maxTrafficDetailSplitName || percent < minTrafficDetailSplit || percent > maxTrafficDetailSplit {
+		if name == TrafficOverviewSplit && !(percent >= MinDistributionShare && percent <= MaxDistributionShare) {
+			continue
+		}
+		if len(name) == 0 || len(name) > maxTrafficDetailSplitName || !(percent >= minTrafficDetailSplit && percent <= maxTrafficDetailSplit) {
 			continue
 		}
 		if clone.Splits == nil {

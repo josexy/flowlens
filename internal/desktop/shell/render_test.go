@@ -1,12 +1,13 @@
 package shell
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"testing"
 
+	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/internal/rendertest"
 	"github.com/josexy/flowlens/internal/desktop/store"
@@ -14,6 +15,39 @@ import (
 	appservice "github.com/josexy/flowlens/internal/services/app_service"
 	"github.com/josexy/flowlens/locales"
 )
+
+func TestRenderTrafficOverview(t *testing.T) {
+	f := prepareFixture(t)
+	f.app.Counts = func() (int, int) { return 100000, 12 }
+	f.data.Updater = store.NewUpdaterStore(f.data.Runtime, nil)
+	f.data.Updater.Snapshot = appservice.UpdateSnapshot{Phase: appservice.UpdatePhaseAvailable, Release: &appservice.UpdateRelease{Version: "1.2.0"}}
+	f.data.BreakpointQueue = &store.BreakpointQueueStore{CapacityWarning: true}
+	f.mount(t)
+	f.data.Settings.ToggleOverview(store.DistributionPanel)
+	f.settle()
+	for _, lang := range []string{"en", "zh-Hans"} {
+		i18n.SetLocaleFunc(func() string { return lang })
+		f.tester.SetLocale(lang)
+		for _, dark := range []bool{false, true} {
+			f.tester.Resize(1024, 768)
+			f.tester.SetPreferences(ui.Preferences{TextScale: 1.25})
+			setRenderTheme(t, f.data, dark)
+			rendertest.SettleTheme(f.tester)
+			if err := f.tester.Focus(locales.OverviewHideDistribution()); err != nil {
+				t.Fatal(err)
+			}
+			f.tester.Key(0, ui.KeyTab)
+			f.settle()
+			if !f.tester.Focused(locales.OverviewShowTimeline()) {
+				t.Fatal("Tab did not reach the second overview control")
+			}
+			if !f.tester.HasText(locales.OverviewHideDistribution()) || !f.tester.HasText(locales.OverviewShowTimeline()) || !f.tester.HasText(locales.StatusUpdateAvailableVersion("v1.2.0")) {
+				t.Fatal(f.tester.Texts())
+			}
+			rendertest.Shoot(t, f.tester, fmt.Sprintf("overview-status-%s-dark-%t", lang, dark))
+		}
+	}
+}
 
 func TestRenderAvailableUpdateButton(t *testing.T) {
 	f := prepareFixture(t)

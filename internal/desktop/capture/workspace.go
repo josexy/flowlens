@@ -32,7 +32,8 @@ const (
 
 // Host is what the workspace needs from the rest of the application.
 type Host struct {
-	OpenBreakpoint func(entry *logic.TrafficEntry)
+	FocusOverviewToggle func(store.OverviewPanel)
+	OpenBreakpoint      func(entry *logic.TrafficEntry)
 	// ListLocalIPs lists the addresses the proxy can listen on. It runs in a background job.
 	ListLocalIPs func() []settingservice.LocalIPAddress
 	// Resend sends a captured request again.
@@ -248,6 +249,26 @@ func CountPill(theme nui.Theme, count func() string, active func() bool) ui.Elem
 
 func (w *Workspace) Content(theme nui.Theme) {
 	w.declareShortcuts()
+	// Both tables share the visibility preference. A closed timeline must
+	// never leave a hidden time filter, even on the inactive traffic tab.
+	type overviewVisibility struct{ distribution, timeline, saved bool }
+	ui.Watch(func() overviewVisibility {
+		o := w.Data.Settings.TrafficOverview()
+		return overviewVisibility{o.Distribution, o.Timeline, w.Data.Settings.TimelineSaved()}
+	}, func(o, _ overviewVisibility) {
+		if w.HistoryTable != nil {
+			if !o.distribution {
+				w.HistoryTable.overviewSnapshots[store.DistributionPanel].history = nil
+			}
+			if !o.timeline {
+				w.HistoryTable.overviewSnapshots[store.TimelinePanel].history = nil
+			}
+		}
+		w.Data.Filter.SetTimelineVisible(o.timeline, o.saved)
+		if w.Data.History != nil {
+			w.Data.History.Filter.SetTimelineVisible(o.timeline, o.saved)
+		}
+	})
 	if history := w.Data.History; history != nil {
 		ui.Watch(func() uint64 { history.Observe(); return history.ListVersion }, func(_, _ uint64) { w.pruneHistoryTab() })
 	}
@@ -278,8 +299,7 @@ func (w *Workspace) Content(theme nui.Theme) {
 				w.historyPane(theme)
 			default:
 				BuildFilterBar(theme, w.Data.Filter, &w.filterFocus)
-				area := ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() { w.tableAndDetail(theme) })
-				w.dropTarget(theme, area)
+				w.overviewAndTable(theme, w.Table, func() { w.tableAndDetail(theme) })
 			}
 		})
 	})

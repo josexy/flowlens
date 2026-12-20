@@ -651,6 +651,57 @@ func TestCategoryIntentSurvivesTemporaryTableFilter(t *testing.T) {
 	}
 }
 
+func TestCategoryHistoryTimeSelectionAndDeferredBranches(t *testing.T) {
+	f := newHistoryFixture(t)
+	rows := make([]*logic.TrafficEntry, 12000)
+	for i := range rows {
+		rows[i] = overviewEntry(uint64(i+1), "App", fmt.Sprintf("host%d.test", i%10), int64(i), int64(i+1))
+	}
+	f.history.entries["k1"] = rows
+	f.click("session one")
+	f.showCategories.Set(true)
+	f.settle()
+	v := &f.workspace.category
+	filter := f.data.History.Filter
+	if len(v.roots) != 10 || v.roots[0].Children == nil || len(v.roots[0].Children) != 0 {
+		t.Fatal("closed host materialized paths or lost its expander")
+	}
+	v.expanded.Add("host:host0.test")
+	f.settle()
+	if len(v.roots[0].Children) != 1200 || len(v.roots[1].Children) != 0 {
+		t.Fatal("expanded the wrong hosts")
+	}
+	v.sections.Set([]string{sectionHost, sectionProcess})
+	f.settle()
+	before := v.rootBuilds
+	filter.SetTimeSelection(logic.TimelineSpan{Start: 1000, End: 11000})
+	f.settle()
+	if v.rootBuilds != before || v.roots != nil || v.filteredRoots != nil || v.cancelTree != nil {
+		t.Fatal("collapsed structure retained or built a tree")
+	}
+	v.sections.Set([]string{sectionStructure})
+	f.tester.Frame()
+	f.data.Runtime.Jobs.Wait()
+	if v.cancelTree == nil || v.roots != nil {
+		t.Fatal("large tree was not deferred")
+	}
+	// Supersede the queued 10,000-row result before it can publish.
+	filter.SetTimeSelection(logic.TimelineSpan{Start: 2000, End: 10000})
+	f.settle()
+	if len(v.roots) != 10 || len(v.roots[0].Children) != 800 || v.cancelTree != nil {
+		t.Fatal("old time interval published")
+	}
+	filter.SetTimeSelection(logic.TimelineSpan{})
+	f.tester.Frame()
+	f.data.Runtime.Jobs.Wait()
+	f.showCategories.Set(false)
+	f.tester.Frame()
+	f.settle()
+	if v.roots != nil || v.filteredRoots != nil || v.cancelTree != nil {
+		t.Fatal("hidden categories accepted a late result")
+	}
+}
+
 func TestCategoryHideReleasesLargeTreeAndPreservesIntent(t *testing.T) {
 	f := newFixtureSized(t, nil, 1400, 800, &fakeHistoryBackend{})
 	entries := rangeOfEntries(100000)

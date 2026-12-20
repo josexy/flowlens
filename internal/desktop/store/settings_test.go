@@ -703,6 +703,119 @@ type failingDetailSave struct {
 	err error
 }
 
+func TestOverviewWritesPreserveLayoutAndDraft(t *testing.T) {
+	h := newHarness(t, nil, &fakeProxy{})
+	s := h.store
+	clock := new(fakeClock)
+	s.clock = clock
+	s.BeginEdit()
+	s.Draft.CommonConfig.AppFontSize = 18
+	s.MarkDirty(SectionCommon)
+	stale := s.Current.Clone()
+	before := s.Current.TrafficDetailConfig
+	s.SetTrafficDetailSplit("history:vertical", 68)
+	s.ToggleOverview(DistributionPanel)
+	s.ToggleOverview(TimelinePanel)
+	s.SetOverviewHeight(205)
+	s.SetOverviewHeight(240)
+	s.SetTrafficDetailSplit(settingservice.TrafficOverviewSplit, 60)
+	if s.Current.TrafficDetailConfig.Overview.Distribution || !s.TrafficOverview().Timeline {
+		t.Fatal("preview leaked")
+	}
+	h.settle()
+	clock.tick(detailSaveDelay)
+	h.settle()
+	if !s.ToggleTrafficDetailLayout(nil) {
+		t.Fatal("detail toggle blocked")
+	}
+	h.settle()
+	s.acceptPreferences(stale, before)
+	if !s.TrafficOverview().Distribution || s.Draft.CommonConfig.AppFontSize != 18 {
+		t.Fatal("old completion replaced layout or draft")
+	}
+	s.Save(nil)
+	h.settle()
+	s.UpdateProxyConfig(func(cfg *settingservice.ProxyConfig) { cfg.DisableHTTP2 = !cfg.DisableHTTP2 }, nil)
+	h.settle()
+	check := func() {
+		t.Helper()
+		if got := s.TrafficOverview(); got != (settingservice.TrafficOverviewConfig{Distribution: true, Timeline: true, Height: 240}) || s.TrafficDetailSplit(settingservice.TrafficOverviewSplit, 0) != 60 || s.TrafficDetailSplit("history:vertical", 0) != 68 || s.TrafficDetailLayout() != settingservice.TrafficDetailLayoutHorizontal {
+			t.Fatal(s.layout())
+		}
+	}
+	check()
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+func TestOverviewFailedWriteKeepsLaterEdit(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	s := h.store
+	s.BeginEdit()
+	s.Draft.CommonConfig.AppFontSize = 19
+	s.MarkDirty(SectionCommon)
+	s.clock = new(fakeClock)
+	s.deps.Backend = failingDetailSave{SettingsBackend: h.service, err: errors.New("layout write")}
+	failed := 0
+	s.OnLayoutError = func(error) { failed++ }
+	s.ToggleOverview(DistributionPanel)
+	s.SetOverviewHeight(240)
+	h.settle()
+	if got := s.TrafficOverview(); got.Distribution || got.Height != 240 || failed != 1 || s.Current.TrafficDetailConfig.Overview.Height != 200 {
+		t.Fatal(got, failed)
+	}
+	s.deps.Backend = h.service
+	s.clock.(*fakeClock).tick(detailSaveDelay)
+	h.settle()
+	if got := s.Current.TrafficDetailConfig.Overview; got.Distribution || got.Height != 240 || !s.Dirty() || s.Draft.CommonConfig.AppFontSize != 19 {
+		t.Fatal(got)
+	}
+}
+
+func TestOverviewQuitFlushesLatestLayout(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	defer h.rt.Close()
+	s := h.store
+	clock := new(fakeClock)
+	s.clock = clock
+	if s.WaitForLayoutSave(nil) {
+		t.Fatal("idle layout blocked quit")
+	}
+	s.ToggleOverview(TimelinePanel)
+	s.SetOverviewHeight(260)
+	s.SetTrafficDetailSplit(settingservice.TrafficOverviewSplit, 61)
+	calls := 0
+	if !s.WaitForLayoutSave(func() { calls++ }) || !s.WaitForLayoutSave(func() { t.Fatal("duplicate quit resumed") }) {
+		t.Fatal("quit did not wait for pending layout")
+	}
+	if s.stopDetailSave != nil || calls != 0 {
+		t.Fatal("pending debounce or synchronous resume")
+	}
+	h.settle()
+	h.settle()
+	if calls != 1 || s.WaitForLayoutSave(nil) {
+		t.Fatal("quit did not resume exactly once")
+	}
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if !s.TrafficOverview().Timeline || s.TrafficOverview().Height != 260 || s.TrafficDetailSplit(settingservice.TrafficOverviewSplit, 0) != 61 {
+		t.Fatal("lost in-flight or debounced change")
+	}
+	// A divider edit alone also starts its write immediately on quit.
+	s.SetOverviewHeight(270)
+	if !s.WaitForLayoutSave(func() { calls++ }) {
+		t.Fatal("skipped pending debounce")
+	}
+	h.settle()
+	clock.tick(detailSaveDelay)
+	if calls != 2 || s.SavingTrafficDetailConfig || s.Current.TrafficDetailConfig.Overview.Height != 270 {
+		t.Fatal("stale timer or missing last edit")
+	}
+}
+
 func (f failingDetailSave) SaveTrafficDetailConfig(*settingservice.TrafficDetailConfig) error {
 	return f.err
 }

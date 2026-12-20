@@ -7,7 +7,138 @@ import (
 	"weak"
 
 	"github.com/josexy/flowlens/internal/desktop/logic"
+	proxy "github.com/josexy/flowlens/internal/services/proxy_service"
 )
+
+func TestTimeSelectionLeavesTimelineIntact(t *testing.T) {
+	for _, policy := range []logic.TrafficProcessingPolicy{logic.TrafficLive, logic.TrafficSnapshot} {
+		rows := entryRange(1, 5)
+		for i, e := range rows {
+			start := int64(i * 10)
+			e.Type = "https"
+			e.Host = "one.test"
+			e.Request = &proxy.HTTPMessage{Metrics: &proxy.HTTPMessageMetrics{StartedAtMicros: start}}
+			e.Response = &proxy.HTTPMessage{Metrics: &proxy.HTTPMessageMetrics{EndedAtMicros: start + 10}}
+		}
+		rows[3].Host = "other.test"
+		rows[4].Response = nil
+		revision := uint64(1)
+		f := NewFilterStore(func() ([]*logic.TrafficEntry, uint64) { return rows, revision }, policy)
+		f.SetSearch("test")
+		f.ToggleHost("one.test")
+		before, version := f.TimelineRows()
+		obs := f.ObserveTimeline()
+		f.SetTimeSelection(logic.TimelineSpan{Start: 10, End: 40})
+		requireIDs(t, f.Filtered(), []uint64{2, 3})
+		after, next := f.TimelineRows()
+		if f.ObserveTimeline() != obs || next != version || &before[0] != &after[0] || len(after) != 4 || f.Version() == next {
+			t.Fatal("selection changed timeline input")
+		}
+		rows[1] = trafficEntry(2)
+		revision++
+		requireIDs(t, f.Filtered(), []uint64{3})
+		f.SetTimeSelection(logic.TimelineSpan{})
+		requireIDs(t, f.Filtered(), []uint64{1, 3, 5})
+		if f.result != nil || f.SearchText != "test" {
+			t.Fatal("retained time view or lost search")
+		}
+		f.SetTimeSelection(logic.TimelineSpan{Start: 10, End: 40})
+		f.Release()
+		if f.TimeSelection() != (logic.TimelineSpan{}) || f.result != nil {
+			t.Fatal("time filter not released")
+		}
+	}
+}
+
+func TestHistoryActivityIndexLifetime(t *testing.T) {
+	rows, version := entryRange(1, TrafficEntryCap+1000), uint64(1)
+	for i, row := range rows {
+		row.Request = &proxy.HTTPMessage{Metrics: &proxy.HTTPMessageMetrics{StartedAtMicros: int64(i)}}
+		row.Response = &proxy.HTTPMessage{Metrics: &proxy.HTTPMessageMetrics{EndedAtMicros: int64(i + 1)}}
+	}
+	source := func() ([]*logic.TrafficEntry, uint64) { return rows, version }
+	f := NewFilterStore(source, logic.TrafficSnapshot)
+	all := logic.TimelineSpan{Start: 0, End: int64(len(rows))}
+	f.SetTimeSelection(all)
+	if got := f.Filtered(); len(got) != len(rows) || &got[0] != &rows[0] || len(f.activityIndex) == 0 {
+		t.Fatal("missing initial history selection")
+	}
+	bounds := &f.activityIndex[0]
+	f.SetTimeSelection(logic.TimelineSpan{Start: 0, End: 1})
+	requireIDs(t, f.Filtered(), []uint64{1})
+	if &f.activityIndex[0] != bounds || f.result != nil || cap(f.Filtered()) != 1 {
+		t.Fatal("expected reused bounds and a borrowed single row")
+	}
+	f.SetTimeSelection(all)
+	old := rows[100]
+	rows[100] = trafficEntry(101)
+	version++
+	if got := f.Filtered(); len(got) != len(rows)-1 || got[100] != rows[101] || f.result == nil {
+		t.Fatal("untimed row did not split the selection")
+	}
+	if offset, _, _ := f.TimelineWindow(); offset != -1 {
+		t.Fatal("sparse selection published as one window")
+	}
+	f.SetTimeSelection(logic.TimelineSpan{Start: 99, End: 102})
+	requireIDs(t, f.Filtered(), []uint64{100, 102})
+	if cap(f.result) > 64 {
+		t.Fatal("sparse result did not shrink")
+	}
+	f.SetTimeSelection(logic.TimelineSpan{Start: 101, End: 200})
+	if got := f.Filtered(); f.result != nil || len(got) != 99 || &got[0] != &rows[101] {
+		t.Fatal("single run retained old sparse buffer")
+	}
+	rows[100] = old
+	f.SetTimeSelection(all)
+	rows[0] = trafficEntry(1) // Same ID and length but now untimed.
+	version++
+	if got := f.Filtered(); !slices.Equal(got, rows[1:]) {
+		t.Fatal("replacement reused old timing bounds")
+	}
+	f.ToggleHost("missing.test")
+	if len(f.Filtered()) != 0 || f.activityIndex != nil || f.result != nil {
+		t.Fatal("category change kept old selection data")
+	}
+	f.ClearSelectedHosts()
+	f.Filtered()
+	f.SetTimelineVisible(false, true)
+	if f.activityIndex != nil || f.result != nil {
+		t.Fatal("hidden timeline retained working storage")
+	}
+	f.SetTimelineVisible(true, true)
+	if len(f.Filtered()) != len(rows)-1 || len(f.activityIndex) == 0 {
+		t.Fatal("restored timeline did not recompute the selection")
+	}
+	f.Release()
+	if f.activityIndex != nil || f.result != nil {
+		t.Fatal("released source retained working storage")
+	}
+	live := NewFilterStore(source, logic.TrafficLive)
+	live.SetTimeSelection(all)
+	if len(live.Filtered()) != len(rows)-1 || live.activityIndex != nil {
+		t.Fatal("live data used immutable timing bounds")
+	}
+}
+
+func TestTimelineRollbackCannotRestoreDiscardedInterval(t *testing.T) {
+	for _, discard := range []string{"cleared", "saved", "replaced"} {
+		f := NewFilterStore(nil)
+		f.SetTimeSelection(logic.TimelineSpan{Start: 1, End: 2})
+		f.SetTimelineVisible(false, true)
+		switch discard {
+		case "cleared":
+			f.ClearFilters()
+		case "saved":
+			f.SetTimelineVisible(false, false)
+		case "replaced":
+			f.Release()
+		}
+		f.SetTimelineVisible(true, true)
+		if f.TimeSelection() != (logic.TimelineSpan{}) {
+			t.Fatalf("restored %s selection", discard)
+		}
+	}
+}
 
 func TestFilterCachesRefreshOnQueryAndReplacement(t *testing.T) {
 	h := newTrafficHarness(t, entryRange(1, 3))
