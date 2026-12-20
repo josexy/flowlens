@@ -2,6 +2,15 @@
 
 Each `## <version>` section becomes the release notes that the Software Update window shows for that version.
 
+## 2.1.1
+
+### Highlights
+
+- Explore traffic distribution by process and host in Capture and History. Drag across the timeline to filter requests by time.
+- Open request details in separate windows to compare requests side by side or follow live streams.
+- Inspect DNS, TCP, TLS, and HTTP timings with interactive timelines that show connection reuse and overlapping transfers.
+- Fixed API Collections selection when switching request tabs. Copied requests now open in their own tabs.
+
 ## 2.1.0
 
 **Linux users, check for GTK 4.14 or later before installing.** An older FlowLens updater can replace the application directly from a signed archive and skip the installer check.
