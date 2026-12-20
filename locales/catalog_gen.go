@@ -1918,6 +1918,18 @@ func (msgs Messages) ContextMenuTrafficTableShowDetails() string {
 	return Catalog.Format(msgs.locale, "contextMenuTrafficTableShowDetails", nil)
 }
 
+// ContextMenuTrafficTableViewInWindow says "View in new window"
+// in the language the app shows.
+func ContextMenuTrafficTableViewInWindow() string {
+	return Catalog.Say("contextMenuTrafficTableViewInWindow", nil)
+}
+
+// ContextMenuTrafficTableViewInWindow says "View in new window"
+// in the language of msgs.
+func (msgs Messages) ContextMenuTrafficTableViewInWindow() string {
+	return Catalog.Format(msgs.locale, "contextMenuTrafficTableViewInWindow", nil)
+}
+
 // DetailAlpn says "ALPN"
 // in the language the app shows.
 func DetailAlpn() string {
@@ -4544,6 +4556,54 @@ func DetailUrl() string {
 // in the language of msgs.
 func (msgs Messages) DetailUrl() string {
 	return Catalog.Format(msgs.locale, "detailUrl", nil)
+}
+
+// DetailWindowSideBySide says "Show request and response side by side"
+// in the language the app shows.
+func DetailWindowSideBySide() string {
+	return Catalog.Say("detailWindowSideBySide", nil)
+}
+
+// DetailWindowSideBySide says "Show request and response side by side"
+// in the language of msgs.
+func (msgs Messages) DetailWindowSideBySide() string {
+	return Catalog.Format(msgs.locale, "detailWindowSideBySide", nil)
+}
+
+// DetailWindowStack says "Stack request and response"
+// in the language the app shows.
+func DetailWindowStack() string {
+	return Catalog.Say("detailWindowStack", nil)
+}
+
+// DetailWindowStack says "Stack request and response"
+// in the language of msgs.
+func (msgs Messages) DetailWindowStack() string {
+	return Catalog.Format(msgs.locale, "detailWindowStack", nil)
+}
+
+// DetailWindowLoadFailed says "Couldn’t load this record"
+// in the language the app shows.
+func DetailWindowLoadFailed() string {
+	return Catalog.Say("detailWindowLoadFailed", nil)
+}
+
+// DetailWindowLoadFailed says "Couldn’t load this record"
+// in the language of msgs.
+func (msgs Messages) DetailWindowLoadFailed() string {
+	return Catalog.Format(msgs.locale, "detailWindowLoadFailed", nil)
+}
+
+// DetailWindowExpired says "This record is no longer available"
+// in the language the app shows.
+func DetailWindowExpired() string {
+	return Catalog.Say("detailWindowExpired", nil)
+}
+
+// DetailWindowExpired says "This record is no longer available"
+// in the language of msgs.
+func (msgs Messages) DetailWindowExpired() string {
+	return Catalog.Format(msgs.locale, "detailWindowExpired", nil)
 }
 
 // DetailWrapBody says "Wrap body"

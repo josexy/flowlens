@@ -100,9 +100,20 @@ func (f *fakeTrafficBackend) DeleteTraffic(ids []uint64) {
 	f.deleted = append(f.deleted, ids)
 }
 
-func (f *fakeTrafficBackend) SetLiveTrafficDetail(id uint64) { f.live = append(f.live, id) }
+func (f *fakeTrafficBackend) SubscribeTrafficDetail(id, generation uint64) func() {
+	f.live = append(f.live, id)
+	return func() { f.live = append(f.live, 0) }
+}
+func (f *fakeTrafficBackend) InspectTrafficEntry(ctx context.Context, id, generation uint64) (*logic.TrafficEntry, error) {
+	for _, e := range f.GetTraffic() {
+		if e.ID == id {
+			return e, nil
+		}
+	}
+	return nil, errors.New("missing record")
+}
 
-func (f *fakeTrafficBackend) InspectTrafficBody(ctx context.Context, id uint64) (*proxyservice.TrafficBodyView, error) {
+func (f *fakeTrafficBackend) InspectTrafficBody(ctx context.Context, id, generation uint64) (*proxyservice.TrafficBodyView, error) {
 	return f.GetTrafficBodyView(id)
 }
 
@@ -890,7 +901,7 @@ type delayedInspectionBackend struct {
 	release chan struct{}
 }
 
-func (b *delayedInspectionBackend) InspectTrafficBody(_ context.Context, id uint64) (*proxyservice.TrafficBodyView, error) {
+func (b *delayedInspectionBackend) InspectTrafficBody(_ context.Context, id, generation uint64) (*proxyservice.TrafficBodyView, error) {
 	b.started <- id
 	<-b.release // Simulate an operation that cannot immediately stop.
 	return b.GetTrafficBodyView(id)

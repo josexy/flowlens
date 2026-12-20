@@ -12,6 +12,23 @@ import (
 	"github.com/josexy/flowlens/locales"
 )
 
+func TestDetailWindowsStaggerInsideActiveDisplay(t *testing.T) {
+	for _, area := range []mygo.Rectangle{
+		{X: -1920, Y: 15, Width: 1920, Height: 1040},
+		{Width: 1024, Height: 720},
+	} {
+		seen := map[mygo.Point]bool{}
+		for i := range 5 {
+			o := detailWindowOptions(area, i)
+			p := *o.Position
+			if seen[p] || p.X < area.X || p.Y < area.Y || p.X+o.Width > area.X+area.Width || p.Y+o.Height > area.Y+area.Height {
+				t.Fatalf("placement %d at %+v on %+v", i, p, area)
+			}
+			seen[p] = true
+		}
+	}
+}
+
 func TestMainWindowPlacementFirstLaunchUsesDefaults(t *testing.T) {
 	placement := mainWindowPlacement(nil, nil)
 	if placement.Width != appservice.DEFAULT_WINDOW_WIDTH || placement.Height != appservice.DEFAULT_WINDOW_HEIGHT || placement.Positioned {

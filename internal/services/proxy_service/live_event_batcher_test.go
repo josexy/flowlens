@@ -545,7 +545,7 @@ func TestGRPCTerminalSurvivesBothLimits(t *testing.T) {
 		opts.FlushInterval = time.Hour
 		b := newLiveEventBatcher(opts, func(batch LiveBatch) { delivered = batch })
 		p := &ProxyService{liveBatcher: b}
-		p.SetLiveTrafficDetail(7)
+		p.SubscribeTrafficDetail(7, p.captureGeneration)
 		if byBytes {
 			p.publishLive(TrafficLiveUpdateEvent{Update: TrafficLiveUpdate{Chunk: make([]byte, opts.MaxPendingBytes-liveEventOverhead)}})
 		} else {

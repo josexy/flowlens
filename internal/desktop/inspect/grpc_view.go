@@ -268,7 +268,7 @@ func (c *rpcList) rows(t nui.Theme) {
 			ui.Icon(lucide.ChevronRight()).Style(s.Width(14), s.Height(14), s.TextColor(func() s.Color { return t.Get().Muted }))
 		})
 	}).RowHeight(34).Select(c.selected).OnActivate(c.open).RowLabel(c.rowText)
-	list.TrackScroll(c.scroll).Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.BorderWidth(1), s.BorderColor(func() s.Color { return t.Get().Border }))
+	list.TrackScroll(c.scroll).Style(viewerFrame(t))
 	if c.follow.Peek() {
 		list.FollowEnd()
 	}

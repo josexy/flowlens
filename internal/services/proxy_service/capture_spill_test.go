@@ -679,7 +679,7 @@ func captureSpillCandidates(t *testing.T, svc *ProxyService) (httpID, wsID uint6
 func TestUnreadableWebSocketDoesNotBlockLaterSpillBatches(t *testing.T) {
 	svc := newSpillTestService(t)
 	_, id := captureSpillCandidates(t, svc)
-	view, err := svc.InspectTrafficBody(t.Context(), id)
+	view, err := svc.InspectTrafficBody(t.Context(), id, svc.captureGeneration)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -782,6 +782,10 @@ func TestSpilledEntryActionsMatchTheEntryBeforeSpilling(t *testing.T) {
 	for _, id := range []uint64{httpID, wsID} {
 		if svc.trafficEntries.Contains(id) || !svc.captureSpillStore().Has(id) {
 			t.Fatalf("entry %d was not spilled", id)
+		}
+		entry, err := svc.InspectTrafficEntry(t.Context(), id, svc.captureGeneration)
+		if err != nil || entry.ID != id || entry.CaptureGeneration() != svc.captureGeneration {
+			t.Fatalf("recovering spilled record %d: %v, %v", id, entry, err)
 		}
 		after := spillActions(t, svc, id, t.TempDir())
 		want := before[id]

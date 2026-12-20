@@ -45,17 +45,18 @@ var columnDefinitions = []columnDefinition{
 
 // TableDependencies are what a table needs besides its traffic.
 type TableDependencies struct {
-	Dispatcher     *shortcuts.Dispatcher
-	OpenBreakpoint func(entry *logic.TrafficEntry)
-	Runtime        store.Runtime
-	Settings       *store.SettingsStore
-	Notifier       *widgets.Notifier
-	Confirm        *widgets.ConfirmDialog
-	Icons          *widgets.ProcessIcons
-	Resend         func(ctx context.Context, id uint64, config proxyservice.ResendConfig) (proxyservice.ResendResult, error)
-	OpenEditor     func(entry *logic.TrafficEntry, body *proxyservice.TrafficBodyView, focus bool, historyKey string, done func(error))
-	Exporter       *Exporter
-	MacOS          bool
+	Dispatcher       *shortcuts.Dispatcher
+	OpenDetailWindow func(entry *logic.TrafficEntry, historyKey string)
+	OpenBreakpoint   func(entry *logic.TrafficEntry)
+	Runtime          store.Runtime
+	Settings         *store.SettingsStore
+	Notifier         *widgets.Notifier
+	Confirm          *widgets.ConfirmDialog
+	Icons            *widgets.ProcessIcons
+	Resend           func(ctx context.Context, id uint64, config proxyservice.ResendConfig) (proxyservice.ResendResult, error)
+	OpenEditor       func(entry *logic.TrafficEntry, body *proxyservice.TrafficBodyView, focus bool, historyKey string, done func(error))
+	Exporter         *Exporter
+	MacOS            bool
 }
 
 // GRPCInspector reads a request independently of the mounted panes. An error
@@ -617,22 +618,6 @@ func (t *Table) newRequestsButton(theme nui.Theme, live LiveControl) {
 			return nui.ButtonOptions{Size: nui.SM, Leading: icon}
 		}).OnClick(t.showNewRequests)
 	})
-}
-
-func durationLabel(entry *logic.TrafficEntry) string {
-	duration, known := logic.TrafficTotalDurationMicros(entry)
-	if !known {
-		return logic.FormatDurationMicros(0, -1)
-	}
-	return logic.FormatDurationMicros(0, duration)
-}
-
-func sizeLabel(entry *logic.TrafficEntry) string {
-	size, known := logic.TrafficTotalSizeBytes(entry)
-	if !known {
-		return logic.FormatFileSize(logic.UnknownSize)
-	}
-	return logic.FormatFileSize(size)
 }
 
 func processName(process *proxyservice.ProcessInfo) string {

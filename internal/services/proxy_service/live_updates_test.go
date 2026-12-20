@@ -3,6 +3,7 @@ package proxyservice
 import (
 	"bytes"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -52,10 +53,10 @@ func TestTrafficLiveUpdateRequiresMatchingSubscription(t *testing.T) {
 		updates = append(updates, update)
 	}
 
-	svc.SetLiveTrafficDetail(7)
+	off := svc.SubscribeTrafficDetail(7, svc.captureGeneration)
 	svc.emitTrafficLiveUpdate(TrafficLiveUpdate{TrafficID: 8, Kind: TrafficLiveUpdateSSEChunk})
 	svc.emitTrafficLiveUpdate(TrafficLiveUpdate{TrafficID: 7, Kind: TrafficLiveUpdateSSEChunk})
-	svc.SetLiveTrafficDetail(0)
+	off()
 	svc.emitTrafficLiveUpdate(TrafficLiveUpdate{TrafficID: 7, Kind: TrafficLiveUpdateSSEChunk})
 
 	if len(updates) != 1 || updates[0].TrafficID != 7 {
@@ -63,19 +64,53 @@ func TestTrafficLiveUpdateRequiresMatchingSubscription(t *testing.T) {
 	}
 }
 
+func TestConcurrentDetailSubscriptions(t *testing.T) {
+	s := newTestProxyService(t, nil)
+	gen := s.captureGeneration
+	main := s.SubscribeTrafficDetail(1, gen)
+	first := s.SubscribeTrafficDetail(1, gen)
+	second := s.SubscribeTrafficDetail(2, gen)
+	var got []uint64
+	s.emitTrafficLiveUpdateHook = func(u TrafficLiveUpdate) { got = append(got, u.TrafficID) }
+	publish := func() {
+		for id := uint64(1); id <= 3; id++ {
+			s.emitTrafficLiveUpdate(TrafficLiveUpdate{TrafficID: id, Kind: TrafficLiveUpdateSSEChunk})
+		}
+	}
+	publish()
+	main()
+	main()
+	publish()
+	first()
+	publish()
+	if err := s.ClearTraffic(); err != nil {
+		t.Fatal(err)
+	}
+	s.SubscribeTrafficDetail(1, gen)
+	s.SubscribeTrafficDetail(2, s.captureGeneration)
+	second()
+	publish()
+	if !slices.Equal(got, []uint64{1, 2, 1, 2, 2, 2}) {
+		t.Fatal(got)
+	}
+	if _, err := s.InspectTrafficBody(t.Context(), 2, gen); err == nil {
+		t.Fatal("stale read")
+	}
+}
+
 func TestLiveTrafficSubscriptionClearsWithTrafficRemoval(t *testing.T) {
 	svc := newTestProxyService(t, nil)
 	svc.storeTrafficEntry(&TrafficEntry{ID: 30, Type: "http"})
-	svc.SetLiveTrafficDetail(30)
+	svc.SubscribeTrafficDetail(30, svc.captureGeneration)
 	svc.deleteTrafficEntry(30)
-	if activeID := svc.liveTrafficDetailID.Load(); activeID != 0 {
-		t.Fatalf("active detail ID after delete = %d, want 0", activeID)
+	if svc.liveDetails.watching(30) {
+		t.Fatal("subscription survived delete")
 	}
 
-	svc.SetLiveTrafficDetail(31)
+	svc.SubscribeTrafficDetail(31, svc.captureGeneration)
 	svc.ClearTraffic()
-	if activeID := svc.liveTrafficDetailID.Load(); activeID != 0 {
-		t.Fatalf("active detail ID after clear = %d, want 0", activeID)
+	if svc.liveDetails.watching(31) {
+		t.Fatal("subscription survived clear")
 	}
 }
 
@@ -117,7 +152,7 @@ func TestObservedResponseStreamEmitsDecodedChunksWithContinuousOffsets(t *testin
 	}
 
 	svc := newTestProxyService(t, nil)
-	svc.SetLiveTrafficDetail(12)
+	svc.SubscribeTrafficDetail(12, svc.captureGeneration)
 	var mu sync.Mutex
 	var updates []TrafficLiveUpdate
 	svc.emitTrafficLiveUpdateHook = func(update TrafficLiveUpdate) {
@@ -167,7 +202,7 @@ func TestObservedResponseStreamEmitsDecodedChunksWithContinuousOffsets(t *testin
 
 func TestCapturedSSEChunkPublisherOwnsChunk(t *testing.T) {
 	svc := newTestProxyService(t, nil)
-	svc.SetLiveTrafficDetail(14)
+	off := svc.SubscribeTrafficDetail(14, svc.captureGeneration)
 	var updates []TrafficLiveUpdate
 	svc.emitTrafficLiveUpdateHook = func(update TrafficLiveUpdate) {
 		updates = append(updates, update)
@@ -184,7 +219,8 @@ func TestCapturedSSEChunkPublisherOwnsChunk(t *testing.T) {
 	if string(updates[0].Chunk) != "data: one\n\n" {
 		t.Fatalf("delivered chunk = %q after the source buffer changed", updates[0].Chunk)
 	}
-	svc.SetLiveTrafficDetail(15)
+	off()
+	svc.SubscribeTrafficDetail(15, svc.captureGeneration)
 	if allocs := testing.AllocsPerRun(100, func() { publish(0, buffer) }); allocs != 0 {
 		t.Fatalf("unwatched chunk allocated %v times", allocs)
 	}
@@ -303,7 +339,7 @@ func TestCapturedWebSocketUpdatesAreIndexedAndTruncatedOnce(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("update settings: %v", err)
 	}
-	svc.SetLiveTrafficDetail(20)
+	svc.SubscribeTrafficDetail(20, svc.captureGeneration)
 	var updates []TrafficLiveUpdate
 	svc.emitTrafficLiveUpdateHook = func(update TrafficLiveUpdate) {
 		updates = append(updates, update)

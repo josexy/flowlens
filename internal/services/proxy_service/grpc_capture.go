@@ -347,7 +347,7 @@ func (s *ProxyService) notifyGRPC(c *grpcTrack, e *TrafficEntry, terminal bool) 
 		return
 	}
 	s.markHistoryDirty()
-	if s.liveTrafficDetailID.Load() != e.ID {
+	if !s.liveDetails.watching(e.ID) {
 		return
 	}
 	c.mu.Lock()

@@ -126,7 +126,7 @@ type ProxyService struct {
 	emitTrafficHook               func(*TrafficEntry)
 	emitTrafficPatchHook          func(TrafficEntryPatch)
 	emitTrafficLiveUpdateHook     func(TrafficLiveUpdate)
-	liveTrafficDetailID           atomic.Uint64
+	liveDetails                   liveDetails
 	bodyCacheMu                   sync.RWMutex
 	bodyCache                     *bodycache.BodyCache
 	// captureSpill holds the session's finished entries that left the
@@ -323,7 +323,7 @@ func (s *ProxyService) shutdown() error {
 		s.dnsCache.close()
 	}
 	s.dnsCacheMu.Unlock()
-	s.liveTrafficDetailID.Store(0)
+	s.liveDetails.reset(0)
 	s.closeAllHTTPRequestStreams()
 	s.closeAllWebSocketSessions()
 	var shutdownErr error
@@ -1374,7 +1374,7 @@ func (s *ProxyService) appendCapturedWebSocketMessage(trafficID uint64, wsMsgs *
 	wsMsgs.Messages = append(wsMsgs.Messages, msg)
 	wsMsgs.lock.Unlock()
 
-	if s.liveTrafficDetailID.Load() != trafficID {
+	if !s.liveDetails.watching(trafficID) {
 		return
 	}
 	s.emitTrafficLiveUpdate(TrafficLiveUpdate{
@@ -1585,7 +1585,7 @@ func (s *ProxyService) emitTrafficPatch(entry *TrafficEntry, patch TrafficEntryP
 // copy.
 func (s *ProxyService) capturedSSEChunkPublisher(entry *TrafficEntry) func(offset int64, data []byte) {
 	return func(offset int64, data []byte) {
-		if s.liveTrafficDetailID.Load() != entry.ID {
+		if !s.liveDetails.watching(entry.ID) {
 			return
 		}
 		chunkOffset := offset
@@ -1608,7 +1608,7 @@ func (s *ProxyService) emitCapturedTrafficLiveUpdate(entry *TrafficEntry, update
 }
 
 func (s *ProxyService) emitTrafficLiveUpdate(update TrafficLiveUpdate) {
-	if update.TrafficID == 0 || s.liveTrafficDetailID.Load() != update.TrafficID {
+	if update.TrafficID == 0 || !s.liveDetails.watching(update.TrafficID) {
 		return
 	}
 	if s.emitTrafficLiveUpdateHook != nil {
@@ -1873,12 +1873,6 @@ func (s *ProxyService) getAllTraffic() []*TrafficEntry {
 	return s.trafficEntries.Values()
 }
 
-// SetLiveTrafficDetail selects the only traffic entry whose live body or
-// WebSocket updates should be delivered to the interface. ID zero disables it.
-func (s *ProxyService) SetLiveTrafficDetail(id uint64) {
-	s.liveTrafficDetailID.Store(id)
-}
-
 // DeleteTraffic deletes the traffic entries with the given IDs.
 func (s *ProxyService) DeleteTraffic(ids []uint64) {
 	s.clearDataMu.Lock()
@@ -1899,7 +1893,7 @@ func (s *ProxyService) deleteTrafficEntry(id uint64) {
 }
 
 func (s *ProxyService) deleteTrafficEntryCaptureLocked(id uint64) {
-	s.liveTrafficDetailID.CompareAndSwap(id, 0)
+	s.liveDetails.remove(id)
 	s.trafficAttributionMu.Lock()
 	off := s.deactivateTrafficProcessBinding(id)
 	old, exist := s.trafficEntries.Delete(id)
@@ -2145,8 +2139,15 @@ func (s *ProxyService) GetTrafficBodyView(id uint64) (*TrafficBodyView, error) {
 
 // InspectTrafficBody reads a snapshot that may defer WebSocket payloads.
 // Use GetTrafficBodyView for actions that require complete message data.
-func (s *ProxyService) InspectTrafficBody(ctx context.Context, id uint64) (*TrafficBodyView, error) {
-	return s.readTrafficBodyView(ctx, id, true)
+func (s *ProxyService) InspectTrafficBody(ctx context.Context, id, generation uint64) (*TrafficBodyView, error) {
+	if generation != s.GetTrafficExportGeneration() {
+		return nil, errSpillEntryNotFound
+	}
+	view, err := s.readTrafficBodyView(ctx, id, true)
+	if generation != s.GetTrafficExportGeneration() {
+		return nil, errSpillEntryNotFound
+	}
+	return view, err
 }
 
 func (s *ProxyService) readTrafficBodyView(ctx context.Context, id uint64, preview bool) (*TrafficBodyView, error) {
@@ -2273,7 +2274,7 @@ func (s *ProxyService) ClearTraffic() error {
 
 func (s *ProxyService) clearTrafficWithBodyCache(cache *bodycache.BodyCache) {
 	s.grpcCapture.reset()
-	s.liveTrafficDetailID.Store(0)
+	s.liveDetails.reset(s.captureGeneration)
 	s.trafficAttributionMu.Lock()
 	offs := s.deactivateAllTrafficProcessBindings()
 	s.trafficEntries.Clear()

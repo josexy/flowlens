@@ -457,7 +457,7 @@ func (b *BodyViewer) Build(theme nui.Theme, read func() BodyContent) {
 }
 
 func (b *BodyViewer) hexPane(theme nui.Theme, read func() BodyContent) {
-	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.BorderWidth(1), s.BorderColor(func() s.Color { return theme.Get().Border }), s.Overflow(s.Clip)).Children(func() {
+	ui.Box().Style(viewerFrame(theme), s.Overflow(s.Clip)).Children(func() {
 		b.hex.bind(theme, read)
 	})
 }

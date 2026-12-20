@@ -295,6 +295,22 @@ func TrafficPathLabel(entry *TrafficEntry) string {
 	return UnknownValue
 }
 
+func TrafficDurationLabel(entry *TrafficEntry) string {
+	duration, known := TrafficTotalDurationMicros(entry)
+	if !known {
+		return FormatDurationMicros(0, -1)
+	}
+	return FormatDurationMicros(0, duration)
+}
+
+func TrafficSizeLabel(entry *TrafficEntry) string {
+	size, known := TrafficTotalSizeBytes(entry)
+	if !known {
+		return FormatFileSize(UnknownSize)
+	}
+	return FormatFileSize(size)
+}
+
 // TrafficTotalDurationMicros returns the exchange duration, or false while it
 // is unknown.
 func TrafficTotalDurationMicros(entry *TrafficEntry) (int64, bool) {

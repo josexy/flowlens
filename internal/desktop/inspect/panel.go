@@ -126,6 +126,7 @@ type Panel struct {
 	OnClose func()
 	data    DetailSource
 	deps    Dependencies
+	window  *windowLayout
 
 	entryID      uint64
 	requestTab   string
@@ -186,6 +187,7 @@ func (p *Panel) Release() {
 	p.responseBody.release()
 	next := NewPanel(p.data, p.deps)
 	next.OnClose = p.OnClose
+	next.window = p.window
 	next.rpc, next.pendingRPC, next.rpcTab = p.rpc, p.pendingRPC, p.rpcTab
 	if p.retained == nil || !p.retained.Expired {
 		p.cancelPendingRPC()
@@ -250,10 +252,19 @@ func (p *Panel) reconcileTabs(entry *logic.TrafficEntry, entryChanged bool) {
 		p.requestTab = tabRequestHeaders
 	}
 	websocket := logic.IsWebSocket(entry)
+	if p.window != nil && !p.window.responseChosen {
+		if entryChanged && proxyservice.IsGRPC(entry) {
+			p.requestTab, p.responseTab = tabRequestBody, tabResponseBody
+		} else if entry.Response != nil && p.responseTab == tabResponseHeaders {
+			if ct, _ := logic.FirstHeaderValue(entry.Response.HeaderFields, "Content-Type"); logic.IsEventStream(ct) {
+				p.responseTab = tabResponseBody
+			}
+		}
+	}
 	switch {
 	case entry.Error != nil && (!proxyservice.IsGRPC(entry) || entryChanged):
 		p.responseTab = tabResponseError
-	case entryChanged && websocket:
+	case entryChanged && websocket && (p.window == nil || !p.window.responseChosen):
 		p.responseTab = tabWebSocket
 	case p.responseTab == tabResponseCookies && !hasResponseCookies(entry):
 		p.responseTab = tabResponseHeaders
@@ -303,9 +314,14 @@ type detailKey struct {
 	raw, loading, closable bool
 }
 
-// Build mounts the two metadata panes. A stream chunk updates the body
-// dependency only. Editors, tab bars and the other pane stay mounted.
+// Build mounts the embedded inspector on the same surface as a detail window.
 func (p *Panel) Build(theme nui.Theme) {
+	widgets.MutedPage(theme, p.buildContent)
+}
+
+// A stream chunk updates the body dependency only. Editors, tab bars and
+// the other pane stay mounted.
+func (p *Panel) buildContent(theme nui.Theme) {
 	ui.OnCleanup(p.releaseRPC)
 	ui.DynamicOn(p.rpc.Get, func(c *Conversation) {
 		if c != nil {
@@ -344,8 +360,10 @@ func (p *Panel) Build(theme nui.Theme) {
 			changed := p.entryID != entry.ID
 			if changed {
 				p.rpcPositions = GRPCPositions{}
-				p.rpcTab[0].Set(rpcMessages)
-				p.rpcTab[1].Set(rpcMessages)
+				if p.window == nil {
+					p.rpcTab[0].Set(rpcMessages)
+					p.rpcTab[1].Set(rpcMessages)
+				}
 			}
 			p.reconcileTabs(entry, changed)
 			if changed {
@@ -414,6 +432,12 @@ func (p *Panel) Build(theme nui.Theme) {
 }
 
 func (p *Panel) splitPanes(theme nui.Theme, request, response func()) {
+	if w := p.window; w != nil {
+		widgets.PercentSplitter(theme, w.share, widgets.SplitOptions{
+			Min: minSplit, Max: maxSplit, Vertical: w.stacked.Get,
+		}, request, response).Key("detail-split").Style(s.Width(s.Fill), s.Height(s.Fill))
+		return
+	}
 	share := ui.NewSignal(float32(defaultSplit))
 	ui.Watch(p.deps.Settings.TrafficDetailLayout, func(_, _ settingservice.TrafficDetailLayout) {
 		p.loadSplit()
@@ -433,6 +457,17 @@ func (p *Panel) splitPanes(theme nui.Theme, request, response func()) {
 
 func countLabel(label string, count int) string { return label + "(" + strconv.Itoa(count) + ")" }
 
+func detailPane() ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0))
+}
+
+// Keep the entire viewer on the data surface, including space below short lists.
+func viewerFrame(theme nui.Theme) s.Attr {
+	return s.Of(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.BorderWidth(1), theme.Style(func(t nui.Tokens) s.Attr {
+		return s.Of(s.Background(t.Background), s.BorderColor(t.Border))
+	}))
+}
+
 func (p *Panel) tabBar(theme nui.Theme, key string, value *ui.Signal[string], items func() []nui.TabItem, trailing func()) {
 	ui.Box().Key(key).Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
 		widgets.TabStrip(theme, value, items, widgets.TabStripOptions{Label: func() string { return key }, PaddingX: 10, Trailing: trailing, Disabled: p.retaining.Get,
@@ -445,6 +480,9 @@ func (p *Panel) tabBar(theme nui.Theme, key string, value *ui.Signal[string], it
 					p.requestTab = id
 				case p.responseChoice:
 					p.responseTab = id
+					if p.window != nil {
+						p.window.responseChosen = true
+					}
 				default:
 					return
 				}
@@ -494,7 +532,7 @@ func (p *Panel) requestPane(theme nui.Theme, read func() *logic.TrafficEntry) {
 	headers := headerFields(func() *proxyservice.HTTPMessage { return read().Request }, false)
 	items := ui.NewMemoFunc(func() []nui.TabItem { return requestItems(read()) }, nil)
 	ui.WatchFunc(items.Get, func(next, _ []nui.TabItem) { p.requestTabIDs = rememberTabIDs(p.requestTabIDs, next) }, nil)
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+	detailPane().Children(func() {
 		p.tabBar(theme, "request-tabs", p.requestChoice, items.Get, nil)
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Disabled(p.retaining).DimDisabled(false).Busy(p.retaining).Children(func() {
 			ui.Dynamic(func() {
@@ -613,11 +651,12 @@ func (p *Panel) responseChips(theme nui.Theme, entry *logic.TrafficEntry) {
 func (p *Panel) responsePane(theme nui.Theme, read func() *logic.TrafficEntry) {
 	id := ui.NewMemo(func() uint64 { return read().ID })
 	message := func() *proxyservice.HTTPMessage { return read().Response }
+	waiting := ui.NewMemo(func() bool { return !hasRawResponse(read()) })
 	headers, trailers := headerFields(message, false), headerFields(message, true)
 	warning := ui.NewMemo(func() string { return truncatedTrailers(message()) })
 	items := ui.NewMemoFunc(func() []nui.TabItem { return p.responseItems(read()) }, nil)
 	ui.WatchFunc(items.Get, func(next, _ []nui.TabItem) { p.responseTabIDs = rememberTabIDs(p.responseTabIDs, next) }, nil)
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+	detailPane().Children(func() {
 		p.tabBar(theme, "response-tabs", p.responseChoice, items.Get, func() {
 			ui.Dynamic(func() { p.responseChips(theme, read()) })
 			p.closeButton(theme)
@@ -647,6 +686,10 @@ func (p *Panel) responsePane(theme nui.Theme, read func() *logic.TrafficEntry) {
 				case tabResponseBody:
 					p.bodyPane(theme, read, true)
 				default:
+					if p.window != nil && waiting.Get() {
+						emptyState(theme, lucide.Clock3(), locales.DetailRawHttpWaiting())
+						return
+					}
 					id.Get()
 					p.headersPane(theme, headersPaneOptions{
 						title: locales.WorkspaceHttpRequestResponseHeaderList(), fields: headers.Get(), sort: &p.responseSort,

@@ -323,7 +323,7 @@ func (p *Panel) pendingPane(theme nui.Theme, response bool) {
 	for _, id := range ids {
 		items = append(items, nui.TabItem{ID: id, Label: pendingTabLabel(id), Disabled: true})
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
+	detailPane().Children(func() {
 		// Bind a local selection: disabled pending tabs cannot alter preferences.
 		p.tabBar(theme, key, ui.NewSignal(selected), func() []nui.TabItem { return items }, trailing)
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {

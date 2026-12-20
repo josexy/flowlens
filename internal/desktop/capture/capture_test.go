@@ -75,8 +75,11 @@ func (f *fakeBackend) DeleteTraffic(ids []uint64) {
 	defer f.mu.Unlock()
 	f.deleted = append(f.deleted, ids...)
 }
-func (f *fakeBackend) SetLiveTrafficDetail(uint64) {}
-func (f *fakeBackend) InspectTrafficBody(ctx context.Context, id uint64) (*proxyservice.TrafficBodyView, error) {
+func (f *fakeBackend) SubscribeTrafficDetail(uint64, uint64) func() { return func() {} }
+func (f *fakeBackend) InspectTrafficEntry(context.Context, uint64, uint64) (*logic.TrafficEntry, error) {
+	return nil, nil
+}
+func (f *fakeBackend) InspectTrafficBody(ctx context.Context, id, generation uint64) (*proxyservice.TrafficBodyView, error) {
 	return f.GetTrafficBodyView(id)
 }
 func (f *fakeBackend) GetTrafficBodyView(id uint64) (*proxyservice.TrafficBodyView, error) {

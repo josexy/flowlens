@@ -102,7 +102,7 @@ func TestHighFrequencyLiveEventsShareOneOrderedBatch(t *testing.T) {
 
 	svc.emitHTTPRequestEvent(nil, HTTPRequestStreamEvent{SessionID: "http", EventType: "chunk"})
 	svc.emitWebSocketSessionEvent(nil, WebSocketSessionEvent{SessionID: "ws", EventType: "message"})
-	svc.SetLiveTrafficDetail(7)
+	svc.SubscribeTrafficDetail(7, svc.captureGeneration)
 	svc.emitTrafficLiveUpdate(TrafficLiveUpdate{TrafficID: 7, Kind: TrafficLiveUpdateSSEChunk})
 
 	select {
@@ -146,7 +146,7 @@ func TestRequestEditorLiveEventsBypassSharedBatchLimits(t *testing.T) {
 		EventType: "message",
 		Error:     strings.Repeat("w", 256),
 	})
-	svc.SetLiveTrafficDetail(7)
+	svc.SubscribeTrafficDetail(7, svc.captureGeneration)
 	svc.emitTrafficLiveUpdate(TrafficLiveUpdate{TrafficID: 7, Kind: TrafficLiveUpdateSSEChunk})
 	svc.liveBatcher.Close()
 

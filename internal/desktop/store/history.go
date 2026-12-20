@@ -64,6 +64,7 @@ type HistoryTraffic struct {
 	// OnReset releases views of the previous history without waiting for a frame.
 	OnReset func()
 
+	jobSuffix     string
 	bodyToken     uint64
 	bodySequence  uint64
 	bodyRequested bool
@@ -84,8 +85,8 @@ func (t *HistoryTraffic) clearBody() {
 
 func (t *HistoryTraffic) resetBody() {
 	if t.rt.Jobs != nil {
-		t.rt.Jobs.Cancel(jobHistoryDetail)
-		t.rt.Jobs.Cancel(jobHistoryBody)
+		t.rt.Jobs.Cancel(jobHistoryDetail + t.jobSuffix)
+		t.rt.Jobs.Cancel(jobHistoryBody + t.jobSuffix)
 	}
 	t.DetailEntry = nil
 	t.DetailLoading = false
@@ -168,7 +169,7 @@ func (t *HistoryTraffic) loadDetail() {
 	t.bodyToken++
 	token, key, id := t.bodyToken, t.Key, entry.ID
 	t.DetailLoading = true
-	runtime.Run(t.rt.Jobs, jobHistoryDetail, func(ctx context.Context) (*proxyservice.TrafficEntry, error) {
+	runtime.Run(t.rt.Jobs, jobHistoryDetail+t.jobSuffix, func(ctx context.Context) (*proxyservice.TrafficEntry, error) {
 		return t.backend.GetHistoryEntry(ctx, key, id)
 	}, func(detail *proxyservice.TrafficEntry, err error) {
 		if token != t.bodyToken {
@@ -204,7 +205,7 @@ func (t *HistoryTraffic) RequestBody() {
 	t.bodyAttempted, t.BodyViewLoading = true, true
 	defer t.detailChanges.publish()
 	token, key, id := t.bodyToken, t.Key, t.Selected.ID
-	runtime.Run(t.rt.Jobs, jobHistoryBody, func(ctx context.Context) (*proxyservice.TrafficBodyView, error) {
+	runtime.Run(t.rt.Jobs, jobHistoryBody+t.jobSuffix, func(ctx context.Context) (*proxyservice.TrafficBodyView, error) {
 		return t.backend.InspectHistoryBody(ctx, key, id)
 	}, func(body *proxyservice.TrafficBodyView, err error) {
 		if token != t.bodyToken {
@@ -264,6 +265,7 @@ func (t *HistoryTraffic) load(key string, entries []*logic.TrafficEntry, connect
 
 // Reset empties the store.
 func (t *HistoryTraffic) Reset() {
+	t.expireAll()
 	t.rt.releaseTrafficMemory(len(t.Entries), t.BodyView)
 	t.sourceEpoch++
 	defer t.counts.publish()
@@ -288,6 +290,7 @@ func (t *HistoryTraffic) Reset() {
 func (t *HistoryTraffic) Delete(ids []uint64) {
 	remove := make(map[uint64]bool, len(ids))
 	for _, id := range ids {
+		t.expire(id)
 		remove[id] = true
 		delete(t.Highlights, id)
 	}

@@ -405,7 +405,9 @@ func openMainWindow(started *launched, shown func()) {
 			done(key, err)
 		}
 	}
+	detailWindows := &trafficDetailWindows{all: all, data: data}
 	captureWorkspace := capture.New(data, capture.Host{
+		OpenDetailWindow:    detailWindows.open,
 		FocusOverviewToggle: app.FocusOverviewToggle,
 		OpenBreakpoint:      breakpointWindow.openTraffic,
 		ListLocalIPs:        all.setting.ListLocalIPv4Addresses,
@@ -445,39 +447,22 @@ func openMainWindow(started *launched, shown func()) {
 		edit.Done = afterEdit(!edit.Background, edit.Done)
 		requestEditor.OpenGRPC(&edit)
 	}
-	detail := inspect.NewPanel(inspect.LiveData{Traffic: data.Traffic}, inspect.Dependencies{
-		Library: library, EditGRPC: editRPC, OpenGRPC: func(id uint64) inspect.GRPCSource {
-			generation := all.proxy.GetTrafficExportGeneration()
-			return inspect.GRPCSource{
-				Load: func(ctx context.Context) (*proxyservice.GRPCSnapshot, error) {
-					return all.proxy.InspectGRPC(ctx, id, generation)
-				},
-				Subscribe: func(refresh func()) func() { return data.Traffic.WatchGRPC(id, generation, refresh) },
-			}
-		},
+	detailWindows.base = inspect.Dependencies{
+		Library: library, EditGRPC: editRPC,
 		Runtime: data.Runtime, Settings: data.Settings, Notifier: &app.Notifier, Icons: icons,
 		PickSavePath: func(filename string) (string, error) {
 			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: window, DefaultPath: filename})
 		},
 		SaveBody: all.proxy.SaveBodyToFile,
-	})
+	}
+	detail := inspect.NewPanel(inspect.LiveData{Traffic: data.Traffic}, detailWindows.dependencies(data.Traffic, nil))
+	detailWindows.live = detail
 	detail.OnClose = captureWorkspace.Table.CloseDetails
 	captureWorkspace.Detail = detail.Build
 	captureWorkspace.Table.GRPC = detail
 	captureWorkspace.ReleaseDetail = detail.Release
-	historyDetail := inspect.NewPanel(store.HistoryDetailData{History: data.History}, inspect.Dependencies{
-		Library: library, EditGRPC: editRPC, OpenGRPC: func(id uint64) inspect.GRPCSource {
-			key := data.History.Traffic.Key
-			return inspect.GRPCSource{Load: func(ctx context.Context) (*proxyservice.GRPCSnapshot, error) {
-				return all.history.InspectGRPC(ctx, key, id)
-			}}
-		},
-		Runtime: data.Runtime, Settings: data.Settings, Notifier: &app.Notifier, Icons: icons,
-		PickSavePath: func(filename string) (string, error) {
-			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: window, DefaultPath: filename})
-		},
-		SaveBody: all.proxy.SaveBodyToFile,
-	})
+	historyDetail := inspect.NewPanel(store.HistoryDetailData{History: data.History}, detailWindows.dependencies(nil, data.History))
+	detailWindows.history = historyDetail
 	historyDetail.OnClose = captureWorkspace.HistoryTable.CloseDetails
 	captureWorkspace.HistoryDetail = historyDetail.Build
 	captureWorkspace.HistoryTable.GRPC = historyDetail
@@ -577,6 +562,7 @@ func openMainWindow(started *launched, shown func()) {
 		options.HideWindowButtons = !macOS
 	}
 	window = mygo.NewWindow(options)
+	detailWindows.owner = window
 	data.Runtime.Dispatcher.SetMain(window)
 	data.BreakpointQueue.OnCountChanged = breakpointWindow.countChanged
 	data.BreakpointQueue.OnSkipped = func(event breakpointservice.Skipped) {
@@ -632,6 +618,7 @@ func openMainWindow(started *launched, shown func()) {
 		showLoading: func() {
 			data.Runtime.Dispatcher.Post(func() {
 				data.BeginShutdown()
+				detailWindows.closeAll()
 				if libraryWindow.window != nil {
 					libraryWindow.window.Close()
 				}
@@ -655,6 +642,7 @@ func openMainWindow(started *launched, shown func()) {
 			mygo.App.Quit()
 		},
 	})
+	detailWindows.blocked = lifecycle.coordinator.InProgress
 	settingsWindow.blocked, updateWindow.blocked = lifecycle.coordinator.InProgress, lifecycle.coordinator.InProgress
 	settingsWindow.canClose = lifecycle.coordinator.CanQuit
 	libraryWindow.blocked, libraryWindow.canClose = lifecycle.coordinator.InProgress, lifecycle.coordinator.CanQuit

@@ -212,7 +212,7 @@ func TestLiveUpdateCarriesSpooledWebSocketPayload(t *testing.T) {
 	payload := bytes.Repeat([]byte("live-"), 64<<10)
 	var updates []TrafficLiveUpdate
 	svc.emitTrafficLiveUpdateHook = func(update TrafficLiveUpdate) { updates = append(updates, update) }
-	svc.SetLiveTrafficDetail(svc.nextID + 1)
+	svc.SubscribeTrafficDetail(svc.nextID+1, svc.captureGeneration)
 
 	id := captureWebSocketSession(t, svc, newTestCaptureFrame(mitmproxy.Receive, 1, payload))
 	if len(updates) != 1 || updates[0].TrafficID != id || updates[0].Message == nil {

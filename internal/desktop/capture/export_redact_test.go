@@ -204,17 +204,20 @@ func TestHistoryReplacementRejectsOldMenuActions(t *testing.T) {
 	f := h.fixture
 	f.workspace.openHistory("k1")
 	f.settle()
+	f.workspace.HistoryTable.deps.OpenDetailWindow = func(*logic.TrafficEntry, string) { t.Fatal("opened obsolete history row") }
 	openRowMenu(t, f, "old.test")
 	table := f.workspace.HistoryTable
 	items := table.menuItems()
 	remove := menuCommand(t, items, "delete")
 	inspect := menuCommand(t, items, "show-details")
+	openWindow := menuCommand(t, items, "view-in-window")
 	export := menuCommand(t, items, "export", "export-har")
 	f.workspace.openHistory("k2")
 	f.settle()
 	f.clickRow(0, "new.test")
 	remove()
 	inspect()
+	openWindow()
 	export()
 	f.settle()
 	if table.menu.Peek() || len(table.rows) != 1 || table.rows[0].Host != "new.test" || f.pickedName != "" || table.source.ShowDetail() {

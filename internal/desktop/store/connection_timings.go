@@ -69,6 +69,10 @@ func (c *historyConnections) observe(entry *logic.TrafficEntry) {
 
 // ConnectionReused uses the unfiltered source, independent of table ordering.
 func (t *trafficChanges) ConnectionReused(entry *logic.TrafficEntry) bool {
+	if source := t.connectionSource; source != nil {
+		source.ObserveEntries()
+		return source.ConnectionReused(entry)
+	}
 	key, use, ok := connectionUse(entry)
 	first, found := t.connections[key]
 	return ok && found && first.id != use.id && first.before(use)
@@ -88,6 +92,13 @@ func (s *TrafficStore) trimConnections() {
 		return
 	}
 	active := make(connectionOwners, len(s.Entries))
+	for _, p := range s.pinned {
+		if key, _, ok := connectionUse(p.Live.Selected); ok {
+			if first, found := s.connections[key]; found {
+				active[key] = first
+			}
+		}
+	}
 	for _, entry := range s.Entries {
 		if key, _, ok := connectionUse(entry); ok {
 			active[key] = s.connections[key]

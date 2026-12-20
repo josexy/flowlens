@@ -145,7 +145,7 @@ func (s *SSEView) Build(theme nui.Theme, read func() BodyContent) {
 					ui.Dynamic(func() { emptyState(theme, lucide.Radio(), locales.DetailSseEmpty()) })
 				}, func() {
 					ui.Dynamic(func() {
-						ui.Box().Style(st.Width(st.Fill), st.Height(st.Fill), st.BorderWidth(1), st.BorderColor(func() st.Color { return theme.Get().Border })).Children(func() {
+						ui.Box().Style(viewerFrame(theme)).Children(func() {
 							cols := s.columns(theme)
 							table := widgets.ActionTable(theme, func() []*logic.SSEEvent { s.changed.Get(); return s.events },
 								func(event *logic.SSEEvent) string { return strconv.Itoa(event.Sequence) }, cols,

@@ -41,8 +41,9 @@ type TrafficBackend interface {
 	GetStatistics() proxyservice.TrafficStatistics
 	ClearTraffic() error
 	DeleteTraffic(ids []uint64)
-	SetLiveTrafficDetail(id uint64)
-	InspectTrafficBody(ctx context.Context, id uint64) (*proxyservice.TrafficBodyView, error)
+	SubscribeTrafficDetail(id, generation uint64) func()
+	InspectTrafficEntry(ctx context.Context, id, generation uint64) (*logic.TrafficEntry, error)
+	InspectTrafficBody(ctx context.Context, id, generation uint64) (*proxyservice.TrafficBodyView, error)
 	GetTrafficBodyView(id uint64) (*proxyservice.TrafficBodyView, error)
 }
 
@@ -170,6 +171,8 @@ type TrafficStore struct {
 	liveReady        bool
 	desiredLive      uint64
 	appliedLive      uint64
+	offLive          func()
+	inspectionJob    string
 
 	watched    bool
 	watchEntry uint64
@@ -181,12 +184,23 @@ func NewTrafficStore(rt Runtime, backend TrafficBackend, router *EventRouter, cl
 	if clock == nil {
 		clock = dispatcherClock{dispatcher: rt.Dispatcher}
 	}
+	s := newLiveInspector(rt, backend, clock)
+	s.router = router
+	s.Highlights = map[uint64]string{}
+	s.index = map[uint64]int{}
+	s.pausedEntries = newOrderedMap[*logic.TrafficEntry]()
+	s.pending = newOrderedMap[*logic.TrafficEntry]()
+	return s
+}
+
+// A window uses only the inspector. It never loads a table or subscribes
+// another copy of the capture list to the event router.
+func newLiveInspector(rt Runtime, backend TrafficBackend, clock Clock) *TrafficStore {
 	s := &TrafficStore{
-		rt: rt, backend: backend, clock: clock, router: router,
-		Highlights: map[uint64]string{}, index: map[uint64]int{}, surfaceActive: true,
-		pausedEntries: newOrderedMap[*logic.TrafficEntry](), pending: newOrderedMap[*logic.TrafficEntry](),
+		rt: rt, backend: backend, clock: clock, surfaceActive: true,
 		liveSSEDecoder: &utf8StreamDecoder{}, bodyRead: make(chan struct{}, 1),
 	}
+	s.inspectionJob = fmt.Sprintf("%s:%p", jobTrafficBody, s)
 	s.syncDetail()
 	return s
 }
@@ -218,6 +232,8 @@ type trafficChanges struct {
 	entries, marks, focus, counts changes
 	sourceEpoch                   uint64
 	connections                   connectionOwners
+	connectionSource              *trafficChanges
+	pinned                        map[uint64]*PinnedDetail
 }
 
 func (t *trafficChanges) ObserveEntries() uint64 { return t.entries.Observe() }
@@ -299,7 +315,13 @@ func (s *TrafficStore) setDesiredLive(id uint64) {
 		return
 	}
 	s.appliedLive = id
-	s.backend.SetLiveTrafficDetail(id)
+	if s.offLive != nil {
+		s.offLive()
+		s.offLive = nil
+	}
+	if id != 0 {
+		s.offLive = s.backend.SubscribeTrafficDetail(id, s.Selected.CaptureGeneration())
+	}
 }
 
 // SetShowDetailPanel opens or closes the detail panel.
@@ -318,7 +340,7 @@ func (s *TrafficStore) resetBody() {
 
 func (s *TrafficStore) resetHTTPBody() {
 	if s.rt.Jobs != nil {
-		s.rt.Jobs.Cancel(jobTrafficBody)
+		s.rt.Jobs.Cancel(s.inspectionJob)
 	}
 	s.bodyWanted = false
 	if s.BodyView != nil {
@@ -385,9 +407,9 @@ func (s *TrafficStore) ensureBodyLoaded() {
 	}
 	s.BodyViewLoading = true
 	s.resnapshot = false
-	id, backend, gate := s.selectedID(), s.backend, s.bodyRead
+	id, generation, backend, gate := s.selectedID(), s.Selected.CaptureGeneration(), s.backend, s.bodyRead
 	s.setDesiredLive(id)
-	runtime.Run(s.rt.Jobs, jobTrafficBody, func(ctx context.Context) (*proxyservice.TrafficBodyView, error) {
+	runtime.Run(s.rt.Jobs, s.inspectionJob, func(ctx context.Context) (*proxyservice.TrafficBodyView, error) {
 		// A superseded disk read may still be unwinding. Only one worker
 		// can materialize a live selection at a time.
 		select {
@@ -399,7 +421,7 @@ func (s *TrafficStore) ensureBodyLoaded() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return backend.InspectTrafficBody(ctx, id)
+		return backend.InspectTrafficBody(ctx, id, generation)
 	}, func(view *proxyservice.TrafficBodyView, err error) {
 		if !s.inspecting() || !s.bodyWanted || s.selectedID() != id {
 			return
@@ -666,6 +688,7 @@ func (s *TrafficStore) handleLiveUpdate(update proxyservice.TrafficLiveUpdate) {
 
 // ResetState empties the store, as when a new capture session starts.
 func (s *TrafficStore) ResetState() {
+	s.expireAll()
 	s.rt.releaseTrafficMemory(len(s.Entries)+s.pausedEntries.Len(), s.BodyView)
 	s.sourceEpoch++
 	defer s.statisticsChanges.publish()
@@ -1269,6 +1292,7 @@ func (s *TrafficStore) Delete(ids []uint64) {
 	s.recoveryEpoch++
 	backendIDs := make([]uint64, 0, len(idSet))
 	for id := range idSet {
+		s.expire(id)
 		backendIDs = append(backendIDs, id)
 		if s.initial != nil {
 			s.initial.entries.Delete(id)
@@ -1336,7 +1360,14 @@ func (s *TrafficStore) Initialize(done func(error)) {
 	}
 	s.initial = buffer
 
-	recoverDropped := func(uint64) { s.requestRecoveryFor(generation) }
+	recoverDropped := func(uint64) {
+		if generation == s.generation {
+			for _, p := range s.pinned {
+				p.recover()
+			}
+			s.requestRecovery()
+		}
+	}
 	s.offs = []func(){
 		s.router.OnTrafficReset(func(uint64) {
 			if generation == s.generation {
@@ -1346,6 +1377,9 @@ func (s *TrafficStore) Initialize(done func(error)) {
 		s.router.OnTrafficEntry(func(entry *logic.TrafficEntry) {
 			if generation != s.generation {
 				return
+			}
+			if p := s.pinned[entry.ID]; p != nil {
+				p.update(entry)
 			}
 			if !s.surfaceActive {
 				s.resyncRequested = true
@@ -1371,6 +1405,9 @@ func (s *TrafficStore) Initialize(done func(error)) {
 			if generation != s.generation {
 				return
 			}
+			if p := s.pinned[patch.TrafficID]; p != nil {
+				p.update(logic.ApplyTrafficPatch(p.Live.Selected, patch))
+			}
 			if !s.surfaceActive {
 				s.resyncRequested = true
 				return
@@ -1385,21 +1422,21 @@ func (s *TrafficStore) Initialize(done func(error)) {
 		s.router.OnTrafficLiveUpdate(func(update proxyservice.TrafficLiveUpdate) {
 			if generation == s.generation {
 				s.handleLiveUpdate(update)
+				if p := s.pinned[update.TrafficID]; p != nil {
+					p.Live.handleLiveUpdate(update)
+				}
 			}
 		}),
 		s.router.OnDropped(proxyservice.LiveTrafficLiveUpdate, func(uint64) {
 			if generation == s.generation {
 				s.recoverDroppedLiveUpdates()
+				for _, p := range s.pinned {
+					p.Live.recoverDroppedLiveUpdates()
+				}
 			}
 		}),
 	}
 	s.loadInitialSnapshot(generation, buffer, done)
-}
-
-func (s *TrafficStore) requestRecoveryFor(generation uint64) {
-	if generation == s.generation {
-		s.requestRecovery()
-	}
 }
 
 var errTrafficSnapshotStale = errors.New("traffic snapshot superseded")
@@ -1484,6 +1521,7 @@ func (s *TrafficStore) finishInitialSnapshot(generation uint64, buffer *initialT
 
 // Cleanup stops listening and abandons work in progress.
 func (s *TrafficStore) Cleanup() {
+	s.expireAll()
 	s.connections = nil
 	s.generation++
 	s.deferred = false

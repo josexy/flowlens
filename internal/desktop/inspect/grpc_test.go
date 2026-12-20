@@ -622,7 +622,7 @@ func (b grpcBodyBackend) GetTraffic() []*proxyservice.TrafficEntry {
 	return []*proxyservice.TrafficEntry{b.entry}
 }
 
-func (grpcBodyBackend) InspectTrafficBody(context.Context, uint64) (*proxyservice.TrafficBodyView, error) {
+func (grpcBodyBackend) InspectTrafficBody(context.Context, uint64, uint64) (*proxyservice.TrafficBodyView, error) {
 	return grpcTestBody(), nil
 }
 

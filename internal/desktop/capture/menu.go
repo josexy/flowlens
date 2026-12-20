@@ -238,6 +238,13 @@ func (t *Table) entryMenuItems(entries []*logic.TrafficEntry) []nui.MenuItem {
 	items := []nui.MenuItem{{
 		ID: "show-details", Label: locales.ContextMenuTrafficTableShowDetails(), Disabled: multiple,
 		OnSelect: func() { t.showDetails(first) },
+	}, {
+		ID: "view-in-window", Label: locales.ContextMenuTrafficTableViewInWindow(), Disabled: multiple || t.deps.OpenDetailWindow == nil,
+		OnSelect: func() {
+			if !multiple && t.deps.OpenDetailWindow != nil {
+				t.deps.OpenDetailWindow(first, t.historyKey())
+			}
+		},
 	}}
 	if t.deps.Exporter != nil {
 		items = append(items, t.exportMenuItem(entries))
@@ -390,9 +397,9 @@ func (t *Table) columnText(entry *logic.TrafficEntry, key logic.TrafficColumnKey
 	case logic.ColumnProtocol:
 		return orUnknown(logic.TrafficProtocol(entry))
 	case logic.ColumnDuration:
-		return durationLabel(entry)
+		return logic.TrafficDurationLabel(entry)
 	case logic.ColumnSize:
-		return sizeLabel(entry)
+		return logic.TrafficSizeLabel(entry)
 	default:
 		return ""
 	}

@@ -142,7 +142,7 @@ func (m *MessageStream) Build(theme nui.Theme, truncated func() bool) {
 					ui.Dynamic(func() { m.row(theme, msg, row, height) })
 				}).RowHeight(44).FollowEnd().Select(ui.NewSignal("")).OnActivate(m.open_)
 				height = list.Size()
-				list.Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.BorderWidth(1), s.BorderColor(func() s.Color { return theme.Get().Border }))
+				list.Style(viewerFrame(theme))
 			})
 		})
 		if truncated != nil {

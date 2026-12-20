@@ -88,7 +88,9 @@ Up and Down defer reads until 120 ms after the last row change. A click or expli
 
 One previous view can stay disabled until both panes finish loading, including image decoding and initial form or SSE parsing. Further row changes share the deadline. Timeout, closure, or a failed read releases the old view without waiting for a frame. Slow reads and preview preparation share a loading indicator. On first open it waits 180 ms.
 
-Live inspection allows one active snapshot read. The queue holds at most 512 updates and 4 MiB of chunk, message, and error data. Exceeding either limit discards the batch and requests one fresh snapshot. A failed read stops the subscription. Cancellation also releases completed results awaiting main-thread delivery.
+Each live inspector allows one active snapshot read. Its queue holds at most 512 updates and 4 MiB of chunk, message, and error data. Exceeding either limit discards the batch and requests one fresh snapshot. A failed read stops that subscription. Cancellation also releases completed results awaiting main-thread delivery.
+
+Each separate detail window holds one record and its own active previews. Two viewers of one stream share event publication and maintain independent cursors. Switching the main page releases the embedded live preview while separate windows keep receiving updates. A record outside the latest 5,000 remains readable through the session cache. Closing a viewer releases its demand. Deleting a record, resetting its capture or closing its history releases every associated viewer.
 
 These limits apply to pending updates. A visible SSE stream still grows with incoming data. **Raw** appends only the new bytes while the headers and existing body prefix match.
 

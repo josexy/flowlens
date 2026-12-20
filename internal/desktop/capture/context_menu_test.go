@@ -50,7 +50,7 @@ func (f *fixture) requireMenu(items []nui.MenuItem, want ...string) {
 func TestMenusAreDrawnInTheWindowWith105Items(t *testing.T) {
 	f := newHistoryFixture(t, entry(1, "a.test"))
 	openRowMenu(t, f.fixture, "a.test")
-	f.requireMenu(f.workspace.Table.menuItems(), locales.ContextMenuTrafficTableShowDetails(), "Export", "-", "Copy as cURL", "-", "Copy", "-", "Edit", "Resend", "-", "Highlight", "-", "Delete")
+	f.requireMenu(f.workspace.Table.menuItems(), locales.ContextMenuTrafficTableShowDetails(), locales.ContextMenuTrafficTableViewInWindow(), "Export", "-", "Copy as cURL", "-", "Copy", "-", "Edit", "Resend", "-", "Highlight", "-", "Delete")
 
 	if err := menutest.Open(f.tester, f.settle, "Capture"); err != nil {
 		t.Fatal(err)
@@ -70,6 +70,38 @@ func TestMenusAreDrawnInTheWindowWith105Items(t *testing.T) {
 		columns = append(columns, column.title())
 	}
 	f.requireMenu(f.workspace.Table.menuItems(), append(columns, "-", locales.TrafficShowAllColumns())...)
+}
+
+func TestRenderViewInWindowMenu(t *testing.T) {
+	f := newHistoryFixture(t, entry(1, "a.test"), entry(2, "b.test"))
+	var id uint64
+	var key string
+	open := func(row *logic.TrafficEntry, history string) { id, key = row.ID, history }
+	f.workspace.Table.deps.OpenDetailWindow = open
+	f.workspace.HistoryTable.deps.OpenDetailWindow = open
+	openRowMenu(t, f.fixture, "a.test")
+	f.tester.Advance(time.Second)
+	f.settle()
+	rendertest.ShootThemes(t, f.tester, "view-in-window-menu", f.setDark)
+	f.choose(locales.ContextMenuTrafficTableViewInWindow())
+	if id != 1 || key != "" {
+		t.Fatal(id, key)
+	}
+	f.requireSelection([]uint64{1}, 1, false)
+	f.clickRow(ui.Cmd, "b.test")
+	openRowMenu(t, f.fixture, "b.test")
+	if err := menutest.Choose(f.tester, f.settle, locales.ContextMenuTrafficTableViewInWindow()); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("multi-selection: %v", err)
+	}
+	menutest.Close(f.tester, f.settle)
+	f.click("session one")
+	f.clickRow(0, "saved.test")
+	f.tester.Key(ui.Shift, ui.KeyF10)
+	f.settle()
+	f.choose(locales.ContextMenuTrafficTableViewInWindow())
+	if id != 11 || key != "k1" || f.workspace.HistoryTable.source.ShowDetail() {
+		t.Fatal(id, key)
+	}
 }
 
 func TestTrafficMenuLastItemIsFullyVisibleWithoutScrolling(t *testing.T) {
