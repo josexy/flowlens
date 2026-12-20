@@ -22,13 +22,13 @@ FlowLens captures proxy traffic and lets you inspect, edit, replay, and organize
 
 ## Screenshots
 
-Filter captured traffic by [host, process, or path](docs/user-guide.md#categories). Here, the request headers for `POST /v1/orders` appear alongside the formatted JSON response.
+Filter captured traffic by [host, process, or path](docs/user-guide.md#categories). Select a request and press `Enter` to inspect it. Here, `POST /v1/orders` returned `201 Created` in 128 ms. [View in the dark theme](screenshots/capture-dark-en.png).
 
-[![FlowLens traffic inspector showing a checkout request, its HTTP/2 headers, and the 201 response](screenshots/capture-en.png)](screenshots/capture-en.png)
+[![The selected order request with its HTTP/2 headers and formatted JSON response side by side](screenshots/capture-en.png)](screenshots/capture-en.png)
 
-Drag across the [Traffic timeline](docs/user-guide.md#traffic-tables) to filter **Traffic distribution** and the request table. In this interval, 16 of 67 active requests went to `pay.example.com`. Both highlighted requests returned `503`.
-
-[![Process-to-host flows beside a selected spike in traffic, with two failed payment requests highlighted below](screenshots/traffic-overview-en.png)](screenshots/traffic-overview-en.png)
+| [Follow a WebSocket in a separate window](docs/user-guide.md#timing-and-sizes) | [Traffic distribution and timeline](docs/user-guide.md#traffic-tables) |
+| :---: | :---: |
+| [![A 32 ms WebSocket handshake and messages tracking order ORD-1042 from confirmation to delivery](screenshots/detail-window-en.png)](screenshots/detail-window-en.png) | [![Of 67 requests in the selected interval, 16 went to pay.example.com. Both highlighted requests returned 503.](screenshots/traffic-overview-en.png)](screenshots/traffic-overview-en.png) |
 
 | [HTTP requests with Python hooks](docs/user-guide.md#python-plugins) | [Server-streaming gRPC calls](docs/user-guide.md#grpc-client) |
 | :---: | :---: |
@@ -38,15 +38,15 @@ Drag across the [Traffic timeline](docs/user-guide.md#traffic-tables) to filter 
 | :---: | :---: |
 | [![The WebSocket client shows a JSON subscription alongside sent and received order updates](screenshots/websocket-en.png)](screenshots/websocket-en.png) | [![A saved GET request opens from the collection tree and displays the store icon as a PNG](screenshots/api-collections-en.png)](screenshots/api-collections-en.png) |
 
-| [URL rewrite preview](docs/user-guide.md#rewrite-rules) | [Editing a paused HTTP request](docs/user-guide.md#inspect-and-edit-a-paused-exchange) |
+| [Preview a URL rewrite](docs/user-guide.md#rewrite-rules) | [Edit a paused request before forwarding it](docs/user-guide.md#inspect-and-edit-a-paused-exchange) |
 | :---: | :---: |
-| [![A rewrite rule captures the order ID and previews the matching URL on the staging server](screenshots/rewrite-en.png)](screenshots/rewrite-en.png) | [![The breakpoint queue and the editable JSON body of a paused order request](screenshots/breakpoints-en.png)](screenshots/breakpoints-en.png) |
+| [![A rewrite rule captures the order ID and previews the matching URL on the staging server](screenshots/rewrite-en.png)](screenshots/rewrite-en.png) | [![Breakpoints Executor with eight paused exchanges and the selected order's editable JSON body](screenshots/breakpoints-en.png)](screenshots/breakpoints-en.png) |
 
 ## Highlights
 
 - **Capture:** HTTP/HTTPS MITM, SOCKS5, SSE, and WebSocket traffic. Pause recording without disconnecting clients.
 - **[gRPC inspection](docs/user-guide.md#grpc)** decodes HTTP/2 calls using definitions from `.proto` files or on-demand server reflection. [Send unary or streaming requests](docs/user-guide.md#grpc-client).
-- **Inspect:** Ordered headers and trailers, transport timings, transfer sizes, and text, form, image, and hex viewers.
+- **[Inspect traffic](docs/user-guide.md#inspect-traffic)** in the main panel or independent windows. Compare ordered headers and trailers, phase timings, and transfer sizes. View bodies as text, forms, images, or hex.
 - **Send and replay:** HTTP Request Editor and WebSocket Client with proxy selection, TLS profiles, HTTP/2 fingerprints, and shared DNS caching.
 - **Rewrite:** Redirect URLs and edit headers, queries, and UTF-8 bodies on live HTTP/HTTPS traffic, with regex previews.
 - **Breakpoints:** Pause matching live HTTP exchanges, edit them, then execute or abort. Native gRPC bypasses breakpoints.

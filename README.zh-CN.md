@@ -22,13 +22,13 @@ FlowLens 支持捕获代理流量，以及查看、编辑、重放和整理请�
 
 ## 界面预览
 
-按[域名、进程或路径](docs/user-guide.md#categories)筛选流量。下图并排展示了 `POST /v1/orders` 的请求头和格式化后的 JSON 响应。
+按[域名、进程或路径](docs/user-guide.md#categories)筛选流量，选中一条请求后按 `Enter` 查看详情。图中的下单请求 `POST /v1/orders` 耗时 128 ms，返回 `201 Created`。[查看深色模式](screenshots/capture-dark-zh-Hans.png)。
 
-[![FlowLens 抓包界面中的下单请求、HTTP/2 请求头和 201 响应](screenshots/capture-zh-Hans.png)](screenshots/capture-zh-Hans.png)
+[![抓包表格中选中了下单请求，下方并排显示 HTTP/2 请求头和格式化的 JSON 响应](screenshots/capture-zh-Hans.png)](screenshots/capture-zh-Hans.png)
 
-在[流量时间轴](docs/user-guide.md#traffic-tables)上拖选时段，**流量分布**和请求表格会同步筛选。选区内的 67 条活跃请求中，有 16 条发往 `pay.example.com`，高亮的两条均返回 `503`。
-
-[![左侧展示进程到域名的流量分布，右侧时间轴选中流量高峰，下方高亮两条失败的支付请求](screenshots/traffic-overview-zh-Hans.png)](screenshots/traffic-overview-zh-Hans.png)
+| [在独立窗口跟踪 WebSocket 消息](docs/user-guide.md#timing-and-sizes) | [流量分布与流量时间轴](docs/user-guide.md#traffic-tables) |
+| :---: | :---: |
+| [![WebSocket 握手耗时 32 ms，右侧消息展示订单 ORD-1042 从确认到送达的过程](screenshots/detail-window-zh-Hans.png)](screenshots/detail-window-zh-Hans.png) | [![选区内的 67 条请求中，有 16 条发往 pay.example.com，高亮的两条均返回 503](screenshots/traffic-overview-zh-Hans.png)](screenshots/traffic-overview-zh-Hans.png) |
 
 | [HTTP 请求编辑器与 Python 脚本](docs/user-guide.md#python-plugins) | [gRPC 服务端流式调用](docs/user-guide.md#grpc-client) |
 | :---: | :---: |
@@ -38,15 +38,15 @@ FlowLens 支持捕获代理流量，以及查看、编辑、重放和整理请�
 | :---: | :---: |
 | [![WebSocket 客户端左侧是订阅订单动态的 JSON 消息，右侧是收发记录](screenshots/websocket-zh-Hans.png)](screenshots/websocket-zh-Hans.png) | [![从 API 集合打开已保存的 GET 请求，预览返回的 PNG 店铺图标](screenshots/api-collections-zh-Hans.png)](screenshots/api-collections-zh-Hans.png) |
 
-| [URL 重写规则与匹配预览](docs/user-guide.md#rewrite-rules) | [用断点暂停并编辑 HTTP 请求](docs/user-guide.md#inspect-and-edit-a-paused-exchange) |
+| [预览 URL 重写结果](docs/user-guide.md#rewrite-rules) | [用断点暂停请求，在放行前编辑正文](docs/user-guide.md#inspect-and-edit-a-paused-exchange) |
 | :---: | :---: |
-| [![重写规则提取订单号，预览重定向到测试环境的目标 URL](screenshots/rewrite-zh-Hans.png)](screenshots/rewrite-zh-Hans.png) | [![断点执行器显示暂停队列，可在放行前编辑下单请求的 JSON 正文](screenshots/breakpoints-zh-Hans.png)](screenshots/breakpoints-zh-Hans.png) |
+| [![重写规则提取订单号，预览重定向到测试环境的目标 URL](screenshots/rewrite-zh-Hans.png)](screenshots/rewrite-zh-Hans.png) | [![断点执行器左侧有 8 条暂停记录，右侧可编辑下单请求的 JSON 正文](screenshots/breakpoints-zh-Hans.png)](screenshots/breakpoints-zh-Hans.png) |
 
 ## 核心特性
 
 - **流量捕获：** 支持 HTTP/HTTPS MITM、SOCKS5、SSE 和 WebSocket，可在不断开客户端连接的情况下暂停录制。
 - **[gRPC 检视](docs/user-guide.md#grpc)** 可使用 `.proto` 文件或按需通过服务端反射获取的定义解码 HTTP/2 调用。[gRPC 客户端](docs/user-guide.md#grpc-client) 支持一元和流式请求。
-- **流量检视：** 查看有序 Header 与 Trailer、传输耗时和体积，以及文本、图像和十六进制正文。
+- **[流量检视](docs/user-guide.md#inspect-traffic)** 可在主面板或独立窗口中按原始顺序查看请求头、响应头和 Trailer，对比各阶段耗时和传输大小。正文支持文本、表单、图片和十六进制视图。
 - **发送与重放：** HTTP 请求编辑器和 WebSocket 客户端支持代理选择、TLS 指纹、HTTP/2 指纹及共享 DNS 缓存。
 - **实时重写：** 重定向 URL，修改实时 HTTP/HTTPS 流量的 Header、查询参数和 UTF-8 正文，并预览正则替换结果。
 - **[断点](docs/user-guide.md#breakpoints)** 可暂停匹配的 HTTP 请求和响应，编辑后放行或中止。原生 gRPC 调用会跳过断点。
