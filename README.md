@@ -26,6 +26,10 @@ Filter captured traffic by [host, process, or path](docs/user-guide.md#categorie
 
 [![FlowLens traffic inspector showing a checkout request, its HTTP/2 headers, and the 201 response](screenshots/capture-en.png)](screenshots/capture-en.png)
 
+Drag across the [Traffic timeline](docs/user-guide.md#traffic-tables) to filter **Traffic distribution** and the request table. In this interval, 16 of 67 active requests went to `pay.example.com`. Both highlighted requests returned `503`.
+
+[![Process-to-host flows beside a selected spike in traffic, with two failed payment requests highlighted below](screenshots/traffic-overview-en.png)](screenshots/traffic-overview-en.png)
+
 | [HTTP requests with Python hooks](docs/user-guide.md#python-plugins) | [Server-streaming gRPC calls](docs/user-guide.md#grpc-client) |
 | :---: | :---: |
 | [![Python hooks validate item quantities and add the cart ID to the order response](screenshots/http-python-en.png)](screenshots/http-python-en.png) | [![The gRPC client sends one tracking request and receives 13 delivery events](screenshots/grpc-stream-en.png)](screenshots/grpc-stream-en.png) |
