@@ -30,6 +30,8 @@ type environmentDialog struct {
 }
 
 func (a *App) statusBar(theme nui.Theme) {
+	a.Store.Settings.OnLayoutError = func(err error) { a.Notifier.Error(locales.StatusLayoutSaveFailed(err.Error())) }
+	ui.OnCleanup(func() { a.Store.Settings.OnLayoutError = nil })
 	row := ui.Row().Style(s.Width(s.Fill), s.MinHeight(statusBarHeight), s.NoShrink(true), s.Align(s.Center), s.Justify(s.End), s.Padding(0, 16, 0, 16), s.Background(func() s.Color { return theme.Get().Background }))
 	row.Draw(func(p *ui.Painter, bounds ui.Rect) {
 		p.Fill(ui.Rect{X: bounds.X, Y: bounds.Y, W: bounds.W, H: 1 / p.Scale()}, theme.Peek().Border, 0)
@@ -68,6 +70,10 @@ func (a *App) statusBar(theme nui.Theme) {
 			ui.Text(counts).Style(s.SingleLine(true), s.Shrink(1), apptheme.FontSize(14), s.FontWeight(500), s.TextColor(func() s.Color { return theme.Get().Muted }))
 		})
 		ui.Row().Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
+			ui.Show(a.showLayoutToggle, func() {
+				a.overviewToggle(theme, store.DistributionPanel, "distribution", lucide.Waypoints(), locales.OverviewShowDistribution, locales.OverviewHideDistribution)
+				a.overviewToggle(theme, store.TimelinePanel, "timeline", lucide.ChartNoAxesColumn(), locales.OverviewShowTimeline, locales.OverviewHideTimeline)
+			})
 			a.statusButton(theme, "environment", func() statusAction {
 				return statusAction{label: locales.StatusActionEnvironment(), icon: lucide.Info()}
 			}, a.showEnvironment)
@@ -96,6 +102,36 @@ func (a *App) statusBar(theme nui.Theme) {
 			})
 		})
 	})
+}
+
+func (a *App) overviewToggle(theme nui.Theme, panel store.OverviewPanel, key string, icon *ui.SVG, show, hide func() string) {
+	settings := a.Store.Settings
+	on := func() bool {
+		o := settings.TrafficOverview()
+		if panel == store.DistributionPanel {
+			return o.Distribution
+		}
+		return o.Timeline
+	}
+	button := a.statusButton(theme, key, func() statusAction {
+		label := show
+		if on() {
+			label = hide
+		}
+		return statusAction{label: label(), icon: icon, disabled: settings.Current == nil}
+	}, func() { settings.ToggleOverview(panel) })
+	button.Role(ui.RoleSwitch).Checked(on).FocusRing(true).Style(theme.Style(func(t nui.Tokens) s.Attr {
+		return s.Checked(s.Background(t.Primary.Alpha(.14)), s.TextColor(t.Primary))
+	}))
+	a.overviewToggles[panel] = button
+	ui.OnCleanup(func() { a.overviewToggles[panel] = ui.Element{} })
+}
+
+// FocusOverviewToggle returns focus when its panel is dismissed.
+func (a *App) FocusOverviewToggle(panel store.OverviewPanel) {
+	if el := a.overviewToggles[panel]; el.Valid() {
+		el.Focus(ui.FocusOptions{PreventScroll: true})
+	}
 }
 
 // showLayoutToggle reports whether a traffic table, which the layout applies
@@ -143,7 +179,7 @@ type statusAction struct {
 	disabled, notification bool
 }
 
-func (a *App) statusButton(theme nui.Theme, key string, read func() statusAction, run func()) {
+func (a *App) statusButton(theme nui.Theme, key string, read func() statusAction, run func()) ui.Element {
 	action := ui.NewMemo(read)
 	label := func() string { return action.Get().label }
 	button := ui.ButtonBase().Key(key).Style(s.Width(24), s.Height(24), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
@@ -165,6 +201,7 @@ func (a *App) statusButton(theme nui.Theme, key string, read func() statusAction
 		})
 	})
 	nui.Tooltip(theme, button, label, nui.TooltipOptions{})
+	return button
 }
 
 func (a *App) openGithub() {

@@ -448,6 +448,8 @@ func TestSearchNarrowsRowsAndKeepsTotal(t *testing.T) {
 
 func TestFocusFilterShortcut(t *testing.T) {
 	f := newFixture(t, entry(1, "a.test"))
+	f.data.Settings.ToggleOverview(store.DistributionPanel)
+	f.settle()
 	if !f.dispatch.Invoke(shortcuts.CaptureFocusFilter) {
 		t.Fatal("shortcut did not run")
 	}
@@ -1147,6 +1149,9 @@ func TestHoldWhileReadingAndShowNew(t *testing.T) {
 		t.Fatalf("first %d", first)
 	}
 	f.deliver(entry(5001, "new.test"))
+	f.data.Settings.ToggleOverview(store.DistributionPanel)
+	f.data.Settings.ToggleOverview(store.TimelinePanel)
+	f.settle()
 	if f.data.Traffic.PendingLiveEntryCount() != 1 {
 		t.Fatalf("queued %d", f.data.Traffic.PendingLiveEntryCount())
 	}
@@ -1889,7 +1894,7 @@ type historyFixture struct {
 	history *fakeHistoryBackend
 }
 
-func newHistoryFixture(t *testing.T, entries ...*logic.TrafficEntry) *historyFixture {
+func newHistoryFixture(t testing.TB, entries ...*logic.TrafficEntry) *historyFixture {
 	t.Helper()
 	backend := &fakeHistoryBackend{
 		list:    []*proxyservice.HistoryMetadata{{Key: "k1", Alias: "session one", CreatedAt: 1700000000000, Total: 2, FormatVersion: 2}, {Key: "k2", Alias: "old format", CreatedAt: 1600000000000, Total: 1, FormatVersion: 9}},
@@ -1989,6 +1994,8 @@ func TestHistoryClearAll(t *testing.T) {
 
 func TestHARImportFromDropOpensResult(t *testing.T) {
 	f := newHistoryFixture(t, entry(1, "live.test"))
+	f.data.Settings.ToggleOverview(store.TimelinePanel)
+	f.settle()
 	f.history.import_ = func(path string) (proxyservice.HARImportResult, error) {
 		metadata := &proxyservice.HistoryMetadata{Key: "imported", Alias: "imported one", CreatedAt: 1800000000000}
 		f.history.list = append(f.history.list, metadata)

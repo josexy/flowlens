@@ -634,6 +634,11 @@ func TestStateForCaptureError(t *testing.T) {
 	if got := stateForCaptureError(ctx, io.ErrClosedPipe); got != HTTPMessageStateCanceled {
 		t.Fatalf("canceled state = %q", got)
 	}
+	for _, cause := range []error{context.DeadlineExceeded, io.ErrUnexpectedEOF, io.EOF} {
+		if got := stateForCaptureError(ctx, errors.Join(context.Canceled, cause)); got != HTTPMessageStateFailed {
+			t.Errorf("cancellation hid %v: %s", cause, got)
+		}
+	}
 }
 
 func TestCaptureExchangeCancelBeforeResponsePersistsCanceledState(t *testing.T) {

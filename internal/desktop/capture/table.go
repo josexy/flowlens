@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/josexy/flowlens/internal/desktop/shortcuts"
@@ -87,11 +88,17 @@ type Table struct {
 	mounted           map[uint64]*visibleRecord
 	revision          *ui.Signal[uint64]
 	epoch             *ui.Signal[uint64]
+	activityRange     *ui.Signal[time.Duration]
+	overviews         [2]*overviewView
+	overviewArea      ui.Size
+	overviewSnapshots [2]overviewSnapshot
 	sorter            *logic.TrafficTableSorter
 	rows              []*logic.TrafficEntry
 	rowsVersion       uint64
 	rowsSort          logic.TrafficSort
 	rowsComputed      bool
+	timelineIDs       []uint64
+	timelineVersion   uint64
 	fullOrder         []string
 
 	hovered, wasAtEdge, focusRequested bool
@@ -110,7 +117,7 @@ type Table struct {
 
 func NewTable(source Source, deps TableDependencies) *Table {
 	return &Table{source: source, deps: deps, resend: newResendDialog(), sorter: logic.NewTrafficTableSorter(source.Filter().ProcessingPolicy()),
-		items: ui.NewSignalFunc([]uint64(nil), nil), selection: ui.NewSet[uint64](),
+		items: ui.NewSignalFunc([]uint64(nil), nil), selection: ui.NewSet[uint64](), activityRange: ui.NewSignal(time.Duration(0)),
 		active: ui.NewSignal(uint64(0)), inspected: ui.NewSignal(uint64(0)), sort: ui.NewSignal(ui.SortOrder{}),
 		layout: ui.NewSignalFunc(ui.TableLayout{}, ui.TableLayout.Equal), scroll: ui.NewScrollState(),
 		mounted: make(map[uint64]*visibleRecord), revision: ui.NewSignal(uint64(0)), epoch: ui.NewSignal(uint64(0)),
@@ -121,11 +128,19 @@ func NewTable(source Source, deps TableDependencies) *Table {
 // Reset releases a discarded source immediately, including hidden views.
 // A new native list also discards the previous Shift anchor and drag.
 func (t *Table) Reset() {
+	t.overviewSnapshots = [2]overviewSnapshot{}
+	for _, v := range t.overviews {
+		if v != nil {
+			v.stop()
+			v.result.Set(nil)
+		}
+	}
 	if t.GRPC != nil {
 		t.deps.Runtime.Jobs.Cancel(t.grpcEditJob())
 	}
 	t.cancelDetailDelay()
 	t.rows, t.rowsComputed, t.rowsVersion, t.rowsSort = nil, false, 0, logic.TrafficSort{}
+	t.timelineIDs, t.timelineVersion = nil, 0
 	t.sorter = logic.NewTrafficTableSorter(t.source.Filter().ProcessingPolicy())
 	t.hovered, t.wasAtEdge, t.focusRequested, t.revealing = false, true, false, false
 	t.scroll.ScrollTo(0, 0)
@@ -135,6 +150,7 @@ func (t *Table) Reset() {
 	t.clipboard.Set(nil)
 	t.resend.reset()
 	t.items.Set(nil)
+	t.activityRange.Set(0)
 	t.active.Set(0)
 	t.inspected.Set(0)
 	t.selection.Replace()
@@ -184,6 +200,24 @@ func (t *Table) syncLayout(visible []columnDefinition) {
 	t.deps.Settings.SetTrafficColumnLayout(order, widths)
 }
 
+// A wide time selection can share the table's immutable ID array. Publish
+// a slice only when the filter confirms a single run of the same revision.
+func (t *Table) timelineWindow(filter *store.FilterStore) (items []uint64, full bool) {
+	n := len(t.rows)
+	if filter.ProcessingPolicy() != logic.TrafficSnapshot || t.rowsSort != (logic.TrafficSort{}) || n <= store.TrafficEntryCap {
+		t.timelineIDs = nil
+		return nil, false
+	}
+	offset, total, version := filter.TimelineWindow()
+	if version == t.timelineVersion && len(t.timelineIDs) == total && offset >= 0 && n*2 >= total {
+		return t.timelineIDs[offset : offset+n : offset+n], false
+	}
+	// Never keep a second array for sparse matches or a large backing
+	// array for a small result.
+	t.timelineIDs, t.timelineVersion = nil, version
+	return nil, n == total
+}
+
 // refreshRows consumes a borrowed result synchronously. Only a changed
 // order reaches the native key scan. Patches update just mounted records.
 func (t *Table) refreshRows() bool {
@@ -196,8 +230,11 @@ func (t *Table) refreshRows() bool {
 	t.rowsComputed, t.rowsVersion, t.rowsSort = true, version, sort
 	t.rows = t.sorter.Sort(filter.Filtered(), sort, version)
 	current := t.items.Peek()
+	items, full := t.timelineWindow(filter)
 	changed := len(current) != len(t.rows)
-	if !changed {
+	if !changed && items != nil {
+		changed = !slices.Equal(current, items)
+	} else if !changed {
 		for i, item := range current {
 			if t.rows[i].ID != item {
 				changed = true
@@ -206,15 +243,32 @@ func (t *Table) refreshRows() bool {
 		}
 	}
 	if changed {
-		items := make([]uint64, len(t.rows))
-		for i, row := range t.rows {
-			items[i] = row.ID
-			if mounted := t.mounted[row.ID]; mounted != nil {
+		if items == nil {
+			items = make([]uint64, len(t.rows))
+			for i, row := range t.rows {
+				items[i] = row.ID
+			}
+		}
+		// A timeline selection can replace tens of thousands of IDs.
+		// Only probe mounted cells within their current ID range. This
+		// also works for noncontiguous IDs and arbitrary sort orders.
+		low, high := uint64(math.MaxUint64), uint64(0)
+		for id := range t.mounted {
+			low, high = min(low, id), max(high, id)
+		}
+		for i, id := range items {
+			if id < low || id > high {
+				continue
+			}
+			if mounted := t.mounted[id]; mounted != nil {
 				mounted.index.Set(i)
 			}
 		}
 		t.pruneSelection(items)
 		t.items.Set(items)
+	}
+	if full {
+		t.timelineIDs = t.items.Peek()
 	}
 	for id, mounted := range t.mounted {
 		i := mounted.index.Peek()

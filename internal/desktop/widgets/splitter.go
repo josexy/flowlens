@@ -10,6 +10,8 @@ import (
 // that pane's content and preserves the divider position for reopening.
 type SplitOptions struct {
 	Min, Max              float32
+	Label                 func() string
+	Limits                func() (float32, float32)
 	Vertical              func() bool
 	HideFirst, HideSecond func() bool
 	OnChange              func(float32)
@@ -46,10 +48,20 @@ func PercentSplitter(theme nui.Theme, share *ui.Signal[float32], o SplitOptions,
 			}
 			return s.Of(s.Basis(0), s.Grow(weight), s.MinWidth(minimum))
 		}
+		label := ""
+		if o.Label != nil {
+			label = o.Label()
+		}
+		low, high := o.Min, o.Max
 		percent := share.Get()
+		if o.Limits != nil {
+			low, high = o.Limits()
+			percent = max(low, min(high, percent))
+		}
 		return nui.SplitterOptions{
+			Label:   label,
 			Percent: true, Vertical: vertical, Disabled: closed,
-			Min: nui.Set(o.Min), Max: nui.Set(o.Max), OnChange: o.OnChange,
+			Min: nui.Set(low), Max: nui.Set(high), OnChange: o.OnChange,
 			Decoration: nui.Decoration{Slots: nui.Slots{
 				nui.Leading: size(percent, hideFirst), nui.Trailing: size(100-percent, hideSecond),
 				nui.SeparatorSlot: s.Invisible(closed), nui.Indicator: s.Invisible(closed),

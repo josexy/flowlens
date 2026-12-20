@@ -27,7 +27,12 @@ func New(t testing.TB, view func(), width, height float32) *ui.Tester {
 	t.Helper()
 	tester := ui.NewTester(view, width, height)
 	t.Cleanup(func() {
-		defer tester.Close()
+		// testing can retain a completed cleanup between benchmark rounds.
+		// Drop its reference to the closed window and the view's captures.
+		defer func() {
+			tester.Close()
+			tester = nil
+		}()
 		CheckBindings(t, tester)
 	})
 	return tester

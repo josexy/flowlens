@@ -36,6 +36,9 @@ func (t *Table) replaceSelection(index int) {
 func (t *Table) pruneSelection(items []uint64) {
 	count := t.selection.PeekLen()
 	cursor := t.active.Peek()
+	if count == 0 && cursor == 0 {
+		return
+	}
 	first, focus := uint64(0), uint64(0)
 	if current := t.source.SelectedEntry(); current != nil {
 		focus = current.ID

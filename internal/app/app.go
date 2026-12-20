@@ -406,9 +406,10 @@ func openMainWindow(started *launched, shown func()) {
 		}
 	}
 	captureWorkspace := capture.New(data, capture.Host{
-		OpenBreakpoint: breakpointWindow.openTraffic,
-		ListLocalIPs:   all.setting.ListLocalIPv4Addresses,
-		Resend:         all.proxy.ResendRequest,
+		FocusOverviewToggle: app.FocusOverviewToggle,
+		OpenBreakpoint:      breakpointWindow.openTraffic,
+		ListLocalIPs:        all.setting.ListLocalIPv4Addresses,
+		Resend:              all.proxy.ResendRequest,
 		Export: &capture.ExportHost{
 			Generation: all.proxy.GetTrafficExportGeneration, ExportLive: all.proxy.ExportTraffic, ExportHistory: all.history.ExportTraffic,
 			ExportLiveHAR: all.proxy.ExportHAR, ExportHistoryHAR: all.history.ExportHAR,
@@ -673,7 +674,8 @@ func openMainWindow(started *launched, shown func()) {
 	rewriteGuard := &ruleQuitGuard{view: rules, show: show}
 	breakpointGuard := &ruleQuitGuard{view: breakpoints, show: show}
 	lifecycle.guards = append(lifecycle.guards, settingsWindow.quitGuard, rewriteGuard.guard, breakpointGuard.guard, breakpointWindow.quitGuard,
-		func(_ string, proceed func()) bool { return library.WaitForSave(proceed) })
+		func(_ string, proceed func()) bool { return library.WaitForSave(proceed) },
+		func(_ string, proceed func()) bool { return data.Settings.WaitForLayoutSave(proceed) })
 
 	mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
 		if lifecycle.BeforeQuit() {

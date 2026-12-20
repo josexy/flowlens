@@ -89,6 +89,48 @@ func TestLoadLegacyDatabaseWithoutTrafficDetailUsesDefaults(t *testing.T) {
 	}
 }
 
+func TestOverviewLayoutRoundTrip(t *testing.T) {
+	configureTestSettingsPath(t)
+	svc := newPersistentTestSettingService(t)
+	var legacy TrafficDetailConfig
+	if err := json.Unmarshal([]byte(`{"layout":"horizontal","splits":{"history:horizontal":71}}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SaveTrafficDetailConfig(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := svc.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := saved.TrafficDetailConfig.Clone()
+	if cfg.Overview != (TrafficOverviewConfig{Height: 200}) {
+		t.Fatal(cfg.Overview)
+	}
+	cfg.Overview = TrafficOverviewConfig{Distribution: true, Height: 240}
+	cfg.Splits[TrafficOverviewSplit] = 60
+	if err := svc.SaveTrafficDetailConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Overview.Timeline = true
+	cfg.Splits[TrafficOverviewSplit] = 1
+	reloaded, err := newPersistentTestSettingService(t).Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := reloaded.TrafficDetailConfig
+	if got.Overview != (TrafficOverviewConfig{Distribution: true, Height: 240}) || got.Splits[TrafficOverviewSplit] != 60 || got.Layout != TrafficDetailLayoutHorizontal || got.Splits["history:horizontal"] != 71 {
+		t.Fatal(got)
+	}
+	if clean := cloneAndSanitizeTrafficDetailConfig(cfg); clean.Overview.Height != 240 || len(clean.Splits) != 1 {
+		t.Fatal(clean)
+	}
+	got.Overview.Height = 400
+	if clean := cloneAndSanitizeTrafficDetailConfig(got); clean.Overview.Height != 200 || !clean.Overview.Distribution || clean.Splits[TrafficOverviewSplit] != 60 {
+		t.Fatal(clean)
+	}
+}
+
 func TestSaveTrafficDetailConfigFailurePreservesInMemoryConfig(t *testing.T) {
 	configureTestSettingsPath(t)
 	svc := newPersistentTestSettingService(t)
@@ -98,14 +140,14 @@ func TestSaveTrafficDetailConfigFailurePreservesInMemoryConfig(t *testing.T) {
 	if _, err := svc.repository.db.Exec(`DROP TABLE app_settings`); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SaveTrafficDetailConfig(&TrafficDetailConfig{Layout: TrafficDetailLayoutVertical}); err == nil {
+	if err := svc.SaveTrafficDetailConfig(&TrafficDetailConfig{Layout: TrafficDetailLayoutVertical, Overview: TrafficOverviewConfig{Timeline: true}}); err == nil {
 		t.Fatal("save unexpectedly succeeded without app_settings")
 	}
 	got, err := svc.Get()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.TrafficDetailConfig.Layout != TrafficDetailLayoutHorizontal {
+	if got.TrafficDetailConfig.Layout != TrafficDetailLayoutHorizontal || got.TrafficDetailConfig.Overview.Timeline {
 		t.Fatalf("failed save changed layout to %q", got.TrafficDetailConfig.Layout)
 	}
 	if err := svc.SaveTrafficDetailConfig(nil); err == nil {

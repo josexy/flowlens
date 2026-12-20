@@ -1,6 +1,6 @@
 # Tasks
 
-Run checks from the repository root using the pins in [go.mod](../../../go.mod). Task sets `CGO_ENABLED=0` and `mygo_nowebview` for ordinary checks. Apply the [same settings](../../../docs/technical/building.md#direct-go-and-mygo-commands) to direct Go commands on the current branch. The baseline below records the original migration environment.
+Run checks from the repository root using the pins in [go.mod](../../../../go.mod). Task sets `CGO_ENABLED=0` and `mygo_nowebview` for ordinary checks. Apply the [same settings](../../../../docs/technical/building.md#direct-go-and-mygo-commands) to direct Go commands on the current branch. The baseline below records the original migration environment.
 
 Follow the [design](design.md) and record [verification](verification.md) against [M01–M19](migration-requirements.md). Leave failed or unavailable checks open with a reason. Do not publish.
 
@@ -106,8 +106,8 @@ Follow the [design](design.md) and record [verification](verification.md) agains
 - [x] 12.1 Set `FLOWLENS_RENDER_DIR` to a dedicated absolute output directory and run `go test ./internal/desktop/... -run '^TestRender' -count=1`. Inspect light/dark, English/Chinese, narrow/wide, empty/loading/error and selected/disabled states. Record fixture names, screenshots and any surfaces needing manual inspection.
 - [ ] 12.2 On Windows run `task package -- -platform windows/amd64,windows/arm64` and launch a matching local build with `task run`. Check display moves, text scaling, IME selection replacement and cancel, pointer and keyboard focus, tray restore, title bars, global keys, file dialogs and close/reopen. Record each executed architecture separately.
 - [x] 12.3 On Linux exercise GTK 4.14 and a newer runtime without WebKitGTK, checking X11 and Wayland window behavior, tray availability, focus, scrolling and file dialogs. In an isolated older environment verify the installer refuses detected unsupported GTK before replacing files. Record each session and result.
-- [ ] 12.4 On macOS run `FLOWLENS_APPKIT_TEST=1 task verify` and `task package -- -platform darwin/arm64,darwin/universal`. Follow [native verification](../../../docs/technical/macos-native-verification.md) on the supported architectures, including macOS 13.0. Check DMGs, minimum versions, signing, Command shortcuts, native controls and guarded shutdown. Distinguish native, Rosetta and cross-build evidence.
-- [x] 12.5 In a disposable native session exercise capture while hidden, long history scrolling, editor streaming, two simultaneous windows and closing a large viewer. Follow [memory diagnostics](../../../docs/technical/memory-diagnostics.md) for matched idle/recovery measurements. Verify no obsolete payload or subscription grows across repeated cycles and distinguish Go heap from native memory.
+- [ ] 12.4 On macOS run `FLOWLENS_APPKIT_TEST=1 task verify` and `task package -- -platform darwin/arm64,darwin/universal`. Follow [native verification](../../../../docs/technical/macos-native-verification.md) on the supported architectures, including macOS 13.0. Check DMGs, minimum versions, signing, Command shortcuts, native controls and guarded shutdown. Distinguish native, Rosetta and cross-build evidence.
+- [x] 12.5 In a disposable native session exercise capture while hidden, long history scrolling, editor streaming, two simultaneous windows and closing a large viewer. Follow [memory diagnostics](../../../../docs/technical/memory-diagnostics.md) for matched idle/recovery measurements. Verify no obsolete payload or subscription grows across repeated cycles and distinguish Go heap from native memory.
 
 ## 13. Final integration and review
 

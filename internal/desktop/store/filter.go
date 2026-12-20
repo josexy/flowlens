@@ -41,6 +41,14 @@ type FilterStore struct {
 	filteredOwned []*logic.TrafficEntry
 	baseVersion   uint64
 	version       uint64
+
+	// The timeline observes the population before its own time filter.
+	timeChanges                    changes
+	interval, closingInterval      logic.TimelineSpan
+	intervalVersion, resultVersion uint64
+	result                         []*logic.TrafficEntry
+	activityIndex                  logic.HistoryActivityIndex
+	windowStart, windowEnd         int
 }
 
 // NewFilterStore returns a filter showing everything from source.
@@ -164,11 +172,22 @@ func (f *FilterStore) Refresh() {
 // source length; discarded tails cannot retain records from an earlier query.
 func snapshotMatches(buffer, entries []*logic.TrafficEntry, matches func(*logic.TrafficEntry) bool) []*logic.TrafficEntry {
 	result := buffer[:0]
-	for _, entry := range entries {
-		if matches(entry) {
-			result = append(result, entry)
+	// Time selections often produce a single long run. Append each run in
+	// bulk so even the first selection grows only to the matching size.
+	start := 0
+	for i, entry := range entries {
+		if !matches(entry) {
+			if i > start {
+				result = append(result, entries[start:i]...)
+			}
+			start = i + 1
 		}
 	}
+	result = append(result, entries[start:]...)
+	return compactMatches(buffer, result)
+}
+
+func compactMatches(buffer, result []*logic.TrafficEntry) []*logic.TrafficEntry {
 	clear(buffer[min(len(result), len(buffer)):])
 	if len(result) == 0 {
 		return nil
@@ -184,6 +203,8 @@ func snapshotMatches(buffer, entries []*logic.TrafficEntry, matches func(*logic.
 // refreshSnapshot rescans the source only when it or the search/tab changed;
 // a category change filters the existing base view.
 func (f *FilterStore) refreshSnapshot(entries []*logic.TrafficEntry, rebuildBase bool) {
+	f.activityIndex = nil
+	f.windowStart, f.windowEnd = 0, 0
 	switch {
 	case !rebuildBase:
 	case f.SearchText == "" && f.ActiveTab == logic.TabAll:
@@ -220,10 +241,116 @@ func toSet(values []string) map[string]bool {
 	return set
 }
 
+// Observe follows both ordinary filters and the selected time interval.
+func (f *FilterStore) Observe() uint64 { return f.changes.Observe() + f.timeChanges.Observe() }
+
+// ObserveTimeline ignores edits of the selection within the plot.
+func (f *FilterStore) ObserveTimeline() uint64 { return f.changes.Observe() }
+
+func (f *FilterStore) TimeSelection() logic.TimelineSpan {
+	f.timeChanges.Observe()
+	return f.interval
+}
+
+// SetTimelineVisible removes a hidden filter immediately. Until the close
+// commits keep only the two timestamps, so a failed write can restore it.
+func (f *FilterStore) SetTimelineVisible(visible, saved bool) {
+	if !saved {
+		f.closingInterval = logic.TimelineSpan{}
+	}
+	if !visible && f.interval != (logic.TimelineSpan{}) {
+		old := f.interval
+		f.SetTimeSelection(logic.TimelineSpan{})
+		if saved {
+			f.closingInterval = old
+		}
+	} else if visible && f.closingInterval != (logic.TimelineSpan{}) {
+		f.SetTimeSelection(f.closingInterval)
+	}
+}
+
+func (f *FilterStore) SetTimeSelection(span logic.TimelineSpan) {
+	f.closingInterval = logic.TimelineSpan{}
+	if span.End <= span.Start {
+		span = logic.TimelineSpan{}
+	}
+	if f.interval == span {
+		return
+	}
+	f.interval = span
+	f.intervalVersion++
+	if span == (logic.TimelineSpan{}) {
+		f.result = nil
+		f.activityIndex = nil
+		f.windowStart, f.windowEnd = 0, 0
+	}
+	f.timeChanges.publish()
+}
+
+// TimelineRows borrows all ordinary matches and their revision, including
+// those outside the selection. As for Filtered, copy before asynchronous use.
+func (f *FilterStore) TimelineRows() ([]*logic.TrafficEntry, uint64) {
+	f.Refresh()
+	return f.filtered, f.version
+}
+
 // Filtered returns a borrowed main-thread view, valid until the next Refresh.
 func (f *FilterStore) Filtered() []*logic.TrafficEntry {
-	f.Refresh()
-	return f.filtered
+	version := f.Version()
+	if f.interval == (logic.TimelineSpan{}) {
+		return f.filtered
+	}
+	if f.resultVersion != version {
+		if f.policy == logic.TrafficSnapshot && len(f.filtered) > TrafficEntryCap {
+			f.selectHistoryWindow()
+		} else {
+			f.result = snapshotMatches(f.result, f.filtered, func(e *logic.TrafficEntry) bool {
+				return logic.OverlapsActivity(e, f.interval, f.policy == logic.TrafficLive)
+			})
+		}
+		f.resultVersion = version
+	}
+	if f.windowEnd != 0 {
+		return f.filtered[f.windowStart:f.windowEnd:f.windowEnd]
+	}
+	return f.result
+}
+
+// One run can borrow the timeline rows. Only a second run needs a buffer.
+func (f *FilterStore) selectHistoryWindow() {
+	var first, end int
+	matches := f.result[:0]
+	f.activityIndex.MatchRanges(f.filtered, f.interval, func(lo, hi int) {
+		if end == 0 {
+			first, end = lo, hi
+			return
+		}
+		if len(matches) == 0 {
+			matches = append(matches, f.filtered[first:end]...)
+		}
+		matches = append(matches, f.filtered[lo:hi]...)
+	})
+	if len(matches) == 0 {
+		f.windowStart, f.windowEnd = first, end
+		f.result = nil
+		return
+	}
+	f.windowStart, f.windowEnd = 0, 0
+	f.result = compactMatches(f.result, matches)
+}
+
+// TimelineWindow locates a contiguous result within the current timeline.
+// A negative offset means callers must use the individual matches.
+func (f *FilterStore) TimelineWindow() (offset, total int, revision uint64) {
+	rows := f.Filtered()
+	total = len(f.filtered)
+	if len(rows) == total {
+		return 0, total, f.version
+	}
+	if f.windowEnd != 0 {
+		return f.windowStart, total, f.version
+	}
+	return -1, total, f.version
 }
 
 // Base returns the search/tab matches as a borrowed view until the next Refresh.
@@ -235,7 +362,7 @@ func (f *FilterStore) Base() []*logic.TrafficEntry {
 // Version changes whenever Filtered does.
 func (f *FilterStore) Version() uint64 {
 	f.Refresh()
-	return f.version
+	return f.version + f.intervalVersion
 }
 
 // BaseVersion changes with source or search/tab inputs, independently of the
@@ -304,6 +431,7 @@ func (f *FilterStore) Release() {
 	f.matches, f.matchCapacity = nil, 0
 	f.version++
 	f.baseVersion++
+	f.SetTimeSelection(logic.TimelineSpan{})
 }
 
 // ClearFilters returns every filter to its default.
@@ -311,4 +439,5 @@ func (f *FilterStore) ClearFilters() {
 	defer f.publish()
 	f.SearchText, f.ActiveTab = "", logic.TabAll
 	f.SelectedHosts, f.SelectedProcessKeys = nil, nil
+	f.SetTimeSelection(logic.TimelineSpan{})
 }

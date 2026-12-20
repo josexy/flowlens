@@ -522,11 +522,17 @@ func BenchmarkCategorySidebar(b *testing.B) {
 			}, 240, 714)
 			tester.SetLocale("en")
 			tester.SetDark(false)
+			// The history structure may publish after the first layout.
+			f.data.Runtime.Jobs.Wait()
+			f.window.Drain()
 			for range 8 {
 				tester.Frame()
 			}
 			after := collectedHeap()
 			v := &f.workspace.category
+			if len(v.roots) == 0 || v.cancelTree != nil {
+				b.Fatal("history structure not ready")
+			}
 			v.facetBuilds, v.rootBuilds, v.itemBuilds = 0, 0, 0
 			iteration := 0
 			b.ReportAllocs()

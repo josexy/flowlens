@@ -26,6 +26,10 @@ FlowLens 支持捕获代理流量，以及查看、编辑、重放和整理请�
 
 [![FlowLens 抓包界面中的下单请求、HTTP/2 请求头和 201 响应](screenshots/capture-zh-Hans.png)](screenshots/capture-zh-Hans.png)
 
+在[流量时间轴](docs/user-guide.md#traffic-tables)上拖选时段，**流量分布**和请求表格会同步筛选。选区内的 67 条活跃请求中，有 16 条发往 `pay.example.com`，高亮的两条均返回 `503`。
+
+[![左侧展示进程到域名的流量分布，右侧时间轴选中流量高峰，下方高亮两条失败的支付请求](screenshots/traffic-overview-zh-Hans.png)](screenshots/traffic-overview-zh-Hans.png)
+
 | [HTTP 请求编辑器与 Python 脚本](docs/user-guide.md#python-plugins) | [gRPC 服务端流式调用](docs/user-guide.md#grpc-client) |
 | :---: | :---: |
 | [![Python 脚本校验商品数量，并将购物车 ID 写入订单响应](screenshots/http-python-zh-Hans.png)](screenshots/http-python-zh-Hans.png) | [![gRPC 客户端发送一次订单跟踪请求，收到 13 条物流状态消息](screenshots/grpc-stream-zh-Hans.png)](screenshots/grpc-stream-zh-Hans.png) |

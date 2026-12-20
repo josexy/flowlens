@@ -98,6 +98,16 @@ Capture, Request Editor, resend, WebSocket, and gRPC connections share up to 1,0
 
 ### Traffic Tables
 
+Use **Traffic distribution** and **Traffic timeline** in the bottom status bar to open either panel below the filters. Open both to compare them side by side. Drag the center divider to adjust their widths or the bottom divider to change their height. The up chevron closes one panel. Capture and History share these choices across launches. On first use or upgrade both panels are closed, with a default height of 200 DIP and equal widths.
+
+Both panels follow the table filters across the retained live window (up to 5,000 rows) or the entire opened history. The status bar still counts the whole session. Hover over or focus the **Traffic distribution** title to see the source and matching count. The count beside **Traffic timeline** also shows timing coverage on hover or focus.
+
+Minimizing the main window or hiding it in the tray pauses both charts while capture continues. Restoring the window refreshes each open chart once with the latest data and keeps your layout and time selection. The charts keep updating when the window is visible but another app has focus.
+
+In **Traffic timeline**, hover over a bar or focus the chart and use the arrow keys to read its interval and counts. Each bar counts requests active at any point in the interval. Red marks the subset with HTTP 4xx/5xx, transport failure or a nonzero final gRPC code. A long request can span several bars. **Time range** sets the chart's full extent. Recent ranges end at the live clock or the latest measured activity in the filtered history. WebSockets contribute their handshake only.
+
+**Drag horizontally** across the chart to preview a time interval. Release to filter the table and **Traffic distribution** to requests active in that interval. The chart keeps its full extent. Drag the band to move it, drag either handle to resize it, or drag outside to choose a new interval. **Clear time selection**, changing the preset or closing the timeline removes only the time filter. Entries without usable timing reappear when the selection clears.
+
 - **Show or hide columns** by right-clicking a header or pressing `Shift+F10` on a focused header. The table updates after each choice and the menu stays open. Choose **Show all columns** to restore them.
 - **Sort** by clicking a header or pressing `Enter` or `Space` on a focused header. Repeat to cycle through ascending, descending, and unsorted.
 - **Resize columns** by dragging dividers. Widths, order, and visibility save automatically. Path initially fills available space. Manually resized columns keep their widths, with horizontal scrolling when needed.
@@ -112,7 +122,9 @@ While a new row loads, the previous details may stay visible with only **Close d
 
 ### Categories
 
-Filter traffic by domain, process, or URL structure. Click a group header to expand or collapse it independently. Multiple filters can remain active, including filters hidden by sidebar search.
+In **Traffic distribution**, each ribbon connects a process to a host. Its width represents the number of matching entries, with a one-pixel minimum so small flows remain visible. Hover over a ribbon for the count and share, or focus a node to see its connections. Choose a host, then a process to narrow the table and both charts to their shared requests. Choose the selected process again to see all matching traffic to that host. **Other** combines smaller groups when space runs out. Use Categories to clear a filter that is out of view.
+
+Filter traffic by domain, process, or URL structure. Click a group header to expand or collapse it independently. For large histories, expand a host in **Structure** to load its paths. Collapsing **Structure** frees the tree while preserving your expansion choices. Multiple filters can remain active, including filters hidden by sidebar search.
 
 Use `Tab` to enter lists, `Up`/`Down` to move, and `Enter`/`Space` to toggle filters. In the URL tree, `Left`/`Right` collapses or expands branches. Right-click or use `Menu` / `Shift+F10` for request actions.
 

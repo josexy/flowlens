@@ -6,7 +6,7 @@ The previous desktop rebuilt windows every frame. MyGo 1.0 builds each mounted c
 
 ## What Changes
 
-- **BREAKING** Migrate the five native window entry points, shared controls, and UI tests together to the MyGo and Nuxt UI Go versions pinned in [go.mod](../../../go.mod). Replace per-frame polling with subscriptions and cleanup scoped to each owner.
+- **BREAKING** Migrate the five native window entry points, shared controls, and UI tests together to the MyGo and Nuxt UI Go versions pinned in [go.mod](../../../../go.mod). Replace per-frame polling with subscriptions and cleanup scoped to each owner.
 - Keep existing drafts and selections usable through background activity, language switches, theme previews and changes to Windows text scaling. Resolve shortcuts and row actions against their current target. Preserve undo, keyboard navigation, modal behavior and the semantics of closing or canceling.
 - Bind live capture and history by stable identity. Reconcile disappearing rows explicitly, keep selected actions scoped to their source, bound viewer storage and preserve image formats, streaming and byte-exact inspection.
 - **BREAKING** Raise the Linux native runtime minimum from GTK 3 to GTK 4.14. Keep native packages independent of WebKitGTK. Explain the transition to existing users before they install, including the limits of older in-app updaters.

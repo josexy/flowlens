@@ -371,6 +371,9 @@ func TestRewrittenStreamCancellationKeepsResponseButRetainsFailures(t *testing.T
 			if !test.wantError && metrics.State != HTTPMessageStateCanceled {
 				t.Fatal(metrics)
 			}
+			if (errors.Is(test.err, context.DeadlineExceeded) || errors.Is(test.err, io.ErrUnexpectedEOF)) && metrics.State != HTTPMessageStateFailed {
+				t.Fatalf("cancellation masked %v: %v", test.err, metrics.State)
+			}
 		})
 	}
 }

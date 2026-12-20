@@ -2,7 +2,7 @@
 
 ## Context
 
-See the [proposal](proposal.md) for scope, [go.mod](../../../go.mod) for current dependencies, and the [migration requirements](migration-requirements.md) for the original baseline. Desktop package paths below are relative to `internal/desktop/`.
+See the [proposal](proposal.md) for scope, [go.mod](../../../../go.mod) for current dependencies, and the [migration requirements](migration-requirements.md) for the original baseline. Desktop package paths below are relative to `internal/desktop/`.
 
 The old window body is both the UI builder and the place where code synchronizes drafts, checks the current selection, drains notifications, updates registrations and schedules another frame. MyGo 1.0 builds each mounted component once. An invalidation repaints the existing tree. It cannot re-evaluate a plain `if`, an option literal, a copied pointer or a menu closure. A passing build covers only part of this migration.
 
@@ -19,7 +19,7 @@ The dependency order matters. `theme` and `shortcuts` unblock the desktop packag
 **Non-Goals**
 
 - No second UI engine, global refresh ticker, general compatibility library, runtime feature flag, fork of the UI dependencies, or new storage abstraction.
-- No changes to event protocols, proxy admission, attribution, CA trust, update signing, script execution, persistence formats or deployment topology. No switch to a web frontend. Native rendering differences are acceptable under the [existing usability rules](../../specs/appearance/spec.md).
+- No changes to event protocols, proxy admission, attribution, CA trust, update signing, script execution, persistence formats or deployment topology. No switch to a web frontend. Native rendering differences are acceptable under the [existing usability rules](../../../specs/appearance/spec.md).
 - No shipping, publishing, automatic upgrades of test machines, or historical changes to published release notes as part of this work.
 
 ## Decisions
@@ -125,9 +125,9 @@ Keep tab IDs and operation IDs independent of display order. A stream or WebSock
 
 - **Hex** — `inspect/hex.go` measures the pane during layout. `logic.NewHexLayout` uses that width and the current font before the first paint. Keep only visible rows plus one extra row. Track the first row and byte offsets with 64-bit integers. Preserve selected bytes on resize and clear them on replacement. Export the selected range only after the user chooses a destination.
 
-- **Images** — Register BMP, WebP, AVIF, and ICO decoders in production. Validate ICO bounds and SVG input. Keep pan, zoom, context menus, and access to original bytes in Hex and Save. Limit raster previews to 2,048 pixels on the longest side. The HTTP workspace may reuse [two completed inactive previews](../../specs/traffic-inspection/spec.md#requirement-http-workspace-preview-reuse). Replacing a response or closing the tab invalidates its preview.
+- **Images** — Register BMP, WebP, AVIF, and ICO decoders in production. Validate ICO bounds and SVG input. Keep pan, zoom, context menus, and access to original bytes in Hex and Save. Limit raster previews to 2,048 pixels on the longest side. The HTTP workspace may reuse [two completed inactive previews](../../../specs/traffic-inspection/spec.md#requirement-http-workspace-preview-reuse). Replacing a response or closing the tab invalidates its preview.
 
-- **Row changes** — The stores own the [loading deadline](../../../docs/technical/memory-diagnostics.md#detail-loading). History starts it at the first row change. Live capture detaches the old subscription immediately and starts it after any keyboard delay. The panel keeps one disabled view, with close available, until both visible panes are ready or the deadline expires. Failure, close, or invalidation releases it immediately.
+- **Row changes** — The stores own the [loading deadline](../../../../docs/technical/memory-diagnostics.md#detail-loading). History starts it at the first row change. Live capture detaches the old subscription immediately and starts it after any keyboard delay. The panel keeps one disabled view, with close available, until both visible panes are ready or the deadline expires. Failure, close, or invalidation releases it immediately.
 
 - **Payloads** — Read history metadata before loading bodies on demand. Retry a failed read on reopening and keep readable metadata. Preserve empty versus missing bodies and exact binary bytes. Append SSE chunks in order, including split UTF-8. Reuse compatible text panes with fresh document buffers on row changes. Skip formatting at 512 KiB and above.
 
@@ -159,8 +159,8 @@ The old updater in a writable installation replaces files from a signed archive 
 
 ### Existing discrepancies to preserve and report
 
-- [Traffic export](../../specs/traffic-history/spec.md) describes selected HAR output in ID order. `capture/menu.go` enumerates IDs in displayed order and the live and history writers respect supplied IDs. A descending or non-ID sort exposes the distinction. Characterize both paths with the same reversed-ID fixture before migration. Keep the existing handoff unchanged, flag any baseline mismatch in verification and handle a sort-policy or spec correction separately. This change does not authorize silently choosing a new ordering. Source timing attribution remains independent of export order.
-- The original [Task entry points](../../specs/build-and-release/spec.md#requirement-task-entry-points) listed a separate build task that the Taskfile never provided. The current commands are `task run` to build and launch, `task package` for distribution, and `go build ./...` with the [native flags](../../../docs/technical/building.md#direct-go-and-mygo-commands) for compilation alone.
+- [Traffic export](../../../specs/traffic-history/spec.md) describes selected HAR output in ID order. `capture/menu.go` enumerates IDs in displayed order and the live and history writers respect supplied IDs. A descending or non-ID sort exposes the distinction. Characterize both paths with the same reversed-ID fixture before migration. Keep the existing handoff unchanged, flag any baseline mismatch in verification and handle a sort-policy or spec correction separately. This change does not authorize silently choosing a new ordering. Source timing attribution remains independent of export order.
+- The original [Task entry points](../../../specs/build-and-release/spec.md#requirement-task-entry-points) listed a separate build task that the Taskfile never provided. The current commands are `task run` to build and launch, `task package` for distribution, and `go build ./...` with the [native flags](../../../../docs/technical/building.md#direct-go-and-mygo-commands) for compilation alone.
 
 ## Migration Plan
 

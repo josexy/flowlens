@@ -483,8 +483,21 @@ func newTrafficProcessPatch(entry *TrafficEntry) TrafficEntryPatch {
 }
 
 func stateForCaptureError(ctx context.Context, err error) HTTPMessageState {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		(ctx != nil && ctx.Err() != nil) {
+	return transferErrorState(ctx, err, false)
+}
+
+// A downstream close can race a known incomplete transfer. Preserve the
+// cause while it is still a typed error, before publishing or writing HBIN.
+func transferErrorState(ctx context.Context, err error, canceled bool) HTTPMessageState {
+	var ctxErr error
+	if ctx != nil {
+		ctxErr = ctx.Err()
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(ctxErr, context.DeadlineExceeded) {
+		return HTTPMessageStateFailed
+	}
+	if canceled || errors.Is(err, context.Canceled) || ctxErr != nil {
 		return HTTPMessageStateCanceled
 	}
 	return HTTPMessageStateFailed

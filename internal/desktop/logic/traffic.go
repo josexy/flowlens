@@ -1,6 +1,7 @@
 package logic
 
 import (
+	"cmp"
 	"regexp"
 	"strconv"
 	"strings"
@@ -156,36 +157,53 @@ type ProcessCategory struct {
 	Key, Label, DisplayName, ProcessName, ExecutablePath, AppID, IconKey string
 }
 
-// TrafficProcessCategory groups an entry by stable process identity.
-func TrafficProcessCategory(entry *TrafficEntry) ProcessCategory {
-	unavailable := ProcessCategory{Key: ProcessCategoryUnavailableKey}
+// Keeping the two parts separate lets aggregation count repeated identities
+// without allocating a prefixed string for every row.
+type processIdentity struct{ prefix, value string }
+
+func (id processIdentity) key() string {
+	if id.prefix == "" {
+		return ProcessCategoryUnavailableKey
+	}
+	return id.prefix + id.value
+}
+
+func trafficProcessIdentity(entry *TrafficEntry) processIdentity {
 	if entry.Metadata == nil || entry.Metadata.Process == nil || entry.Metadata.Process.Status != proxyservice.ProcessStatusResolved {
-		return unavailable
+		return processIdentity{}
 	}
 	process := entry.Metadata.Process
-	appID := strings.TrimSpace(process.AppID)
-	executablePath := strings.TrimSpace(process.ExecutablePath)
-	processName := strings.TrimSpace(process.ProcessName)
+	name := strings.TrimSpace(process.ProcessName)
+	if name == "" && strings.TrimSpace(process.DisplayName) == "" {
+		return processIdentity{}
+	}
+	if app := strings.TrimSpace(process.AppID); app != "" {
+		return processIdentity{"app:", app}
+	}
+	if exe := strings.TrimSpace(process.ExecutablePath); exe != "" {
+		return processIdentity{"exe:", exe}
+	}
+	if name != "" {
+		return processIdentity{"name:", name}
+	}
+	return processIdentity{}
+}
+
+// TrafficProcessCategory groups an entry by stable process identity.
+func TrafficProcessCategory(entry *TrafficEntry) ProcessCategory {
+	return processCategory(entry, trafficProcessIdentity(entry).key())
+}
+
+func processCategory(entry *TrafficEntry, key string) ProcessCategory {
+	if key == ProcessCategoryUnavailableKey {
+		return ProcessCategory{Key: key}
+	}
+	process := entry.Metadata.Process
+	name := strings.TrimSpace(process.ProcessName)
 	displayName := strings.TrimSpace(process.DisplayName)
-	key := ""
-	switch {
-	case appID != "":
-		key = "app:" + appID
-	case executablePath != "":
-		key = "exe:" + executablePath
-	case processName != "":
-		key = "name:" + processName
-	}
-	label := displayName
-	if label == "" {
-		label = processName
-	}
-	if key == "" || label == "" {
-		return unavailable
-	}
 	return ProcessCategory{
-		Resolved: true, Key: key, Label: label, DisplayName: displayName, ProcessName: processName,
-		ExecutablePath: executablePath, AppID: appID, IconKey: strings.TrimSpace(process.IconKey),
+		Resolved: true, Key: key, Label: cmp.Or(displayName, name), DisplayName: displayName, ProcessName: name,
+		ExecutablePath: strings.TrimSpace(process.ExecutablePath), AppID: strings.TrimSpace(process.AppID), IconKey: strings.TrimSpace(process.IconKey),
 	}
 }
 
@@ -309,21 +327,17 @@ func TrafficMatchesSearch(entry *TrafficEntry, query string) bool {
 	if normalized == "" {
 		return true
 	}
-	values := []string{entry.URL, entry.Host, entry.Path}
-	if IsRawTCP(entry) {
-		target := TrafficTarget(entry)
-		parsed := ParseHostPort(target)
-		values = append(values, target, parsed.Host, parsed.Port)
-		if entry.RawTCP != nil {
-			values = append(values, string(entry.RawTCP.Source))
-		}
+	contains := func(value string) bool { return strings.Contains(strings.ToLower(value), normalized) }
+	if contains(entry.URL) || contains(entry.Host) || contains(entry.Path) {
+		return true
 	}
-	for _, value := range values {
-		if strings.Contains(strings.ToLower(value), normalized) {
-			return true
-		}
+	if !IsRawTCP(entry) {
+		return false
 	}
-	return false
+	target := TrafficTarget(entry)
+	parsed := ParseHostPort(target)
+	return contains(target) || contains(parsed.Host) || contains(parsed.Port) ||
+		entry.RawTCP != nil && contains(string(entry.RawTCP.Source))
 }
 
 // TrafficCapabilities says which actions an entry supports.
