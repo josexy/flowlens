@@ -29,6 +29,15 @@ type WindowFrame struct {
 	Close          func()
 }
 
+// BuildPage gives secondary windows the same muted page as Settings.
+// Use the original theme for the title bar, sidebars and footer surfaces.
+func (f WindowFrame) BuildPage(theme nui.Theme, content func(controls nui.Theme)) ui.Element {
+	return MutedPage(theme, func(controls nui.Theme) {
+		f.Build(theme)
+		content(controls)
+	})
+}
+
 // Build draws the title bar, or nothing in system title bar mode.
 func (f WindowFrame) Build(theme nui.Theme) {
 	c := ui.Current()

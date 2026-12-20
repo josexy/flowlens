@@ -19,9 +19,8 @@ func TestWindowControlHoverReachesTitleBarBottom(t *testing.T) {
 	frame := WindowFrame{Custom: true, Title: func() string { return "FlowLens" }, Close: func() { closed = true }}
 	theme := nui.NewTokens(true, nui.DefaultPalettes())
 	tester := rendertest.New(t, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			frame.Build(nui.Fixed(theme))
-			ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Background(theme.MutedBackground)).Label("content")
+		frame.BuildPage(nui.Fixed(theme), func(nui.Theme) {
+			ui.Box().Style(s.Width(s.Fill), s.Grow(1)).Label("content")
 		})
 	}, 360, 80)
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
@@ -39,6 +38,9 @@ func TestWindowControlHoverReachesTitleBarBottom(t *testing.T) {
 			}
 			if got := frame.RGBAAt(4, y-1); !sameColor(got, theme.Background) {
 				t.Fatalf("scale %v, zoom %v: pixel above divider %v, want background %v", scale, zoom, got, theme.Background)
+			}
+			if got := frame.RGBAAt(4, y+2); !sameColor(got, theme.MutedBackground) {
+				t.Fatalf("scale %v, zoom %v: pixel below divider %v, want page %v", scale, zoom, got, theme.MutedBackground)
 			}
 		}
 	}
@@ -62,6 +64,35 @@ func TestWindowControlHoverReachesTitleBarBottom(t *testing.T) {
 	tester.ClickAt(ui.Point{X: x, Y: bottom - 0.5})
 	if !closed {
 		t.Fatal("click at the title bar bottom did not close the window")
+	}
+}
+
+func TestSystemFramePageKeepsHoverVisibleOnThemeChange(t *testing.T) {
+	config := theme.Resolve(theme.Appearance{Mode: theme.ModeAuto, NeutralColor: "zinc", DisableAnimations: true}).Config
+	tester := rendertest.New(t, func() {
+		palette := theme.Begin(func() nui.AppConfig { return config })
+		WindowFrame{}.BuildPage(palette, func(controls nui.Theme) {
+			nui.Button(controls, "Action", nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral}).Style(s.Margin(10), s.Width(120))
+		})
+	}, 180, 70)
+	if err := tester.Hover("Action"); err != nil {
+		t.Fatal(err)
+	}
+	for _, dark := range []bool{false, true, false} {
+		tester.SetDark(dark)
+		rendertest.SettleTheme(tester)
+		tokens := config.Light
+		if dark {
+			tokens = config.Dark
+		}
+		frame := tester.Image()
+		if got := frame.RGBAAt(2, 2); !sameColor(got, tokens.MutedBackground) {
+			t.Fatalf("dark=%v: system frame page %v, want %v", dark, got, tokens.MutedBackground)
+		}
+		button, ok := tester.Find("Action")
+		if !ok || sameColor(frame.RGBAAt(int(button.X+6), int(button.Center().Y)), tokens.MutedBackground) {
+			t.Fatalf("dark=%v: button hover disappeared into the page", dark)
+		}
 	}
 }
 

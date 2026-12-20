@@ -45,8 +45,7 @@ func input(t nui.Theme, value *ui.Signal[string], label func() string) ui.Elemen
 // action stay interactive during a preview.
 func (m *Manager) Build(frame widgets.WindowFrame, config func() nui.AppConfig) {
 	t := theme.Begin(config)
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return t.Get().Background })).Children(func() {
-		frame.Build(t)
+	frame.BuildPage(t, func(controls nui.Theme) {
 		ui.Show(func() bool { return m.problem.Get() != "" }, func() {
 			nui.Alert(t, func() nui.AlertOptions {
 				return nui.AlertOptions{Description: m.problem.Get(), Color: nui.Error, Variant: nui.Soft}
@@ -55,17 +54,17 @@ func (m *Manager) Build(frame widgets.WindowFrame, config func() nui.AppConfig) 
 		ui.Show(func() bool { return m.busy.Get() && !m.saving.Get() && m.deleting.Get() == "" }, func() {
 			ui.Row().Style(s.Padding(8, 16), s.Align(s.Center), s.Gap(8)).Children(func() {
 				widgets.Spinner(t)
-				button(t, locales.CommonCancel, nil, func() { m.show(nil) })
+				button(controls, locales.CommonCancel, nil, func() { m.show(nil) })
 			})
 		})
 		ui.Column().Disabled(m.busy.Get).DimDisabled(false).Busy(m.busy.Get).Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
-			m.browse(t)
+			m.browse(controls, t)
 		})
 	})
 	m.confirmDelete.Build(t)
 }
 
-func (m *Manager) browse(t nui.Theme) {
+func (m *Manager) browse(t, sidebar nui.Theme) {
 	editing := func() bool { return m.page.Get() != nil }
 	ui.Row().Disabled(editing).Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(12, 16), s.Align(s.Center), s.Gap(8),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return t.Get().Border })).Children(func() {
@@ -77,7 +76,7 @@ func (m *Manager) browse(t nui.Theme) {
 	})
 	items := ui.NewMemoFunc(m.filtered, nil)
 	nui.Splitter(t, ui.NewSignal(float32(296)), nui.SplitterOptions{Min: nui.Set[float32](230), Max: nui.Set[float32](380)}, func() {
-		m.definitions(t, items)
+		m.definitions(sidebar, items)
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12), s.MinHeight(0), s.MinWidth(0)).Children(func() {
 			// Keep the draft mounted when a preview arrives from another window.
@@ -109,7 +108,7 @@ func (m *Manager) definitions(t nui.Theme, items *ui.Memo[[]protoservice.Set]) {
 	list := ui.List(items.Get, func(set protoservice.Set) string { return set.ID }, func(set protoservice.Set, row ui.ListRow) {
 		m.definitionRow(t, set, row)
 	}).Select(m.selected).RowLabel(func(set protoservice.Set) string { return set.Name })
-	list.Disabled(func() bool { return m.page.Get() != nil }).DimDisabled(false).Style(s.Width(s.Fill), s.Height(s.Fill))
+	list.Disabled(func() bool { return m.page.Get() != nil }).DimDisabled(false).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return t.Get().Background }))
 	// Reveal newly imported definitions. After deleting the selected row use
 	// its next neighbor, or the previous one at the end of the filtered list.
 	ui.WatchFunc(items.Get, func(visible, previous []protoservice.Set) {

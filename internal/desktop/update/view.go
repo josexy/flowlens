@@ -260,7 +260,7 @@ func (v *View) canInstall() bool {
 
 func (v *View) footer(theme nui.Theme) {
 	u := v.Data.Updater
-	ui.Column().Key("footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(16), s.Padding(16, 24), s.Background(func() s.Color { return theme.Get().Background }), s.BorderColor(func() s.Color { return theme.Get().Border }), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Column().Key("footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(16), s.Padding(16, 24), s.Background(func() s.Color { return theme.Get().Elevated }), s.BorderColor(func() s.Color { return theme.Get().Border }), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.Show(v.canInstall, func() {
 			choice := widgets.EditValue(func() bool { u.Observe(); return u.RestartAfterInstall }, u.SetRestartAfterInstall)
 			nui.Checkbox(theme, choice, func() nui.CheckboxOptions {
@@ -286,7 +286,7 @@ func (v *View) footer(theme nui.Theme) {
 					return locales.UpdaterActionLater()
 				}
 				return locales.CommonClose()
-			}, nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral}).OnClick(v.closeWindow)
+			}, nui.ButtonOptions{Variant: nui.Outline, Color: nui.Neutral}).OnClick(v.closeWindow)
 			ui.Spacer()
 			v.footerActions(theme)
 		})
@@ -338,15 +338,14 @@ func (v *View) Build() {
 	v.mounted = true
 	ui.OnCleanup(func() { v.mounted = false })
 	theme := apptheme.Begin(func() nui.AppConfig { return v.Data.Settings.Theme().Config })
-	ui.Column().Key("update").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
-		v.Host.Frame.Build(theme)
+	v.Host.Frame.BuildPage(theme, func(controls nui.Theme) {
 		ui.ScrollView().Key("scroll").Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
 			ui.Column().Key("content").Style(s.Width(s.Fill), s.MaxWidth(760), s.Margin(0, s.AutoMargin, 0, s.AutoMargin), s.Gap(20), s.Padding(24)).Children(func() {
-				v.statusHeader(theme)
-				v.notes(theme)
+				v.statusHeader(controls)
+				v.notes(controls)
 			})
 		})
 		v.footer(theme)
-	})
+	}).Key("update")
 	v.Notifier.Show(theme)
 }

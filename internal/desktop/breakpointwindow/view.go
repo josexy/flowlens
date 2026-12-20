@@ -139,10 +139,9 @@ func (v *View) Build() {
 			v.SetActive(false)
 		}
 	})
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
-		v.Frame.Build(theme)
+	v.Frame.BuildPage(theme, func(controls nui.Theme) {
 		nui.Splitter(theme, v.queueWidth, nui.SplitterOptions{Min: nui.Set[float32](220), Max: nui.Set[float32](420)}, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Background(func() s.Color { return theme.Get().Background })).Children(func() {
 				v.waiting(theme)
 				v.queueStatus(theme)
 			})
@@ -150,10 +149,10 @@ func (v *View) Build() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 				ui.DynamicOn(queue.Selected, func(d *store.BreakpointMessageDraft) {
 					if d == nil {
-						widgets.EmptyState(theme, func() nui.EmptyOptions { return nui.EmptyOptions{Title: locales.BreakpointsEmptyQueue()} })
+						widgets.EmptyState(controls, func() nui.EmptyOptions { return nui.EmptyOptions{Title: locales.BreakpointsEmptyQueue()} })
 						return
 					}
-					v.editor(theme, d)
+					v.editor(controls, d)
 				})
 			})
 		}).Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0))

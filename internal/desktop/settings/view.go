@@ -370,9 +370,7 @@ func (v *View) Build() {
 	settings := v.Data.Settings
 	theme := apptheme.Begin(func() nui.AppConfig { return settings.Theme().Config })
 	v.declareShortcuts()
-	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return theme.Get().MutedBackground }))
-	root.Children(func() {
-		v.Host.Frame.Build(theme)
+	root := v.Host.Frame.BuildPage(theme, func(controls nui.Theme) {
 		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
 			v.nav(theme)
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
@@ -388,7 +386,7 @@ func (v *View) Build() {
 						p.proxy = p.draft.ProxyConfig
 					}
 					return p
-				}, func(p page) { v.page(theme, p.tab, p.draft) })
+				}, func(p page) { v.page(controls, p.tab, p.draft) })
 				v.footer(theme)
 			})
 		})

@@ -8,6 +8,20 @@ import (
 	nui "github.com/josexy/nuxt-ui-go/ui"
 )
 
+// MutedPage gives a window or embedded panel a muted background and keeps
+// neutral badges and button hovers distinct from it.
+func MutedPage(theme nui.Theme, content func(controls nui.Theme)) ui.Element {
+	controls := theme.Derive(func(t nui.Tokens) nui.Tokens {
+		if !t.HighContrast && t.Elevated == t.MutedBackground {
+			t.Elevated = t.Accented
+		}
+		return t
+	})
+	return ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(func() s.Color { return theme.Get().MutedBackground })).Children(func() {
+		content(controls)
+	})
+}
+
 // PaneToolbar keeps the content at the same height across traffic and editor tabs.
 func PaneToolbar(leading, actions func()) {
 	c := ui.Current()
