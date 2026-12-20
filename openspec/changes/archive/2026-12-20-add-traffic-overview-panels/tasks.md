@@ -1,6 +1,6 @@
 # Tasks
 
-Use the [design](design.md) and the [overview](specs/traffic-overview/spec.md), [shell](specs/desktop-shell/spec.md) and [settings](specs/application-settings/spec.md) scenarios together. For direct Go checks, use the [project flags](../../../docs/technical/building.md#direct-go-and-mygo-commands). In PowerShell with no pre-existing flags, set the following once.
+Use the [design](design.md) and the [overview](specs/traffic-overview/spec.md), [shell](specs/desktop-shell/spec.md) and [settings](specs/application-settings/spec.md) scenarios together. For direct Go checks, use the [project flags](../../../../docs/technical/building.md#direct-go-and-mygo-commands). In PowerShell with no pre-existing flags, set the following once.
 
 ```powershell
 $env:CGO_ENABLED = "0"
@@ -83,7 +83,7 @@ Frame latency needs separate measurement. Distribution keeps at most eight nodes
 
 ### Review fixes and benchmark comparison
 
-The pre-fix workspace and the revised panels were measured on the same Windows amd64 i9-14900HX with Go 1.27.4. The [benchmark commands](../../../docs/technical/memory-diagnostics.md#table-and-sidebar-benchmarks) run 20 iterations per sample. Each number below is the median of five samples. Allocated bytes include the table and temporary work.
+The pre-fix workspace and the revised panels were measured on the same Windows amd64 i9-14900HX with Go 1.27.4. The [benchmark commands](../../../../docs/technical/memory-diagnostics.md#table-and-sidebar-benchmarks) run 20 iterations per sample. Each number below is the median of five samples. Allocated bytes include the table and temporary work.
 
 | Workload | Before → after, ms/op | Before → after, B/op | Before → after, allocations/op |
 | --- | ---: | ---: | ---: |

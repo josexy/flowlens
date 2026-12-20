@@ -211,3 +211,43 @@ When a release is available, the status bar SHALL show a 24×24 download icon bu
 #### Scenario: Missing release version
 - **WHEN** available state has no release or an empty version
 - **THEN** the control still opens Software Update and uses the localized available-update label without a fabricated version
+
+### Requirement: Current state in idle and restored windows
+Each visible window SHALL reflect changes to the state it displays without requiring a click, resize, page switch or unrelated input. Restoring a hidden window or reopening a secondary window SHALL show current shared state without replaying completed actions or transferring pending window-local work from a closed instance.
+
+#### Scenario: An update finishes while the workbench is idle
+- **WHEN** a background update check finds a new release while the main window and Software Update are visible and the user provides no input
+- **THEN** the status control and Software Update show the same available release
+- **AND** observing that result starts no additional check or installation
+
+#### Scenario: Traffic progresses while hidden
+- **WHEN** the main window is hidden to the tray during capture, traffic arrives, and the user restores the window
+- **THEN** the active traffic source, counts and controls reflect the latest applied updates under the existing filtering and reading-position rules
+- **AND** restoring the window neither restarts capture nor duplicates an event or notification
+
+#### Scenario: A window is replaced during a read
+- **WHEN** Settings closes during a window-specific log read, opens again, and the old read completes
+- **THEN** the former window's result cannot replace the new contents, show a notification there or move focus
+
+#### Scenario: An application operation outlives its window
+- **WHEN** Software Update closes and reopens during an installation
+- **THEN** the reopened window displays the current operation and its latest progress
+- **AND** the existing installation, cancellation and guarded restart behavior continues exactly once
+
+### Requirement: Traffic overview controls in the status bar
+The bottom status bar SHALL show independent Traffic distribution and Traffic timeline icon toggles, in that order immediately before Environment, only while the active content is a Capture or History table. Each SHALL indicate its pressed state, provide a localized tooltip and accessible name, and support pointer and keyboard activation. Closing a panel from its header SHALL update the same toggle.
+
+#### Scenario: Switch each panel independently
+- **WHEN** the user turns on both panels and closes distribution from its header
+- **THEN** only the timeline toggle remains pressed and the distribution toggle can reopen its panel
+- **AND** the centered total and selection count, paused-breakpoint indicator, environment, project, update and detail layout actions remain usable in the same bar
+
+#### Scenario: Follow the active content
+- **WHEN** the user views a history with Categories selected, switches to a request editor and then returns to Capture
+- **THEN** the controls appear for History, disappear with the panels in the editor and return with their saved states in Capture
+- **AND** switching the sidebar alone does not hide the controls while a traffic table remains active
+
+#### Scenario: Accessible controls
+- **WHEN** the user reaches either toggle with Tab in English or Simplified Chinese and activates it with Enter or Space
+- **THEN** it changes only that panel, with visible focus and distinguishable on and off states in both themes
+- **AND** keyboard dismissal from a panel header returns focus to the corresponding status bar toggle
