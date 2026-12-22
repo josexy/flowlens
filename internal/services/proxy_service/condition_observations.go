@@ -129,8 +129,11 @@ func (x *captureExchange) finishResponseCapture() {
 	}
 }
 
-func sameNetworkObservation(a, b *NetworkObservation) bool {
-	return a == b || a != nil && b != nil && *a == *b
+// The remaining fields are cumulative measurements, including attempt resets.
+// An unchanged selection also preserves the event's liveSize charge.
+func sameNetworkSelection(a, b *NetworkObservation) bool {
+	return a == b || a != nil && b != nil && a.Profile == b.Profile &&
+		a.RuleID == b.RuleID && a.RuleName == b.RuleName && a.OffsetMS == b.OffsetMS
 }
 func (o *NetworkObservation) liveSize() int {
 	if o == nil {

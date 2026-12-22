@@ -117,6 +117,36 @@ func TestTimingReplacementRequiresCumulativeMetricsAndUnchangedState(t *testing.
 	}
 }
 
+func TestConditionTimingsCoalesceAtCapacity(t *testing.T) {
+	first, last := timingEvent(1, 2), timingEvent(1, 3)
+	first.Patch.NetworkConditions = &NetworkObservation{RuleID: "a", RuleName: "limited", OffsetMS: -2}
+	updated := *first.Patch.NetworkConditions
+	updated.Upload.BandwidthMicros = 400
+	updated.Request.BodySize = 40
+	last.Patch.NetworkConditions = &updated
+	recorder := newClaimingBatchRecorder(false)
+	batcher := newLiveEventBatcher(liveEventBatcherOptions{
+		FlushInterval: time.Hour, MaxPendingEvents: 1, MaxPendingBytes: first.liveSize(),
+	}, recorder.emit)
+	t.Cleanup(batcher.Close)
+	for _, event := range []TrafficPatchEvent{first, last} {
+		if err := batcher.Publish(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batcher.Close()
+	batch := recorder.next(t, time.Second)
+	if len(batch.Dropped) != 0 || !reflect.DeepEqual(batch.Events, []LiveEvent{last}) {
+		t.Fatal("missing latest measurements", batch)
+	}
+	other := updated
+	other.RuleID = "b"
+	last.Patch.NetworkConditions = &other
+	if last.Patch.replacesTiming(&first.Patch) {
+		t.Fatal("merged across different selections")
+	}
+}
+
 func TestLiveEventBatcherBatchesInOrder(t *testing.T) {
 	batches := make(chan LiveBatch, 1)
 	batcher := newLiveEventBatcher(liveEventBatcherOptions{
