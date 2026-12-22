@@ -45,6 +45,16 @@ func TestConditionStore(t *testing.T) {
 		t.Fatal("ready while loading")
 	}
 	settle()
+	// Quick actions are idempotent even when an editor holds this revision.
+	for _, choice := range []string{"off", "3g", "on", conditions.ByRules, "off"} {
+		c.Quick(choice, nil)
+		settle()
+		revision := c.Applied.Revision
+		c.Quick(choice, nil)
+		if c.Saving || c.Applied.Revision != revision {
+			t.Fatalf("repeated %q started a write", choice)
+		}
+	}
 	draft := c.Applied.Clone()
 	draft.Rules[0].Method = "ALL"
 	c.Quick("4g", nil)
@@ -73,15 +83,15 @@ func TestConditionStore(t *testing.T) {
 	if !c.Applied.Enabled || c.Error == "" {
 		t.Fatal("stale result")
 	}
-	backend.state.Revision = 4
-	topic.Publish(ruleset.Changed{Revision: 4})
+	backend.state.Revision = c.Applied.Revision + 1
+	topic.Publish(ruleset.Changed{Revision: backend.state.Revision})
 	settle()
-	if c.Applied.Revision != 4 {
+	if c.Applied.Revision != backend.state.Revision {
 		t.Fatal("missed service change")
 	}
 	c.Cleanup()
 	n := window.Updated()
-	topic.Publish(ruleset.Changed{Revision: 5})
+	topic.Publish(ruleset.Changed{Revision: backend.state.Revision + 1})
 	settle()
 	if window.Updated() != n {
 		t.Fatal("leaked subscription")

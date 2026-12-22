@@ -586,6 +586,7 @@
   "networkLimitUnit": "{direction}速率单位",
   "networkNoRules": "无生效规则",
   "networkOff": "关闭",
+  "networkResolveConflict": "设置已更新。请先点“取消”，再选“保留我的修改”，核对后再应用。",
   "networkRestart": "重启更新前应用修改？",
   "networkRuleHint": "按原始请求匹配。跳过停用规则，首条匹配生效。",
   "networkRules": "按规则",

@@ -421,7 +421,8 @@ Click the gauge to configure a profile. Simulation is off by default.
 | **Global** | Select a preset or edit the download, upload, latency, and jitter values. Use **Unlimited** to leave a direction uncapped. |
 | **By Rules** | Click **New rule** (+), enter a name, choose a method or **ALL**, and enter a URL pattern such as `https://api.example.com/*`. Choose a profile and enable the rule. |
 
-- **Apply** saves both tabs and selects the current mode. **Enable** uses the saved settings, which persist across restarts. **Revert** discards edits. If a menu action changes the saved settings, choose **Keep my edits** to review your draft before applying it again.
+- **Apply** saves both tabs and selects the current mode. **Enable** uses the saved settings, which persist across restarts. **Revert** discards edits.
+- If a menu action changes the saved settings, choose **Keep my edits** to review your draft before applying it again. If the close or restart prompt is open, choose **Cancel** first to return to the editor.
 - Match the full URL, including the query and escapes such as `%2F`. FlowLens trims surrounding whitespace when you apply a pattern and rejects blank patterns.
 - The first enabled, available rule matching the original method and URL wins. Unmatched requests pass through. Clear search to reorder rules and put any `*` fallback last.
 - Transfers share each directional rate globally or per rule. Enter whole milliseconds for latency and jitter, with jitter at most the latency. One Mbps equals 1,000 Kbps.

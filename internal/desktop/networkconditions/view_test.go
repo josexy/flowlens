@@ -1,6 +1,7 @@
 package networkconditions
 
 import (
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -25,7 +26,7 @@ type fixture struct {
 	t      *testing.T
 	settle func()
 	mode   *ui.Signal[string]
-	fail   func()
+	db     *sql.DB
 }
 
 func setup(t *testing.T) *fixture {
@@ -53,7 +54,7 @@ func setupWithMotion(t *testing.T, animate bool) *fixture {
 	data.Initialize()
 	rt.Jobs.Wait()
 	window.Drain()
-	f := &fixture{View: New(data), t: t, mode: ui.NewSignal("light"), fail: func() { db.Close() }}
+	f := &fixture{View: New(data), t: t, mode: ui.NewSignal("light"), db: db}
 	t.Cleanup(f.End)
 	f.tt = rendertest.New(t, func() {
 		f.Build(widgets.WindowFrame{Custom: true, Title: locales.NetworkTitle}, func() nui.AppConfig {
@@ -164,12 +165,70 @@ func TestDraftAndGuards(t *testing.T) {
 		t.Fatal("apply before close")
 	}
 	f.click("3G")
-	f.fail()
+	f.db.Close()
 	f.Guard(true, func() { next++ })
 	f.confirm.Accept()
 	f.settle()
 	if next != 1 || !f.Dirty() || f.store.Error == "" {
 		t.Fatal("failed write lost draft")
+	}
+}
+
+func TestFailedMasterSwitchDoesNotWriteBack(t *testing.T) {
+	f := setup(t)
+	// Reject only the requested change. A spurious rollback write would
+	// succeed and clear the original error.
+	if _, err := f.db.Exec(`CREATE TRIGGER reject_enable BEFORE UPDATE ON network_condition_state
+		WHEN NEW.enabled = 1 BEGIN SELECT RAISE(ABORT, 'enable failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	before := f.store.Applied.Revision
+	f.click(locales.ToolbarRulesEnable())
+	toggle, ok := f.tt.AccessByRole(ui.RoleSwitch, locales.ToolbarRulesEnable())
+	if !ok || toggle.Checked || f.store.Applied.Enabled || f.store.Applied.Revision != before || f.store.Error == "" {
+		t.Fatalf("rollback: switch=%+v state=%+v error=%q", toggle, f.store.Applied, f.store.Error)
+	}
+}
+
+func TestRenderConditionConflictDuringGuard(t *testing.T) {
+	f := setup(t)
+	f.click("4G")
+	next := 0
+	proceed := func() { next++ }
+	f.Guard(false, proceed)
+	f.settle()
+	f.store.Quick("3g", nil)
+	f.settle()
+	for _, update := range []bool{false, true} {
+		if update {
+			f.mode.Set("dark")
+			i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+			f.tt.SetLocale("zh-Hans")
+			f.Guard(true, proceed)
+			f.settle()
+		}
+		if !f.tt.HasText(locales.NetworkResolveConflict()) {
+			t.Fatal("missing conflict guidance", f.tt.Texts())
+		}
+		for _, button := range f.tt.AccessAll() {
+			if button.Role == ui.RoleButton && button.Name == locales.CommonApply() && !button.Disabled {
+				t.Fatal("apply still enabled during conflict")
+			}
+		}
+		rendertest.Shoot(t, f.tt, "conditions-conflict-"+f.mode.Peek())
+		f.confirm.Accept()
+		f.settle()
+		if !f.confirm.Open() || !f.Guarding() || !f.Dirty() || next != 0 || f.store.Applied.Global.Preset != "3g" {
+			t.Fatal("conflicting draft was accepted")
+		}
+		f.click(locales.CommonCancel())
+	}
+	f.click(locales.RewriteRulesKeepDraft())
+	f.Guard(false, proceed)
+	f.confirm.Accept()
+	f.settle()
+	if f.Dirty() || next != 1 || f.store.Applied.Global.Preset != "4g" || !f.store.Applied.Enabled {
+		t.Fatal("resolved draft did not apply once")
 	}
 }
 

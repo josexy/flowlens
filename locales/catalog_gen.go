@@ -7066,6 +7066,18 @@ func (msgs Messages) NetworkOff() string {
 	return Catalog.Format(msgs.locale, "networkOff", nil)
 }
 
+// NetworkResolveConflict says "Settings changed. Choose Cancel, then Keep my edits to review your draft before applying."
+// in the language the app shows.
+func NetworkResolveConflict() string {
+	return Catalog.Say("networkResolveConflict", nil)
+}
+
+// NetworkResolveConflict says "Settings changed. Choose Cancel, then Keep my edits to review your draft before applying."
+// in the language of msgs.
+func (msgs Messages) NetworkResolveConflict() string {
+	return Catalog.Format(msgs.locale, "networkResolveConflict", nil)
+}
+
 // NetworkRestart says "Apply changes before restarting to update?"
 // in the language the app shows.
 func NetworkRestart() string {

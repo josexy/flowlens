@@ -144,5 +144,11 @@ func (s *ConditionStore) Quick(choice string, done func(bool)) {
 		c.Enabled = true
 		c.Mode = conditions.Global
 	}
+	if s.Ready() && c.Enabled == s.Applied.Enabled && c.Mode == s.Applied.Mode && c.Global == s.Applied.Global {
+		if done != nil {
+			done(true)
+		}
+		return
+	}
 	s.Write(c, done)
 }

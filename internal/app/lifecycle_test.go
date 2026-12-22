@@ -360,8 +360,10 @@ func TestConditionWindowWaitsForWrite(t *testing.T) {
 	for _, reason := range []string{quitReasonQuit, quitReasonUpdate} {
 		if reason == quitReasonUpdate {
 			db.Close()
+			c.Quick("off", nil)
+		} else {
+			c.Quick("4g", nil)
 		}
-		c.Quick("4g", nil)
 		for range 2 {
 			if !ctrl.guard(reason, func() { continued++ }) {
 				t.Fatal("unguarded pending write")

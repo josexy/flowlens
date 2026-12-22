@@ -19,11 +19,17 @@ type ConfirmRequest struct {
 	Title   string
 	Message string
 	Confirm ConfirmAction
+	// A nonempty reason disables the primary action and explains why in the dialog.
+	ConfirmDisabledReason func() string
 	// Secondary is an optional extra choice, such as Discard beside Save.
 	Secondary *ConfirmAction
 	// CancelLabel names the cancel button. Empty hides the button.
 	CancelLabel string
 	OnCancel    func()
+}
+
+func (r *ConfirmRequest) confirmDisabled() bool {
+	return r.ConfirmDisabledReason != nil && r.ConfirmDisabledReason() != ""
 }
 
 // ConfirmDialog shows one confirmation at a time for a window.
@@ -46,7 +52,7 @@ func (d *ConfirmDialog) Ask(request ConfirmRequest) {
 
 // Accept runs the current confirmation once.
 func (d *ConfirmDialog) Accept() {
-	if r := d.request().Peek(); r != nil {
+	if r := d.request().Peek(); r != nil && !r.confirmDisabled() {
 		d.finish(r, r.Confirm.Run)
 	}
 }
@@ -89,11 +95,18 @@ func (d *ConfirmDialog) Build(theme nui.Theme) {
 					if second := request.Secondary; second != nil {
 						nui.Button(palette, second.Label, nui.ButtonOptions{Variant: nui.Outline, Color: second.Color}).OnClick(func() { d.finish(request, second.Run) })
 					}
-					nui.Button(palette, request.Confirm.Label, nui.ButtonOptions{Color: request.Confirm.Color}).OnClick(func() { d.finish(request, request.Confirm.Run) })
+					nui.Button(palette, request.Confirm.Label, func() nui.ButtonOptions {
+						return nui.ButtonOptions{Color: request.Confirm.Color, Disabled: request.confirmDisabled()}
+					}).OnClick(func() { d.finish(request, request.Confirm.Run) })
 				})
 			},
 		}, func(palette nui.Theme) {
 			ui.Text(request.Message).Style(s.TextColor(func() s.Color { return palette.Get().Toned }))
+			if reason := request.ConfirmDisabledReason; reason != nil {
+				ui.Show(request.confirmDisabled, func() {
+					ui.Text(reason).Style(s.Width(s.Fill), s.TextColor(func() s.Color { return palette.Get().Toned }))
+				})
+			}
 		})
 	})
 }

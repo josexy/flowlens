@@ -1595,6 +1595,7 @@
   "networkLimitUnit": "{direction} rate unit",
   "networkNoRules": "No active rules",
   "networkOff": "Off",
+  "networkResolveConflict": "Settings changed. Choose Cancel, then Keep my edits to review your draft before applying.",
   "networkRestart": "Apply changes before restarting to update?",
   "networkRuleHint": "Match the original request. The first enabled match wins.",
   "networkRules": "By Rules",

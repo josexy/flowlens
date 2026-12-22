@@ -48,7 +48,8 @@ func (v *View) Build(frame widgets.WindowFrame, config func() nui.AppConfig) {
 			line(func() {
 				ui.Icon(lucide.Gauge()).Style(s.Width(20), s.Height(20), s.TextColor(func() s.Color { return t.Get().Primary }))
 				ui.Text(locales.NetworkTitle).Style(theme.FontSize(18), s.FontWeight(600), fill())
-				enabled := widgets.EditValue(func() bool { c.Observe(); return c.Applied.Enabled }, func(on bool) {
+				enabled := ui.NewSignal(c.Applied.Enabled)
+				toggle := func(on bool) {
 					if !c.Ready() {
 						return
 					}
@@ -63,16 +64,15 @@ func (v *View) Build(frame widgets.WindowFrame, config func() nui.AppConfig) {
 							v.version.Set(v.version.Peek() + 1)
 						}
 					})
-				})
-				// Failed writes keep the same applied value. An equality-filtered
-				// value binding alone cannot undo the attempted toggle.
+				}
+				// Restoring a failed toggle must not submit another write.
 				ui.Watch(c.Observe, func(_, _ uint64) {
 					if !c.Saving {
 						enabled.Set(c.Applied.Enabled)
 					}
 				})
 				nui.Switch(t, enabled, func() nui.SwitchOptions {
-					return nui.SwitchOptions{Label: locales.ToolbarRulesEnable(), Disabled: busy()}
+					return nui.SwitchOptions{Label: locales.ToolbarRulesEnable(), Disabled: busy(), OnChange: toggle}
 				}).DimDisabled(false)
 			})
 			hint(t, func() string {

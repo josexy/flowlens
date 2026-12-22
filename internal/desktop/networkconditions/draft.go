@@ -240,6 +240,18 @@ func (v *View) Guard(update bool, proceed func()) bool {
 		msg = locales.NetworkRestart()
 	}
 	v.confirm.Ask(widgets.ConfirmRequest{Title: locales.NetworkTitle(), Message: msg, CancelLabel: locales.CommonCancel(), OnCancel: func() { v.asking = false },
+		ConfirmDisabledReason: func() string {
+			if v.conflict() {
+				return locales.NetworkResolveConflict()
+			}
+			if v.store.Saving {
+				return locales.NetworkSaving()
+			}
+			if !v.store.Ready() {
+				return locales.AppLoading()
+			}
+			return ""
+		},
 		Confirm: widgets.ConfirmAction{Label: locales.CommonApply(), Run: func() {
 			v.apply(func() { v.asking = false; proceed() })
 			v.store.AfterWrite(func(bool) { v.asking = false })
