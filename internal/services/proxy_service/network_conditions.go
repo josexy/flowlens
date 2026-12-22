@@ -28,11 +28,10 @@ func newConditionListener(ctx context.Context, c *conditions.Service) *condition
 }
 
 // Cancel under the admission lock so the last active.Add precedes Wait.
-func (l *conditionListener) stop(cancel context.CancelFunc) {
+func (l *conditionListener) cancel(cancel context.CancelFunc) {
 	l.mu.Lock()
 	cancel()
 	l.mu.Unlock()
-	l.active.Wait()
 }
 
 type conditionExchange struct {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	conditions "github.com/josexy/flowlens/internal/services/network_condition_service"
+	"github.com/josexy/mitmproxy-go/v2"
 	http "github.com/josexy/xhttp"
 	"github.com/josexy/xhttp/httptest"
 )
@@ -155,6 +156,53 @@ func TestConditionOffDuringTransfer(t *testing.T) {
 	if !o.Download.Interrupted || o.Download.BandwidthMicros <= 0 || o.Downstream.BodySize != 2000 {
 		t.Fatal(o)
 	}
+}
+
+// Use the running listener's handler and context with an unbuffered downstream.
+// A partial read leaves the HTTP/1 writer blocked without relying on TCP buffers.
+func conditionHTTP1Pipe(t *testing.T, svc *ProxyService, target string, observe func(TrafficEntryPatch, context.CancelFunc)) net.Conn {
+	t.Helper()
+	startRecordingTestProxy(t, svc)
+	ctx, cancel := context.WithCancel(svc.server.BaseContext(svc.ln))
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, "GET", target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Close = true
+	ctx = mitmproxy.AppendToRequestContext(ctx, mitmproxy.ReqContext{Hostport: req.URL.Host, Request: req})
+	if observe != nil {
+		svc.emitTrafficPatchHook = func(p TrafficEntryPatch) { observe(p, cancel) }
+	}
+	client, proxy := net.Pipe()
+	client.SetDeadline(time.Now().Add(5 * time.Second))
+	done := make(chan struct{})
+	handler := svc.proxyHandler
+	go func() {
+		defer close(done)
+		_ = handler.Serve(ctx, proxy)
+	}()
+	t.Cleanup(func() {
+		client.Close()
+		waitForSignal(t, done, "HTTP/1 session exit")
+	})
+	return client
+}
+
+func TestConditionStopBlockedDownstreamWrite(t *testing.T) {
+	setTestConfigDir(t)
+	s := newTestProxyService(t, nil)
+	enableConditionRule(t, s, "ALL", "*", 0)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "body")
+	}))
+	defer origin.Close()
+	conn := conditionHTTP1Pipe(t, s, origin.URL, nil)
+	status := make([]byte, len("HTTP/1.1 200"))
+	if _, err := io.ReadFull(conn, status); err != nil || string(status) != "HTTP/1.1 200" {
+		t.Fatalf("response start %q: %v", status, err)
+	}
+	stopDuringConditionRead(t, s)
 }
 
 func TestConditionStopBlockedBody(t *testing.T) {

@@ -162,7 +162,7 @@ func TestStartPublishesCompleteStateAndSerializesStop(t *testing.T) {
 	running := service.running
 	serverInstalled := service.server != nil
 	listenerInstalled := service.ln != nil
-	cancelInstalled := service.proxyServerCancel != nil
+	cancelInstalled := service.proxyServerCancel != nil && service.proxyServerWait != nil
 	handlerInstalled := service.proxyHandler != nil
 	configInstalled := service.startProxyConfig != nil
 	service.mu.Unlock()
@@ -205,7 +205,7 @@ func TestStartPublishesCompleteStateAndSerializesStop(t *testing.T) {
 
 	service.mu.Lock()
 	defer service.mu.Unlock()
-	if service.running || service.server != nil || service.ln != nil || service.proxyServerCancel != nil || service.proxyHandler != nil || service.startProxyConfig != nil {
+	if service.running || service.server != nil || service.ln != nil || service.proxyServerCancel != nil || service.proxyServerWait != nil || service.proxyHandler != nil || service.startProxyConfig != nil {
 		t.Fatal("Stop did not clear the complete published lifecycle state")
 	}
 	if service.enableFlushing.Load() {

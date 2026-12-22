@@ -38,4 +38,6 @@ Run this command in a dedicated shell or clear `$env:FLOWLENS_CONDITION_BENCH` a
 
 SQLite stores the switch and revision in `network_condition_state`. The reserved first row (`@global`) in `network_condition_rules` holds the mode and global profile. New databases start with 3G selected and simulation disabled. Invalid control data blocks proxy startup. Unsupported rules remain visible and inactive.
 
-Both tabs commit together. Failed or stale writes preserve the previous policy. **Off** releases existing waits even if immediately re-enabled. It leaves network I/O and breakpoint decisions alone. Stopping the listener cancels its work and drains pending transfers before restart.
+Both tabs commit together. Failed or stale writes preserve the previous policy. **Off** releases existing waits even if immediately re-enabled. It leaves network I/O and breakpoint decisions alone.
+
+On stop, the proxy cancels new admissions and pending waits, closes the server and listener, then waits for shaped transfers to finish. Closing the listener lets the serving loop clean up hijacked HTTP/1.1 connections, including blocked writes.

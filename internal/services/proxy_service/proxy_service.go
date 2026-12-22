@@ -91,6 +91,7 @@ type ProxyService struct {
 	trafficPublishMu sync.Mutex
 
 	proxyServerCancel context.CancelFunc
+	proxyServerWait   func()
 	proxyHandler      mitmproxy.DynamicMitmProxyHandler
 	startProxyConfig  *settingservice.ProxyConfig
 	antiCache         atomic.Bool
@@ -495,7 +496,8 @@ func (s *ProxyService) startLocked(paused bool) (ProxyStatus, error) {
 	// listener. Keep the HTTP listener too: Server.Close cannot close it until
 	// Serve registers it, which may happen after Start returns.
 	s.mu.Lock()
-	s.proxyServerCancel = func() { links.stop(proxyServerCancel) }
+	s.proxyServerCancel = func() { links.cancel(proxyServerCancel) }
+	s.proxyServerWait = links.active.Wait
 	s.proxyHandler = handler
 	s.startProxyConfig = cloneProxyConfig(cfg)
 	s.antiCache.Store(cfg.AntiCache)
@@ -558,9 +560,11 @@ func (s *ProxyService) stopLocked() (ProxyStatus, error) {
 	server := s.server
 	ln := s.ln
 	proxyServerCancel := s.proxyServerCancel
+	wait := s.proxyServerWait
 	s.server = nil
 	s.ln = nil
 	s.proxyServerCancel = nil
+	s.proxyServerWait = nil
 	s.proxyHandler = nil
 	s.startProxyConfig = nil
 	s.setStateLocked(false, "")
@@ -575,6 +579,11 @@ func (s *ProxyService) stopLocked() (ProxyStatus, error) {
 	}
 	if ln != nil {
 		_ = ln.Close()
+	}
+	// Closing the listener lets serve return and run handler.Cleanup. A
+	// hijacked HTTP/1 writer may need that close to finish its last send.
+	if wait != nil {
+		wait()
 	}
 
 	logger.G().Info("Proxy stopped")
