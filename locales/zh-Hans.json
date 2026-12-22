@@ -587,7 +587,7 @@
   "networkNoRules": "无生效规则",
   "networkOff": "关闭",
   "networkRestart": "重启更新前应用修改？",
-  "networkRuleHint": "仅使用首条匹配原始方法和 URL 的已启用规则。",
+  "networkRuleHint": "按原始请求匹配。跳过停用规则，首条匹配生效。",
   "networkRules": "按规则",
   "networkSaving": "应用中…",
   "networkSlow4g": "慢速 4G",

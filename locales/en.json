@@ -1596,7 +1596,7 @@
   "networkNoRules": "No active rules",
   "networkOff": "Off",
   "networkRestart": "Apply changes before restarting to update?",
-  "networkRuleHint": "Use the first enabled rule matching the original method and URL.",
+  "networkRuleHint": "Match the original request. The first enabled match wins.",
   "networkRules": "By Rules",
   "networkSaving": "Applying…",
   "networkSlow4g": "Slow 4G",

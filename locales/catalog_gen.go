@@ -7078,13 +7078,13 @@ func (msgs Messages) NetworkRestart() string {
 	return Catalog.Format(msgs.locale, "networkRestart", nil)
 }
 
-// NetworkRuleHint says "Use the first enabled rule matching the original method and URL."
+// NetworkRuleHint says "Match the original request. The first enabled match wins."
 // in the language the app shows.
 func NetworkRuleHint() string {
 	return Catalog.Say("networkRuleHint", nil)
 }
 
-// NetworkRuleHint says "Use the first enabled rule matching the original method and URL."
+// NetworkRuleHint says "Match the original request. The first enabled match wins."
 // in the language of msgs.
 func (msgs Messages) NetworkRuleHint() string {
 	return Catalog.Format(msgs.locale, "networkRuleHint", nil)
