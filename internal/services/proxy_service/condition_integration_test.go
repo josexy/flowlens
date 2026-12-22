@@ -136,6 +136,47 @@ func enableConditionRule(t *testing.T, s *ProxyService, method, pattern string, 
 	return c
 }
 
+func TestConditionMixedPathEncoding(t *testing.T) {
+	svc := newTestProxyService(t, nil)
+	c := attachConditions(t, svc)
+	c.Enabled, c.Mode = true, conditions.ByRules
+	rule := func(name, pattern string) conditions.Rule {
+		return conditions.Rule{Meta: ruleset.Meta{Name: name, Enabled: true, URLPattern: pattern}, Method: "GET", Profile: conditions.Preset("3g")}
+	}
+	c.Rules = []conditions.Rule{
+		rule("slash", "*/a/b*"),
+		rule("unicode", "https://example.org/%E4%B8%AD/a%2Fb?x=%2f&x=2"),
+		rule("braces", "*/a%7Bb%7D/a%2fb"),
+		rule("fallback", "*"),
+	}
+	if _, err := svc.conditions.Apply(c); err != nil {
+		t.Fatal(err)
+	}
+	listener := newConditionListener(t.Context(), svc.conditions)
+	for _, tc := range []struct{ target, want string }{
+		{"/中/a%2Fb?x=%2f&x=2", "unicode"},
+		{"/%E4%B8%AD/a%2Fb?x=%2f&x=2", "unicode"},
+		{"/a{b}/a%2fb", "braces"},
+		{"/中/a/b?x=%2f&x=2", "slash"},
+		{"/中/a%2fb?x=%2f&x=2", "fallback"},
+		{"/中/a%2Fb?x=2&x=%2f", "fallback"},
+	} {
+		req := httptest.NewRequest("GET", "https://example.org"+tc.target, nil)
+		before := *req.URL
+		sim := listener.selectRequest(req, req.URL.String())
+		if sim == nil {
+			t.Fatalf("%s: missing selection", tc.target)
+		}
+		sim.finish()
+		if got := sim.selection.RuleName; got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.target, got, tc.want)
+		}
+		if *req.URL != before {
+			t.Errorf("%s: matching changed the request URL", tc.target)
+		}
+	}
+}
+
 func TestConditionProxyRoute(t *testing.T) {
 	setTestConfigDir(t)
 	svc := newTestProxyService(t, nil)

@@ -113,7 +113,8 @@ func compile(r Rule) (*urlpattern.Matcher, error) {
 	default:
 		return nil, errors.New("invalid method")
 	}
-	return urlpattern.Compile(r.URLPattern)
+	// Older databases can still contain patterns pasted with surrounding whitespace.
+	return urlpattern.Compile(strings.TrimSpace(r.URLPattern))
 }
 
 // Called under the ruleset publication lock. Pair the exact compiled
@@ -212,6 +213,7 @@ func (s *Service) Apply(c State) (State, error) {
 			} else {
 				r.kind = "rule"
 				r.UnavailableReason = ""
+				r.URLPattern = strings.TrimSpace(r.URLPattern)
 				if old != r {
 					r.UpdatedAt = now
 				}

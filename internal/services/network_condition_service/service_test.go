@@ -110,6 +110,56 @@ func TestConditionRules(t *testing.T) {
 	}
 }
 
+func TestConditionPatternWhitespace(t *testing.T) {
+	db, err := database.OpenAt(filepath.Join(t.TempDir(), "rules.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	s, c := fixture(t, db)
+	const pattern = "https://Host/a%2Fb?x=*"
+	c.Enabled, c.Mode = true, ByRules
+	c.Rules = []Rule{{
+		Meta:   ruleset.Meta{Name: "padded", Enabled: true, URLPattern: " \t" + pattern + "\u3000"},
+		Method: "POST", Profile: Preset("4g"),
+	}}
+	saved, err := s.Apply(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := saved.Rules[0].URLPattern; got != pattern {
+		t.Errorf("saved pattern = %q, want %q", got, pattern)
+	}
+	invalid := saved.Clone()
+	invalid.Rules[0].URLPattern = " \t\u3000"
+	if _, err := s.Apply(invalid); err == nil {
+		t.Fatal("accepted whitespace-only pattern")
+	}
+	check := func(s *Service) {
+		t.Helper()
+		if m, ok := s.Match("POST", "https://host/a%2Fb?x=1"); !ok || m.RuleID != saved.Rules[0].ID {
+			t.Fatal("missing match for trimmed pattern", m)
+		}
+	}
+	check(s)
+	s.ServiceShutdown()
+	// Older versions could also save padded and entirely blank patterns.
+	if _, err := db.Exec(`INSERT INTO network_condition_rules
+		SELECT 'legacy', 'legacy', 1, 2, 'GET', ' https://host/old/* ', kind, profile_json, 0, 0 FROM network_condition_rules WHERE kind='rule'
+		UNION ALL
+		SELECT 'blank', 'blank', 1, 3, 'ALL', '   ', kind, profile_json, 0, 0 FROM network_condition_rules WHERE kind='rule'`); err != nil {
+		t.Fatal(err)
+	}
+	s, loaded := fixture(t, db)
+	if loaded.Revision != saved.Revision || len(loaded.Rules) != 3 || loaded.Rules[0].URLPattern != pattern {
+		t.Fatal("unexpected persisted rule", loaded)
+	}
+	check(s)
+	if m, ok := s.Match("GET", "https://host/old/item"); !ok || m.RuleID != "legacy" || loaded.ActiveRules() != 2 || loaded.Rules[2].UnavailableReason == "" {
+		t.Fatal("legacy rule availability", m, loaded)
+	}
+}
+
 func TestConditionPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "saved.db")
 	open := func() *sql.DB {

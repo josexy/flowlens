@@ -2,6 +2,8 @@
 
 See the [User Guide](../user-guide.md#network-conditions) for setup. The proxy selects a profile once per live HTTP/1.1 request or HTTP/2 stream, using the original method and URL before Rewrite and Breakpoints. Pausing recording or clearing the table leaves forwarding unchanged.
 
+Rule matching escapes literal path bytes that require encoding and preserves existing escapes, their case, and the raw query. For example, `/中/a%2Fb` matches as `/%E4%B8%AD/a%2Fb`. This conversion only affects the URL used to select the profile.
+
 ## Charging and scheduling
 
 | Stage | What the proxy charges |

@@ -173,6 +173,32 @@ func TestDraftAndGuards(t *testing.T) {
 	}
 }
 
+func TestRulePatternWhitespace(t *testing.T) {
+	f := setup(t)
+	f.click(locales.NetworkRules())
+	f.click(locales.RewriteRulesNewRule())
+	field, ok := f.tt.AccessByRole(ui.RoleTextField, locales.RewriteRulesUrlPattern())
+	if !ok {
+		t.Fatal("missing URL pattern field")
+	}
+	f.tt.ClickAt(field.Bounds.Center())
+	f.tt.Type("   ")
+	f.settle()
+	f.click(locales.CommonApply())
+	if !f.Dirty() || len(f.store.Applied.Rules) != 0 || !f.tt.HasText(locales.RewriteRulesValidationUrlRequired()) {
+		t.Fatal("blank pattern should keep the draft and show the required field error", f.tt.Texts())
+	}
+	const pattern = "https://example.org/a%20b/*"
+	f.tt.ClickAt(field.Bounds.Center())
+	f.tt.Key(ui.Cmd, ui.KeyA)
+	f.tt.Type(" " + pattern + " ")
+	f.settle()
+	f.click(locales.CommonApply())
+	if f.Dirty() || len(f.store.Applied.Rules) != 1 || f.store.Applied.Rules[0].URLPattern != pattern {
+		t.Fatal("padded pattern was not trimmed on apply", f.store.Applied)
+	}
+}
+
 func TestFooterWhileEditing(t *testing.T) {
 	for _, animate := range []bool{true, false} {
 		t.Run(fmt.Sprintf("animations=%t", animate), func(t *testing.T) {

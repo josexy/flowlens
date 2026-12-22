@@ -95,6 +95,7 @@ func (d *draft) values(enabled bool) (conditions.State, *ruleDraft, string) {
 			if strings.TrimSpace(r.Name) == "" || len(r.Name) > 256 || !utf8.ValidString(r.Name) {
 				return c, item, "name"
 			}
+			r.URLPattern = strings.TrimSpace(r.URLPattern)
 			if _, err := urlpattern.Compile(r.URLPattern); err != nil {
 				return c, item, "pattern"
 			}

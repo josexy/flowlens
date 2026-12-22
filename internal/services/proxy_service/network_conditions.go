@@ -58,6 +58,13 @@ func (l *conditionListener) selectRequest(r *http.Request, rawURL string) *condi
 	if !http11 && r.ProtoMajor != 2 {
 		return nil
 	}
+	// URL.String discards the entire RawPath if it contains a literal such
+	// as "中", turning an unrelated %2F into a slash. Repair only the match URL.
+	if escaped := escapePathLiterals(r.URL.RawPath); escaped != r.URL.RawPath {
+		u := *r.URL
+		u.RawPath = escaped
+		rawURL = u.String()
+	}
 	choice, ok := l.service.Match(r.Method, rawURL)
 	if !ok {
 		return nil

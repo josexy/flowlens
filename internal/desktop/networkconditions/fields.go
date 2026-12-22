@@ -52,19 +52,20 @@ func (v *View) matchFields(t nui.Theme, r *ruleDraft) {
 			nui.Select(t, v.field(&r.rule.Method, nil), ruleview.MethodOptions(), func() nui.SelectOptions { return nui.SelectOptions{Label: locales.RewriteRulesMethod(), Size: nui.SM} }).Style(s.Width(s.Fill))
 		}).Style(s.Width(120))
 	})
-	v.input(t, locales.RewriteRulesUrlPattern, &r.rule.URLPattern, nil, func() string {
-		if r.rule.URLPattern == "" {
+	patternError := func() string {
+		pattern := strings.TrimSpace(r.rule.URLPattern)
+		if pattern == "" {
 			return locales.RewriteRulesValidationUrlRequired()
 		}
-		if _, err := urlpattern.Compile(r.rule.URLPattern); err != nil {
+		if _, err := urlpattern.Compile(pattern); err != nil {
 			return locales.NetworkInvalidPattern()
 		}
 		return ""
-	}).Style(s.Width(s.Fill))
+	}
+	v.input(t, locales.RewriteRulesUrlPattern, &r.rule.URLPattern, nil, patternError).Style(s.Width(s.Fill))
 	ui.Show(func() bool {
 		v.version.Get()
-		_, err := urlpattern.Compile(r.rule.URLPattern)
-		return !v.validating.Get() || err == nil
+		return !v.validating.Get() || patternError() == ""
 	}, func() { hint(t, locales.RewriteRulesPatternHint) })
 }
 

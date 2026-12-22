@@ -39,6 +39,7 @@ The Network Conditions window SHALL provide a master switch and separate Global 
 #### Scenario: Manage the rule list
 - **WHEN** the user creates a rule or edits it by double-clicking or keyboard activation
 - **THEN** an editor in the same window offers a name, HTTP method, URL pattern and profile, with new rules disabled and set to ALL by default
+- **AND** Apply trims surrounding whitespace from URL patterns and retains the draft with a field error if a pattern is blank
 - **AND** the unfiltered list supports drag reordering, deletion requires confirmation, and editing preserves the saved global profile
 
 #### Scenario: Stale or failed change
@@ -75,6 +76,11 @@ Global mode SHALL apply one profile to all eligible exchanges. By Rules mode SHA
 - **WHEN** a POST matches a specific rule followed by ALL with pattern `*`
 - **THEN** only the first profile applies in both directions and the catch-all covers other eligible requests
 - **AND** disabling the specific rule allows subsequent matching requests to reach the fallback
+
+#### Scenario: Mixed path encoding
+- **WHEN** a request path contains both literal characters requiring escaping and existing percent escapes
+- **THEN** rule selection escapes the literals while preserving the existing escapes, their case, and the original query string
+- **AND** selection leaves the request URL unchanged
 
 #### Scenario: Changes during a transfer
 - **WHEN** Rewrite redirects a request, a breakpoint edits it, the transport retries it, or the saved rule is edited, moved or deleted
