@@ -205,6 +205,92 @@ func TestConditionStopBlockedDownstreamWrite(t *testing.T) {
 	stopDuringConditionRead(t, s)
 }
 
+func TestConditionCaptureAtResponseEnd(t *testing.T) {
+	for _, phase := range []string{"normal", "unchanged rewrite", "empty", "truncated", "before delay", "last grant"} {
+		t.Run(phase, func(t *testing.T) {
+			setTestConfigDir(t)
+			payload := "last chunk"
+			if phase == "empty" {
+				payload = ""
+			}
+			length, wantState := len(payload), HTTPMessageStateCompleted
+			if phase == "truncated" {
+				length++
+				wantState = HTTPMessageStateFailed
+			}
+			var s *ProxyService
+			if phase == "unchanged rewrite" {
+				rule := rewriteTestRule("response")
+				rule.URLPattern = "*"
+				rule.Action.Body.Mode, rule.Action.Body.Pattern = "regex", "not present"
+				rule.Action.Body.Replacement = "unused"
+				s = newRewriteTestService(t, rule)
+			} else {
+				s = newTestProxyService(t, nil)
+			}
+			enableConditionRule(t, s, "ALL", "*", 20)
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", fmt.Sprint(length))
+				io.WriteString(w, payload)
+			}))
+			defer origin.Close()
+			terminal := make(chan string, 1)
+			conn := conditionHTTP1Pipe(t, s, origin.URL, func(p TrafficEntryPatch, cancel context.CancelFunc) {
+				if phase == "before delay" && p.ResponseHeaders != nil {
+					cancel()
+				}
+				if p.Metrics == nil || p.Metrics.Response == nil || p.Metrics.Response.State != wantState {
+					return
+				}
+				// The inspector refreshes only on the first terminal transition.
+				if phase == "last grant" {
+					cancel()
+				}
+				view, err := s.GetTrafficBodyView(p.TrafficID)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				select {
+				case terminal <- view.ResponseBody:
+				default:
+				}
+			})
+			wire, err := io.ReadAll(conn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := lastConditionEntry(t, s)
+			o := e.NetworkConditions
+			if phase == "before delay" {
+				if len(wire) != 0 || o.Downstream.StartedAtMicros != -1 || o.Response.BodySize != -1 || e.Response.Metrics.BodySize != -1 || e.Response.Metrics.State != HTTPMessageStateCanceled {
+					t.Fatalf("unread response: primary=%+v observations=%+v", e.Response.Metrics, o)
+				}
+				return
+			}
+			if phase == "unchanged rewrite" && len(e.RewriteExecutions) != 1 {
+				t.Fatal("expected a response pre-read")
+			}
+			if len(terminal) == 0 || <-terminal != payload {
+				t.Error("incomplete body on terminal publication")
+			}
+			view, err := s.GetTrafficBodyView(e.ID)
+			metrics := e.Response.Metrics
+			if err != nil || view.ResponseBody != payload || metrics.BodySize != int64(len(payload)) ||
+				metrics.State != wantState || metrics.EndedAtMicros != o.Response.EndedAtMicros || e.ResponseMetricsSource == "downstream" {
+				t.Fatalf("captured body=%+v err=%v metrics=%+v", view, err, e.Response.Metrics)
+			}
+			if phase == "last grant" {
+				if bytes.HasSuffix(wire, []byte(payload)) || o.Downstream.State == HTTPMessageStateCompleted {
+					t.Fatalf("canceled delivery %q: %+v", wire, o.Downstream)
+				}
+			} else if phase != "truncated" && !bytes.HasSuffix(wire, []byte(payload)) {
+				t.Fatalf("unexpected delivery %q", wire)
+			}
+		})
+	}
+}
+
 func TestConditionStopBlockedBody(t *testing.T) {
 	setTestConfigDir(t)
 	svc := newTestProxyService(t, nil)

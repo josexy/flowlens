@@ -988,6 +988,9 @@ func (s *ProxyService) httpInterceptor(links *conditionListener) mitmproxy.HTTPI
 				// The HTTP/2 send observer can run before the protocol writer
 				// closes the upstream reader on a reset.
 				release := entry.lifecycle.hold()
+				exchange.mu.Lock()
+				exchange.awaitResponseCapture = true
+				exchange.mu.Unlock()
 				resp.Body = observeTransferBody(resp.Body, resp.ContentLength, func(n int64, complete bool, err error) {
 					defer release()
 					exchange.rawBodyFinished(n, complete, err)
@@ -1054,50 +1057,44 @@ func (s *ProxyService) httpInterceptor(links *conditionListener) mitmproxy.HTTPI
 		}
 		if sim != nil {
 			if err := sim.delay(false); err != nil {
+				if exchange != nil {
+					exchange.finishResponseCapture()
+				}
 				return resp, errors.Join(mitmproxy.ErrDropHTTP, err)
-			}
-			if !responseBodyless {
-				resp.Body = sim.pace(resp.Body, false)
 			}
 		}
 		if abortCancel != nil {
 			resp.Body = &rewriteCanceledBody{ReadCloser: resp.Body, cancel: abortCancel, expected: resp.ContentLength, complete: responseBodyless}
 		}
-		if exchange == nil {
-			return resp, nil
-		}
-		if responseBodyless {
+		if exchange != nil && responseBodyless {
 			exchange.markBodylessResponseSize()
 			s.endGRPC(rpc, entry, grpcwire.Response)
 			return resp, nil
 		}
 
-		if rpc != nil {
-			body := s.grpcBody(rpc, entry, grpcwire.Response, resp.Body, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), func() { exchange.fillResponseTrailers(resp) })
-			resp.Body = observeTransferBody(body, resp.ContentLength, exchange.responseBodyFinished)
-		} else if shouldStreamSSEUpdates(
-			resp.Header.Get("Content-Type"),
-			resp.Header.Get("Content-Encoding"),
-		) {
-			capturedResponseBody := s.newCaptureObservedStreamBodyReader(
-				resp.Body,
-				entry,
-				resp.Header.Get("Content-Encoding"),
-				false,
-				nil,
-				s.capturedSSEChunkPublisher(entry),
-				func() { exchange.fillResponseTrailers(resp) },
-			)
-			resp.Body = observeTransferBody(capturedResponseBody, resp.ContentLength, exchange.responseBodyFinished)
-		} else {
-			capturedResponseBody := s.newCaptureStreamBodyReader(
-				resp.Body,
-				entry,
-				resp.Header.Get("Content-Encoding"),
-				false,
-				func() { exchange.fillResponseTrailers(resp) },
-			)
-			resp.Body = observeTransferBody(capturedResponseBody, resp.ContentLength, exchange.responseBodyFinished)
+		if exchange != nil {
+			ct, ce := resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding")
+			onDone := func() {
+				exchange.fillResponseTrailers(resp)
+				if sim != nil {
+					exchange.finishResponseCapture()
+				}
+			}
+			if rpc != nil {
+				resp.Body = s.grpcBody(rpc, entry, grpcwire.Response, resp.Body, ct, ce, onDone)
+			} else if shouldStreamSSEUpdates(ct, ce) {
+				resp.Body = s.newCaptureObservedStreamBodyReader(resp.Body, entry, ce, false, nil, s.capturedSSEChunkPublisher(entry), onDone)
+			} else {
+				resp.Body = s.newCaptureStreamBodyReader(resp.Body, entry, ce, false, onDone)
+			}
+			if sim == nil {
+				resp.Body = observeTransferBody(resp.Body, resp.ContentLength, exchange.responseBodyFinished)
+			}
+		}
+		if sim != nil && !responseBodyless {
+			// Capture the encoded bytes before a canceled grant can discard
+			// them. Only the downstream writer has to wait for bandwidth.
+			resp.Body = sim.pace(resp.Body, false)
 		}
 
 		return resp, nil

@@ -26,6 +26,8 @@ FlowLens captures request-attempt start, request-write end, response first-byte,
 | Simulation | Measure delay and bandwidth waits separately per direction, including interrupted waits. Backpressure can extend upstream writes or delay EOF. Adding or subtracting waits would double-count overlaps. |
 | Downstream | One terminal callback reports the first write, end, bytes, and outcome. HTTP/1.1 counts written entity bytes. HTTP/2 counts bytes accepted by the writer and checks the final flush. Neither confirms client receipt. |
 
+For an ordinary shaped response, capture processes each chunk before its download wait. The primary completion update follows the final cache write and keeps the upstream end timestamp. Canceling the wait for the last chunk leaves the captured bytes available. Closing an unread stream leaves its size unknown (`-1`). A confirmed empty body has size zero.
+
 For example, if a six-byte response is read before a breakpoint and replaced with 15 bytes, the live upstream count stays six. The primary response uses the downstream send of 15 bytes. A response released unchanged after a pause also uses downstream timing. An unsent response has no write start (`-1`).
 
 ### Overview timeline

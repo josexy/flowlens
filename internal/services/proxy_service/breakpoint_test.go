@@ -1336,6 +1336,15 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 			response.Action.Body = rewriteservice.BodyAction{Mode: "replace", Text: "rewritten response"}
 			s := newRewriteTestService(t, redirect, response)
 			enableConditionRule(t, s, "POST", redirect.URLPattern, 20)
+			// Broker.List can expose the pause before its onWaiting callback
+			// publishes the captured response.
+			responsePaused := make(chan struct{})
+			notify := sync.OnceFunc(func() { close(responsePaused) })
+			s.emitTrafficHook = func(e *TrafficEntry) {
+				if e.BreakpointState == "response" {
+					notify()
+				}
+			}
 			b := attachBreakpointRules(t, s,
 				breakpointservice.Rule{Name: "first", URLPattern: redirect.URLPattern, BreakRequest: true, BreakResponse: true},
 				breakpointservice.Rule{Name: "second", URLPattern: redirect.URLPattern, BreakRequest: true},
@@ -1396,6 +1405,7 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 			if err != nil || string(loaded) != "rewritten response" || res.Phase != breakpointservice.Response || res.Method != "PUT" || res.OriginalMethod != "POST" {
 				t.Fatal(res, string(loaded), err)
 			}
+			waitForSignal(t, responsePaused, "response breakpoint publication")
 			entries := s.GetTraffic()
 			if len(entries) != 1 || entries[0].BreakpointState != "response" || entries[0].Response.Metrics.State == HTTPMessageStateCompleted || entries[0].lifecycle.settled() {
 				t.Fatalf("premature response settlement: %+v", entries)
@@ -1412,15 +1422,7 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
-			deadline := time.Now().Add(time.Second)
-			for time.Now().Before(deadline) {
-				entries = s.GetTraffic()
-				if entries[0].lifecycle.settled() {
-					break
-				}
-				time.Sleep(time.Millisecond)
-			}
-			entry := entries[0]
+			entry := lastConditionEntry(t, s)
 			if o := entry.NetworkConditions; o == nil || o.Request.BodySize != 14 || o.Downstream.BodySize != 15 || o.Response.BodySize != 6 || o.Response.EndedAtMicros > o.Downstream.StartedAtMicros || o.Downstream.EndedAtMicros != entry.Response.Metrics.EndedAtMicros || o.Request.StartedAtMicros != entry.Request.Metrics.StartedAtMicros || o.Download.DelayMicros <= 0 {
 				t.Fatalf("observations: %+v", o)
 			}

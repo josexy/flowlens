@@ -403,7 +403,7 @@ func (x *captureExchange) resolveRewriteResponseTiming(changed bool) {
 			x.responseStarted(started.Timestamp)
 		}
 		if ended != nil {
-			x.responseEnded(ended.Timestamp, ended.Complete, ended.Error)
+			x.responseEnded(*ended)
 		}
 	}
 }

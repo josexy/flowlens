@@ -99,14 +99,34 @@ func (x *captureExchange) conditionTimingLocked(e mitmproxy.HTTPExchangeTimingEv
 	}
 }
 
-func (x *captureExchange) rawBodyFinished(n int64, _ bool, _ error) {
+func (x *captureExchange) rawBodyFinished(n int64, complete bool, _ error) {
+	if n == 0 && !complete {
+		return // Closing an unread stream does not establish an empty body.
+	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.observation.Response.BodySize = n
-	if !x.downstreamResponse && !x.deferResponseTiming && x.entry.Response != nil {
-		ensureHTTPMessageMetrics(x.entry.Response).BodySize = n
+	if !x.downstreamResponse && !x.deferResponseTiming {
+		if x.deferredResponseEnd != nil {
+			return // The capture callback publishes the count with the upstream end.
+		}
+		if x.entry.Response != nil {
+			ensureHTTPMessageMetrics(x.entry.Response).BodySize = n
+		}
 	}
 	x.publishMetricsLocked(true)
+}
+
+// Release the upstream end after storing the effective body, or immediately
+// if the response was canceled before the capture reader could be attached.
+func (x *captureExchange) finishResponseCapture() {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.awaitResponseCapture = false
+	if end := x.deferredResponseEnd; end != nil {
+		x.deferredResponseEnd = nil
+		x.responseEnded(*end)
+	}
 }
 
 func sameNetworkObservation(a, b *NetworkObservation) bool {

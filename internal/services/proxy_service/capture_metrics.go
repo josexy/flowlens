@@ -28,6 +28,7 @@ type captureExchange struct {
 	requestBodyless       bool
 	published             bool
 	deferResponseTiming   bool
+	awaitResponseCapture  bool
 	downstreamResponse    bool
 	deferredResponseStart *mitmproxy.HTTPExchangeTimingEvent
 	deferredResponseEnd   *mitmproxy.HTTPExchangeTimingEvent
@@ -137,7 +138,7 @@ func (x *captureExchange) observeHTTPExchangeTiming(event mitmproxy.HTTPExchange
 	case mitmproxy.HTTPExchangeResponseStarted:
 		x.responseStarted(event.Timestamp)
 	case mitmproxy.HTTPExchangeResponseEnded:
-		x.responseEnded(event.Timestamp, event.Complete, event.Error)
+		x.responseEnded(event)
 	}
 }
 
@@ -241,7 +242,13 @@ func (x *captureExchange) responseHeaders(response *http.Response) {
 	x.publishResponseHeadersLocked()
 }
 
-func (x *captureExchange) responseEnded(ended time.Time, complete bool, responseErr error) {
+func (x *captureExchange) responseEnded(event mitmproxy.HTTPExchangeTimingEvent) {
+	// The upstream reader can return data and EOF together. Publish its
+	// original end time once that last chunk has reached the capture cache.
+	if x.awaitResponseCapture {
+		x.deferredResponseEnd = &event
+		return
+	}
 	created := false
 	if x.entry.Response == nil {
 		x.entry.Response = &HTTPMessage{}
@@ -254,10 +261,10 @@ func (x *captureExchange) responseEnded(ended time.Time, complete bool, response
 	if created {
 		metrics.HeaderSize = -1
 	}
-	metrics.EndedAtMicros = timestampAtOrAfter(ended.UnixMicro(), metrics.StartedAtMicros)
-	if responseErr != nil {
-		metrics.State = stateForCaptureError(x.ctx, responseErr)
-	} else if !complete {
+	metrics.EndedAtMicros = timestampAtOrAfter(event.Timestamp.UnixMicro(), metrics.StartedAtMicros)
+	if event.Error != nil {
+		metrics.State = stateForCaptureError(x.ctx, event.Error)
+	} else if !event.Complete {
 		metrics.State = HTTPMessageStateCanceled
 	} else {
 		metrics.State = HTTPMessageStateCompleted
@@ -311,7 +318,7 @@ func (x *captureExchange) responseBodyFinished(size int64, complete bool, readEr
 	if !x.awaitDownstreamSend {
 		defer x.settle()
 	}
-	if x.downstreamResponse || x.sim != nil {
+	if x.downstreamResponse {
 		return
 	}
 	message := x.entry.Response
