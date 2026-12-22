@@ -14,7 +14,7 @@ Rule matching escapes literal path bytes that require encoding and preserves exi
 
 One jitter sample adjusts latency for the entire exchange. With 400 ms latency and a +1 ms sample, the request waits 200 ms and the response 201 ms. [Actual waits](traffic-metrics-and-har.md#network-conditions-observation-boundaries) can differ because of cancellation or timer precision.
 
-Each listener shares a clock per direction and scope (global or rule ID). A turn allows 10 ms of traffic, capped at 32 KiB. At 500 Kbps that is 625 bytes. Short reads keep the remainder of the turn. A full turn rejoins at the tail. Only the queue head runs a timer. Stalled I/O holds no grant.
+Each listener shares a clock per direction and scope (global or rule ID). A turn allows 10 ms of traffic, capped at 32 KiB. At 500 Kbps that is 625 bytes. A short read can resume its turn at the front until another flow spends credit. After that, or after a full turn, it rejoins at the tail. Only the queue head runs a timer. Stalled I/O holds no grant.
 
 A profile edit preserves the clock. At 500 Kbps, 625 bytes cost 10 ms. At 1 Mbps, 1,250 bytes cost another 10 ms on the same clock. The scheduler carries fractional nanoseconds, caps idle credit at 10 ms, and charges only successful grants.
 

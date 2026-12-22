@@ -21,8 +21,9 @@ type conditionKey struct {
 }
 type conditionBudget struct {
 	ready    list.List
-	through  time.Time // virtual finish of the last grant
-	fraction float64   // sub-nanosecond service carried into the next debit
+	partial  *conditionFlow // last grant left part of this flow's turn unused
+	through  time.Time      // virtual finish of the last grant
+	fraction float64        // sub-nanosecond service carried into the next debit
 }
 
 const conditionBurst = 10 * time.Millisecond
@@ -67,13 +68,12 @@ func (w conditionWait) check(closed <-chan struct{}) (bool, error) {
 
 func (w conditionWait) wait(ready <-chan struct{}, closed <-chan struct{}, delay time.Duration) (bool, error) {
 	var alarm <-chan time.Time
-	if ready == nil {
-		if delay <= 0 {
-			return w.check(closed)
-		}
+	if delay > 0 {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
 		alarm = timer.C
+	} else if ready == nil {
+		return w.check(closed)
 	}
 	select {
 	case <-ready:
@@ -107,57 +107,78 @@ func (s *conditionScheduler) budget(key conditionKey, now time.Time) *conditionB
 }
 
 // grant charges bytes already read, at most the remainder of this turn.
-// A fragmented read can rejoin just behind the current head to finish its
-// quantum. A full turn or a new flow always joins at the tail.
+// A short reader can finish its turn if no sibling has spent credit since
+// its last grant. Never reserve a place while the reader is doing I/O.
 func (f *conditionFlow) grant(w conditionWait, closed <-chan struct{}, n int) error {
 	s := f.scheduler
-	turn := make(chan struct{})
+	turn := make(chan struct{}, 1)
 	s.mu.Lock()
-	b := s.budget(f.key, time.Now())
+	defer s.mu.Unlock()
+	now := time.Now()
+	b := s.budget(f.key, now)
 	var node *list.Element
-	if f.remaining < f.quantum && b.ready.Len() > 0 {
-		node = b.ready.InsertAfter(turn, b.ready.Front())
+	if b.partial == f {
+		b.wakeHead()
+		node = b.ready.PushFront(turn)
 	} else {
 		node = b.ready.PushBack(turn)
 	}
-	if b.ready.Front() != node {
+	defer b.remove(node)
+	// Limit idle credit at arrival. Recomputing this floor when the timer
+	// fires would discard its overshoot and slow down every full turn.
+	floor := now.Add(-conditionBurst)
+	var due time.Time
+	var cost float64
+	for {
+		var delay time.Duration
+		if b.ready.Front() == node {
+			// A short read may have displaced us and advanced the clock.
+			start := b.through
+			if start.Before(floor) {
+				start = floor
+			}
+			cost = float64(n)*float64(time.Second)/float64(f.bytesPerSecond) + b.fraction
+			due = start.Add(time.Duration(cost))
+			delay = time.Until(due)
+			if delay <= 0 {
+				break
+			}
+		}
 		s.mu.Unlock()
-		ok, err := w.wait(turn, closed, 0)
+		ok, err := w.wait(turn, closed, delay)
 		s.mu.Lock()
 		if !ok {
-			b.remove(node)
-			s.mu.Unlock()
 			return err
 		}
 	}
-	// A limited idle credit covers timer overshoot without accumulating
-	// bandwidth during network stalls. Commit only after the wait succeeds.
-	start := b.through
-	if floor := time.Now().Add(-conditionBurst); start.Before(floor) {
-		start = floor
+	if ok, err := w.check(closed); !ok {
+		return err
 	}
-	cost := float64(n)*float64(time.Second)/float64(f.bytesPerSecond) + b.fraction
-	due := start.Add(time.Duration(cost))
-	s.mu.Unlock()
-	ok, err := w.wait(nil, closed, time.Until(due))
-	s.mu.Lock()
-	if ok {
-		b.through = due
-		b.fraction = cost - float64(time.Duration(cost))
-		f.remaining -= n
-		if f.remaining == 0 {
-			f.remaining = f.quantum
-		}
+	b.through = due
+	b.fraction = cost - float64(time.Duration(cost))
+	b.partial = nil
+	f.remaining -= n
+	if f.remaining == 0 {
+		f.remaining = f.quantum
+	} else {
+		b.partial = f
 	}
-	b.remove(node)
-	s.mu.Unlock()
-	return err
+	return nil
 }
 
 func (b *conditionBudget) remove(node *list.Element) {
 	first := b.ready.Front() == node
 	b.ready.Remove(node)
-	if first && b.ready.Len() > 0 {
-		close(b.ready.Front().Value.(chan struct{}))
+	if first {
+		b.wakeHead()
+	}
+}
+
+func (b *conditionBudget) wakeHead() {
+	if head := b.ready.Front(); head != nil {
+		select {
+		case head.Value.(chan struct{}) <- struct{}{}:
+		default:
+		}
 	}
 }

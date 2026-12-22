@@ -115,6 +115,42 @@ func TestConditionRotation(t *testing.T) {
 	})
 }
 
+func TestConditionUnequalReadsShareBytes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s conditionScheduler
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var totals [2]int
+		for i, size := range []int{5, 10} {
+			go func() {
+				// Both sources stay ready. One needs two reads per 10-byte turn.
+				body := s.pace(io.NopCloser(conditionData{}), conditionKey{}, 1000, conditionWait{ctx: ctx}, nil)
+				defer body.Close()
+				buf := make([]byte, size)
+				for {
+					n, err := body.Read(buf)
+					totals[i] += n
+					if err != nil {
+						return
+					}
+				}
+			}()
+			synctest.Wait()
+		}
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		a, b := float64(totals[0]), float64(totals[1])
+		jain := (a + b) * (a + b) / (2 * (a*a + b*b))
+		t.Logf("bytes=%v Jain=%.3f", totals, jain)
+		if a+b < 2850 || a+b > 3150 || jain < .95 {
+			t.Fatal("unequal reads violated throughput or fairness limits")
+		}
+		s.requireIdle(t)
+	})
+}
+
 func TestConditionReaders(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newConditionListener(t.Context(), nil)
