@@ -32,6 +32,7 @@ const (
 
 // Host is what the workspace needs from the rest of the application.
 type Host struct {
+	OpenConditions      func()
 	FocusOverviewToggle func(store.OverviewPanel)
 	OpenDetailWindow    func(entry *logic.TrafficEntry, historyKey string)
 	OpenBreakpoint      func(entry *logic.TrafficEntry)

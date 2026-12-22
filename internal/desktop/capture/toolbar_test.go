@@ -23,6 +23,7 @@ import (
 	"github.com/josexy/flowlens/internal/pkg/database"
 	"github.com/josexy/flowlens/internal/pkg/ruleset"
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
+	conditions "github.com/josexy/flowlens/internal/services/network_condition_service"
 	rewriteservice "github.com/josexy/flowlens/internal/services/rewrite_service"
 	"github.com/josexy/flowlens/locales"
 )
@@ -116,6 +117,11 @@ func newToolbarRuleFixture(t *testing.T, width int, populated bool) *toolbarRule
 	bb := &toolbarBreakpointBackend{toolbarRuleBackend: &toolbarRuleBackend[store.BreakpointRule]{RuleBackend: breakpoints}, service: breakpoints}
 	f.data.Rewrite = store.NewRewriteStore(f.data.Runtime, rb, &rewrites.Events.Changed)
 	f.data.Breakpoint = store.NewBreakpointStore(f.data.Runtime, bb, &breakpoints.Events.Changed)
+	policies := conditions.New(db)
+	policies.ServiceStartup(t.Context())
+	f.data.Conditions = store.NewConditionStore(f.data.Runtime, policies, &policies.Changed)
+	f.data.Conditions.Initialize()
+	t.Cleanup(func() { f.data.Conditions.Cleanup(); policies.ServiceShutdown() })
 	f.data.BreakpointQueue = store.NewBreakpointQueueStore(f.data.Runtime, breakpoints.Broker, &breakpoints.Events.Pending, nil)
 	t.Cleanup(func() { f.data.Rewrite.Cleanup(); f.data.Breakpoint.Cleanup(); f.data.BreakpointQueue.Cleanup() })
 	f.data.Rewrite.Initialize()
@@ -490,5 +496,122 @@ func TestWheelLeavesFittingFilterTabs(t *testing.T) {
 	moved, before, after := wheelOverFilterTabs(t, 3000)
 	if moved != 0 || before != after {
 		t.Fatalf("the tabs moved %v and the table from row %d to %d", moved, before, after)
+	}
+}
+
+func TestRenderConditionMenuWidth(t *testing.T) {
+	f := newToolbarRuleFixture(t, 1400, false)
+	c := f.data.Conditions
+	state := c.Applied
+	state.Enabled, state.Mode = true, conditions.ByRules
+	state.Rules = []conditions.Rule{{
+		Meta: ruleset.Meta{Name: "API", URLPattern: "*", Enabled: true}, Method: "ALL", Profile: conditions.Preset("3g"),
+	}}
+	c.Write(state, nil)
+	f.settle()
+	open := func() float32 {
+		t.Helper()
+		if err := menutest.Open(f.tester, f.settle, f.workspace.conditionStatus(true)); err != nil {
+			t.Fatal(err)
+		}
+		f.tester.Advance(time.Second)
+		f.settle()
+		requireRuleMenuItem(t, f.fixture, locales.NetworkRules(), true, false)
+		menu, ok := f.tester.AccessByRole(ui.RoleMenu, locales.NetworkTitle())
+		if !ok {
+			t.Fatal("missing network conditions menu")
+		}
+		return menu.Bounds.W
+	}
+	for _, lang := range []string{"zh-Hans", "en"} {
+		i18n.SetLocaleFunc(func() string { return lang })
+		f.tester.SetLocale(lang)
+		f.settle()
+		if width := open(); width > 140 {
+			t.Errorf("%s: short network profiles occupy %g DIP", lang, width)
+		}
+		rendertest.ShootThemes(t, f.tester, "conditions-menu-"+lang, f.setDark)
+		menutest.Close(f.tester, f.settle)
+	}
+
+	// Allow room for both the empty-state description and the check mark.
+	state = c.Applied
+	state.Rules = nil
+	c.Write(state, nil)
+	settings := f.data.Settings
+	settings.BeginEdit()
+	defer settings.EndEdit()
+	settings.Draft.CommonConfig.AppFontSize = 24
+	settings.PreviewDraftAppearance()
+	f.settle()
+	width := open()
+	tk := settings.Theme().Config.Light
+	text := ui.ShapeText(locales.NetworkNoRules(), s.Of(s.Font(tk.Font), s.FontSize(tk.FontSize)), 0).Width
+	if !f.tester.HasText(locales.NetworkNoRules()) || width < text+40 || width > text+65 {
+		t.Errorf("menu width %g DIP does not fit the checked %g DIP description", width, text)
+	}
+	rendertest.Shoot(t, f.tester, "conditions-menu-large")
+}
+
+func TestRenderConditionToolbar(t *testing.T) {
+	for _, width := range []int{900, 1400} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			f := newToolbarRuleFixture(t, width, false)
+			opens := 0
+			f.workspace.Host.OpenConditions = func() { opens++ }
+			c := f.data.Conditions
+			current := f.data.Workbench.ActiveSection
+			label := f.workspace.conditionStatus(true)
+			f.click(label)
+			keytest.TabTo(t, f.tester, label)
+			f.tester.Key(0, ui.KeyEnter)
+			f.settle()
+			if c.Applied.Enabled || opens != 2 || f.data.Workbench.ActiveSection != current {
+				t.Fatal("opening gauge changed workspace", opens)
+			}
+			if width == 900 {
+				f.tester.Key(0, ui.KeyContextMenu)
+			} else {
+				f.tester.Key(ui.Shift, ui.KeyF10)
+			}
+			f.settle()
+			requireRuleMenuItem(t, f.fixture, locales.NetworkRules(), false, false)
+			if err := menutest.Choose(f.tester, f.settle, "3G"); err != nil {
+				t.Fatal(err)
+			}
+			if !c.Applied.Enabled || c.Applied.Global.Preset != "3g" {
+				t.Fatal("preset", c.Error)
+			}
+			for _, locale := range []string{"en", "zh-Hans"} {
+				f.data.Proxy.Status.Running = locale == "zh-Hans"
+				f.data.Proxy.Status.RecordingPaused = f.data.Proxy.Status.Running
+				f.data.Proxy.Status.Address = "127.0.0.1:8080"
+				f.mount.Set(f.mount.Peek() + 1)
+				i18n.SetLocaleFunc(func() string { return locale })
+				f.tester.SetLocale(locale)
+				f.settle()
+				rendertest.ShootThemes(t, f.tester, "conditions-toolbar-"+locale+"-"+t.Name(), f.setDark)
+			}
+			for _, key := range []string{locales.NetworkRules(), locales.NetworkOff()} {
+				if err := menutest.Open(f.tester, f.settle, f.workspace.conditionStatus(true)); err != nil {
+					t.Fatal(err)
+				}
+				if err := menutest.Choose(f.tester, f.settle, key); err != nil {
+					t.Fatal(err)
+				}
+				if c.Applied.Mode != conditions.ByRules || c.Applied.Enabled != (key == locales.NetworkRules()) {
+					t.Fatal(c.Applied)
+				}
+			}
+			c.Applied.Revision = -1
+			c.Error = "test load failed"
+			f.mount.Set(f.mount.Peek() + 1)
+			f.settle()
+			if err := menutest.Open(f.tester, f.settle, f.workspace.conditionStatus(true)); err != nil {
+				t.Fatal(err)
+			}
+			requireRuleMenuItem(t, f.fixture, "4G", false, true)
+			requireRuleMenuItem(t, f.fixture, locales.ToolbarRulesOpen(), false, false)
+		})
 	}
 }

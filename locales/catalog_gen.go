@@ -1414,6 +1414,18 @@ func (msgs Messages) CommonAdd() string {
 	return Catalog.Format(msgs.locale, "commonAdd", nil)
 }
 
+// CommonApply says "Apply"
+// in the language the app shows.
+func CommonApply() string {
+	return Catalog.Say("commonApply", nil)
+}
+
+// CommonApply says "Apply"
+// in the language of msgs.
+func (msgs Messages) CommonApply() string {
+	return Catalog.Format(msgs.locale, "commonApply", nil)
+}
+
 // CommonCancel says "Cancel"
 // in the language the app shows.
 func CommonCancel() string {
@@ -1520,6 +1532,18 @@ func CommonError() string {
 // in the language of msgs.
 func (msgs Messages) CommonError() string {
 	return Catalog.Format(msgs.locale, "commonError", nil)
+}
+
+// CommonGlobal says "Global"
+// in the language the app shows.
+func CommonGlobal() string {
+	return Catalog.Say("commonGlobal", nil)
+}
+
+// CommonGlobal says "Global"
+// in the language of msgs.
+func (msgs Messages) CommonGlobal() string {
+	return Catalog.Format(msgs.locale, "commonGlobal", nil)
 }
 
 // CommonName says "Name"
@@ -6884,6 +6908,282 @@ func MenuSettings() string {
 // in the language of msgs.
 func (msgs Messages) MenuSettings() string {
 	return Catalog.Format(msgs.locale, "menuSettings", nil)
+}
+
+// NetworkConflict says "Settings changed. Apply overwrites the profile, mode, and rules. The switch stays unchanged."
+// in the language the app shows.
+func NetworkConflict() string {
+	return Catalog.Say("networkConflict", nil)
+}
+
+// NetworkConflict says "Settings changed. Apply overwrites the profile, mode, and rules. The switch stays unchanged."
+// in the language of msgs.
+func (msgs Messages) NetworkConflict() string {
+	return Catalog.Format(msgs.locale, "networkConflict", nil)
+}
+
+// NetworkCustom says "Custom"
+// in the language the app shows.
+func NetworkCustom() string {
+	return Catalog.Say("networkCustom", nil)
+}
+
+// NetworkCustom says "Custom"
+// in the language of msgs.
+func (msgs Messages) NetworkCustom() string {
+	return Catalog.Format(msgs.locale, "networkCustom", nil)
+}
+
+// NetworkDiscard says "Discard"
+// in the language the app shows.
+func NetworkDiscard() string {
+	return Catalog.Say("networkDiscard", nil)
+}
+
+// NetworkDiscard says "Discard"
+// in the language of msgs.
+func (msgs Messages) NetworkDiscard() string {
+	return Catalog.Format(msgs.locale, "networkDiscard", nil)
+}
+
+// NetworkDownload says "Download"
+// in the language the app shows.
+func NetworkDownload() string {
+	return Catalog.Say("networkDownload", nil)
+}
+
+// NetworkDownload says "Download"
+// in the language of msgs.
+func (msgs Messages) NetworkDownload() string {
+	return Catalog.Format(msgs.locale, "networkDownload", nil)
+}
+
+// NetworkInvalidJitter says "Enter a whole number from 0 to the added latency."
+// in the language the app shows.
+func NetworkInvalidJitter() string {
+	return Catalog.Say("networkInvalidJitter", nil)
+}
+
+// NetworkInvalidJitter says "Enter a whole number from 0 to the added latency."
+// in the language of msgs.
+func (msgs Messages) NetworkInvalidJitter() string {
+	return Catalog.Format(msgs.locale, "networkInvalidJitter", nil)
+}
+
+// NetworkInvalidLatency says "Enter a whole number of milliseconds, 0 or higher."
+// in the language the app shows.
+func NetworkInvalidLatency() string {
+	return Catalog.Say("networkInvalidLatency", nil)
+}
+
+// NetworkInvalidLatency says "Enter a whole number of milliseconds, 0 or higher."
+// in the language of msgs.
+func (msgs Messages) NetworkInvalidLatency() string {
+	return Catalog.Format(msgs.locale, "networkInvalidLatency", nil)
+}
+
+// NetworkInvalidPattern says "Use a valid URL pattern (up to 16,384 bytes)."
+// in the language the app shows.
+func NetworkInvalidPattern() string {
+	return Catalog.Say("networkInvalidPattern", nil)
+}
+
+// NetworkInvalidPattern says "Use a valid URL pattern (up to 16,384 bytes)."
+// in the language of msgs.
+func (msgs Messages) NetworkInvalidPattern() string {
+	return Catalog.Format(msgs.locale, "networkInvalidPattern", nil)
+}
+
+// NetworkInvalidRate says "Rate must convert to a positive whole number of Kbps."
+// in the language the app shows.
+func NetworkInvalidRate() string {
+	return Catalog.Say("networkInvalidRate", nil)
+}
+
+// NetworkInvalidRate says "Rate must convert to a positive whole number of Kbps."
+// in the language of msgs.
+func (msgs Messages) NetworkInvalidRate() string {
+	return Catalog.Format(msgs.locale, "networkInvalidRate", nil)
+}
+
+// NetworkJitter says "Jitter (±ms)"
+// in the language the app shows.
+func NetworkJitter() string {
+	return Catalog.Say("networkJitter", nil)
+}
+
+// NetworkJitter says "Jitter (±ms)"
+// in the language of msgs.
+func (msgs Messages) NetworkJitter() string {
+	return Catalog.Format(msgs.locale, "networkJitter", nil)
+}
+
+// NetworkLatency says "Added latency (ms)"
+// in the language the app shows.
+func NetworkLatency() string {
+	return Catalog.Say("networkLatency", nil)
+}
+
+// NetworkLatency says "Added latency (ms)"
+// in the language of msgs.
+func (msgs Messages) NetworkLatency() string {
+	return Catalog.Format(msgs.locale, "networkLatency", nil)
+}
+
+// NetworkLimitUnit says "{direction} rate unit"
+// in the language the app shows.
+func NetworkLimitUnit(direction string) string {
+	return Catalog.Say("networkLimitUnit", map[string]any{"direction": direction})
+}
+
+// NetworkLimitUnit says "{direction} rate unit"
+// in the language of msgs.
+func (msgs Messages) NetworkLimitUnit(direction string) string {
+	return Catalog.Format(msgs.locale, "networkLimitUnit", map[string]any{"direction": direction})
+}
+
+// NetworkNoRules says "No active rules"
+// in the language the app shows.
+func NetworkNoRules() string {
+	return Catalog.Say("networkNoRules", nil)
+}
+
+// NetworkNoRules says "No active rules"
+// in the language of msgs.
+func (msgs Messages) NetworkNoRules() string {
+	return Catalog.Format(msgs.locale, "networkNoRules", nil)
+}
+
+// NetworkOff says "Off"
+// in the language the app shows.
+func NetworkOff() string {
+	return Catalog.Say("networkOff", nil)
+}
+
+// NetworkOff says "Off"
+// in the language of msgs.
+func (msgs Messages) NetworkOff() string {
+	return Catalog.Format(msgs.locale, "networkOff", nil)
+}
+
+// NetworkResolveConflict says "Settings changed. Choose Cancel, then Keep my edits to review your draft before applying."
+// in the language the app shows.
+func NetworkResolveConflict() string {
+	return Catalog.Say("networkResolveConflict", nil)
+}
+
+// NetworkResolveConflict says "Settings changed. Choose Cancel, then Keep my edits to review your draft before applying."
+// in the language of msgs.
+func (msgs Messages) NetworkResolveConflict() string {
+	return Catalog.Format(msgs.locale, "networkResolveConflict", nil)
+}
+
+// NetworkRestart says "Apply changes before restarting to update?"
+// in the language the app shows.
+func NetworkRestart() string {
+	return Catalog.Say("networkRestart", nil)
+}
+
+// NetworkRestart says "Apply changes before restarting to update?"
+// in the language of msgs.
+func (msgs Messages) NetworkRestart() string {
+	return Catalog.Format(msgs.locale, "networkRestart", nil)
+}
+
+// NetworkRuleHint says "Match the original request. The first enabled match wins."
+// in the language the app shows.
+func NetworkRuleHint() string {
+	return Catalog.Say("networkRuleHint", nil)
+}
+
+// NetworkRuleHint says "Match the original request. The first enabled match wins."
+// in the language of msgs.
+func (msgs Messages) NetworkRuleHint() string {
+	return Catalog.Format(msgs.locale, "networkRuleHint", nil)
+}
+
+// NetworkRules says "By Rules"
+// in the language the app shows.
+func NetworkRules() string {
+	return Catalog.Say("networkRules", nil)
+}
+
+// NetworkRules says "By Rules"
+// in the language of msgs.
+func (msgs Messages) NetworkRules() string {
+	return Catalog.Format(msgs.locale, "networkRules", nil)
+}
+
+// NetworkSaving says "Applying…"
+// in the language the app shows.
+func NetworkSaving() string {
+	return Catalog.Say("networkSaving", nil)
+}
+
+// NetworkSaving says "Applying…"
+// in the language of msgs.
+func (msgs Messages) NetworkSaving() string {
+	return Catalog.Format(msgs.locale, "networkSaving", nil)
+}
+
+// NetworkSlow4g says "Slow 4G"
+// in the language the app shows.
+func NetworkSlow4g() string {
+	return Catalog.Say("networkSlow4g", nil)
+}
+
+// NetworkSlow4g says "Slow 4G"
+// in the language of msgs.
+func (msgs Messages) NetworkSlow4g() string {
+	return Catalog.Format(msgs.locale, "networkSlow4g", nil)
+}
+
+// NetworkTitle says "Network Conditions"
+// in the language the app shows.
+func NetworkTitle() string {
+	return Catalog.Say("networkTitle", nil)
+}
+
+// NetworkTitle says "Network Conditions"
+// in the language of msgs.
+func (msgs Messages) NetworkTitle() string {
+	return Catalog.Format(msgs.locale, "networkTitle", nil)
+}
+
+// NetworkUnlimited says "Unlimited"
+// in the language the app shows.
+func NetworkUnlimited() string {
+	return Catalog.Say("networkUnlimited", nil)
+}
+
+// NetworkUnlimited says "Unlimited"
+// in the language of msgs.
+func (msgs Messages) NetworkUnlimited() string {
+	return Catalog.Format(msgs.locale, "networkUnlimited", nil)
+}
+
+// NetworkUnsaved says "Apply unsaved changes?"
+// in the language the app shows.
+func NetworkUnsaved() string {
+	return Catalog.Say("networkUnsaved", nil)
+}
+
+// NetworkUnsaved says "Apply unsaved changes?"
+// in the language of msgs.
+func (msgs Messages) NetworkUnsaved() string {
+	return Catalog.Format(msgs.locale, "networkUnsaved", nil)
+}
+
+// NetworkUpload says "Upload"
+// in the language the app shows.
+func NetworkUpload() string {
+	return Catalog.Say("networkUpload", nil)
+}
+
+// NetworkUpload says "Upload"
+// in the language of msgs.
+func (msgs Messages) NetworkUpload() string {
+	return Catalog.Format(msgs.locale, "networkUpload", nil)
 }
 
 // PythonPluginHelpTitle says "Python API Help"
@@ -12466,18 +12766,6 @@ func (msgs Messages) ShortcutsRuntimeUnsupported() string {
 	return Catalog.Format(msgs.locale, "shortcutsRuntimeUnsupported", nil)
 }
 
-// ShortcutsScopeGlobal says "Global"
-// in the language the app shows.
-func ShortcutsScopeGlobal() string {
-	return Catalog.Say("shortcutsScopeGlobal", nil)
-}
-
-// ShortcutsScopeGlobal says "Global"
-// in the language of msgs.
-func (msgs Messages) ShortcutsScopeGlobal() string {
-	return Catalog.Format(msgs.locale, "shortcutsScopeGlobal", nil)
-}
-
 // ShortcutsScopeLabel says "Shortcut scope"
 // in the language the app shows.
 func ShortcutsScopeLabel() string {
@@ -13508,18 +13796,6 @@ func ToolbarDnsCache() string {
 // in the language of msgs.
 func (msgs Messages) ToolbarDnsCache() string {
 	return Catalog.Format(msgs.locale, "toolbarDnsCache", nil)
-}
-
-// ToolbarDnsCacheApply says "Apply"
-// in the language the app shows.
-func ToolbarDnsCacheApply() string {
-	return Catalog.Say("toolbarDnsCacheApply", nil)
-}
-
-// ToolbarDnsCacheApply says "Apply"
-// in the language of msgs.
-func (msgs Messages) ToolbarDnsCacheApply() string {
-	return Catalog.Format(msgs.locale, "toolbarDnsCacheApply", nil)
 }
 
 // ToolbarDnsCacheClear says "Clear cache"

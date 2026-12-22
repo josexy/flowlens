@@ -41,6 +41,7 @@ import (
 	historyservice "github.com/josexy/flowlens/internal/services/history_service"
 	loggingservice "github.com/josexy/flowlens/internal/services/logging_service"
 	memstatsservice "github.com/josexy/flowlens/internal/services/mem_stats_service"
+	conditions "github.com/josexy/flowlens/internal/services/network_condition_service"
 	protoservice "github.com/josexy/flowlens/internal/services/proto_service"
 	proxyservice "github.com/josexy/flowlens/internal/services/proxy_service"
 	pythonpluginservice "github.com/josexy/flowlens/internal/services/python_plugin_service"
@@ -143,6 +144,7 @@ type services struct {
 	setting       *settingservice.SettingService
 	rewrite       *rewriteservice.RewriteService
 	breakpoint    *breakpointservice.BreakpointService
+	conditions    *conditions.Service
 	proxy         *proxyservice.ProxyService
 	python        *pythonpluginservice.PythonPluginService
 	memStats      *memstatsservice.MemStatsService
@@ -186,6 +188,7 @@ func newServices(db *sql.DB, invokeShortcut func(string), shortcutsChanged func(
 
 	rewriteSvc := rewriteservice.New(db)
 	breakpointSvc := breakpointservice.New(db)
+	conditionSvc := conditions.New(db)
 	protos, err := protoservice.New(context.Background(), db)
 	if err != nil {
 		return nil, fmt.Errorf("load Proto Library: %w", err)
@@ -194,6 +197,7 @@ func newServices(db *sql.DB, invokeShortcut func(string), shortcutsChanged func(
 	proxySvc.SetProtoCatalog(protos)
 	proxyservice.SetRewriteService(proxySvc, rewriteSvc)
 	proxyservice.SetBreakpointService(proxySvc, breakpointSvc)
+	proxyservice.SetNetworkConditions(proxySvc, conditionSvc)
 	pythonSvc, err := pythonpluginservice.New(db, settingSvc)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Python plugin service: %w", err)
@@ -213,11 +217,12 @@ func newServices(db *sql.DB, invokeShortcut func(string), shortcutsChanged func(
 	lifecycle.Register(appSvc, settingSvc, shortcutSvc, loggingSvc, pythonSvc, proxySvc, memStatsSvc, historySvc, apiCollectionSvc)
 	// The rule reader starts after synchronous database consumers: SQLite's
 	// single connection must not make them wait for rule compilation.
-	lifecycle.Register(rewriteSvc, breakpointSvc)
+	lifecycle.Register(rewriteSvc, breakpointSvc, conditionSvc)
 	return &services{
 		protos: protos,
 		app:    appSvc, setting: settingSvc, rewrite: rewriteSvc, proxy: proxySvc, python: pythonSvc,
 		breakpoint: breakpointSvc,
+		conditions: conditionSvc,
 		memStats:   memStatsSvc, history: historySvc, apiCollection: apiCollectionSvc, logging: loggingSvc,
 		shortcut: shortcutSvc, lifecycle: lifecycle,
 	}, nil
@@ -304,6 +309,7 @@ func startServices(db *sql.DB) (_ *launched, startErr error) {
 		Saved:      all.apiCollection,
 		Collection: all.apiCollection,
 		Rewrite:    all.rewrite,
+		Conditions: all.conditions, ConditionChanges: &all.conditions.Changed,
 		Breakpoint: all.breakpoint, BreakpointQueue: all.breakpoint.Broker,
 		BreakpointChanges: &all.breakpoint.Events.Changed, BreakpointPending: &all.breakpoint.Events.Pending, BreakpointSkipped: &all.breakpoint.Events.Skipped,
 		Plugins:        all.python,
@@ -406,7 +412,9 @@ func openMainWindow(started *launched, shown func()) {
 		}
 	}
 	detailWindows := &trafficDetailWindows{all: all, data: data}
+	conditionWindow := &conditionWindowController{data: data}
 	captureWorkspace := capture.New(data, capture.Host{
+		OpenConditions:      conditionWindow.open,
 		OpenDetailWindow:    detailWindows.open,
 		FocusOverviewToggle: app.FocusOverviewToggle,
 		OpenBreakpoint:      breakpointWindow.openTraffic,
@@ -569,11 +577,13 @@ func openMainWindow(started *launched, shown func()) {
 		app.Notifier.Warning(locales.BreakpointsSkipped(logic.BreakpointReason(event.Execution.Reason), event.Execution.RuleName))
 	}
 	data.Rewrite.Initialize()
+	data.Conditions.Initialize()
 	data.Breakpoint.Initialize()
 	data.BreakpointQueue.Initialize()
 	mygo.App.OnQuit(func() {
 		data.BreakpointQueue.Cleanup()
 		data.Rewrite.Cleanup()
+		data.Conditions.Cleanup()
 		data.Breakpoint.Cleanup()
 		if breakpointWindow.view != nil {
 			breakpointWindow.view.Cleanup()
@@ -643,6 +653,7 @@ func openMainWindow(started *launched, shown func()) {
 		},
 	})
 	detailWindows.blocked = lifecycle.coordinator.InProgress
+	conditionWindow.blocked, conditionWindow.canClose = lifecycle.coordinator.InProgress, lifecycle.coordinator.CanQuit
 	settingsWindow.blocked, updateWindow.blocked = lifecycle.coordinator.InProgress, lifecycle.coordinator.InProgress
 	settingsWindow.canClose = lifecycle.coordinator.CanQuit
 	libraryWindow.blocked, libraryWindow.canClose = lifecycle.coordinator.InProgress, lifecycle.coordinator.CanQuit
@@ -661,7 +672,7 @@ func openMainWindow(started *launched, shown func()) {
 	app.Host.ShutdownUIReady = func() { lifecycle.coordinator.UIReady() }
 	rewriteGuard := &ruleQuitGuard{view: rules, show: show}
 	breakpointGuard := &ruleQuitGuard{view: breakpoints, show: show}
-	lifecycle.guards = append(lifecycle.guards, settingsWindow.quitGuard, rewriteGuard.guard, breakpointGuard.guard, breakpointWindow.quitGuard,
+	lifecycle.guards = append(lifecycle.guards, settingsWindow.quitGuard, rewriteGuard.guard, breakpointGuard.guard, conditionWindow.guard, breakpointWindow.quitGuard,
 		func(_ string, proceed func()) bool { return library.WaitForSave(proceed) },
 		func(_ string, proceed func()) bool { return data.Settings.WaitForLayoutSave(proceed) })
 
@@ -761,6 +772,9 @@ func prepareShutdown(all *services) error {
 	}
 	all.app.ShutdownUpdater()
 	note("stop rewrite rule loading", all.rewrite.Shutdown())
+	if all.conditions != nil {
+		note("stop network condition loading", all.conditions.ServiceShutdown())
+	}
 	note("release global shortcuts", all.shortcut.Shutdown())
 	note("save settings", all.setting.Save())
 	note("stop memory monitoring", all.memStats.Shutdown())

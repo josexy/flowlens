@@ -26,6 +26,7 @@ Stack: Go (version in `go.mod`), MyGo native UI, `nuxt-ui-go` (`nui`), Task, SQL
 | `internal/pkg/{grpcwire,protoschema}` | Native gRPC framing and status, Protobuf compilation, matching, and decoding |
 | `internal/services/api_collection_service` | SQLite repository, tree transactions, managed request-body files |
 | `internal/services/{rewrite,breakpoint}_service` | Rewrite validation/actions; breakpoint pauses, decisions, body-reader leases, and shutdown draining |
+| `internal/services/network_condition_service` | Network profiles, ordered rules, and policy publication. `proxy_service` owns per-listener scheduling and live observations. |
 | `internal/pkg/{urlpattern,ruleset}` | Shared anchored URL matching/exact captures; ordered-rule persistence, revisioned mutations, and snapshots |
 | `internal/services/{setting,logging,shortcut,mem_stats}_service` | Settings and CA trust, logging, system shortcuts, and memory sampling, respectively |
 | `internal/desktop/{store,runtime}` | Shared main-thread interface state; dispatch and cancelable background jobs |
@@ -47,6 +48,7 @@ Timing, size, HAR, and HBIN semantics are defined in [traffic-metrics-and-har.md
 - `synthetic_request_headers.go` owns request normalization: the URL controls routing, and the proxy service owns pseudo-headers, `Host`, framing, generated content type, and fallback UA. Reject a HeaderOrder the transport cannot represent losslessly.
 - `synthetic_transport.go` owns synthetic transport and TLS dialing: no HTTP/2 fingerprints on explicit HTTP/1.1, fingerprints survive redirects, and protocol/proxy/fingerprint settings round-trip through API Collection.
 - Metrics come only from transport-boundary events, isolated per retry and capture generation. Unknown values are `-1`; never fabricate completion values. Traffic and certificate timestamps are Unix microseconds.
+- [Network Conditions](docs/technical/network-conditions.md) applies independently of recording. Keep simulated waits separate from upstream timings and downstream send results.
 - Preserve the documented HBIN read/write compatibility; skip unknown versions without deleting them. For traffic-model changes (including `ProcessInfo`), check affected codecs, history/HAR, and desktop logic/views for consistency.
 - Exports reuse the proxy service's `HARFileWriter` and traffic-export writers (streamed, atomic), keep empty and missing bodies distinct, and report skipped counts. Only HAR exports redact, and only with the saved setting on (`HARWriteOptions.Redact`, rules in [traffic-metrics-and-har.md](docs/technical/traffic-metrics-and-har.md#redaction)); with it off, HAR output stays byte-identical. Interface export goes through `internal/desktop/capture/export.go`, which owns source, ordering, capture generation, concurrency guards, and reading the setting before the job starts.
 - API Collection transactions and managed body files stay consistent through rollback, orphan cleanup, and startup validation.
@@ -95,13 +97,18 @@ Scopes, ordering, failure handling, limits, and security are specified in [pytho
 
 ## Verification
 
-Run the smallest checks that match the risk, including affected consumers of shared contracts. `task verify` runs the full headless check. Task uses `CGO_ENABLED=0` and the `mygo_nowebview` tag for ordinary builds and tests. Use the [same flags for direct Go commands](docs/technical/building.md#direct-go-and-mygo-commands). Race checks require cgo and a supported C compiler.
+Batch related edits and run the smallest relevant checks once when the change is ready, including affected consumers of shared contracts. Run focused tests earlier when needed to reproduce a bug or resolve uncertainty. After a failure or further edits, rerun only the affected checks.
+
+Keep Go test caching enabled unless a fresh run is needed. Reserve full runs (`task verify`, `task test`, or `go test ./...`) for explicit requests or changes that need project-wide coverage. When running `task verify`, skip separate runs of the checks it already includes.
+
+Task uses `CGO_ENABLED=0` and the `mygo_nowebview` tag for ordinary builds and tests. Use the [same flags for direct Go commands](docs/technical/building.md#direct-go-and-mygo-commands). Race checks require cgo and a supported C compiler.
 
 | Scope | `go test` packages |
 | --- | --- |
 | SQLite/settings/API Collection | `./internal/pkg/database ./internal/services/setting_service ./internal/services/api_collection_service` |
 | Shortcuts | `./internal/services/setting_service ./internal/services/shortcut_service ./internal/desktop/shortcuts` |
 | Metrics/body/HBIN/HAR/traffic export | `./internal/services/proxy_service ./internal/services/history_service ./internal/desktop/capture ./internal/desktop/logic` |
+| Network Conditions | `./internal/services/network_condition_service ./internal/services/proxy_service ./internal/desktop/networkconditions ./internal/desktop/store ./internal/desktop/capture ./internal/desktop/inspect ./internal/app` |
 | Native gRPC and Proto Library | `./internal/pkg/grpcwire ./internal/pkg/protoschema ./internal/services/proto_service ./internal/services/proxy_service ./internal/services/history_service ./internal/desktop/protolibrary ./internal/desktop/inspect ./internal/desktop/editor ./internal/desktop/store` |
 | Process attribution | `./internal/pkg/process_attribution ./internal/services/proxy_service ./internal/services/history_service ./internal/services/setting_service` |
 | Python hooks | `./internal/services/python_plugin_service ./internal/services/proxy_service ./internal/services/setting_service ./internal/desktop/plugins` |

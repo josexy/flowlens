@@ -2,24 +2,126 @@ package proxyservice
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/josexy/flowlens/internal/pkg/database"
 	"github.com/josexy/flowlens/internal/pkg/fs"
 	"github.com/josexy/flowlens/internal/pkg/orderedmap"
 	"github.com/josexy/flowlens/internal/pkg/systemproxy"
+	"github.com/josexy/flowlens/internal/serviceruntime"
+	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
+	conditions "github.com/josexy/flowlens/internal/services/network_condition_service"
+	rewriteservice "github.com/josexy/flowlens/internal/services/rewrite_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	http "github.com/josexy/xhttp"
 )
+
+func TestProxyStartRequiresPolicy(t *testing.T) {
+	type policy interface {
+		serviceruntime.Startable
+		serviceruntime.Stoppable
+	}
+	for _, tc := range []struct {
+		name   string
+		attach func(*ProxyService, *sql.DB) policy
+	}{
+		{"rewrite rules", func(s *ProxyService, db *sql.DB) policy {
+			rules := rewriteservice.New(db)
+			SetRewriteService(s, rules)
+			return rules
+		}},
+		{"breakpoint rules", func(s *ProxyService, db *sql.DB) policy {
+			rules := breakpointservice.New(db)
+			SetBreakpointService(s, rules)
+			return rules
+		}},
+		{"network conditions", func(s *ProxyService, db *sql.DB) policy {
+			rules := conditions.New(db)
+			SetNetworkConditions(s, rules)
+			return rules
+		}},
+	} {
+		for _, state := range []string{"failed", "loading", "not started"} {
+			t.Run(tc.name+"/"+state, func(t *testing.T) {
+				setTestConfigDir(t)
+				db, err := database.OpenAt(filepath.Join(t.TempDir(), "rules.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				svc := newTestProxyService(t, nil)
+				defer svc.baseCancel()
+				rules := tc.attach(svc, db)
+				defer rules.ServiceShutdown()
+				switch state {
+				case "failed":
+					db.Close()
+				case "loading":
+					// Hold the only database connection until shutdown returns.
+					held, err := db.Conn(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer held.Close()
+				}
+				if state != "not started" {
+					if err := rules.ServiceStartup(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				entered := make(chan struct{})
+				svc.lifecycleOperationHook = func(op string) {
+					if op == "start" {
+						close(entered)
+					}
+				}
+				started := make(chan error, 1)
+				go func() { _, err := svc.Start(); started <- err }()
+				waitForSignal(t, entered, "proxy startup")
+				switch state {
+				case "loading":
+					stopped := make(chan struct{})
+					go func() {
+						defer close(stopped)
+						if err := svc.Shutdown(); err != nil {
+							t.Errorf("shutdown: %v", err)
+						}
+					}()
+					waitForSignal(t, stopped, "shutdown during policy load")
+				case "not started":
+					svc.baseCancel()
+				}
+				select {
+				case err := <-started:
+					if state == "failed" {
+						if err == nil || !strings.Contains(err.Error(), tc.name+" unavailable") || !strings.Contains(err.Error(), "database is closed") {
+							t.Fatalf("startup hid the load failure: %v", err)
+						}
+					} else if !errors.Is(err, context.Canceled) {
+						t.Fatalf("expected canceled startup, got %v", err)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatal("proxy startup blocked")
+				}
+				if svc.GetStatus().Running {
+					t.Fatal("proxy started without its policy")
+				}
+			})
+		}
+	}
+}
 
 func TestStartPublishesCompleteStateAndSerializesStop(t *testing.T) {
 	setTestConfigDir(t)
@@ -60,7 +162,7 @@ func TestStartPublishesCompleteStateAndSerializesStop(t *testing.T) {
 	running := service.running
 	serverInstalled := service.server != nil
 	listenerInstalled := service.ln != nil
-	cancelInstalled := service.proxyServerCancel != nil
+	cancelInstalled := service.proxyServerCancel != nil && service.proxyServerWait != nil
 	handlerInstalled := service.proxyHandler != nil
 	configInstalled := service.startProxyConfig != nil
 	service.mu.Unlock()
@@ -103,7 +205,7 @@ func TestStartPublishesCompleteStateAndSerializesStop(t *testing.T) {
 
 	service.mu.Lock()
 	defer service.mu.Unlock()
-	if service.running || service.server != nil || service.ln != nil || service.proxyServerCancel != nil || service.proxyHandler != nil || service.startProxyConfig != nil {
+	if service.running || service.server != nil || service.ln != nil || service.proxyServerCancel != nil || service.proxyServerWait != nil || service.proxyHandler != nil || service.startProxyConfig != nil {
 		t.Fatal("Stop did not clear the complete published lifecycle state")
 	}
 	if service.enableFlushing.Load() {

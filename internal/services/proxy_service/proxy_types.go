@@ -173,6 +173,7 @@ type PkixName struct {
 }
 
 type TrafficEntry struct {
+	NetworkConditions *NetworkObservation `json:"-"`
 	// Breakpoint metadata is retained only in live memory, never HBIN/HAR.
 	BreakpointState      string                `json:"breakpointState,omitempty"`
 	BreakpointExecutions []BreakpointExecution `json:"breakpointExecutions,omitempty"`
@@ -282,6 +283,7 @@ type HTTPMessageMetrics struct {
 // section atomically, for example response headers together with the timing
 // values known at that transport milestone.
 type TrafficEntryPatch struct {
+	NetworkConditions     *NetworkObservation           `json:"-"`
 	BreakpointState       *string                       `json:"breakpointState,omitempty"`
 	BreakpointExecutions  []BreakpointExecution         `json:"breakpointExecutions,omitempty"`
 	RewriteExecutions     []RewriteExecution            `json:"rewriteExecutions,omitempty"`

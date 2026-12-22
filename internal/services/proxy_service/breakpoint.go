@@ -62,12 +62,12 @@ func (r rewriteResult) block() http.HeaderBlock {
 	}
 	return block
 }
+func eligibleHTTPExchange(req *http.Request) bool {
+	return req != nil && req.URL != nil && req.Method != http.MethodConnect && !strings.EqualFold(req.Header.Get("Upgrade"), "websocket") &&
+		!grpcwire.Native(req.Method, req.ProtoMajor, req.Header.Get("Content-Type"))
+}
 func (s *ProxyService) matchBreakpointRequest(req *http.Request) []breakpointservice.Rule {
-	if s.breakpointService == nil || req == nil || req.URL == nil || req.Method == http.MethodConnect || strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
-		return nil
-	}
-	// Never hold a live RPC open waiting to pre-read an unbounded body.
-	if grpcwire.Native(req.Method, req.ProtoMajor, req.Header.Get("Content-Type")) {
+	if s.breakpointService == nil || !eligibleHTTPExchange(req) {
 		return nil
 	}
 	return s.breakpointService.Snapshot().Match(req.Method, req.URL.String())

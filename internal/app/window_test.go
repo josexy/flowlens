@@ -29,37 +29,27 @@ func TestDetailWindowsStaggerInsideActiveDisplay(t *testing.T) {
 	}
 }
 
-func TestMainWindowPlacementFirstLaunchUsesDefaults(t *testing.T) {
-	placement := mainWindowPlacement(nil, nil)
-	if placement.Width != appservice.DEFAULT_WINDOW_WIDTH || placement.Height != appservice.DEFAULT_WINDOW_HEIGHT || placement.Positioned {
-		t.Fatalf("placement = %+v", placement)
-	}
-}
-
-func TestMainWindowPlacementRestoresSavedBounds(t *testing.T) {
-	config := &settingservice.WindowConfig{Width: 1200, Height: 800, HasPosition: true, PositionX: 100, PositionY: 80}
-	placement := mainWindowPlacement(config, []windowRect{{Width: 1920, Height: 1080}})
-	want := windowPlacement{Width: 1200, Height: 800, X: 100, Y: 80, Positioned: true}
-	if placement != want {
-		t.Fatalf("placement = %+v, want %+v", placement, want)
-	}
-}
-
-func TestMainWindowPlacementCentersOffScreenWindows(t *testing.T) {
-	config := &settingservice.WindowConfig{Width: 1200, Height: 800, HasPosition: true, PositionX: 5000, PositionY: 80}
-	placement := mainWindowPlacement(config, []windowRect{{Width: 1920, Height: 1080}})
-	if placement.Positioned {
-		t.Fatalf("off-screen window kept its position: %+v", placement)
-	}
-	if placement.Width != 1200 || placement.Height != 800 {
-		t.Fatalf("size changed: %+v", placement)
-	}
-}
-
-func TestMainWindowPlacementClampsToMinimumSize(t *testing.T) {
-	placement := mainWindowPlacement(&settingservice.WindowConfig{Width: 10, Height: 10}, nil)
-	if placement.Width != appservice.MIN_WINDOW_WIDTH || placement.Height != appservice.MIN_WINDOW_HEIGHT {
-		t.Fatalf("placement = %+v", placement)
+func TestMainWindowPlacement(t *testing.T) {
+	screens := []windowRect{{Width: 1920, Height: 1080}}
+	for _, tc := range []struct {
+		name    string
+		config  *settingservice.WindowConfig
+		screens []windowRect
+		want    windowPlacement
+	}{
+		{"first launch", nil, nil, windowPlacement{Width: appservice.DEFAULT_WINDOW_WIDTH, Height: appservice.DEFAULT_WINDOW_HEIGHT}},
+		{"saved bounds", &settingservice.WindowConfig{Width: 1200, Height: 800, HasPosition: true, PositionX: 100, PositionY: 80}, screens,
+			windowPlacement{Width: 1200, Height: 800, X: 100, Y: 80, Positioned: true}},
+		{"off screen", &settingservice.WindowConfig{Width: 1200, Height: 800, HasPosition: true, PositionX: 5000, PositionY: 80}, screens,
+			windowPlacement{Width: 1200, Height: 800}},
+		{"minimum size", &settingservice.WindowConfig{Width: 10, Height: 10}, nil,
+			windowPlacement{Width: appservice.MIN_WINDOW_WIDTH, Height: appservice.MIN_WINDOW_HEIGHT}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mainWindowPlacement(tc.config, tc.screens); got != tc.want {
+				t.Fatalf("placement = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 

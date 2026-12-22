@@ -2,6 +2,7 @@ package shortcutservice
 
 import (
 	"errors"
+	"maps"
 	"reflect"
 	"strings"
 	"sync"
@@ -230,56 +231,45 @@ func TestApplyAddsAndSwapsCommandWithoutReregisteringAccelerator(t *testing.T) {
 }
 
 func TestRegistrationFailureRollsBackEarlierAdditions(t *testing.T) {
-	registrar := newFakeRegistrar()
-	registrar.registerFailures["Ctrl+B"] = errors.New("owned by another application")
-	store := newFakeConfigStore(nil)
-	service := NewForEnvironment(registrar, store, nil, Environment{OS: "windows"})
-	config := &settingservice.ShortcutConfig{Overrides: map[string]settingservice.ShortcutOverride{
-		CommandShowMainWindow: {
-			Scope:   settingservice.ShortcutScopeGlobal,
-			Binding: &settingservice.ShortcutBinding{Modifiers: []settingservice.ShortcutModifier{settingservice.ShortcutModifierControl}, Key: "a"},
-		},
-		CommandToggleProxy: {
-			Scope:   settingservice.ShortcutScopeGlobal,
-			Binding: &settingservice.ShortcutBinding{Modifiers: []settingservice.ShortcutModifier{settingservice.ShortcutModifierControl}, Key: "b"},
-		},
-	}}
-
-	result, err := service.ApplyShortcutConfig(config)
-	if err != nil || result.Applied || result.ErrorCode != ApplyErrorRegistration {
-		t.Fatalf("unexpected result=%+v err=%v", result, err)
-	}
-	if len(registrar.registeredKeys()) != 0 || store.saveCalls != 0 {
-		t.Fatalf("registration rollback incomplete: registered=%v saves=%d", registrar.registeredKeys(), store.saveCalls)
-	}
-	if state, exists := result.RuntimeState.Commands[CommandShowMainWindow]; exists && state.Status == ShortcutStatusActive {
-		t.Fatalf("rolled-back earlier addition was reported active: %+v", result.RuntimeState)
-	}
-	if state := result.RuntimeState.Commands[CommandToggleProxy]; state.Status != ShortcutStatusConflict {
-		t.Fatalf("failed addition status = %+v, want conflict", state)
-	}
-}
-
-func TestRegistrationRollbackCleanupFailureIsReported(t *testing.T) {
-	registrar := newFakeRegistrar()
-	registrar.registerFailures["Ctrl+B"] = errors.New("owned by another application")
-	registrar.unregisterFailures["Ctrl+A"] = errors.New("cleanup failed")
-	store := newFakeConfigStore(nil)
-	service := NewForEnvironment(registrar, store, nil, Environment{OS: "windows"})
-	config := &settingservice.ShortcutConfig{Overrides: map[string]settingservice.ShortcutOverride{
-		CommandShowMainWindow: {
-			Scope:   settingservice.ShortcutScopeGlobal,
-			Binding: &settingservice.ShortcutBinding{Modifiers: []settingservice.ShortcutModifier{settingservice.ShortcutModifierControl}, Key: "a"},
-		},
-		CommandToggleProxy: {
-			Scope:   settingservice.ShortcutScopeGlobal,
-			Binding: &settingservice.ShortcutBinding{Modifiers: []settingservice.ShortcutModifier{settingservice.ShortcutModifierControl}, Key: "b"},
-		},
-	}}
-
-	result, err := service.ApplyShortcutConfig(config)
-	if err != nil || result.Applied || result.ErrorCode != ApplyErrorRollbackIncomplete || !strings.Contains(result.ErrorMessage, "cleanup failed") {
-		t.Fatalf("cleanup failure was not reported: result=%+v err=%v", result, err)
+	for _, tc := range []struct {
+		name       string
+		cleanupErr error
+		want       ShortcutApplyErrorCode
+	}{
+		{"restored", nil, ApplyErrorRegistration},
+		{"cleanup failed", errors.New("cleanup failed"), ApplyErrorRollbackIncomplete},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registrar := newFakeRegistrar()
+			registrar.registerFailures["Ctrl+B"] = errors.New("owned by another application")
+			if tc.cleanupErr != nil {
+				registrar.unregisterFailures["Ctrl+A"] = tc.cleanupErr
+			}
+			store := newFakeConfigStore(nil)
+			service := NewForEnvironment(registrar, store, nil, Environment{OS: "windows"})
+			ctrl := []settingservice.ShortcutModifier{settingservice.ShortcutModifierControl}
+			config := globalConfig(CommandShowMainWindow, ctrl, "a")
+			maps.Copy(config.Overrides, globalConfig(CommandToggleProxy, ctrl, "b").Overrides)
+			result, err := service.ApplyShortcutConfig(config)
+			if err != nil || result.Applied || result.ErrorCode != tc.want || store.saveCalls != 0 {
+				t.Fatalf("result=%+v err=%v saves=%d", result, err, store.saveCalls)
+			}
+			if tc.cleanupErr != nil {
+				if !strings.Contains(result.ErrorMessage, tc.cleanupErr.Error()) {
+					t.Fatalf("cleanup failure was not reported: %+v", result)
+				}
+				return
+			}
+			if keys := registrar.registeredKeys(); len(keys) != 0 {
+				t.Fatalf("still registered: %v", keys)
+			}
+			if state := result.RuntimeState.Commands[CommandShowMainWindow]; state.Status == ShortcutStatusActive {
+				t.Fatalf("rolled back addition reported active: %+v", state)
+			}
+			if state := result.RuntimeState.Commands[CommandToggleProxy]; state.Status != ShortcutStatusConflict {
+				t.Fatalf("failed addition status = %+v, want conflict", state)
+			}
+		})
 	}
 }
 
@@ -326,37 +316,34 @@ func TestUnregisterFailureRestoresConfigMappingAndRegistrations(t *testing.T) {
 	}
 }
 
-func TestUnregisterRollbackPersistenceFailureIsReported(t *testing.T) {
-	registrar := newFakeRegistrar()
-	registrar.unregisterFailureRemoves = true
-	store := newFakeConfigStore(nil)
-	service := NewForEnvironment(registrar, store, nil, Environment{OS: "windows"})
-	if result, _ := service.ApplyShortcutConfig(globalConfig(CommandShowMainWindow, []settingservice.ShortcutModifier{settingservice.ShortcutModifierControl}, "a")); !result.Applied {
-		t.Fatalf("initial apply failed: %+v", result)
-	}
-	registrar.unregisterFailures["Ctrl+A"] = errors.New("native unregister failed")
-	store.failSave[3] = errors.New("rollback disk failure")
-
-	result, err := service.ApplyShortcutConfig(globalConfig(CommandToggleProxy, []settingservice.ShortcutModifier{settingservice.ShortcutModifierControl}, "b"))
-	if err != nil || result.Applied || result.ErrorCode != ApplyErrorRollbackIncomplete || !strings.Contains(result.ErrorMessage, "restore persisted") {
-		t.Fatalf("rollback failure was not surfaced: result=%+v err=%v", result, err)
-	}
-}
-
-func TestUnregisterRollbackReregistrationFailureIsReported(t *testing.T) {
-	registrar := newFakeRegistrar()
-	registrar.unregisterFailureRemoves = true
-	store := newFakeConfigStore(nil)
-	service := NewForEnvironment(registrar, store, nil, Environment{OS: "windows"})
-	if result, _ := service.ApplyShortcutConfig(globalConfig(CommandShowMainWindow, []settingservice.ShortcutModifier{settingservice.ShortcutModifierControl}, "a")); !result.Applied {
-		t.Fatalf("initial apply failed: %+v", result)
-	}
-	registrar.unregisterFailures["Ctrl+A"] = errors.New("native unregister failed")
-	registrar.registerFailures["Ctrl+A"] = errors.New("restore conflict")
-
-	result, err := service.ApplyShortcutConfig(globalConfig(CommandToggleProxy, []settingservice.ShortcutModifier{settingservice.ShortcutModifierControl}, "b"))
-	if err != nil || result.Applied || result.ErrorCode != ApplyErrorRollbackIncomplete || !strings.Contains(result.ErrorMessage, "restore conflict") {
-		t.Fatalf("restore registration failure was not reported: result=%+v err=%v", result, err)
+func TestUnregisterRollbackFailureIsReported(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"persistence", "restore persisted"},
+		{"reregistration", "restore conflict"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registrar := newFakeRegistrar()
+			registrar.unregisterFailureRemoves = true
+			store := newFakeConfigStore(nil)
+			service := NewForEnvironment(registrar, store, nil, Environment{OS: "windows"})
+			ctrl := []settingservice.ShortcutModifier{settingservice.ShortcutModifierControl}
+			if result, err := service.ApplyShortcutConfig(globalConfig(CommandShowMainWindow, ctrl, "a")); err != nil || !result.Applied {
+				t.Fatalf("initial apply failed: %+v, %v", result, err)
+			}
+			registrar.unregisterFailures["Ctrl+A"] = errors.New("native unregister failed")
+			if tc.name == "persistence" {
+				store.failSave[3] = errors.New("rollback disk failure")
+			} else {
+				registrar.registerFailures["Ctrl+A"] = errors.New("restore conflict")
+			}
+			result, err := service.ApplyShortcutConfig(globalConfig(CommandToggleProxy, ctrl, "b"))
+			if err != nil || result.Applied || result.ErrorCode != ApplyErrorRollbackIncomplete || !strings.Contains(result.ErrorMessage, tc.want) {
+				t.Fatalf("rollback failure: result=%+v err=%v, want %q", result, err, tc.want)
+			}
+		})
 	}
 }
 

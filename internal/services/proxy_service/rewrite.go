@@ -393,16 +393,17 @@ func (x *captureExchange) observeRewrittenResponseSent(result mitmproxy.HTTPResp
 // final action result determines whether upstream or downstream is authoritative.
 func (x *captureExchange) resolveRewriteResponseTiming(changed bool) {
 	x.mu.Lock()
+	defer x.mu.Unlock()
 	x.deferResponseTiming = false
 	x.downstreamResponse = changed
 	started, ended := x.deferredResponseStart, x.deferredResponseEnd
-	x.mu.Unlock()
+	x.deferredResponseStart, x.deferredResponseEnd = nil, nil
 	if !changed {
 		if started != nil {
-			x.observeHTTPExchangeTiming(*started)
+			x.responseStarted(started.Timestamp)
 		}
 		if ended != nil {
-			x.observeHTTPExchangeTiming(*ended)
+			x.responseEnded(*ended)
 		}
 	}
 }

@@ -2,10 +2,7 @@ package settingservice
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"testing"
-
-	appdatabase "github.com/josexy/flowlens/internal/pkg/database"
 )
 
 func TestPythonPluginConfigDefaultsAndSanitizes(t *testing.T) {
@@ -43,7 +40,7 @@ func TestPythonPluginConfigDefaultsAndSanitizes(t *testing.T) {
 }
 
 func TestLoadLegacyDatabaseWithoutPythonPluginConfigUsesDefaults(t *testing.T) {
-	service := newPythonSettingsTestService(t)
+	service := newLoadedTestSettings(t)
 	if err := service.Save(); err != nil {
 		t.Fatalf("Save defaults: %v", err)
 	}
@@ -62,7 +59,7 @@ func TestLoadLegacyDatabaseWithoutPythonPluginConfigUsesDefaults(t *testing.T) {
 }
 
 func TestSavePythonPluginConfigIsNarrowAndPreservedByStaleOrdinaryUpdate(t *testing.T) {
-	service := newPythonSettingsTestService(t)
+	service := newLoadedTestSettings(t)
 	settings, err := service.Get()
 	if err != nil {
 		t.Fatalf("Get: %v", err)
@@ -109,7 +106,7 @@ func TestSavePythonPluginConfigIsNarrowAndPreservedByStaleOrdinaryUpdate(t *test
 }
 
 func TestSavePythonPluginConfigFailurePreservesMemory(t *testing.T) {
-	service := newPythonSettingsTestService(t)
+	service := newLoadedTestSettings(t)
 	baseline := &PythonPluginConfig{InterpreterPath: `C:\Python311\python.exe`, HookTimeoutMs: 2500}
 	if err := service.SavePythonPluginConfig(baseline); err != nil {
 		t.Fatalf("save baseline: %v", err)
@@ -127,20 +124,6 @@ func TestSavePythonPluginConfigFailurePreservesMemory(t *testing.T) {
 	if config.Enabled || config.InterpreterPath != baseline.InterpreterPath || config.HookTimeoutMs != baseline.HookTimeoutMs {
 		t.Fatalf("failed save mutated memory: %+v", config)
 	}
-}
-
-func newPythonSettingsTestService(t *testing.T) *SettingService {
-	t.Helper()
-	db, err := appdatabase.OpenAt(filepath.Join(t.TempDir(), "flowlens.db"))
-	if err != nil {
-		t.Fatalf("OpenAt: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	service := New(db)
-	if err := service.Load(); err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	return service
 }
 
 func readRawSettingSection(t *testing.T, service *SettingService, section string) []byte {

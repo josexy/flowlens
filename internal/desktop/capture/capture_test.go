@@ -842,12 +842,6 @@ func (f *fixture) requireSelection(ids []uint64, focused uint64, detail bool) {
 	}
 }
 
-func TestClickSelectsWithoutOpeningDetails(t *testing.T) {
-	f := newFixture(t, manyEntries(3)...)
-	f.clickRow(0, "host2.test")
-	f.requireSelection([]uint64{2}, 2, false)
-}
-
 func (f *fixture) doubleClickRow(host string) {
 	f.t.Helper()
 	rect, ok := f.tester.Find(host)
@@ -955,9 +949,10 @@ func TestClickAfterTheTableScrollsUnderAStillPointer(t *testing.T) {
 	f.requireSelection([]uint64{under}, under, false)
 }
 
-func TestPressOnAHeaderSelectsNothing(t *testing.T) {
+func TestRowClickSelectsWithoutOpeningDetailsAndHeaderKeepsSelection(t *testing.T) {
 	f := newFixture(t, manyEntries(3)...)
 	f.clickRow(0, "host2.test")
+	f.requireSelection([]uint64{2}, 2, false)
 	f.click("Host")
 	f.requireSelection([]uint64{2}, 2, false)
 }

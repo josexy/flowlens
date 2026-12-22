@@ -109,9 +109,9 @@ func TestDetailTabStripBorderSpansPane(t *testing.T) {
 	if !ok {
 		t.Fatal("no tab strip")
 	}
-	body, _ := f.tester.Find("Body")
-	if body.X+body.W > strip.X+strip.W/2 {
-		t.Skipf("tabs %v fill the strip %v", body, strip)
+	body, ok := f.tester.Find("Body")
+	if !ok || body.X+body.W+20 >= strip.X+strip.W-2 {
+		t.Fatalf("expected space after the Body tab %v in strip %v", body, strip)
 	}
 	theme := f.settings.Theme().Config.Light
 	image := f.tester.Image()

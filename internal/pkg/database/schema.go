@@ -35,6 +35,29 @@ CREATE TABLE IF NOT EXISTS proto_bindings (
     UNIQUE(set_id, endpoint, scope)
 );
 
+CREATE TABLE IF NOT EXISTS network_condition_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    revision INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS network_condition_rules (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    sort_order INTEGER NOT NULL CHECK (sort_order >= 0),
+    method TEXT NOT NULL,
+    url_pattern TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    profile_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+INSERT INTO network_condition_rules(id,name,enabled,sort_order,method,url_pattern,kind,profile_json,created_at,updated_at)
+    SELECT '@global','',0,0,'ALL','*','global','{"Preset":"3g","DownloadKbps":500,"UploadKbps":500,"LatencyMS":400,"JitterMS":50}',0,0
+    WHERE NOT EXISTS (SELECT 1 FROM network_condition_state)
+      AND NOT EXISTS (SELECT 1 FROM network_condition_rules);
+INSERT OR IGNORE INTO network_condition_state(id, enabled, revision) VALUES(1, 0, 0);
+
 CREATE TABLE IF NOT EXISTS breakpoint_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),

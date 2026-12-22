@@ -14,7 +14,21 @@ FlowLens captures request-attempt start, request-write end, response first-byte,
 - **Unknown values:** Failed, canceled, pending, and incomplete exchanges keep `-1` rather than fabricating completion timings.
 - **Connection phases:** DNS, TCP connect, and TLS handshake durations come from `mitmproxy-go` connection metadata. They belong to the underlying connection, are shared by every request reusing that connection, and are **not** added to an exchange's Total Duration.
 - **DNS cache hits:** A shared DNS cache hit records a DNS duration of `0`. Initial lookups, expired entries, and coalesced in-flight queries keep their measured durations; cache-lookup overhead remains inside the connection setup interval.
-- **Clock alignment on Windows:** Connection setup and HTTP exchange timestamps share a single high-resolution monotonic clock.
+- **Clock alignment on Windows:** Connection setup and upstream HTTP exchange timestamps share a high-resolution monotonic clock. The downstream writer uses the system clock, so closely spaced timestamps can appear out of order. Check causality at the callbacks.
+
+### Network Conditions observation boundaries
+
+[Network Conditions](network-conditions.md) keeps the selected profile, rule, jitter offset, actual waits, and both sides of the exchange in a live snapshot. These details stay out of Overview, spill files, HBIN, HAR, and other exports. The table, timeline, history, and HAR use the same primary metrics as other traffic.
+
+| Observation | Timing and size |
+| --- | --- |
+| Upstream | Keep transport events and encoded counts even if a later send fails. Retries retain the first start and replace superseded attempt endpoints and counts. |
+| Simulation | Measure delay and bandwidth waits separately per direction, including interrupted waits. Backpressure can extend upstream writes or delay EOF. Adding or subtracting waits would double-count overlaps. |
+| Downstream | One terminal callback reports the first write, end, bytes, and outcome. HTTP/1.1 counts written entity bytes. HTTP/2 counts bytes accepted by the writer and checks the final flush. Neither confirms client receipt. |
+
+For an ordinary shaped response, capture processes each chunk before its download wait. The primary completion update follows the final cache write and keeps the upstream end timestamp. Canceling the wait for the last chunk leaves the captured bytes available. Closing an unread stream leaves its size unknown (`-1`). A confirmed empty body has size zero.
+
+For example, if a six-byte response is read before a breakpoint and replaced with 15 bytes, the live upstream count stays six. The primary response uses the downstream send of 15 bytes. A response released unchanged after a pause also uses downstream timing. An unsent response has no write start (`-1`).
 
 ### Overview timeline
 

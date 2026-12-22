@@ -65,12 +65,32 @@ func validateBreakpointMethod(paused, method string) error {
 	return nil
 }
 
-// breakpointPathByte reports whether b may stay unescaped in a RawPath:
-// unreserved characters, sub-delimiters, ':', '@', '/', and the brackets that
-// url.URL also leaves alone.
-func breakpointPathByte(b byte) bool {
-	return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' ||
-		strings.IndexByte("-._~!$&'()*+,;=:@/[]", b) >= 0
+// escapePathLiterals escapes only bytes that cannot appear in URL.RawPath.
+// Preserve existing percent escapes verbatim, including their hex case.
+func escapePathLiterals(raw string) string {
+	const hex = "0123456789ABCDEF"
+	var encoded strings.Builder
+	start := 0
+	for i := 0; i < len(raw); i++ {
+		b := raw[i]
+		if 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' ||
+			strings.IndexByte("-._~!$&'()*+,;=:@/[]%", b) >= 0 {
+			continue
+		}
+		if start == 0 {
+			encoded.Grow(len(raw))
+		}
+		encoded.WriteString(raw[start:i])
+		encoded.WriteByte('%')
+		encoded.WriteByte(hex[b>>4])
+		encoded.WriteByte(hex[b&0xf])
+		start = i + 1
+	}
+	if start == 0 {
+		return raw
+	}
+	encoded.WriteString(raw[start:])
+	return encoded.String()
 }
 
 // breakpointPath validates an origin-form path, escaping literal characters
@@ -91,29 +111,7 @@ func breakpointPath(raw string) (path, rawPath string, err error) {
 	if path, err = url.PathUnescape(raw); err != nil {
 		return "", "", errors.New("request path has invalid percent-encoding")
 	}
-	if (&url.URL{Path: path, RawPath: raw}).EscapedPath() != raw {
-		// RawPath must itself be escaped. Escape only the bytes it cannot hold,
-		// so an existing %2F never becomes a path separator when mixed with
-		// Unicode, and escapes and sub-delimiters such as "(" stay as typed.
-		const hex = "0123456789ABCDEF"
-		var encoded strings.Builder
-		encoded.Grow(len(raw))
-		for i := 0; i < len(raw); i++ {
-			switch b := raw[i]; {
-			case b == '%':
-				// PathUnescape above already validated every escape.
-				encoded.WriteString(raw[i : i+3])
-				i += 2
-			case breakpointPathByte(b):
-				encoded.WriteByte(b)
-			default:
-				encoded.WriteByte('%')
-				encoded.WriteByte(hex[b>>4])
-				encoded.WriteByte(hex[b&0xf])
-			}
-		}
-		raw = encoded.String()
-	}
+	raw = escapePathLiterals(raw)
 	if (&url.URL{Path: path}).EscapedPath() != raw {
 		rawPath = raw
 	}

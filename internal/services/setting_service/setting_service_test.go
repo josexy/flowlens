@@ -1234,6 +1234,20 @@ func configureTestSettingsPath(t *testing.T) string {
 	return filepath.Join(baseDir, "settings.json")
 }
 
+func newLoadedTestSettings(t *testing.T) *SettingService {
+	t.Helper()
+	db, err := appdatabase.OpenAt(filepath.Join(t.TempDir(), "flowlens.db"))
+	if err != nil {
+		t.Fatalf("OpenAt: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	service := New(db)
+	if err := service.Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return service
+}
+
 func newPersistentTestSettingService(t *testing.T) *SettingService {
 	t.Helper()
 	db, err := appdatabase.Open()

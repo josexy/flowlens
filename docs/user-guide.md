@@ -18,6 +18,7 @@ Switching workspace tabs or closing a history tab keeps the current sidebar sect
   - [Proto Library](#proto-library)
 - [Rewrite Rules](#rewrite-rules)
 - [Breakpoints](#breakpoints)
+- [Network Conditions](#network-conditions)
 - [Python Plugins](#python-plugins)
 - [Keyboard Shortcuts](#keyboard-shortcuts)
 - [Windows and Tray](#windows-and-tray)
@@ -346,7 +347,7 @@ To remove a set, click its trash icon in the list. Check the name and the counts
 
 ## Rewrite Rules
 
-**Rewrite Rules** in the sidebar redirect URLs and modify headers, query parameters, and UTF-8 bodies on **live HTTP/HTTPS proxy traffic only**. Native gRPC routed through the proxy can match HTTP rewrite rules. Body actions operate on HTTP content and cannot edit individual Protobuf fields. The Request Editor, resend, imported history, WebSocket, `CONNECT` tunnels, and raw TCP bypass rewrite rules.
+**Rewrite Rules** in the sidebar redirect URLs and modify headers, query parameters, and UTF-8 bodies on **live HTTP/HTTPS proxy traffic only**. Native gRPC routed through the proxy can match HTTP rewrite rules. Body actions operate on HTTP content and cannot edit individual Protobuf fields. Request Editor sends and Resend qualify only when routed through this proxy. Imported history, WebSocket, `CONNECT` itself, and raw TCP bypass rewriting.
 
 From the capture toolbar, click **Rewrite Rules** to toggle the master switch (hover for the current state and enabled count), or right-click it (`Menu` / `Shift+F10` when focused) to check or uncheck saved rules without leaving your current tab. Each toggle saves immediately while keeping the menu open, works even when the master switch is off, omits unsaved drafts, and leaves unavailable rules disabled. Choose **Open** at the bottom of the menu to edit or reorder rules.
 
@@ -371,7 +372,7 @@ Capture, history, and exports record rewritten traffic. See [HTTP Rewrite Rules]
 
 ## Breakpoints
 
-Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS proxy traffic**, inspect or edit it, and then forward or abort it. Native HTTP/2 gRPC calls bypass both phases, even with a catch-all rule. Request Editor sends, resends, WebSocket traffic, `CONNECT` and raw TCP tunnels, and passthrough hosts also bypass breakpoints.
+Use **Breakpoints** in the sidebar (`Primary+7`) to pause **live HTTP/HTTPS proxy traffic**, inspect or edit it, and then forward or abort it. Native HTTP/2 gRPC calls bypass both phases, even with a catch-all rule. Direct sends, WebSocket, `CONNECT` itself, raw TCP, and passthrough hosts also bypass breakpoints.
 
 From the capture toolbar, click **Breakpoints** to toggle breakpoints on or off; turning them off while requests are paused also releases every waiting exchange unchanged. Right-click the button (`Menu` / `Shift+F10` when focused) to toggle breakpoints or saved rules—even while the master switch is off—or choose **Open** to switch to the **Breakpoints** sidebar.
 
@@ -408,6 +409,27 @@ From the capture toolbar, click **Breakpoints** to toggle breakpoints on or off;
 - Stopping a streamed (SSE) response in the client after Execute keeps what was received; it is recorded as canceled, not failed. A `502` with the error `"upstream connection closed before response headers were received"` means the proxy got no usable response from the server, not that the server sent `502`.
 
 See [Live HTTP Breakpoints](technical/http-breakpoints.md) for method, path, and status-code rules, body replacement and encodings, timing, and cleanup.
+
+## Network Conditions
+
+Start the proxy and right-click the gauge next to **Breakpoints**. Choose **3G**, **Slow 4G**, or **4G** to enable a preset immediately. Choose **Off** to release current waits without canceling requests or resuming breakpoints. Keyboard users can open the menu with **Menu** or **Shift+F10**.
+
+Click the gauge to configure a profile. Simulation is off by default.
+
+| Mode | Setup |
+| --- | --- |
+| **Global** | Select a preset or edit the download, upload, latency, and jitter values. Use **Unlimited** to leave a direction uncapped. |
+| **By Rules** | Click **New rule** (+), enter a name, choose a method or **ALL**, and enter a URL pattern such as `https://api.example.com/*`. Choose a profile and enable the rule. |
+
+- **Apply** saves both tabs and selects the current mode. **Enable** uses the saved settings, which persist across restarts. **Revert** discards edits.
+- If a menu action changes the saved settings, choose **Keep my edits** to review your draft before applying it again. If the close or restart prompt is open, choose **Cancel** first to return to the editor.
+- Match the full URL, including the query and escapes such as `%2F`. FlowLens trims surrounding whitespace when you apply a pattern and rejects blank patterns.
+- The first enabled, available rule matching the original method and URL wins. Unmatched requests pass through. Clear search to reorder rules and put any `*` fallback last.
+- Transfers share each directional rate globally or per rule. Enter whole milliseconds for latency and jitter, with jitter at most the latency. One Mbps equals 1,000 Kbps.
+
+The toolbar shows the active profile or rule count. Compare client timings with simulation on and off. **Overview > Timeline** keeps the [usual HTTP measurements](technical/traffic-metrics-and-har.md#network-conditions-observation-boundaries).
+
+[Network Conditions](technical/network-conditions.md) applies to live HTTP/1.1 and HTTP/2 through the proxy, including decrypted HTTPS, even while recording is paused. Request Editor sends and Resend qualify only when routed through this proxy. Opaque tunnels, raw TCP, WebSocket, and native gRPC bypass simulation.
 
 ## Python Plugins
 
@@ -476,7 +498,7 @@ Logs can contain hostnames, paths, API Collection names, and local file paths—
 
 FlowLens stores all data in the operating system's user configuration directory:
 
-- `flowlens.db`: Settings, rewrite and breakpoint rules, API Collection drafts, Proto Library definitions and bindings, and the plugin registry.
+- `flowlens.db`: Settings, rewrite and breakpoint rules, Network Conditions, API Collection drafts, Proto Library definitions and bindings, and the plugin registry.
 - History file pairs (`.hidx` index and `.hbin` data) and `api_collections/files`: Saved histories and managed request-body files.
 - `grpc-client-cache/` holds temporary gRPC client message pages and payloads that exceed the in-memory threshold.
 - `grpc-reader-cache/` holds temporary message indexes for history and rebuilt capture views.
@@ -516,7 +538,7 @@ Open **Software Update** from the status bar and click **Check for updates**. Re
 - **Automatic checks** (**Settings > General > Software Updates**): Off by default. Enable **Check for updates automatically** and choose every 6 hours, every 12 hours, daily (default), or weekly; saving takes effect immediately. Available releases add a notification dot to the status-bar update icon; hover for the version or click to open **Software Update**. Background checks fail silently and never download or install automatically.
 - **Restart automatically when finished** defaults to on for the current session (persisting if you close and reopen the update window); clear it to install now and restart manually later.
 - **Hide** or the window close button lets an active update continue in the background. **Cancel** stops a check or an active download; once downloading finishes, installation runs to completion without cancellation. If installation completes before a concurrent cancel takes effect, the update remains ready for restart.
-- Automatic restart triggers only after installation succeeds and still honors unsaved settings, rewrite-rule drafts, breakpoint-rule drafts, and waiting breakpoints. Canceling a quit guard keeps FlowLens running—reopen **Software Update** from the status bar to restart later. Failed restarts can be retried without re-downloading. **Restart later** keeps the current version running until the next launch; it does not postpone installation.
+- Automatic restart triggers only after installation succeeds and still honors unsaved settings, rewrite-rule drafts, breakpoint-rule drafts, Network Conditions drafts and waiting breakpoints. Canceling a quit guard keeps FlowLens running—reopen **Software Update** from the status bar to restart later. Failed restarts can be retried without re-downloading. **Restart later** keeps the current version running until the next launch; it does not postpone installation.
 - Development builds and non-writable installations show **Open release page** for manual installation.
 
 ## Security

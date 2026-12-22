@@ -12,7 +12,8 @@ import (
 
 var ruleMethods = []string{"ALL", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}
 
-func methodOptions() []nui.Option[string] {
+// MethodOptions lists methods shared by live HTTP rules.
+func MethodOptions() []nui.Option[string] {
 	options := make([]nui.Option[string], len(ruleMethods))
 	for i, method := range ruleMethods {
 		options[i] = nui.Option[string]{Value: method, Label: method}
@@ -51,7 +52,7 @@ func (v *View[R, P]) MatchFields(theme nui.Theme, rule *R, method *string) {
 			return nui.FormFieldOptions{Label: locales.RewriteRulesMethod(), Disabled: disabled}
 		}, func(field nui.Theme) {
 			value := Field(rules, rule, method)
-			nui.Select(field, value, methodOptions(), func() nui.SelectOptions {
+			nui.Select(field, value, MethodOptions(), func() nui.SelectOptions {
 				placeholder := value.Get()
 				if placeholder == "" {
 					placeholder = locales.RewriteRulesUnavailable()

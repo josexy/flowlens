@@ -564,6 +564,43 @@ func TestRenderOverviewTimelineShortRequest(t *testing.T) {
 	f.hoverTimeline(locales.DetailTimelineWait(), 0, "5000.333 ms")
 }
 
+func TestRenderConditionOverview(t *testing.T) {
+	entry := timelineEntry()
+	f := newFixture(t, entry, nil)
+	f.tester.Resize(525, 1050)
+	f.settle()
+	before, ok := f.tester.Find(locales.DetailMessageSize())
+	if !ok {
+		t.Fatal("missing Size section")
+	}
+	next := *entry
+	next.NetworkConditions = &proxyservice.NetworkObservation{
+		RuleName: "Mobile API",
+		Download: proxyservice.ConditionWaits{DelayMicros: 77215, BandwidthMicros: 1234},
+	}
+	f.data.entry = &next
+	f.data.publish()
+	f.settle()
+	if after, ok := f.tester.Find(locales.DetailMessageSize()); !ok || after.Y != before.Y {
+		t.Fatalf("simulation moved Size from %v to %v", before, after)
+	}
+	check := func(name string) {
+		t.Helper()
+		f.has(locales.DetailTimeline())
+		f.has("999 μs")
+		f.has(locales.DetailMessageSize())
+		f.lacks(locales.NetworkTitle())
+		rendertest.ShootThemes(t, f.tester, name, f.setDark)
+	}
+	check("overview-conditions")
+	f.mountDetailWindow(f.panel, false)
+	f.tester.Resize(1080, 1050)
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	f.tester.SetLocale("zh-Hans")
+	f.settle()
+	check("overview-conditions-window")
+}
+
 func TestRenderOverviewTimeline(t *testing.T) {
 	f := newFixture(t, timelineEntry(), nil)
 	f.tester.Resize(525, 1160)

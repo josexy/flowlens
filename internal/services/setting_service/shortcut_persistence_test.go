@@ -3,133 +3,72 @@ package settingservice
 import (
 	"bytes"
 	"context"
-	"path/filepath"
 	"reflect"
 	"testing"
-
-	appdatabase "github.com/josexy/flowlens/internal/pkg/database"
 )
 
-func TestSaveShortcutConfigPreservesOtherSettingsSections(t *testing.T) {
-	db, err := appdatabase.OpenAt(filepath.Join(t.TempDir(), "flowlens.db"))
-	if err != nil {
-		t.Fatalf("OpenAt: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	service := New(db)
-	if err := service.Load(); err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	settings, err := service.Get()
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	settings.CommonConfig.ThemeMode = "dark"
-	settings.ProxyConfig.Port = 9123
-	settings.WindowConfig.Width = 1234
-	settings.CacheConfig.MaxWsMessages = 4321
-	settings.HistoryRetentionConfig.Enabled = true
-	settings.ProcessAttributionConfig.Enabled = false
-	settings.TrafficTableConfig.HiddenColumns = []string{"process"}
-	if err := service.Save(); err != nil {
-		t.Fatalf("Save baseline: %v", err)
-	}
-
-	sectionNames := []string{
-		settingsSectionCommon,
-		settingsSectionProxy,
-		settingsSectionWindow,
-		settingsSectionCache,
-		settingsSectionHistoryRetention,
-		settingsSectionProcessAttribution,
-		settingsSectionTrafficTable,
-	}
-	before := readSettingSectionPayloads(t, service.repository, sectionNames)
-	input := &ShortcutConfig{Overrides: map[string]ShortcutOverride{
-		"app.showMainWindow": {
-			Scope:   ShortcutScopeGlobal,
-			Binding: &ShortcutBinding{Modifiers: []ShortcutModifier{ShortcutModifierPrimary, ShortcutModifierPrimary}, Key: "A"},
-		},
-	}}
-	if err := service.SaveShortcutConfig(input); err != nil {
-		t.Fatalf("SaveShortcutConfig: %v", err)
-	}
-	after := readSettingSectionPayloads(t, service.repository, sectionNames)
-	for _, section := range sectionNames {
-		if !bytes.Equal(before[section], after[section]) {
-			t.Fatalf("section %q changed during shortcut-only save", section)
-		}
-	}
-
-	// Mutating the caller-owned input cannot mutate the service snapshot.
-	input.Overrides["app.showMainWindow"].Binding.Key = "z"
-	stored, err := service.GetShortcutConfig()
-	if err != nil {
-		t.Fatalf("GetShortcutConfig: %v", err)
-	}
-	binding := stored.Overrides["app.showMainWindow"].Binding
-	if binding.Key != "a" || !reflect.DeepEqual(binding.Modifiers, []ShortcutModifier{ShortcutModifierPrimary}) {
-		t.Fatalf("shortcut config was not sanitized/cloned: %+v", binding)
-	}
-}
-
-func TestSaveTrafficTableConfigPreservesOtherSettingsSections(t *testing.T) {
-	db, err := appdatabase.OpenAt(filepath.Join(t.TempDir(), "flowlens.db"))
-	if err != nil {
-		t.Fatalf("OpenAt: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	service := New(db)
-	if err := service.Load(); err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	settings, err := service.Get()
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	settings.CommonConfig.ThemeMode = "dark"
-	settings.ProxyConfig.Port = 9123
-	settings.WindowConfig.Width = 1234
-	settings.CacheConfig.MaxWsMessages = 4321
-	settings.HistoryRetentionConfig.Enabled = true
-	settings.ProcessAttributionConfig.Enabled = false
-	if err := service.Save(); err != nil {
-		t.Fatalf("Save baseline: %v", err)
-	}
-
-	sectionNames := []string{
-		settingsSectionCommon,
-		settingsSectionProxy,
-		settingsSectionWindow,
-		settingsSectionCache,
-		settingsSectionHistoryRetention,
-		settingsSectionProcessAttribution,
-		settingsSectionShortcuts,
-	}
-	before := readSettingSectionPayloads(t, service.repository, sectionNames)
-	if err := service.SaveTrafficTableConfig(&TrafficTableConfig{
-		HiddenColumns: []string{"process", "destination"},
-	}); err != nil {
-		t.Fatalf("SaveTrafficTableConfig: %v", err)
-	}
-	after := readSettingSectionPayloads(t, service.repository, sectionNames)
-	for _, section := range sectionNames {
-		if !bytes.Equal(before[section], after[section]) {
-			t.Fatalf("section %q changed during traffic-table-only save", section)
-		}
+func TestPartialSavePreservesOtherSettingsSections(t *testing.T) {
+	for _, section := range []string{settingsSectionShortcuts, settingsSectionTrafficTable} {
+		t.Run(section, func(t *testing.T) {
+			service := newLoadedTestSettings(t)
+			settings, err := service.Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.CommonConfig.ThemeMode = "dark"
+			settings.ProxyConfig.Port = 9123
+			settings.WindowConfig.Width = 1234
+			settings.CacheConfig.MaxWsMessages = 4321
+			settings.HistoryRetentionConfig.Enabled = true
+			settings.ProcessAttributionConfig.Enabled = false
+			others := []string{
+				settingsSectionCommon, settingsSectionProxy, settingsSectionWindow,
+				settingsSectionCache, settingsSectionHistoryRetention, settingsSectionProcessAttribution,
+			}
+			if section == settingsSectionShortcuts {
+				settings.TrafficTableConfig.HiddenColumns = []string{"process"}
+				others = append(others, settingsSectionTrafficTable)
+			} else {
+				others = append(others, settingsSectionShortcuts)
+			}
+			if err := service.Save(); err != nil {
+				t.Fatal(err)
+			}
+			before := readSettingSectionPayloads(t, service.repository, others)
+			if section == settingsSectionShortcuts {
+				input := &ShortcutConfig{Overrides: map[string]ShortcutOverride{
+					"app.showMainWindow": {
+						Scope:   ShortcutScopeGlobal,
+						Binding: &ShortcutBinding{Modifiers: []ShortcutModifier{ShortcutModifierPrimary, ShortcutModifierPrimary}, Key: "A"},
+					},
+				}}
+				if err := service.SaveShortcutConfig(input); err != nil {
+					t.Fatal(err)
+				}
+				input.Overrides["app.showMainWindow"].Binding.Key = "z"
+				stored, err := service.GetShortcutConfig()
+				if err != nil {
+					t.Fatal(err)
+				}
+				binding := stored.Overrides["app.showMainWindow"].Binding
+				if binding.Key != "a" || !reflect.DeepEqual(binding.Modifiers, []ShortcutModifier{ShortcutModifierPrimary}) {
+					t.Fatalf("shortcut config was not sanitized/cloned: %+v", binding)
+				}
+			} else if err := service.SaveTrafficTableConfig(&TrafficTableConfig{HiddenColumns: []string{"process", "destination"}}); err != nil {
+				t.Fatal(err)
+			}
+			after := readSettingSectionPayloads(t, service.repository, others)
+			for _, other := range others {
+				if !bytes.Equal(before[other], after[other]) {
+					t.Errorf("saving %s changed %s", section, other)
+				}
+			}
+		})
 	}
 }
 
 func TestUpdatePreservingShortcutsRetainsBackendLatestConfig(t *testing.T) {
-	db, err := appdatabase.OpenAt(filepath.Join(t.TempDir(), "flowlens.db"))
-	if err != nil {
-		t.Fatalf("OpenAt: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	service := New(db)
-	if err := service.Load(); err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+	service := newLoadedTestSettings(t)
 	latest := &ShortcutConfig{Overrides: map[string]ShortcutOverride{
 		"capture.toggleProxy": {
 			Scope:   ShortcutScopeGlobal,
@@ -162,15 +101,7 @@ func TestUpdatePreservingShortcutsRetainsBackendLatestConfig(t *testing.T) {
 }
 
 func TestUpdatePreservingShortcutsPersistsProcessAttribution(t *testing.T) {
-	db, err := appdatabase.OpenAt(filepath.Join(t.TempDir(), "flowlens.db"))
-	if err != nil {
-		t.Fatalf("OpenAt: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	service := New(db)
-	if err := service.Load(); err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+	service := newLoadedTestSettings(t)
 
 	stale, err := service.Get()
 	if err != nil {
@@ -184,7 +115,7 @@ func TestUpdatePreservingShortcutsPersistsProcessAttribution(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 
-	reloaded := New(db)
+	reloaded := New(service.repository.db)
 	config, err := GetProcessAttributionConfig(reloaded)
 	if err != nil {
 		t.Fatalf("GetProcessAttributionConfig: %v", err)
@@ -195,15 +126,7 @@ func TestUpdatePreservingShortcutsPersistsProcessAttribution(t *testing.T) {
 }
 
 func TestUpdatePreservingShortcutsPersistsTrafficTableConfig(t *testing.T) {
-	db, err := appdatabase.OpenAt(filepath.Join(t.TempDir(), "flowlens.db"))
-	if err != nil {
-		t.Fatalf("OpenAt: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	service := New(db)
-	if err := service.Load(); err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+	service := newLoadedTestSettings(t)
 
 	stale, err := service.Get()
 	if err != nil {
@@ -217,7 +140,7 @@ func TestUpdatePreservingShortcutsPersistsTrafficTableConfig(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 
-	reloaded := New(db)
+	reloaded := New(service.repository.db)
 	settings, err := reloaded.Get()
 	if err != nil {
 		t.Fatalf("Get reloaded settings: %v", err)
@@ -229,15 +152,7 @@ func TestUpdatePreservingShortcutsPersistsTrafficTableConfig(t *testing.T) {
 }
 
 func TestShortcutOnlySavePreservesProcessAttribution(t *testing.T) {
-	db, err := appdatabase.OpenAt(filepath.Join(t.TempDir(), "flowlens.db"))
-	if err != nil {
-		t.Fatalf("OpenAt: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	service := New(db)
-	if err := service.Load(); err != nil {
-		t.Fatalf("Load: %v", err)
-	}
+	service := newLoadedTestSettings(t)
 	settings, err := service.Get()
 	if err != nil {
 		t.Fatalf("Get: %v", err)
@@ -256,7 +171,7 @@ func TestShortcutOnlySavePreservesProcessAttribution(t *testing.T) {
 		t.Fatalf("SaveShortcutConfig: %v", err)
 	}
 
-	reloaded := New(db)
+	reloaded := New(service.repository.db)
 	config, err := GetProcessAttributionConfig(reloaded)
 	if err != nil {
 		t.Fatalf("GetProcessAttributionConfig: %v", err)

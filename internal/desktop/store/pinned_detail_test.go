@@ -82,6 +82,12 @@ func TestPinnedRecoverySurvivesEviction(t *testing.T) {
 	if h.store.holdsEntry(1) || p.Live.Selected.StatusCode != 204 {
 		t.Fatal("dropped patch was not recovered independently")
 	}
+	observation := &proxyservice.NetworkObservation{RuleName: "original"}
+	h.emit(proxyservice.TrafficPatchEvent{Patch: proxyservice.TrafficEntryPatch{TrafficID: 1, Revision: 4, NetworkConditions: observation}})
+	h.tick()
+	if p.Live.Selected.NetworkConditions != observation || h.backend.bodyCalls != 0 || h.store.holdsEntry(1) {
+		t.Fatal("lost pinned diagnostics or triggered extra body load")
+	}
 	h.backend.bodies[1] = &proxyservice.TrafficBodyView{ResponseBody: "latest"}
 	p.Live.SetBodyDemand(true)
 	h.rt.Jobs.Wait()

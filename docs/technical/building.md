@@ -2,11 +2,15 @@
 
 Use the Go version in [go.mod](../../go.mod) or newer and [Task](https://taskfile.dev). Run `task dev` for live reload or `task run` for a single launch. Ordinary builds and tests need no C compiler or Node.js. Python hooks use an external Python 3 interpreter.
 
+## Local Go Workspace
+
+Ordinary builds use the `mitmproxy-go` revision pinned in [go.mod](../../go.mod) for [HTTP/2 upload isolation](network-conditions.md#http2-flow-control). A local workspace is optional.
+
+To develop both repositories together, run `go work init . ../mitmproxy-go` from the FlowLens root, or `go work use . ../mitmproxy-go` in an existing workspace. Keep workspace files local. Set `GOWORK=off` to verify the pinned dependencies before submitting a change.
+
 ## Native UI Dependency
 
-The repository pins MyGo, its CLI (`go tool mygo`), and Nuxt UI Go in `go.mod`. No sibling checkout or local module replacement is required.
-
-Task, CI, and release jobs use `CGO_ENABLED=0` and the `mygo_nowebview` tag for ordinary desktop builds and tests. The tag excludes MyGo's web engine loader, so every window supplies native UI through `WindowOptions.Content`. Linux [package dependencies](#packaging-metadata-and-formats) are configured separately.
+`go.mod` pins MyGo, its CLI (`go tool mygo`), and Nuxt UI Go. Ordinary builds and tests use `CGO_ENABLED=0` and `mygo_nowebview` to exclude the web engine loader. Linux [package dependencies](#packaging-metadata-and-formats) are configured separately.
 
 ### Direct Go and MyGo Commands
 

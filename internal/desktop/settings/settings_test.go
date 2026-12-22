@@ -1082,7 +1082,7 @@ func TestShortcutRuntimeStatusAndScope(t *testing.T) {
 	f.draft().Shortcuts.Overrides = map[string]settingservice.ShortcutOverride{shortcuts.AppShowMainWindow: {Binding: &settingservice.ShortcutBinding{Key: "h", Modifiers: []settingservice.ShortcutModifier{settingservice.ShortcutModifierPrimary}}, Scope: settingservice.ShortcutScopeGlobal}}
 	f.view.syncDirty()
 	f.open(locales.SettingsTabShortcuts())
-	if !f.has(locales.ShortcutsRuntimeConflict()) || !f.has(locales.ShortcutsWarningsMacNonANSICompatibility()) || !f.has(locales.ShortcutsScopeGlobal()) {
+	if !f.has(locales.ShortcutsRuntimeConflict()) || !f.has(locales.ShortcutsWarningsMacNonANSICompatibility()) || !f.has(locales.CommonGlobal()) {
 		t.Fatalf("%v", f.tester.Texts())
 	}
 }

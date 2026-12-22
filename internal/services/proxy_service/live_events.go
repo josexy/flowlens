@@ -75,6 +75,7 @@ func (p *TrafficEntryPatch) timingOnly() bool {
 // values supersede the earlier attempt without carrying over its endpoints.
 func (p *TrafficEntryPatch) replacesTiming(old *TrafficEntryPatch) bool {
 	if p.Revision <= old.Revision || p.ResponseMetricsSource != old.ResponseMetricsSource ||
+		!sameNetworkSelection(p.NetworkConditions, old.NetworkConditions) ||
 		(p.BreakpointState == nil) != (old.BreakpointState == nil) ||
 		p.BreakpointState != nil && *p.BreakpointState != *old.BreakpointState ||
 		(p.BreakpointExecutions == nil) != (old.BreakpointExecutions == nil) ||
@@ -142,6 +143,7 @@ func (e TrafficEntryEvent) liveSize() int {
 	}
 	size += len(entry.Type) + len(entry.Method) + len(entry.URL) + len(entry.Host) + len(entry.Path) + len(entry.Status)
 	size += len(entry.ResponseMetricsSource) + len(entry.RewriteExecutions)*liveFieldOverhead
+	size += entry.NetworkConditions.liveSize()
 	size += len(entry.BreakpointState) + breakpointExecutionsLiveSize(entry.BreakpointExecutions)
 	size += httpMessageLiveSize(entry.Request) + httpMessageLiveSize(entry.Response)
 	if entry.Error != nil {
@@ -159,6 +161,7 @@ func (e TrafficEntryEvent) liveSize() int {
 func (e TrafficPatchEvent) liveSize() int {
 	patch := e.Patch
 	size := liveEventOverhead + len(patch.ResponseMetricsSource) + len(patch.RewriteExecutions)*liveFieldOverhead
+	size += patch.NetworkConditions.liveSize()
 	size += breakpointExecutionsLiveSize(patch.BreakpointExecutions)
 	if patch.BreakpointState != nil {
 		size += len(*patch.BreakpointState)
