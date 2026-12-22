@@ -97,7 +97,11 @@ Scopes, ordering, failure handling, limits, and security are specified in [pytho
 
 ## Verification
 
-Run the smallest checks that match the risk, including affected consumers of shared contracts. `task verify` runs the full headless check. Task uses `CGO_ENABLED=0` and the `mygo_nowebview` tag for ordinary builds and tests. Use the [same flags for direct Go commands](docs/technical/building.md#direct-go-and-mygo-commands). Race checks require cgo and a supported C compiler.
+Batch related edits and run the smallest relevant checks once when the change is ready, including affected consumers of shared contracts. Run focused tests earlier when needed to reproduce a bug or resolve uncertainty. After a failure or further edits, rerun only the affected checks.
+
+Keep Go test caching enabled unless a fresh run is needed. Reserve full runs (`task verify`, `task test`, or `go test ./...`) for explicit requests or changes that need project-wide coverage. When running `task verify`, skip separate runs of the checks it already includes.
+
+Task uses `CGO_ENABLED=0` and the `mygo_nowebview` tag for ordinary builds and tests. Use the [same flags for direct Go commands](docs/technical/building.md#direct-go-and-mygo-commands). Race checks require cgo and a supported C compiler.
 
 | Scope | `go test` packages |
 | --- | --- |
