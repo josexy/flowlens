@@ -499,6 +499,60 @@ func TestWheelLeavesFittingFilterTabs(t *testing.T) {
 	}
 }
 
+func TestRenderConditionMenuWidth(t *testing.T) {
+	f := newToolbarRuleFixture(t, 1400, false)
+	c := f.data.Conditions
+	state := c.Applied
+	state.Enabled, state.Mode = true, conditions.ByRules
+	state.Rules = []conditions.Rule{{
+		Meta: ruleset.Meta{Name: "API", URLPattern: "*", Enabled: true}, Method: "ALL", Profile: conditions.Preset("3g"),
+	}}
+	c.Write(state, nil)
+	f.settle()
+	open := func() float32 {
+		t.Helper()
+		if err := menutest.Open(f.tester, f.settle, f.workspace.conditionStatus(true)); err != nil {
+			t.Fatal(err)
+		}
+		f.tester.Advance(time.Second)
+		f.settle()
+		requireRuleMenuItem(t, f.fixture, locales.NetworkRules(), true, false)
+		menu, ok := f.tester.AccessByRole(ui.RoleMenu, locales.NetworkTitle())
+		if !ok {
+			t.Fatal("missing network conditions menu")
+		}
+		return menu.Bounds.W
+	}
+	for _, lang := range []string{"zh-Hans", "en"} {
+		i18n.SetLocaleFunc(func() string { return lang })
+		f.tester.SetLocale(lang)
+		f.settle()
+		if width := open(); width > 140 {
+			t.Errorf("%s: short network profiles occupy %g DIP", lang, width)
+		}
+		rendertest.ShootThemes(t, f.tester, "conditions-menu-"+lang, f.setDark)
+		menutest.Close(f.tester, f.settle)
+	}
+
+	// Allow room for both the empty-state description and the check mark.
+	state = c.Applied
+	state.Rules = nil
+	c.Write(state, nil)
+	settings := f.data.Settings
+	settings.BeginEdit()
+	defer settings.EndEdit()
+	settings.Draft.CommonConfig.AppFontSize = 24
+	settings.PreviewDraftAppearance()
+	f.settle()
+	width := open()
+	tk := settings.Theme().Config.Light
+	text := ui.ShapeText(locales.NetworkNoRules(), s.Of(s.Font(tk.Font), s.FontSize(tk.FontSize)), 0).Width
+	if !f.tester.HasText(locales.NetworkNoRules()) || width < text+40 || width > text+65 {
+		t.Errorf("menu width %g DIP does not fit the checked %g DIP description", width, text)
+	}
+	rendertest.Shoot(t, f.tester, "conditions-menu-large")
+}
+
 func TestRenderConditionToolbar(t *testing.T) {
 	for _, width := range []int{900, 1400} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {

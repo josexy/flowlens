@@ -104,6 +104,6 @@ func (w *Workspace) conditionGauge(t nui.Theme) {
 		}
 		return append(items, widgets.MenuSeparator("configure"), nui.MenuItem{ID: "open", Label: locales.ToolbarRulesOpen(), OnSelect: open})
 	}, func() nui.MenuOptions {
-		return nui.MenuOptions{Label: locales.NetworkTitle(), Width: nui.Set[float32](232)}
+		return nui.MenuOptions{Label: locales.NetworkTitle()}
 	})
 }
