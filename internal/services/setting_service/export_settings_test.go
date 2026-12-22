@@ -1,29 +1,12 @@
 package settingservice
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
-
-	appdatabase "github.com/josexy/flowlens/internal/pkg/database"
 )
 
-func openExportSettingsTestDB(t *testing.T) *SettingService {
-	t.Helper()
-	db, err := appdatabase.OpenAt(filepath.Join(t.TempDir(), "flowlens.db"))
-	if err != nil {
-		t.Fatalf("OpenAt: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	service := New(db)
-	if err := service.Load(); err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	return service
-}
-
 func TestExportConfigDefaultsOffWithoutRow(t *testing.T) {
-	service := openExportSettingsTestDB(t)
+	service := newLoadedTestSettings(t)
 	settings, err := service.Get()
 	if err != nil {
 		t.Fatalf("Get: %v", err)
@@ -50,7 +33,7 @@ func TestExportConfigDefaultsOffWithoutRow(t *testing.T) {
 }
 
 func TestExportConfigRoundTripsThroughRepository(t *testing.T) {
-	service := openExportSettingsTestDB(t)
+	service := newLoadedTestSettings(t)
 	settings, err := service.Get()
 	if err != nil {
 		t.Fatalf("Get: %v", err)
@@ -90,7 +73,7 @@ func TestExportConfigCloneIsIndependent(t *testing.T) {
 }
 
 func TestUpdatePreservingShortcutsPersistsExportConfig(t *testing.T) {
-	service := openExportSettingsTestDB(t)
+	service := newLoadedTestSettings(t)
 	draft, err := service.Get()
 	if err != nil {
 		t.Fatalf("Get: %v", err)
@@ -131,7 +114,7 @@ func TestUpdatePreservingShortcutsPersistsExportConfig(t *testing.T) {
 // An older build upserts only the sections it knows, so the export row this
 // build wrote stays in place and loads again after an upgrade.
 func TestExportRowSurvivesSaveThatOmitsIt(t *testing.T) {
-	service := openExportSettingsTestDB(t)
+	service := newLoadedTestSettings(t)
 	settings, _ := service.Get()
 	settings.ExportConfig.RedactHAR = true
 	if err := service.Save(); err != nil {

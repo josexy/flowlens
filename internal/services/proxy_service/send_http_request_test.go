@@ -1095,121 +1095,67 @@ func TestSendHTTPRequestTimeoutMs(t *testing.T) {
 	}
 }
 
-func TestSendHTTPRequestCustomProxyPathStillWorks(t *testing.T) {
-	t.Parallel()
+func TestSendHTTPRequestProxyRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		mode   SendRequestProxyMode
+		method string
+		body   SendRequestBody
+	}{
+		{SendRequestProxyModeCustom, http.MethodPost, SendRequestBody{BodyType: SendRequestBodyTypeText, Text: "through-proxy"}},
+		{SendRequestProxyModeSystem, http.MethodGet, SendRequestBody{BodyType: SendRequestBodyTypeNone}},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil || string(body) != tc.body.Text || r.Method != tc.method {
+					t.Errorf("upstream got %s %q, err=%v", r.Method, body, err)
+				}
+				// A direct request to the same target must fail this check.
+				io.WriteString(w, r.Header.Get("X-Test-Proxy"))
+			}))
+			defer target.Close()
+			transport := &http.Transport{}
+			defer transport.CloseIdleConnections()
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if want := strings.TrimPrefix(target.URL, "http://"); r.URL.Host != want {
+					t.Errorf("proxy received host %q, want %q", r.URL.Host, want)
+					return
+				}
+				req, err := http.NewRequestWithContext(r.Context(), r.Method, target.URL, r.Body)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				req.Header = r.Header.Clone()
+				req.Header.Set("X-Test-Proxy", string(tc.mode))
+				resp, err := transport.RoundTrip(req)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer resp.Body.Close()
+				w.WriteHeader(resp.StatusCode)
+				io.Copy(w, resp.Body)
+			}))
+			defer proxy.Close()
 
-	targetServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("proxied"))
-	}))
-	defer targetServer.Close()
-
-	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Host != strings.TrimPrefix(targetServer.URL, "http://") {
-			t.Fatalf("proxy received host %q, want %q", r.URL.Host, strings.TrimPrefix(targetServer.URL, "http://"))
-		}
-
-		outReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetServer.URL, r.Body)
-		if err != nil {
-			t.Fatalf("build upstream request: %v", err)
-		}
-		outReq.Header = r.Header.Clone()
-
-		resp, err := http.DefaultTransport.RoundTrip(outReq)
-		if err != nil {
-			t.Fatalf("proxy round trip: %v", err)
-		}
-		defer resp.Body.Close()
-
-		for name, values := range resp.Header {
-			for _, value := range values {
-				w.Header().Add(name, value)
+			cfg := SendRequestConfig{ProxyMode: tc.mode}
+			if tc.mode == SendRequestProxyModeCustom {
+				cfg.CustomProxy = proxy.URL
+			} else {
+				t.Setenv("HTTP_PROXY", proxy.URL)
+				t.Setenv("HTTPS_PROXY", "")
+				t.Setenv("REQUEST_METHOD", "")
 			}
-		}
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
-	}))
-	defer proxyServer.Close()
-
-	svc := newTestProxyService(t, &settingservice.ProxyConfig{})
-	resp, err := svc.SendHTTPRequest(
-		context.Background(),
-		SendRequestConfig{
-			ProxyMode:   SendRequestProxyModeCustom,
-			CustomProxy: proxyServer.URL,
-		},
-		http.MethodPost,
-		targetServer.URL,
-		nil,
-		SendRequestBody{
-			BodyType: SendRequestBodyTypeText,
-			Text:     "through-proxy",
-		},
-		nil,
-	)
-	if err != nil {
-		t.Fatalf("SendHTTPRequest returned error: %v", err)
-	}
-	if resp.Body != "proxied" {
-		t.Fatalf("response body = %q, want proxied", resp.Body)
-	}
-}
-
-func TestSendHTTPRequestSystemProxyPathUsesEnvironmentProxy(t *testing.T) {
-	targetServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("system-proxied"))
-	}))
-	defer targetServer.Close()
-
-	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Host != strings.TrimPrefix(targetServer.URL, "http://") {
-			t.Fatalf("proxy received host %q, want %q", r.URL.Host, strings.TrimPrefix(targetServer.URL, "http://"))
-		}
-
-		outReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetServer.URL, r.Body)
-		if err != nil {
-			t.Fatalf("build upstream request: %v", err)
-		}
-		outReq.Header = r.Header.Clone()
-
-		resp, err := http.DefaultTransport.RoundTrip(outReq)
-		if err != nil {
-			t.Fatalf("proxy round trip: %v", err)
-		}
-		defer resp.Body.Close()
-
-		for name, values := range resp.Header {
-			for _, value := range values {
-				w.Header().Add(name, value)
+			svc := newTestProxyService(t, &settingservice.ProxyConfig{})
+			resp, err := svc.SendHTTPRequest(t.Context(), cfg, tc.method, target.URL, nil, tc.body, nil)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
-	}))
-	defer proxyServer.Close()
-
-	t.Setenv("HTTP_PROXY", proxyServer.URL)
-	t.Setenv("HTTPS_PROXY", "")
-	t.Setenv("REQUEST_METHOD", "")
-
-	svc := newTestProxyService(t, &settingservice.ProxyConfig{})
-	resp, err := svc.SendHTTPRequest(
-		context.Background(),
-		SendRequestConfig{
-			ProxyMode: SendRequestProxyModeSystem,
-		},
-		http.MethodGet,
-		targetServer.URL,
-		nil,
-		SendRequestBody{
-			BodyType: SendRequestBodyTypeNone,
-		},
-		nil,
-	)
-	if err != nil {
-		t.Fatalf("SendHTTPRequest returned error: %v", err)
-	}
-	if resp.Body != "system-proxied" {
-		t.Fatalf("response body = %q, want system-proxied", resp.Body)
+			if resp.Body != string(tc.mode) {
+				t.Fatalf("proxy marker = %q, want %q", resp.Body, tc.mode)
+			}
+		})
 	}
 }
 
