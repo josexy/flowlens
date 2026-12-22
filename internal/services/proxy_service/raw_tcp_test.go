@@ -228,6 +228,7 @@ func TestBuildHandlerRegistersRawTCPInterceptor(t *testing.T) {
 	writeCustomTestCA(t, settings)
 
 	service := newRawTCPTestService()
+	enableConditionRule(t, service, "ALL", "*", 60000)
 	emitted := make(chan *TrafficEntry, 1)
 	service.emitTrafficHook = func(entry *TrafficEntry) { emitted <- entry }
 	ctx, cancel := context.WithCancel(context.Background())

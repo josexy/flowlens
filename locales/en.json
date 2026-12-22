@@ -340,6 +340,13 @@
       }
     }
   },
+  "@networkLimitUnit": {
+    "placeholders": {
+      "direction": {
+        "type": "String"
+      }
+    }
+  },
   "@pythonPluginsDeleteFailed": {
     "placeholders": {
       "error": {
@@ -1117,6 +1124,7 @@
   "categoryTitle": "Categories",
   "categoryUnsupported": "No capture or history session is open",
   "commonAdd": "Add",
+  "commonApply": "Apply",
   "commonCancel": "Cancel",
   "commonClear": "Clear",
   "commonClose": "Close",
@@ -1126,6 +1134,7 @@
   "commonDisabled": "Disabled",
   "commonEnabled": "Enabled",
   "commonError": "Error",
+  "commonGlobal": "Global",
   "commonName": "Name",
   "commonNoContent": "No content",
   "commonProxyUrlPlaceholder": "e.g. http://127.0.0.1:8888",
@@ -1573,6 +1582,28 @@
   "menuPythonPlugins": "Python Plugins",
   "menuRewriteRules": "Rewrite Rules",
   "menuSettings": "Settings",
+  "networkConflict": "Settings changed. Apply overwrites the profile, mode, and rules. The switch stays unchanged.",
+  "networkCustom": "Custom",
+  "networkDiscard": "Discard",
+  "networkDownload": "Download",
+  "networkInvalidJitter": "Enter a whole number from 0 to the added latency.",
+  "networkInvalidLatency": "Enter a whole number of milliseconds, 0 or higher.",
+  "networkInvalidPattern": "Use a valid URL pattern (up to 16,384 bytes).",
+  "networkInvalidRate": "Rate must convert to a positive whole number of Kbps.",
+  "networkJitter": "Jitter (±ms)",
+  "networkLatency": "Added latency (ms)",
+  "networkLimitUnit": "{direction} rate unit",
+  "networkNoRules": "No active rules",
+  "networkOff": "Off",
+  "networkRestart": "Apply changes before restarting to update?",
+  "networkRuleHint": "Use the first enabled rule matching the original method and URL.",
+  "networkRules": "By Rules",
+  "networkSaving": "Applying…",
+  "networkSlow4g": "Slow 4G",
+  "networkTitle": "Network Conditions",
+  "networkUnlimited": "Unlimited",
+  "networkUnsaved": "Apply unsaved changes?",
+  "networkUpload": "Upload",
   "pythonPluginHelpTitle": "Python API Help",
   "pythonPluginsAddRule": "Add rule",
   "pythonPluginsConfirm": "Confirm",
@@ -2038,7 +2069,6 @@
   "shortcutsRuntimeConflict": "Shortcut unavailable or already in use",
   "shortcutsRuntimePortalPending": "Pending desktop portal approval",
   "shortcutsRuntimeUnsupported": "Not supported on this platform",
-  "shortcutsScopeGlobal": "Global",
   "shortcutsScopeLabel": "Shortcut scope",
   "shortcutsSearchPlaceholder": "Search commands or shortcuts",
   "shortcutsWarningsMacNonANSICompatibility": "Displayed keys may differ on non-ANSI macOS keyboards.",
@@ -2181,7 +2211,6 @@
   "toolbarDisableProxyOff": "Disable upstream proxy: off",
   "toolbarDisableProxyOn": "Disable upstream proxy: on",
   "toolbarDnsCache": "DNS Cache",
-  "toolbarDnsCacheApply": "Apply",
   "toolbarDnsCacheClear": "Clear cache",
   "toolbarDnsCacheCleared": "Cleared",
   "toolbarDnsCacheEnabled": "Enable DNS cache",

@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/josexy/flowlens/internal/desktop/ruleview"
+	"github.com/josexy/flowlens/internal/desktop/runtime/runtimetest"
 	"github.com/josexy/flowlens/internal/desktop/store"
 	"github.com/josexy/flowlens/internal/pkg/database"
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
+	conditions "github.com/josexy/flowlens/internal/services/network_condition_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 )
 
@@ -331,6 +333,47 @@ func TestRuleQuitGuardBlocksASecondQuitWhileAsking(t *testing.T) {
 	view.reply(ruleview.DecisionDiscard)
 	if first != 1 || second != 0 {
 		t.Fatalf("first %d, second %d", first, second)
+	}
+}
+
+func TestConditionWindowWaitsForWrite(t *testing.T) {
+	db, err := database.OpenAt(filepath.Join(t.TempDir(), "guards.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	svc := conditions.New(db)
+	svc.ServiceStartup(t.Context())
+	defer svc.ServiceShutdown()
+	rt := store.NewRuntime()
+	defer rt.Close()
+	w := &runtimetest.Window{}
+	rt.Dispatcher.SetMain(w)
+	data := store.New(rt, store.Dependencies{Conditions: svc, ConditionChanges: &svc.Changed})
+	c := data.Conditions
+	c.Initialize()
+	defer c.Cleanup()
+	settle := func() { rt.Jobs.Wait(); w.Drain() }
+	settle()
+	ctrl := &conditionWindowController{data: data}
+	continued := 0
+	for _, reason := range []string{quitReasonQuit, quitReasonUpdate} {
+		if reason == quitReasonUpdate {
+			db.Close()
+		}
+		c.Quick("4g", nil)
+		for range 2 {
+			if !ctrl.guard(reason, func() { continued++ }) {
+				t.Fatal("unguarded pending write")
+			}
+		}
+		settle()
+		if continued != 1 || ctrl.waiting || !c.Applied.Enabled {
+			t.Fatal(reason, continued, c.Error)
+		}
+	}
+	if c.Error == "" {
+		t.Fatal("failed write was hidden")
 	}
 }
 

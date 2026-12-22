@@ -1,0 +1,224 @@
+package proxyservice
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	conditions "github.com/josexy/flowlens/internal/services/network_condition_service"
+	http "github.com/josexy/xhttp"
+	"github.com/josexy/xhttp/httptest"
+)
+
+func lastConditionEntry(t *testing.T, s *ProxyService) *TrafficEntry {
+	t.Helper()
+	id, life := newestLifecycle(t, s)
+	requireSettled(t, life)
+	e, ok := s.trafficEntries.Get(id)
+	if !ok || e.NetworkConditions == nil {
+		t.Fatalf("missing observation %d", id)
+	}
+	return e
+}
+
+func TestConditionStreaming(t *testing.T) {
+	setTestConfigDir(t)
+	s := newTestProxyService(t, nil)
+	enableConditionRule(t, s, "ALL", "*", 0)
+	client := startRecordingTestProxy(t, s)
+	client.Transport.(*http.Transport).ForceAttemptHTTP2 = true
+	encoded, err := encodeDecodedBodyForContentEncoding(bytes.Repeat([]byte("abcde"), 30000), "gzip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mime := range []string{"text/event-stream", "application/x-ndjson", "application/octet-stream"} {
+		t.Run(mime, func(t *testing.T) {
+			next := make(chan struct{})
+			origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				received, err := io.ReadAll(r.Body)
+				if err != nil || !bytes.Equal(received, encoded) {
+					t.Errorf("upload %d: %v", len(received), err)
+				}
+				w.Header().Set("Content-Type", mime)
+				w.Header().Add("X-Repeat", "first")
+				w.Header().Add("X-Repeat", "second")
+				w.Header().Set("Trailer", "Digest")
+				if mime == "application/octet-stream" {
+					w.Header().Set("Content-Encoding", "gzip")
+					w.Write(encoded)
+				} else {
+					io.WriteString(w, "data: 1\n\n")
+					w.(http.Flusher).Flush()
+					select {
+					case <-next:
+					case <-r.Context().Done():
+						return
+					}
+					io.WriteString(w, "data: 2\n\n")
+				}
+				w.Header().Set("Digest", "done")
+			}))
+			if mime == "application/octet-stream" {
+				origin.Start()
+			} else {
+				origin.EnableHTTP2 = true
+				origin.StartTLS()
+			}
+			defer origin.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, "POST", origin.URL, io.NopCloser(bytes.NewReader(encoded)))
+			req.Header.Set("Content-Encoding", "gzip")
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var want []byte
+			if mime != "application/octet-stream" {
+				first := make([]byte, len("data: 1\n\n"))
+				if _, err := io.ReadFull(resp.Body, first); err != nil || string(first) != "data: 1\n\n" {
+					t.Fatal(string(first), err)
+				}
+				close(next)
+				want = []byte("data: 2\n\n")
+			} else {
+				want = encoded
+			}
+			got, err := io.ReadAll(resp.Body)
+			if err != nil || !bytes.Equal(got, want) || resp.Trailer.Get("Digest") != "done" || strings.Join(resp.Header.Values("X-Repeat"), ",") != "first,second" {
+				t.Fatal(len(got), err, resp.Header, resp.Trailer)
+			}
+			e := lastConditionEntry(t, s)
+			o := e.NetworkConditions
+			if o.Request.BodySize != int64(len(encoded)) || o.Downstream.BodySize != o.Response.BodySize || o.Response.EndedAtMicros != e.Response.Metrics.EndedAtMicros || o.Response.State != HTTPMessageStateCompleted || o.Downstream.State != HTTPMessageStateCompleted || len(e.Response.TrailerFields) != 1 {
+				t.Fatalf("%+v %+v", o, e.Response)
+			}
+		})
+	}
+}
+
+func TestConditionOffDuringTransfer(t *testing.T) {
+	setTestConfigDir(t)
+	s := newTestProxyService(t, nil)
+	c := attachConditions(t, s)
+	c.Enabled = true
+	c.Global = conditions.Profile{Preset: conditions.Custom, UploadKbps: 1, DownloadKbps: 1}
+	c, err := s.conditions.Apply(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := startRecordingTestProxy(t, s)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, strings.Repeat("a", 2000)) }))
+	defer origin.Close()
+	result := make(chan error, 1)
+	go func() {
+		resp, err := client.Get(origin.URL)
+		if err == nil {
+			b, e := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			err = e
+			if len(b) != 2000 {
+				err = io.ErrUnexpectedEOF
+			}
+		}
+		result <- err
+	}()
+	deadline := time.Now().Add(time.Second)
+	for {
+		rows := s.GetTraffic()
+		if len(rows) == 1 && rows[0].StatusCode == 200 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no headers")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(40 * time.Millisecond)
+	for _, v := range []bool{false, true} {
+		c.Enabled = v
+		c, err = s.conditions.Apply(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	o := lastConditionEntry(t, s).NetworkConditions
+	if !o.Download.Interrupted || o.Download.BandwidthMicros <= 0 || o.Downstream.BodySize != 2000 {
+		t.Fatal(o)
+	}
+}
+
+func TestConditionStopBlockedBody(t *testing.T) {
+	setTestConfigDir(t)
+	svc := newTestProxyService(t, nil)
+	enableConditionRule(t, svc, "ALL", "*", 0)
+	client := startRecordingTestProxy(t, svc)
+	blocked := make(chan struct{})
+	release := make(chan struct{})
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: 1\n\n")
+		w.(http.Flusher).Flush()
+		close(blocked)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer origin.Close()
+	defer close(release)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		resp, err := client.Get(origin.URL)
+		if err == nil {
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+	}()
+	waitForSignal(t, blocked, "blocked body")
+	stopDuringConditionRead(t, svc)
+	waitForSignal(t, done, "disconnect")
+}
+
+func TestConditionStopBlockedUpload(t *testing.T) {
+	setTestConfigDir(t)
+	s := newTestProxyService(t, nil)
+	enableConditionRule(t, s, "ALL", "*", 0)
+	client := startRecordingTestProxy(t, s)
+	proxyURL, _ := client.Transport.(*http.Transport).Proxy(nil)
+	ready := make(chan struct{})
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(ready)
+		io.Copy(io.Discard, r.Body)
+	}))
+	defer origin.Close()
+	conn, err := net.DialTimeout("tcp", proxyURL.Host, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, "POST %s/ HTTP/1.1\r\nHost: %s\r\nContent-Length: 100000\r\n\r\nprefix", origin.URL, strings.TrimPrefix(origin.URL, "http://")); err != nil {
+		t.Fatal(err)
+	}
+	waitForSignal(t, ready, "partial request")
+	stopDuringConditionRead(t, s)
+}
+
+func stopDuringConditionRead(t *testing.T, svc *ProxyService) {
+	t.Helper()
+	_, life := newestLifecycle(t, svc)
+	stopped := make(chan struct{})
+	go func() { svc.Stop(); close(stopped) }()
+	waitForSignal(t, stopped, "stop during a blocked body read")
+	requireSettled(t, life)
+}

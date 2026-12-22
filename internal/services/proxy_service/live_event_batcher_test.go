@@ -104,6 +104,7 @@ func TestTimingReplacementRequiresCumulativeMetricsAndUnchangedState(t *testing.
 			p.Metrics = &TrafficMetricsPatch{Response: newPendingHTTPMessageMetrics(-1)}
 		},
 		func(p *TrafficEntryPatch) { p.ResponseMetricsSource = "downstream" },
+		func(p *TrafficEntryPatch) { p.NetworkConditions = &NetworkObservation{RuleName: "changed"} },
 		func(p *TrafficEntryPatch) { p.BreakpointState = new("paused") },
 		func(p *TrafficEntryPatch) { p.BreakpointExecutions = []BreakpointExecution{} },
 		func(p *TrafficEntryPatch) { p.RewriteExecutions = []RewriteExecution{{RuleID: "changed"}} },

@@ -4,14 +4,14 @@ This document specifies execution semantics, body-processing limits, persistence
 
 ## Scope and Ownership
 
-Rewrite rules apply **only to live HTTP/HTTPS proxy traffic**. Request Editor sends, resends, imported history, WebSocket upgrades/frames, `CONNECT` tunnels, and raw TCP tunnels bypass rewrite rules (even when a rule uses method `ALL`). Python hooks remain exclusive to the HTTP Request Editor.
+Rewrite rules apply **only to live HTTP/HTTPS proxy traffic**. Request Editor sends and Resend qualify only when routed through this proxy. Imported history, WebSocket, `CONNECT` itself, and raw TCP bypass rewriting. Python hooks remain exclusive to the HTTP Request Editor.
 
 Native gRPC routed through the proxy bypasses [breakpoints](http-breakpoints.md#scope-and-ownership) but remains eligible for HTTP rewrite rules. Body actions use the existing UTF-8 checks and operate on the whole HTTP body without decoding Protobuf fields.
 
 | Owner | Responsibility |
 | --- | --- |
 | `internal/services/rewrite_service` | Rule fields and actions, validation, and compiled matchers |
-| `internal/pkg/ruleset` | Persistence, background loading, and immutable rule snapshots, shared with breakpoints |
+| `internal/pkg/ruleset` | Persistence, background loading, and immutable snapshots shared with Breakpoints and Network Conditions |
 | `internal/services/proxy_service` | Applying rule actions and recording final rewritten traffic |
 | `internal/app` | Startup loading, shutdown coordination, and quit guards |
 | `internal/desktop/{rewrite,ruleview,store}` | Rule form and previews; the rule list, drafts, dirty tracking, revision reconciliation, and quit prompt shared with breakpoints |
@@ -22,7 +22,7 @@ Because HTTPS interception may require connecting to the original upstream targe
 
 Each rule defines one action type: `redirect`, `request`, or `response`.
 
-- **Single upfront match:** Every enabled rule is matched **once** against the original HTTP method and complete URL. The matched rule snapshot and wildcard captures are retained across both request and response phases; mutations by earlier rules never trigger rematching.
+- **Single upfront match:** Every enabled rule is matched **once** against the original HTTP method and complete URL. The matched rule snapshot and wildcard captures are retained across both request and response phases; edits never trigger rematching. [Network Conditions](network-conditions.md) also matches the original URL and charges the final encoded body.
 - **Phase order:** Rules run in list order within each phase. Anti-cache and anti-compression options run before request rules. Request rules apply `query → headers → body`; response rules apply `headers → body`.
 - **URL pattern syntax:** Patterns are anchored to the full URL. Scheme and authority are case-insensitive; path and query preserve case, percent-encoding, and parameter order. `*` captures zero or more characters (including empty strings), `\*` matches a literal `*`, and `?` matches a literal `?`. All other backslash escapes are rejected.
 - **Redirect targets:** Targets expand `${1}`, `${2}`, etc. without re-encoding captured text, and `$$` emits a literal `$`. Targets must be absolute `http` or `https` URLs without userinfo or fragments and must supply the complete query string. Redirects change upstream routing without synthesizing a `302` response: the target determines scheme, host, port, and TLS SNI. The `Host` header defaults to the target authority unless `preserve` is selected, which retains the value immediately preceding that rule (including HTTP/2 `:authority`).
@@ -124,7 +124,6 @@ Canceling an individual read leaves the shared startup loader running. Database 
 
 - `xhttp.HeaderOrder` orders name groups under standard serialization, whereas `xhttp.HeaderBlock` supplies and strictly validates every individual occurrence. Both share HTTP/1 serialization and HTTP/2 HPACK encoding. The HTTP/1 transfer writer generates framing once, and ordered trailers avoid serialize/parse round trips.
 - `mitmproxy-go` block overrides reconcile field occurrences with sanitized values and regenerate protocol-owned fields. HTTP/1 response ordering uses a single parsed head and one serialization pass while keeping received metadata separate and bodies streaming.
-- `go.mod` and `go.sum` pin published transport commits. A local `go.work` may point to sibling checkouts during development; standalone builds and tests run with `GOWORK=off`.
 
 ## Verification
 

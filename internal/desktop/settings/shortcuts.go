@@ -186,7 +186,7 @@ func (v *View) commandRow(theme nui.Theme, config *settingservice.ShortcutConfig
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				switch command.ID {
 				case shortcuts.CaptureToggleProxy:
-					ui.Text(locales.ShortcutsScopeGlobal).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
+					ui.Text(locales.CommonGlobal).Style(apptheme.FontSize(12), s.TextColor(func() s.Color { return theme.Get().Muted }))
 					global := widgets.EditValue(func() bool { return scope() == settingservice.ShortcutScopeGlobal }, func(on bool) {
 						next := settingservice.ShortcutScopeApplication
 						if on {
@@ -196,7 +196,7 @@ func (v *View) commandRow(theme nui.Theme, config *settingservice.ShortcutConfig
 					})
 					nui.Switch(theme, global, nui.SwitchOptions{Size: nui.SM}).Label(locales.ShortcutsScopeLabel)
 				case shortcuts.AppShowMainWindow:
-					nui.Badge(theme, locales.ShortcutsScopeGlobal, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft, Size: nui.SM})
+					nui.Badge(theme, locales.CommonGlobal, nui.BadgeOptions{Color: nui.Neutral, Variant: nui.Soft, Size: nui.SM})
 				}
 				ui.DynamicOn(func() shortcutservice.ShortcutRuntimeStatus {
 					if scope() != settingservice.ShortcutScopeGlobal || binding() == nil {

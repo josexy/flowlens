@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/josexy/flowlens/internal/desktop/logic"
 	"github.com/josexy/flowlens/internal/desktop/runtime"
+	"github.com/josexy/flowlens/internal/pkg/ruleset"
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
 	rewriteservice "github.com/josexy/flowlens/internal/services/rewrite_service"
 )
@@ -69,6 +70,7 @@ type Store struct {
 	Collection      *CollectionStore
 	Rewrite         *RewriteStore
 	Breakpoint      *BreakpointStore
+	Conditions      *ConditionStore
 	BreakpointQueue *BreakpointQueueStore
 	Plugins         *PluginsStore
 	Updater         *UpdaterStore
@@ -101,6 +103,8 @@ type Dependencies struct {
 	Collection        CollectionBackend
 	Rewrite           RewriteBackend
 	Breakpoint        BreakpointBackend
+	Conditions        ConditionBackend
+	ConditionChanges  Topic[ruleset.Changed]
 	BreakpointQueue   BreakpointQueueBackend
 	BreakpointChanges Topic[breakpointservice.Changed]
 	BreakpointPending Topic[breakpointservice.QueueChanged]
@@ -148,6 +152,9 @@ func New(rt Runtime, dependencies Dependencies) *Store {
 	}
 	if dependencies.Breakpoint != nil {
 		data.Breakpoint = NewBreakpointStore(rt, dependencies.Breakpoint, dependencies.BreakpointChanges)
+	}
+	if dependencies.Conditions != nil {
+		data.Conditions = NewConditionStore(rt, dependencies.Conditions, dependencies.ConditionChanges)
 	}
 	if dependencies.BreakpointQueue != nil {
 		data.BreakpointQueue = NewBreakpointQueueStore(rt, dependencies.BreakpointQueue, dependencies.BreakpointPending, dependencies.BreakpointSkipped)

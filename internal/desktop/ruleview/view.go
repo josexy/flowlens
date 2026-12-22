@@ -326,6 +326,7 @@ func Field[T comparable, R any, P ruleset.Ptr[R]](rules *store.RuleStore[R, P], 
 
 func (v *View[R, P]) canSave() bool {
 	rules := v.Store()
+	rules.Observe()
 	draft := rules.SelectedDraft()
 	return draft != nil && rules.IsDirty(rules.SelectedID) && !draft.Conflict && P(draft.Rule).RuleMeta().UnavailableReason == ""
 }
@@ -404,6 +405,16 @@ func (v *View[R, P]) conflicted() bool {
 	return draft != nil && draft.Conflict
 }
 
+// ActionOpacity dims unavailable actions. Temporary write guards only block input.
+func ActionOpacity(available func() bool) s.Attr {
+	return s.Opacity(func() float32 {
+		if !available() {
+			return .5
+		}
+		return 1
+	})
+}
+
 func (v *View[R, P]) header(theme nui.Theme) {
 	rules := v.Store()
 	title := func() string {
@@ -420,25 +431,15 @@ func (v *View[R, P]) header(theme nui.Theme) {
 		ui.Show(dirty, func() {
 			nui.Badge(theme, locales.RewriteRulesUnsaved, nui.BadgeOptions{Color: nui.Warning, Variant: nui.Soft})
 		})
-		// Pending writes block other controls without changing their color.
-		unavailable := func(available func() bool) s.Attr {
-			return s.Opacity(func() float32 {
-				rules.Observe()
-				if !available() {
-					return .5
-				}
-				return 1
-			})
-		}
 		canRevert := func() bool { return dirty() || v.conflicted() }
 		nui.Button(theme, locales.RewriteRulesRevert, func() nui.ButtonOptions {
 			return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Disabled: !canRevert() || rules.Busy()}
-		}).DimDisabled(false).Style(unavailable(canRevert)).OnClick(func() { rules.Revert("") })
+		}).DimDisabled(false).Style(ActionOpacity(canRevert)).OnClick(func() { rules.Revert("") })
 		save := nui.Button(theme, locales.CommonSave, func() nui.ButtonOptions {
 			rules.Observe()
 			saving := rules.Pending != nil && rules.Pending.Kind == store.RuleMutationSave && rules.Pending.ID == rules.SelectedID
 			return nui.ButtonOptions{Leading: lucide.Save(), Loading: saving, Disabled: rules.Busy() || !v.canSave()}
-		}).DimDisabled(false).Style(unavailable(v.canSave)).OnClick(v.save)
+		}).DimDisabled(false).Style(ActionOpacity(v.canSave)).OnClick(v.save)
 		nui.Tooltip(theme, save, locales.CommonSave, func() nui.TooltipOptions {
 			var kbds []string
 			if v.Host.Kbds != nil {
@@ -446,10 +447,10 @@ func (v *View[R, P]) header(theme nui.Theme) {
 			}
 			return nui.TooltipOptions{Kbds: kbds}
 		})
+		canDelete := func() bool { rules.Observe(); return rules.SelectedDraft() != nil }
 		nui.Button(theme, "", func() nui.ButtonOptions {
-			rules.Observe()
-			return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Error, Square: true, Leading: lucide.Trash(), AccessibleLabel: locales.RewriteRulesDelete(), Disabled: rules.Busy() || rules.SelectedDraft() == nil}
-		}).DimDisabled(false).Style(unavailable(func() bool { return rules.SelectedDraft() != nil })).OnClick(v.askDelete)
+			return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Error, Square: true, Leading: lucide.Trash(), AccessibleLabel: locales.RewriteRulesDelete(), Disabled: !canDelete() || rules.Busy()}
+		}).DimDisabled(false).Style(ActionOpacity(canDelete)).OnClick(v.askDelete)
 	})
 }
 

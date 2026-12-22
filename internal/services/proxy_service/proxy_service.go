@@ -34,6 +34,7 @@ import (
 	processattribution "github.com/josexy/flowlens/internal/pkg/process_attribution"
 	"github.com/josexy/flowlens/internal/pkg/systemproxy"
 	breakpointservice "github.com/josexy/flowlens/internal/services/breakpoint_service"
+	conditions "github.com/josexy/flowlens/internal/services/network_condition_service"
 	rewriteservice "github.com/josexy/flowlens/internal/services/rewrite_service"
 	settingservice "github.com/josexy/flowlens/internal/services/setting_service"
 	"github.com/josexy/logx"
@@ -100,6 +101,7 @@ type ProxyService struct {
 	dnsCacheClosed    bool
 	rewriteService    *rewriteservice.RewriteService
 	breakpointService *breakpointservice.BreakpointService
+	conditions        *conditions.Service
 
 	trafficEntries          *TrafficEntryWithStatics
 	trafficBodies           sync.Map
@@ -414,6 +416,11 @@ func (s *ProxyService) startLocked(paused bool) (ProxyStatus, error) {
 			return ProxyStatus{}, fmt.Errorf("rewrite rules unavailable: %w", err)
 		}
 	}
+	if s.conditions != nil {
+		if err := s.conditions.WaitReady(s.appContext()); err != nil {
+			return ProxyStatus{}, fmt.Errorf("network conditions unavailable: %w", err)
+		}
+	}
 	if s.breakpointService != nil {
 		if err := s.breakpointService.WaitReady(s.appContext()); err != nil {
 			return ProxyStatus{}, fmt.Errorf("breakpoint rules unavailable: %w", err)
@@ -426,7 +433,8 @@ func (s *ProxyService) startLocked(paused bool) (ProxyStatus, error) {
 	}
 
 	proxyServerCtx, proxyServerCancel := context.WithCancel(context.Background())
-	handler, err := s.buildHandlerLocked(proxyServerCtx, cfg)
+	links := newConditionListener(proxyServerCtx, s.conditions)
+	handler, err := s.buildListenerHandler(proxyServerCtx, cfg, links)
 	if err != nil {
 		proxyServerCancel()
 		logger.G().Errorf("Failed to build proxy handler: %v", err)
@@ -487,7 +495,7 @@ func (s *ProxyService) startLocked(paused bool) (ProxyStatus, error) {
 	// listener. Keep the HTTP listener too: Server.Close cannot close it until
 	// Serve registers it, which may happen after Start returns.
 	s.mu.Lock()
-	s.proxyServerCancel = proxyServerCancel
+	s.proxyServerCancel = func() { links.stop(proxyServerCancel) }
 	s.proxyHandler = handler
 	s.startProxyConfig = cloneProxyConfig(cfg)
 	s.antiCache.Store(cfg.AntiCache)
@@ -585,6 +593,10 @@ func (s *ProxyService) currentStatusLocked() ProxyStatus {
 }
 
 func (s *ProxyService) buildHandlerLocked(ctx context.Context, cfg *settingservice.ProxyConfig) (mitmproxy.DynamicMitmProxyHandler, error) {
+	return s.buildListenerHandler(ctx, cfg, newConditionListener(ctx, s.conditions))
+}
+
+func (s *ProxyService) buildListenerHandler(ctx context.Context, cfg *settingservice.ProxyConfig, links *conditionListener) (mitmproxy.DynamicMitmProxyHandler, error) {
 	certPath, keyPath, err := settingservice.ResolveProxyCAPaths(cfg)
 	if err != nil {
 		return nil, err
@@ -597,9 +609,10 @@ func (s *ProxyService) buildHandlerLocked(ctx context.Context, cfg *settingservi
 		mitmproxy.WithCACertPath(certPath),
 		mitmproxy.WithCAKeyPath(keyPath),
 		mitmproxy.WithUpstreamHTTPTrace(),
+		conditionReceiveWindows(),
 		mitmproxy.WithIPResolver(s.dnsCacheManager()),
 		mitmproxy.WithContextDialer(s.networkDialer(&net.Dialer{Timeout: 15 * time.Second})),
-		mitmproxy.WithHTTPInterceptor(s.httpInterceptor(cfg)),
+		mitmproxy.WithHTTPInterceptor(s.httpInterceptor(links)),
 		mitmproxy.WithWebsocketInterceptor(s.websocketInterceptor(cfg)),
 		mitmproxy.WithRawTCPInterceptor(s.rawTCPInterceptor()),
 		mitmproxy.WithMaxWebsocketFramesPerForward(2048),
@@ -833,11 +846,15 @@ func (s *ProxyService) isCurrentTrafficEntryLocked(entry *TrafficEntry) bool {
 	return entry.lifecycle == nil || !entry.lifecycle.deleted.Load() && !entry.lifecycle.spilled.Load()
 }
 
-func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.HTTPInterceptor {
+func (s *ProxyService) httpInterceptor(links *conditionListener) mitmproxy.HTTPInterceptor {
+	if links == nil {
+		links = newConditionListener(s.appContext(), s.conditions)
+	}
 	return func(ctx context.Context, req *http.Request, invoker mitmproxy.HTTPDelegatedInvoker) (*http.Response, error) {
+		originalMethod, originalURL := req.Method, req.URL.String()
+		sim := links.selectRequest(req, originalURL)
 		matches := s.matchRewriteRequest(req)
 		breakpoints := s.matchBreakpointRequest(req)
-		originalMethod, originalURL := req.Method, req.URL.String()
 		transforms := len(matches) > 0 || len(breakpoints) > 0
 		var abortCancel context.CancelFunc
 		if transforms {
@@ -847,6 +864,9 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 		}
 		transformHandedOff := false
 		defer func() {
+			if sim != nil && !transformHandedOff {
+				sim.finish()
+			}
 			if abortCancel != nil && !transformHandedOff {
 				abortCancel()
 			}
@@ -874,9 +894,11 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 			exchange = newCaptureExchange(s, ctx, entry)
 			exchange.release = releaseExchange
 			exchange.deferResponseTiming = hasResponseRewrite(matches) || hasResponseBreakpoint(breakpoints)
-			// With rewrite rules, the downstream send observer is the exchange's
-			// last update.
-			exchange.awaitDownstreamSend = transforms
+			// Even a pre-read or bodyless response needs its final send result.
+			exchange.awaitDownstreamSend = transforms || sim != nil
+			if sim != nil {
+				sim.attach(exchange)
+			}
 		}
 		if transforms {
 			var rewriteResult rewriteResult
@@ -903,6 +925,17 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 				return nil, rewriteErr
 			}
 		}
+		if sim != nil {
+			if err := sim.delay(true); err != nil {
+				_ = mitmproxy.AbortHTTPRequestRead(req, err)
+				closeRewriteBody(req.Body)
+				if exchange != nil {
+					exchange.fail(err)
+				}
+				return nil, errors.Join(mitmproxy.ErrDropHTTP, err)
+			}
+			sim.paceRequest(req)
+		}
 		var rpc *grpcTrack
 		if exchange != nil {
 			exchange.setRequestBodyless(req.Body == nil || req.Body == http.NoBody)
@@ -924,7 +957,7 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 		if err != nil {
 			// A queued HTTP/1 upload can fail before the transport owns it.
 			// Closing the wrapper twice is safe and releases the decoder.
-			if exchange != nil && req.Body != nil && req.Body != http.NoBody {
+			if (exchange != nil || sim != nil) && req.Body != nil && req.Body != http.NoBody {
 				_ = req.Body.Close()
 			}
 			if resp == nil && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
@@ -938,6 +971,20 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 			return resp, err
 		}
 
+		downstream := false
+		if sim != nil && exchange != nil {
+			if responseHasNoEntityBody(req.Method, resp) {
+				exchange.rawBodyFinished(0, true, nil)
+			} else {
+				// The HTTP/2 send observer can run before the protocol writer
+				// closes the upstream reader on a reset.
+				release := entry.lifecycle.hold()
+				resp.Body = observeTransferBody(resp.Body, resp.ContentLength, func(n int64, complete bool, err error) {
+					defer release()
+					exchange.rawBodyFinished(n, complete, err)
+				})
+			}
+		}
 		if transforms {
 			result, rewriteErr := s.rewriteResponse(ctx, req, resp, matches, abortCancel)
 			if exchange != nil {
@@ -949,7 +996,7 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 				responseActuallyPaused, rewriteErr = s.runBreakpoints(req.Context(), &message, breakpoints, originalMethod, originalURL, exchange)
 				result = message.result
 			}
-			downstream := result.changed || responseActuallyPaused
+			downstream = result.changed || responseActuallyPaused
 			if exchange != nil {
 				exchange.resolveRewriteResponseTiming(downstream)
 				if downstream {
@@ -966,31 +1013,46 @@ func (s *ProxyService) httpInterceptor(_ *settingservice.ProxyConfig) mitmproxy.
 				}
 				return nil, rewriteErr
 			}
-			{
-				if err := mitmproxy.SetHTTPResponseSendObserver(resp, func(sent mitmproxy.HTTPResponseSendResult) {
-					if exchange != nil && downstream {
-						exchange.observeRewrittenResponseSent(sent)
-					}
-					abortCancel()
-					if exchange != nil {
-						exchange.settle()
-					}
-				}); err != nil {
-					abortCancel()
-					closeRewriteBody(resp.Body)
-					if exchange != nil {
-						exchange.fail(err)
-					}
-					return nil, fmt.Errorf("response send observer: %v: %w", err, mitmproxy.ErrDropHTTP)
-				}
-			}
 		} else if exchange != nil {
 			exchange.responseHeaders(resp)
 		}
 		responseBodyless := responseHasNoEntityBody(req.Method, resp)
+		if transforms || sim != nil {
+			if err := mitmproxy.SetHTTPResponseSendObserver(resp, func(sent mitmproxy.HTTPResponseSendResult) {
+				if exchange != nil {
+					if sim != nil {
+						exchange.observeConditionSend(sent, downstream)
+					}
+					if downstream {
+						exchange.observeRewrittenResponseSent(sent)
+					}
+					exchange.settle()
+				}
+				if abortCancel != nil {
+					abortCancel()
+				}
+				if sim != nil {
+					sim.finish()
+				}
+			}); err != nil {
+				closeRewriteBody(resp.Body)
+				if exchange != nil {
+					exchange.fail(err)
+				}
+				return nil, fmt.Errorf("response send observer: %v: %w", err, mitmproxy.ErrDropHTTP)
+			}
+			transformHandedOff = true
+		}
+		if sim != nil {
+			if err := sim.delay(false); err != nil {
+				return resp, errors.Join(mitmproxy.ErrDropHTTP, err)
+			}
+			if !responseBodyless {
+				resp.Body = sim.pace(resp.Body, false)
+			}
+		}
 		if abortCancel != nil {
 			resp.Body = &rewriteCanceledBody{ReadCloser: resp.Body, cancel: abortCancel, expected: resp.ContentLength, complete: responseBodyless}
-			transformHandedOff = true
 		}
 		if exchange == nil {
 			return resp, nil

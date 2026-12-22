@@ -19,13 +19,13 @@ import (
 	"github.com/josexy/xhttp/httptrace"
 )
 
-func startRecordingTestProxy(t *testing.T, svc *ProxyService) *http.Client {
+func startRecordingTestProxy(t *testing.T, svc *ProxyService, excluded ...string) *http.Client {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &settingservice.ProxyConfig{
 		Mode: settingservice.ProxyModeHTTP, Host: "127.0.0.1", Port: reserveTestTCPPort(t),
 		CACertPath: filepath.Join(dir, "ca.crt"), CAKeyPath: filepath.Join(dir, "ca.key"),
-		DisableProxy: true, SkipVerifyTLS: true, AntiCache: true, AntiComp: true,
+		DisableProxy: true, SkipVerifyTLS: true, AntiCache: true, AntiComp: true, ExcludeHosts: excluded,
 	}
 	if err := svc.settingService.Update(&settingservice.Settings{ProxyConfig: cfg}); err != nil {
 		t.Fatal(err)
@@ -233,6 +233,7 @@ func TestRecordingPauseWebSocketAdmission(t *testing.T) {
 			setTestConfigDir(t)
 			svc := newTestProxyService(t, nil)
 			svc.running = true
+			enableConditionRule(t, svc, "ALL", "*", 60000)
 			setRecordingPause(t, svc, initiallyPaused)
 			watcher := &recordingFrameWatcher{frames: make(chan mitmproxy.WsFrame, 2), ready: make(chan struct{})}
 			req, _ := http.NewRequest(http.MethodGet, "ws://socket.test/", nil)

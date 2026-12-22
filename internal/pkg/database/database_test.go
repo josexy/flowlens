@@ -16,6 +16,7 @@ func TestOpenAtCreatesCurrentSchema(t *testing.T) {
 		"api_nodes", "api_request_payloads", "app_settings",
 		"python_plugins", "python_plugin_rules",
 		"breakpoint_state", "breakpoint_rules",
+		"network_condition_state", "network_condition_rules",
 		"history_aliases",
 		"proto_sets", "proto_bindings",
 	} {
@@ -147,6 +148,32 @@ func TestHistoryAliasesSchemaMigratesExistingDatabase(t *testing.T) {
 	var alias string
 	if err := db.QueryRow(`SELECT alias FROM history_aliases WHERE history_key='legacy-key'`).Scan(&alias); err != nil || alias != "" {
 		t.Fatalf("preserved override = %q, %v", alias, err)
+	}
+}
+
+func TestNetworkConditionUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("CREATE TABLE unrelated(x INTEGER); INSERT INTO unrelated VALUES(7)"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	for i := range 2 {
+		db, err = OpenAt(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var enabled, rev, count, x int
+		if err = db.QueryRow("SELECT enabled, revision, (SELECT COUNT(*) FROM network_condition_rules), (SELECT x FROM unrelated) FROM network_condition_state").Scan(&enabled, &rev, &count, &x); err != nil || enabled != i || rev != i || count != 1 || x != 7 {
+			t.Fatal(err, enabled, rev, count, x)
+		}
+		if _, err = db.Exec("UPDATE network_condition_state SET enabled=1,revision=1"); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
 	}
 }
 

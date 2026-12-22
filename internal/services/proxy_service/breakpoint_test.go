@@ -1335,6 +1335,7 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 			response.URLPattern = redirect.URLPattern
 			response.Action.Body = rewriteservice.BodyAction{Mode: "replace", Text: "rewritten response"}
 			s := newRewriteTestService(t, redirect, response)
+			enableConditionRule(t, s, "POST", redirect.URLPattern, 20)
 			b := attachBreakpointRules(t, s,
 				breakpointservice.Rule{Name: "first", URLPattern: redirect.URLPattern, BreakRequest: true, BreakResponse: true},
 				breakpointservice.Rule{Name: "second", URLPattern: redirect.URLPattern, BreakRequest: true},
@@ -1399,6 +1400,9 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 			if len(entries) != 1 || entries[0].BreakpointState != "response" || entries[0].Response.Metrics.State == HTTPMessageStateCompleted || entries[0].lifecycle.settled() {
 				t.Fatalf("premature response settlement: %+v", entries)
 			}
+			if o := entries[0].NetworkConditions; o == nil || o.RuleName != "original" || o.Response.State != HTTPMessageStateCompleted || o.Response.BodySize != 6 || o.Downstream.StartedAtMicros != -1 || o.Download.DelayMicros != 0 {
+				t.Fatalf("pre-read: %+v", o)
+			}
 			status := 201
 			body = "edited response"
 			headers = conflictingBreakpointFraming(res.Headers)
@@ -1417,6 +1421,9 @@ func TestBreakpointsFollowRewriteAndPreserveSequentialEdits(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 			entry := entries[0]
+			if o := entry.NetworkConditions; o == nil || o.Request.BodySize != 14 || o.Downstream.BodySize != 15 || o.Response.BodySize != 6 || o.Response.EndedAtMicros > o.Downstream.StartedAtMicros || o.Downstream.EndedAtMicros != entry.Response.Metrics.EndedAtMicros || o.Request.StartedAtMicros != entry.Request.Metrics.StartedAtMicros || o.Download.DelayMicros <= 0 {
+				t.Fatalf("observations: %+v", o)
+			}
 			for _, message := range []*HTTPMessage{entry.Request, entry.Response} {
 				length := len("edited request")
 				if message == entry.Response {
@@ -1448,7 +1455,8 @@ func TestBreakpointBodyBoundsAndSpoolOwnership(t *testing.T) {
 		if err != nil || skip != request || owner.info.Editable || owner.info.Availability != "too_large" {
 			t.Fatal(owner, skip, err)
 		}
-		forwarded, err := io.ReadAll(owner.forward)
+		var scheduler conditionScheduler
+		forwarded, err := io.ReadAll(scheduler.pace(owner.forward, conditionKey{upload: request}, 1<<30, conditionWait{ctx: t.Context()}, nil))
 		if err != nil || string(forwarded) != data {
 			t.Fatal("stitched body lost bytes", err)
 		}
@@ -2252,71 +2260,6 @@ func TestBreakpointLiveMetadataIsDetachedAndAccounted(t *testing.T) {
 		t.Fatal("memory-only metadata entered HBIN")
 	}
 }
-func TestProxyStartRejectsFailedBreakpointLoad(t *testing.T) {
-	db, err := database.OpenAt(filepath.Join(t.TempDir(), "rules.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	rules := breakpointservice.New(db)
-	defer rules.Shutdown()
-	if err := rules.ServiceStartup(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	svc := newTestProxyService(t, nil)
-	defer svc.baseCancel()
-	SetBreakpointService(svc, rules)
-	_, err = svc.Start()
-	if err == nil || !strings.Contains(err.Error(), "breakpoint rules unavailable") || !strings.Contains(err.Error(), "database is closed") {
-		t.Fatalf("proxy startup hid the rule load failure: %v", err)
-	}
-	if svc.GetStatus().Running {
-		t.Fatal("proxy started after failed rule loading")
-	}
-}
-
-func TestProxyShutdownInterruptsStartWaitingForBreakpoints(t *testing.T) {
-	setTestConfigDir(t)
-	db, err := database.OpenAt(filepath.Join(t.TempDir(), "rules.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	held, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-	rules := breakpointservice.New(db)
-	defer rules.Shutdown()
-	if err := rules.ServiceStartup(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	svc := newTestProxyService(t, nil)
-	SetBreakpointService(svc, rules)
-	entered := make(chan struct{})
-	svc.lifecycleOperationHook = func(operation string) {
-		if operation == "start" {
-			close(entered)
-		}
-	}
-	startDone := make(chan error, 1)
-	go func() { _, err := svc.Start(); startDone <- err }()
-	<-entered
-	stopDone := make(chan error, 1)
-	go func() { stopDone <- svc.Shutdown() }()
-	for _, done := range []<-chan error{startDone, stopDone} {
-		select {
-		case err := <-done:
-			if done == startDone && !errors.Is(err, context.Canceled) || done == stopDone && err != nil {
-				t.Fatalf("unexpected lifecycle result: %v", err)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("shutdown deadlocked with proxy startup waiting for rules")
-		}
-	}
-}
-
 func TestBreakpointMethodFiltering(t *testing.T) {
 	setTestConfigDir(t)
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

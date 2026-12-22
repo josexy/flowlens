@@ -15,6 +15,11 @@ import (
 // body lifecycle callbacks for one logical traffic entry. entry is a private
 // working copy; every publish stores a deep-cloned immutable snapshot.
 type captureExchange struct {
+	sim                   *conditionExchange
+	observation           *NetworkObservation
+	attempt               int
+	bodyRevision          int
+	releaseRequest        func()
 	responseBodyRewritten bool
 	service               *ProxyService
 	entry                 *TrafficEntry
@@ -91,10 +96,27 @@ func (x *captureExchange) setRequestBodyless(bodyless bool) {
 }
 
 func (x *captureExchange) observeHTTPExchangeTiming(event mitmproxy.HTTPExchangeTimingEvent) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if event.Attempt < x.attempt {
+		return
+	}
+	if event.Phase == mitmproxy.HTTPExchangeRequestStarted {
+		x.attempt = event.Attempt
+		x.deferredResponseStart = nil
+		x.deferredResponseEnd = nil
+		if x.sim != nil && x.releaseRequest == nil {
+			x.releaseRequest = x.entry.lifecycle.hold()
+		}
+	}
+	if x.sim != nil {
+		x.conditionTimingLocked(event)
+	}
 	if event.Phase == mitmproxy.HTTPExchangeResponseStarted || event.Phase == mitmproxy.HTTPExchangeResponseEnded {
-		x.mu.Lock()
+		if x.sim != nil && (x.downstreamResponse || x.deferResponseTiming) {
+			x.publishMetricsLocked(true)
+		}
 		if x.downstreamResponse {
-			x.mu.Unlock()
 			return
 		}
 		if x.deferResponseTiming {
@@ -104,10 +126,8 @@ func (x *captureExchange) observeHTTPExchangeTiming(event mitmproxy.HTTPExchange
 			} else {
 				x.deferredResponseEnd = &event
 			}
-			x.mu.Unlock()
 			return
 		}
-		x.mu.Unlock()
 	}
 	switch event.Phase {
 	case mitmproxy.HTTPExchangeRequestStarted:
@@ -121,9 +141,9 @@ func (x *captureExchange) observeHTTPExchangeTiming(event mitmproxy.HTTPExchange
 	}
 }
 
+// The four phase handlers run under x.mu so the live annotation and
+// primary timeline are published together, including on a retry.
 func (x *captureExchange) requestStarted(started time.Time, attempt int) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
 	x.refreshConnectionTimingsLocked()
 	if x.entry.Request == nil {
 		x.entry.Request = &HTTPMessage{}
@@ -164,13 +184,16 @@ func (x *captureExchange) observeRetryRequestBodies(request *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		return observeTransferBody(body, expected, x.requestBodyFinished), nil
+		x.mu.Lock()
+		x.bodyRevision++
+		version := x.bodyRevision
+		x.mu.Unlock()
+		return observeTransferBody(body, expected, func(n int64, _ bool, _ error) { x.requestBodyCount(version, n) }), nil
 	}
 }
 
 func (x *captureExchange) requestEnded(ended time.Time, complete bool, writeErr error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
+	defer x.endRequestLocked()
 	x.refreshConnectionTimingsLocked()
 	if x.entry.Request == nil {
 		x.entry.Request = &HTTPMessage{}
@@ -191,8 +214,6 @@ func (x *captureExchange) requestEnded(ended time.Time, complete bool, writeErr 
 }
 
 func (x *captureExchange) responseStarted(started time.Time) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
 	if x.entry.Response == nil {
 		x.entry.Response = &HTTPMessage{}
 	}
@@ -221,14 +242,15 @@ func (x *captureExchange) responseHeaders(response *http.Response) {
 }
 
 func (x *captureExchange) responseEnded(ended time.Time, complete bool, responseErr error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
 	created := false
 	if x.entry.Response == nil {
 		x.entry.Response = &HTTPMessage{}
 		created = true
 	}
 	metrics := ensureHTTPMessageMetrics(x.entry.Response)
+	if x.sim != nil {
+		metrics.BodySize = x.observation.Response.BodySize
+	}
 	if created {
 		metrics.HeaderSize = -1
 	}
@@ -253,37 +275,52 @@ func (x *captureExchange) markBodylessResponseSize() {
 		return
 	}
 	metrics := ensureHTTPMessageMetrics(x.entry.Response)
-	metrics.BodySize = 0
+	if !x.downstreamResponse || x.sim == nil {
+		metrics.BodySize = 0
+	}
 	x.publishMetricsLocked(x.shouldEmitResponseMetricsLocked())
 }
 
 func (x *captureExchange) requestBodyFinished(size int64, complete bool, readErr error) {
-	x.bodyFinished(true, size, complete, readErr)
+	x.requestBodyCount(0, size)
+}
+
+func (x *captureExchange) requestBodyCount(version int, size int64) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if version != x.bodyRevision || x.entry.Request == nil {
+		return
+	}
+	if x.sim != nil {
+		x.observation.Request.BodySize = size
+	}
+	ensureHTTPMessageMetrics(x.entry.Request).BodySize = size
+	x.publishMetricsLocked(false)
+}
+
+func (x *captureExchange) endRequestLocked() {
+	if x.releaseRequest != nil {
+		x.releaseRequest()
+		x.releaseRequest = nil
+	}
 }
 
 func (x *captureExchange) responseBodyFinished(size int64, complete bool, readErr error) {
-	x.bodyFinished(false, size, complete, readErr)
-}
-
-func (x *captureExchange) bodyFinished(isRequest bool, size int64, _ bool, _ error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if !isRequest && !x.awaitDownstreamSend {
+	if !x.awaitDownstreamSend {
 		defer x.settle()
 	}
-	if !isRequest && x.downstreamResponse {
+	if x.downstreamResponse || x.sim != nil {
 		return
 	}
 	message := x.entry.Response
-	if isRequest {
-		message = x.entry.Request
-	}
 	if message == nil {
 		return
 	}
 	metrics := ensureHTTPMessageMetrics(message)
 	metrics.BodySize = size
-	x.publishMetricsLocked(!isRequest && x.shouldEmitResponseMetricsLocked())
+	x.publishMetricsLocked(x.shouldEmitResponseMetricsLocked())
 }
 
 func timestampAtOrAfter(value, lowerBound int64) int64 {
@@ -296,9 +333,17 @@ func timestampAtOrAfter(value, lowerBound int64) int64 {
 func (x *captureExchange) fail(err error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	defer x.endRequestLocked()
 	x.refreshConnectionTimingsLocked()
 	now := time.Now()
 	state := stateForCaptureError(x.ctx, err)
+	if x.sim != nil {
+		for _, m := range []*HTTPMessageMetrics{&x.observation.Request, &x.observation.Response, &x.observation.Downstream} {
+			if m.State == HTTPMessageStatePending {
+				m.State = state
+			}
+		}
+	}
 	if x.entry.Request != nil {
 		metrics := ensureHTTPMessageMetrics(x.entry.Request)
 		if metrics.State != HTTPMessageStateCompleted {
@@ -337,6 +382,7 @@ func (x *captureExchange) fillResponseTrailers(response *http.Response) {
 }
 
 func (x *captureExchange) publishMetricsLocked(emit bool) {
+	x.snapshotConditionLocked()
 	x.service.trafficPublishMu.Lock()
 	defer x.service.trafficPublishMu.Unlock()
 	stored := x.service.storeTrafficMetrics(x.entry)
@@ -365,6 +411,7 @@ func (x *captureExchange) shouldEmitResponseMetricsLocked() bool {
 }
 
 func (x *captureExchange) publishResponseHeadersLocked() {
+	x.snapshotConditionLocked()
 	x.service.trafficPublishMu.Lock()
 	defer x.service.trafficPublishMu.Unlock()
 	stored := x.service.storeTrafficResponseHeaders(x.entry)
@@ -395,6 +442,7 @@ func (x *captureExchange) publishResponseTrailersLocked() {
 }
 
 func (x *captureExchange) publishFailureLocked() {
+	x.snapshotConditionLocked()
 	x.service.trafficPublishMu.Lock()
 	defer x.service.trafficPublishMu.Unlock()
 	stored := x.service.storeTrafficFailure(x.entry)
@@ -411,7 +459,7 @@ func (x *captureExchange) publishFailureLocked() {
 
 func newTrafficPatch(entry *TrafficEntry) TrafficEntryPatch {
 	state := entry.BreakpointState
-	return TrafficEntryPatch{TrafficID: entry.ID, Revision: entry.Revision, RewriteExecutions: entry.RewriteExecutions, BreakpointState: &state, BreakpointExecutions: entry.BreakpointExecutions, ResponseMetricsSource: entry.ResponseMetricsSource}
+	return TrafficEntryPatch{TrafficID: entry.ID, Revision: entry.Revision, RewriteExecutions: entry.RewriteExecutions, BreakpointState: &state, BreakpointExecutions: entry.BreakpointExecutions, ResponseMetricsSource: entry.ResponseMetricsSource, NetworkConditions: entry.NetworkConditions}
 }
 
 func newTrafficMetricsSection(entry *TrafficEntry) *TrafficMetricsPatch {

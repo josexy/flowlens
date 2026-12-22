@@ -167,6 +167,9 @@ func ApplyTrafficPatch(entry *TrafficEntry, patch *TrafficPatch) *TrafficEntry {
 	if patch.BreakpointExecutions != nil {
 		next.BreakpointExecutions = patch.BreakpointExecutions
 	}
+	if patch.NetworkConditions != nil {
+		next.NetworkConditions = patch.NetworkConditions
+	}
 	if patch.ResponseMetricsSource != "" {
 		next.ResponseMetricsSource = patch.ResponseMetricsSource
 	}

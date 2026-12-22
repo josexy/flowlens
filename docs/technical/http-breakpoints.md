@@ -6,13 +6,13 @@ This document specifies matching, the pause queue, editing contracts, body limit
 
 Breakpoints apply only to decrypted live HTTP/HTTPS proxy traffic. Native gRPC (HTTP/2 `POST` with `application/grpc` or `application/grpc+<subtype>`) bypasses both phases before queue reservation or body reads, even with a catch-all rule. This exemption excludes gRPC-Web.
 
-Request Editor sends, resends, WebSocket upgrades and frames, `CONNECT` tunnels, raw TCP tunnels, and passthrough hosts also bypass breakpoints. Pausing recording keeps breakpoints active without creating traffic rows.
+Direct Request Editor sends and Resend bypass breakpoints. Requests routed through this proxy follow the usual rules. WebSocket upgrades and frames, `CONNECT` itself, raw TCP, and passthrough hosts are excluded. Pausing recording keeps breakpoints active without creating traffic rows.
 
 | Owner | Responsibility |
 | --- | --- |
-| `internal/pkg/urlpattern` | Anchored URL wildcard matcher shared with rewrite rules |
+| `internal/pkg/urlpattern` | Anchored URL patterns shared with Rewrite and Network Conditions |
 | `internal/services/breakpoint_service` | Rule fields, validation, and the pause broker |
-| `internal/pkg/ruleset` | Persistence, background loading, and immutable rule snapshots, shared with rewrite rules |
+| `internal/pkg/ruleset` | Persistence, background loading, and immutable snapshots shared with Rewrite and Network Conditions |
 | `internal/services/proxy_service` | Message handoff, validation and normalization, body buffering, and metrics |
 | `internal/app` | Startup order, executor window, quit guards, and shutdown |
 | `internal/desktop/{breakpoint,breakpointwindow,ruleview,store}` | Rule form, queue state, and executor window; the rule list, drafts, and quit prompt shared with rewrite rules |
@@ -20,7 +20,7 @@ Request Editor sends, resends, WebSocket upgrades and frames, `CONNECT` tunnels,
 ## Matching and Order
 
 - **Single upfront match:** Enabled rules are matched once against the original HTTP method and client URL; rewritten or edited URLs are never rematched. Supported methods match rewrite rules (`ALL`, `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, `TRACE`), and `CONNECT` and WebSocket upgrades never match even for `ALL`. The pattern syntax is the rewrite rules' syntax: `*` matches any text, `\*` matches a literal `*`, and `?` is literal. Scheme and authority ignore case; path and query keep case and raw encoding. Patterns are 1–16,384 UTF-8 bytes.
-- **Order:** Request rewrites run before request breakpoints, and response rewrites before response breakpoints. Within a phase, matching rules run top to bottom, and each receives the previous rule's committed edits.
+- **Order:** Request rewrites run before request breakpoints, and response rewrites before response breakpoints. Each matching rule receives the previous rule’s edits. [Network Conditions](network-conditions.md#charging-and-scheduling) applies the phase delay after the last breakpoint decision. Turning simulation off leaves pauses in place.
 - **Master switch:** Turning it off stops later pauses, including later rules and phases of exchanges already in flight. **Disable & Execute All** saves the off state and releases every admitted item unchanged in one step.
 
 ## Persistence and Startup

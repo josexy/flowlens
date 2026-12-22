@@ -134,6 +134,7 @@ func TestCaptureSpillStoreRoundTripsEntries(t *testing.T) {
 	store := newCaptureSpillStore(t.TempDir())
 	t.Cleanup(func() { _ = store.Close() })
 	fixtures := spillFixtures()
+	fixtures[0].entry.NetworkConditions = &NetworkObservation{RuleName: "live only"}
 	// IDs 7, 9, 8: the last one arrives out of order.
 	for _, fixture := range fixtures {
 		if err := store.Append(fixture.entry, fixture.body()); err != nil {
@@ -148,6 +149,9 @@ func TestCaptureSpillStoreRoundTripsEntries(t *testing.T) {
 	}
 	if _, err := store.Entry(10); err == nil {
 		t.Fatal("Entry of an unknown ID returned nil")
+	}
+	if e, err := store.Entry(7); err != nil || e.NetworkConditions != nil {
+		t.Fatal("spilled live diagnostics", err)
 	}
 }
 

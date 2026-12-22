@@ -233,12 +233,18 @@ func toolbarButton(theme nui.Theme, read func() toolButton) ui.Element {
 }
 
 func (w *Workspace) buildToolbar(theme nui.Theme) {
+	size := ui.Current().Size()
 	ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.MinHeight(36), s.Align(s.Center), s.Gap(8), s.Padding(4, 8),
 		s.Background(func() s.Color { return theme.Get().MutedBackground }), s.BorderWidth(0, 0, 1, 0), s.BorderColor(func() s.Color { return theme.Get().Border })).Children(func() {
 		ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MinHeight(28), s.Align(s.Center), s.Gap(8), s.Padding(3, 8),
 			s.Background(func() s.Color { return theme.Get().Background }), s.Radius(4), s.BorderWidth(1), s.BorderColor(func() s.Color { return theme.Get().Border }), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.05)})).Children(func() {
 			w.statusText(theme)
-			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Dynamic(func() s.Attr {
+				if size.Get().Width < 1080 {
+					return s.Gap(0)
+				}
+				return s.Gap(4)
+			}), s.NoShrink(true)).Children(func() {
 				ui.Show(func() bool { return w.proxyConfig() != nil }, func() { w.quickSettings(theme) })
 			})
 		})
@@ -272,6 +278,7 @@ func (w *Workspace) statusText(theme nui.Theme) {
 			}
 			return locales.ToolbarProxyNotRunning()
 		}).Style(s.SingleLine(true), s.Shrink(1), apptheme.FontSize(14), s.TextColor(func() s.Color { return theme.Get().Toned }))
+		w.conditionBadge(theme)
 		ui.Show(func() bool { proxy.Observe(); return proxy.Status.Running && address() != "" }, func() {
 			nui.Button(theme, "", func() nui.ButtonOptions {
 				return nui.ButtonOptions{Variant: nui.Ghost, Color: nui.Neutral, Size: nui.XS, Square: true, Leading: lucide.Copy(), AccessibleLabel: locales.ToolbarCopyAddress()}
@@ -449,6 +456,7 @@ func (w *Workspace) quickSettings(theme nui.Theme) {
 			},
 			disable: w.Data.Breakpoint.DisableAndExecuteAll})
 	}
+	w.conditionGauge(theme)
 }
 
 type ruleToolbarControl struct {
@@ -733,7 +741,7 @@ func (w *Workspace) dnsPopover(theme nui.Theme) {
 			clear := nui.Button(theme, locales.ToolbarDnsCacheClear, func() nui.ButtonOptions {
 				return nui.ButtonOptions{Color: nui.Neutral, Variant: nui.Outline, Disabled: busy()}
 			}).OnClick(w.clearDNS)
-			apply := nui.Button(theme, locales.ToolbarDnsCacheApply, func() nui.ButtonOptions { return nui.ButtonOptions{Disabled: busy() || !valid()} }).OnClick(w.applyDNS)
+			apply := nui.Button(theme, locales.CommonApply, func() nui.ButtonOptions { return nui.ButtonOptions{Disabled: busy() || !valid()} }).OnClick(w.applyDNS)
 			ui.Watch(func() bool { return state.dnsClearing.Get() || state.dnsLoading.Get() }, func(on, _ bool) { clear.DimDisabled(on) })
 			ui.Watch(func() bool { return state.dnsApplying.Get() || state.dnsLoading.Get() || !valid() }, func(on, _ bool) { apply.DimDisabled(on) })
 		})

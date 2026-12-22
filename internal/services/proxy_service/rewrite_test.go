@@ -379,6 +379,10 @@ func TestRewrittenStreamCancellationKeepsResponseButRetainsFailures(t *testing.T
 }
 
 func startRewriteCaptureProxy(t *testing.T, svc *ProxyService) *http.Client {
+	return startInterceptorProxy(t, svc, svc.httpInterceptor(nil))
+}
+
+func startInterceptorProxy(t *testing.T, svc *ProxyService, interceptor mitmproxy.HTTPInterceptor, options ...mitmproxy.Option) *http.Client {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &settingservice.ProxyConfig{CACertPath: filepath.Join(dir, "ca.crt"), CAKeyPath: filepath.Join(dir, "ca.key"), DisableProxy: true}
@@ -386,7 +390,8 @@ func startRewriteCaptureProxy(t *testing.T, svc *ProxyService) *http.Client {
 		t.Fatal(err)
 	}
 	writeCustomTestCA(t, svc.settingService)
-	handler, err := mitmproxy.NewMitmProxyHandler(mitmproxy.WithCACertPath(cfg.CACertPath), mitmproxy.WithCAKeyPath(cfg.CAKeyPath), mitmproxy.WithHTTPInterceptor(svc.httpInterceptor(cfg)))
+	options = append(options, mitmproxy.WithCACertPath(cfg.CACertPath), mitmproxy.WithCAKeyPath(cfg.CAKeyPath), mitmproxy.WithHTTPInterceptor(interceptor))
+	handler, err := mitmproxy.NewMitmProxyHandler(options...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -759,70 +764,5 @@ func TestProxyStartWaitsForSavedRewriteRules(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil || string(body) != "yes" {
 		t.Fatalf("first proxy request bypassed saved rules: %q, %v", body, err)
-	}
-}
-
-func TestProxyStartRejectsFailedRuleLoad(t *testing.T) {
-	db, err := database.OpenAt(filepath.Join(t.TempDir(), "rules.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	rules := rewriteservice.New(db)
-	defer rules.Shutdown()
-	if err := rules.ServiceStartup(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	svc := newTestProxyService(t, nil)
-	defer svc.baseCancel()
-	SetRewriteService(svc, rules)
-	_, err = svc.Start()
-	if err == nil || !strings.Contains(err.Error(), "rewrite rules unavailable") || !strings.Contains(err.Error(), "database is closed") {
-		t.Fatalf("proxy startup hid the rule load failure: %v", err)
-	}
-	if svc.GetStatus().Running {
-		t.Fatal("proxy started after failed rule loading")
-	}
-}
-
-func TestProxyShutdownInterruptsStartWaitingForRules(t *testing.T) {
-	setTestConfigDir(t)
-	db, err := database.OpenAt(filepath.Join(t.TempDir(), "rules.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	held, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-	rules := rewriteservice.New(db)
-	defer rules.Shutdown()
-	if err := rules.ServiceStartup(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	svc := newTestProxyService(t, nil)
-	SetRewriteService(svc, rules)
-	entered := make(chan struct{})
-	svc.lifecycleOperationHook = func(operation string) {
-		if operation == "start" {
-			close(entered)
-		}
-	}
-	startDone := make(chan error, 1)
-	go func() { _, err := svc.Start(); startDone <- err }()
-	<-entered
-	stopDone := make(chan error, 1)
-	go func() { stopDone <- svc.Shutdown() }()
-	for _, done := range []<-chan error{startDone, stopDone} {
-		select {
-		case err := <-done:
-			if done == startDone && !errors.Is(err, context.Canceled) || done == stopDone && err != nil {
-				t.Fatalf("unexpected lifecycle result: %v", err)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("shutdown deadlocked with proxy startup waiting for rules")
-		}
 	}
 }
