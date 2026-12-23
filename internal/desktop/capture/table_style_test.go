@@ -201,7 +201,7 @@ func TestSortedHeaderShowsAccentArrow(t *testing.T) {
 func TestLongMethodsShowInFull(t *testing.T) {
 	f := newRenderFixture(t)
 	for _, method := range []string{"OPTIONS", "CONNECT", "DELETE"} {
-		rect, ok := f.tester.Find(method)
+		text, ok := f.tester.AccessNamed(method)
 		if !ok {
 			t.Fatalf("no %s in %v", method, f.tester.Texts())
 		}
@@ -211,8 +211,14 @@ func TestLongMethodsShowInFull(t *testing.T) {
 			}
 		}
 		column := headerRect(t, f, locales.TrafficMethod())
-		// The pill pads its text by 8 px inside the cell's padding.
-		if rect.X+rect.W+8 > column.X+column.W-cellPaddingX+1 {
+		// Fonts differ in width. Check the visible text and the entire pill
+		// against the column edges, allowing the pill to use the cell padding.
+		rect := text.UnclippedBounds
+		if text.Bounds.W+0.01 < rect.W {
+			t.Fatalf("%s text clipped from %v to %v", method, rect, text.Bounds)
+		}
+		const inset = 8 + 1 // Padding and border on each side.
+		if rect.X-inset < column.X || rect.X+rect.W+inset > column.X+column.W {
 			t.Fatalf("%s badge text %v runs past the Method column %v", method, rect, column)
 		}
 	}
