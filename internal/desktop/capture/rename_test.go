@@ -132,6 +132,35 @@ func TestSavedHistoryRenameWorkflow(t *testing.T) {
 	}
 }
 
+func TestSavedHistoryRenameCommitsComposition(t *testing.T) {
+	for _, action := range []string{"mouse", "touch"} {
+		t.Run(action, func(t *testing.T) {
+			f := newHistoryFixture(t)
+			f.openRename("session one")
+			f.typeRename("case-")
+			f.tester.Compose("调试", 2)
+			if draft := f.workspace.alias.draft.Peek(); draft != "case-" {
+				t.Fatalf("expected pending composition, draft = %q", draft)
+			}
+			if action == "mouse" {
+				f.click(locales.CommonSave())
+			} else {
+				save, ok := f.tester.AccessByRole(ui.RoleButton, locales.CommonSave())
+				if !ok {
+					t.Fatal("save button missing")
+				}
+				at := save.Bounds.Center()
+				f.tester.FingerDown(at)
+				f.tester.FingerUp(at)
+				f.settle()
+			}
+			if got := f.data.History.MetadataFor("k1").Alias; got != "case-调试" {
+				t.Fatalf("saved alias = %q, want the full composition", got)
+			}
+		})
+	}
+}
+
 func TestSavedHistoryRenameGuardsAndErrors(t *testing.T) {
 	f := newHistoryFixture(t)
 	gate := make(chan struct{})

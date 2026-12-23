@@ -16,8 +16,8 @@ github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkp
 github.com/dustin/go-humanize v1.0.1/go.mod h1:Mu1zIs6XwVuF/gI1OepvI0qD18qycQx+mFykh5fBlto=
 github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
-github.com/egoist/mygo v1.0.0-beta.14 h1:4H3bIkT94odXl/WHvI5QoVVt96+JXWMOJY/EyUUiw64=
-github.com/egoist/mygo v1.0.0-beta.14/go.mod h1:Ix43RZN0SpQ1RvK34nomLe0t/cbZ68/qaPB0TQ0tirA=
+github.com/egoist/mygo v1.0.0-beta.15 h1:td46pVP1Sg49AETthIay9Dy0QLgZqptZaue7WibU0Dc=
+github.com/egoist/mygo v1.0.0-beta.15/go.mod h1:n36WkzLCQcZyfVJ2I5oIN55EilQSkf0urk0t20nQZoY=
 github.com/fyne-io/oksvg v0.2.0 h1:mxcGU2dx6nwjJsSA9PCYZDuoAcsZ/OuJlvg/Q9Njfo8=
 github.com/fyne-io/oksvg v0.2.0/go.mod h1:dJ9oEkPiWhnTFNCmRgEze+YNprJF7YRbpjgpWS4kzoI=
 github.com/gen2brain/gav1d v0.2.7 h1:ehu3jWt+0/46Is5llW/ZyX2OA3hTBJNukKnebzuk8KU=
@@ -44,8 +44,8 @@ github.com/josexy/logx v0.0.0-20260618062928-f91144c33007 h1:53fOxCpLT4ZcWODKnTc
 github.com/josexy/logx v0.0.0-20260618062928-f91144c33007/go.mod h1:dZakDU2uhWtbYSWuMkekb3ZfJMTEVvYWc1SsP0SYaIM=
 github.com/josexy/mitmproxy-go/v2 v2.0.5-0.20261222141228-e166e634e320 h1:nw1SzZTwRf7U/Jy6G4cJ4AYDFTTIXc8Zsm6ZBs+VfNE=
 github.com/josexy/mitmproxy-go/v2 v2.0.5-0.20261222141228-e166e634e320/go.mod h1:RYsIVteGW4FXARx8v21mPKnxNgE3WeypGb4tBltp9cw=
-github.com/josexy/nuxt-ui-go v1.0.0-beta.1.0.20261219081003-fd973ce179b2 h1:ktU5km7FFPBvkvHmR1osC/hbmnTtUvVk85HXFLHDCkw=
-github.com/josexy/nuxt-ui-go v1.0.0-beta.1.0.20261219081003-fd973ce179b2/go.mod h1:/EsDMQx4n61apHhmkqL8mmVkWRidcCgcAdq9j36PYSM=
+github.com/josexy/nuxt-ui-go v1.0.0-beta.1.0.20261223032056-e4b1a66c5e63 h1:DepUAtzdYqULmcqGWFde8ODBWOTU9Cg7yTyLNemdhM8=
+github.com/josexy/nuxt-ui-go v1.0.0-beta.1.0.20261223032056-e4b1a66c5e63/go.mod h1:D+3Vnns4PrMgPS1ctyHhBA/IhHqsWXCiQHS+AFiOeFQ=
 github.com/josexy/websocket v0.0.0-20260820071228-412d0f6b5891 h1:nPBBheHXDAwthl/Eatf8WXNzrqMnqIqFm5tU8uMT47o=
 github.com/josexy/websocket v0.0.0-20260820071228-412d0f6b5891/go.mod h1:e/m0+ie/tpugMyeeitiYrJTsa8gal1Xu7WNq6VMqqUQ=
 github.com/josexy/xhttp v0.0.0-20261202071754-6de8a05fea2c h1:Lc2g+LhyiKrSdPvytaUTri+zKTqHIv94FvmP4izHJkU=

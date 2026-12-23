@@ -103,7 +103,8 @@ func TestHelpTemplateCopiesAndHeaderStaysVisibleWhenScrolling(t *testing.T) {
 				t.Fatal("missing help heading")
 			}
 			tester.Wheel(ui.Point{X: 40, Y: 220}, 0, 1500, false, 0)
-			tester.Frame()
+			// Let the wheel glide to the end before checking the last item.
+			tester.Advance(250 * time.Millisecond)
 			titleAfter, ok := tester.AccessByRole(ui.RoleHeading, messages.Title)
 			bottom := helpBounds(t, tester, messages.RuntimeDetails)
 			if !ok || titleBefore.Bounds != titleAfter.Bounds || bottom.Y+bottom.H > 500 {

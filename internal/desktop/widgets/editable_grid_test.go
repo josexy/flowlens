@@ -446,12 +446,16 @@ func TestGridEditorStaysInsideViewport(t *testing.T) {
 					t.Fatalf("long editor cannot scroll within the viewport: %v", editor.Bounds)
 				}
 				assertOutsideGridUnchanged(t, before, tester.Image(), viewport)
-				// Texts lists the display labels, not the input's Value. The
-				// original cell must stop painting under the inset editor.
+				// Texts includes the editor value. The original cell must
+				// stop showing the same text underneath it.
+				copies := 0
 				for _, text := range tester.Texts() {
 					if text == rows[index].value {
-						t.Fatal("original cell text is still painted under the editor")
+						copies++
 					}
+				}
+				if copies != 1 || editor.Value != rows[index].value {
+					t.Fatalf("expected only the editor to show the cell value, got %d copies and editor value %q", copies, editor.Value)
 				}
 				// The long value can scroll within its input without moving the
 				// table, and copying still includes the nonvisible text.

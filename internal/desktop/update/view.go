@@ -58,10 +58,12 @@ func (v *View) openRelease() {
 	v.report(v.Host.OpenURL(release.ReleaseURL))
 }
 
-func (v *View) openLink(address string) {
+func (v *View) openLink(address string) bool {
 	if logic.IsSafeUpdateURL(address) {
 		v.report(v.Host.OpenURL(address))
 	}
+	// Consume rejected links too, so Markdown cannot open them by default.
+	return true
 }
 
 func (v *View) runPrimary() {

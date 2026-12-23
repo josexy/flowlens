@@ -215,8 +215,11 @@ func TestUnsafeReleaseAddressIsRefused(t *testing.T) {
 		t.Fatal(f.opened)
 	}
 	f.want(locales.UpdaterActionFailed(locales.UpdaterInvalidReleaseUrl()))
-	f.view.openLink("javascript:alert(1)")
-	f.view.openLink("https://example.com/x")
+	for _, address := range []string{"javascript:alert(1)", "mailto:test@example.com", "https://example.com/x"} {
+		if !f.view.openLink(address) {
+			t.Fatalf("link %q was left to the Markdown handler", address)
+		}
+	}
 	if len(f.opened) != 1 || f.opened[0] != "https://example.com/x" {
 		t.Fatal(f.opened)
 	}
